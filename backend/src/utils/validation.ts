@@ -126,7 +126,7 @@ const createInvoiceObjectSchema = z.object({
     .default(NATIVE_ASSET_CODE),
   assetIssuer: stellarPublicKeySchema.optional(),
   description: z.string().max(500).optional(),
-  customerName: z.string().max(255).optional(),
+  customerName: z.string().trim().max(80).optional().transform((name) => name || undefined),
   customerEmail: z.string().email().optional(),
   sellerName: z.string().trim().max(80).optional().transform((name) => name || undefined),
   sellerEmail: z.string().email().optional(),
