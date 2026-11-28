@@ -440,7 +440,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         amount: amountNum,
         lineItems: submittedLineItems,
         assetCode: assetCode,
-        assetIssuer: selectedAsset?.issuer,
+        assetIssuer: chosenAsset.issuer,
         expiresInDays: 7,
         ...(expiryMs !== undefined && expiryValue
           ? { expiresAt: new Date(expiryMs).toISOString() }
@@ -458,11 +458,11 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         window.localStorage.setItem(
           rememberedAssetStorageKey,
           JSON.stringify({
-            assetCode: selectedAsset?.code ?? assetCode,
-            assetIssuer: selectedAsset?.issuer ?? null,
+            assetCode: chosenAsset.code,
+            assetIssuer: chosenAsset.issuer ?? null,
           }),
         );
-        setRememberedAssetCode(selectedAsset?.code ?? assetCode);
+        setRememberedAssetCode(chosenAsset.code);
       } catch (error) {
         console.warn('Could not remember invoice asset:', error);
         toast.warning('Invoice created, but this asset could not be remembered in this browser');

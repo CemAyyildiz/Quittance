@@ -77,6 +77,13 @@ export default function PaymentPage() {
   const matchedPayments: any[] = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
   const remainingAmount = invoice?.remainingAmount ?? invoice?.amount?.toString();
+  // What the payer still owes while the invoice is open. A fully unpaid
+  // invoice has received nothing, so this is the full amount; a remainder can
+  // never be negative, even if the API ever reported inconsistent totals.
+  const payableAmount =
+    invoice?.status === 'PENDING' && Number(remainingAmount) < 0
+      ? '0'
+      : remainingAmount;
 
   useEffect(() => {
     void loadInvoice();
@@ -316,7 +323,7 @@ export default function PaymentPage() {
     paymentInfo?.stellarPaymentUri ??
     buildStellarPaymentUri(
       invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      payableAmount,
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer
@@ -374,16 +381,21 @@ export default function PaymentPage() {
                   </div>
                   <div>
                     <AmountDisplay
-                      amount={invoice.amount}
+                      amount={payableAmount}
                       assetCode={invoice.assetCode}
                       decimals={7}
                       size="xl"
                       showAssetKind
                     />
                     <StroopAmount
-                      amount={invoice.amount}
+                      amount={payableAmount}
                       className="block text-sm font-medium text-gray-600 mt-1 break-all"
                     />
+                    {Number(receivedAmount) > 0 && (
+                      <p className="mt-2 text-sm text-gray-600">
+                        {invoice.amount} {invoice.assetCode} total · {receivedAmount} {invoice.assetCode} already paid
+                      </p>
+                    )}
                     {issuerDomain && (
                       <p className="mt-2 text-sm font-medium text-gray-600">
                         {issuerDomain}
@@ -577,11 +589,11 @@ export default function PaymentPage() {
                   <p className="text-xs text-gray-600 mb-1">Amount</p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 text-xs bg-white p-2 rounded border font-semibold">
-                      {invoice.amount}
-                      <StroopAmount amount={invoice.amount} className="ml-2 font-normal text-gray-500" />
+                      {payableAmount}
+                      <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
                     <button
-                      onClick={() => copyInfo(invoice.amount.toString(), 'Amount')}
+                      onClick={() => copyInfo(payableAmount, 'Amount')}
                       className="p-2 hover:bg-gray-200 rounded transition"
                       aria-label="Copy amount"
                     >
@@ -708,12 +720,13 @@ export default function PaymentPage() {
             )}
 
             {invoice.status === 'CANCELLED' && (
-              <div className="card text-center py-8">
+              <div className="card text-center py-8" role="status" data-testid="voided-invoice-notice">
                 <h3 className="text-2xl font-bold text-gray-800 mb-2">
                   Invoice Voided
                 </h3>
                 <p className="text-gray-600">
-                  This invoice is no longer accepting payments.
+                  The seller voided this invoice, so it cannot be paid. Do not send a
+                  payment for it. Contact the seller if you still owe them.
                 </p>
               </div>
             )}
@@ -848,7 +861,7 @@ export default function PaymentPage() {
 
                   <PaymentButton
                     destination={invoice.sellerPublicKey}
-                    amount={remainingAmount}
+                    amount={payableAmount}
                     memo={invoice.memo}
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}

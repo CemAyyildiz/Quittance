@@ -2,6 +2,14 @@
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 
+export type InvoiceStatus =
+  | 'PENDING'
+  | 'PAID'
+  | 'REFUNDED'
+  | 'EXPIRED'
+  | 'CANCELLED'
+  | 'UNCOLLECTIBLE';
+
 export interface Invoice {
   id: string;
   sellerPublicKey: string;
@@ -15,7 +23,7 @@ export interface Invoice {
   description?: string;
   customerName?: string;
   customerEmail?: string;
-  status: 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED' | 'UNCOLLECTIBLE';
+  status: InvoiceStatus;
   paymentTxHash?: string;
   anchoringTxHash?: string;
   paymentLedger?: number;
@@ -237,15 +245,15 @@ class MemoryStorage {
 
   recordPayment(
     id: string,
-    payment: { txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date },
+    payment: Invoice['payments'][number],
     receivedAmount: string,
     paid: boolean,
   ): Invoice | undefined {
-    const invoice = this.invoices.get(id);
-    if (!invoice) return undefined;
-    const payments = [...invoice.payments, payment];
+    const existing = this.invoices.get(id);
+    if (!existing) return undefined;
+
     const updated = this.updateInvoice(id, {
-      payments,
+      payments: [...existing.payments, payment],
       receivedAmount,
       ...(paid
         ? {
@@ -257,7 +265,7 @@ class MemoryStorage {
           }
         : {}),
     });
-    this.invoicesByTxHash.set(payment.txHash, id);
+    if (updated) this.invoicesByTxHash.set(payment.txHash, id);
     return updated;
   }
 
@@ -348,4 +356,3 @@ class MemoryStorage {
 }
 
 export default new MemoryStorage();
-
