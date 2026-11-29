@@ -10,39 +10,6 @@ export type InvoiceStatus =
   | 'CANCELLED'
   | 'UNCOLLECTIBLE';
 
-export type StatusEventStatus =
-  | 'CREATED'
-  | 'EXTENDED'
-  | 'VOIDED'
-  | 'PARTIALLY_PAID'
-  | 'PAID'
-  | 'REFUNDED'
-  | 'EXPIRED'
-  | 'UNCOLLECTIBLE';
-
-export interface StatusEvent {
-  status: StatusEventStatus;
-  at: Date;
-  txHash?: string;
-}
-
-function statusEventFor(status: InvoiceStatus): StatusEventStatus {
-  switch (status) {
-    case 'PAID':
-      return 'PAID';
-    case 'REFUNDED':
-      return 'REFUNDED';
-    case 'EXPIRED':
-      return 'EXPIRED';
-    case 'CANCELLED':
-      return 'VOIDED';
-    case 'UNCOLLECTIBLE':
-      return 'UNCOLLECTIBLE';
-    default:
-      return 'CREATED';
-  }
-}
-
 export interface Invoice {
   id: string;
   sellerPublicKey: string;
@@ -74,6 +41,41 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+}
+
+export type StatusEventStatus =
+  | 'CREATED'
+  | 'PARTIALLY_PAID'
+  | 'PAID'
+  | 'EXTENDED'
+  | 'VOIDED'
+  | 'REFUNDED'
+  | 'EXPIRED'
+  | 'UNCOLLECTIBLE';
+
+export interface StatusEvent {
+  status: StatusEventStatus;
+  at: Date;
+  txHash?: string;
+}
+
+function statusEventFor(
+  status: Invoice['status'],
+): StatusEventStatus {
+  switch (status) {
+    case 'PENDING':
+      return 'CREATED';
+    case 'PAID':
+      return 'PAID';
+    case 'REFUNDED':
+      return 'REFUNDED';
+    case 'EXPIRED':
+      return 'EXPIRED';
+    case 'CANCELLED':
+      return 'VOIDED';
+    case 'UNCOLLECTIBLE':
+      return 'UNCOLLECTIBLE';
+  }
 }
 
 class MemoryStorage {

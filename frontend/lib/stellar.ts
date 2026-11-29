@@ -283,15 +283,16 @@ export const sendPayment = async (
   assetCode: string = 'XLM',
   assetIssuer?: string,
   maxTimeOrOptions?: number | SendPaymentOptions,
-  options?: SendPaymentOptions
+  extraOptions?: SendPaymentOptions
 ): Promise<string> => {
-  const paymentOptions: SendPaymentOptions =
+  // Accept both (…, maxTime, options) and (…, options) call shapes.
+  const options: SendPaymentOptions =
     typeof maxTimeOrOptions === 'number'
-      ? { ...options, maxTime: maxTimeOrOptions }
-      : maxTimeOrOptions ?? options ?? {};
-  const maxTime = paymentOptions.maxTime;
+      ? { ...extraOptions, maxTime: maxTimeOrOptions }
+      : { ...extraOptions, ...maxTimeOrOptions };
+  const maxTime = options.maxTime;
   try {
-    const feeSourceOption = paymentOptions;
+    const feeSourceOption = options;
 
     // Check wallet connection
     const connected = await checkWalletConnection();

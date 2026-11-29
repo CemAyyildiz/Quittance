@@ -14,7 +14,7 @@
  */
 
 import { amountToStroops, compareDecimals, subtractDecimalAmounts } from './amount-compare';
-import { memosMatch } from './memo-normalize';
+import { textMemoMatchesInvoice } from './memo-normalize';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
 import { VerifyErrorCode } from './verify-errors';
 import { extractBaseAddress, MuxedAccount, StrKey } from '@stellar/stellar-sdk';
@@ -362,7 +362,7 @@ export function verifyInvoicePayment(
     return { ok: false, code: VerifyErrorCode.SELF_PAYMENT };
   }
 
-  if (!memosMatch(input.txMemo, input.invoiceMemo)) {
+  if (!textMemoMatchesInvoice(input.txMemo, input.txMemoType, input.invoiceMemo)) {
     return { ok: false, code: VerifyErrorCode.MEMO_MISMATCH };
   }
 

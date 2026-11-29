@@ -14,6 +14,7 @@ import PaymentReceipt from '@/components/PaymentReceipt';
 import PaymentStatus from '@/components/PaymentStatus';
 import AssetLogo from '@/components/AssetLogo';
 import AmountDisplay from '@/components/AmountDisplay';
+import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
@@ -386,6 +387,10 @@ export default function PaymentPage() {
                       size="xl"
                       showAssetKind
                     />
+                    <StroopAmount
+                      amount={payableAmount}
+                      className="block text-sm font-medium text-gray-600 mt-1 break-all"
+                    />
                     {Number(receivedAmount) > 0 && (
                       <p className="mt-2 text-sm text-gray-600">
                         {invoice.amount} {invoice.assetCode} total · {receivedAmount} {invoice.assetCode} already paid
@@ -559,7 +564,7 @@ export default function PaymentPage() {
               <div className="bg-gray-50 p-4 rounded-lg space-y-3 border">
                 <h3 className="font-semibold text-gray-900 mb-1">Pay manually from any wallet</h3>
                 <p className="text-xs text-gray-600 mb-4">
-                  Send the exact amount to the destination below and include the memo. Then paste the transaction hash to confirm payment.
+                  Send the exact amount to the destination below and include the memo as a text memo (MEMO_TEXT). Then paste the transaction hash to confirm payment.
                 </p>
 
                 <div>
@@ -585,6 +590,7 @@ export default function PaymentPage() {
                   <div className="flex items-center gap-2">
                     <code className="flex-1 text-xs bg-white p-2 rounded border font-semibold">
                       {payableAmount}
+                      <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
                     <button
                       onClick={() => copyInfo(payableAmount, 'Amount')}

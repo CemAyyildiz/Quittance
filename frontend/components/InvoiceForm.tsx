@@ -16,6 +16,7 @@ import { MAX_MEMO_BYTES, getUtf8ByteLength, isValidEmail } from '@/lib/utils';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import AssetLogo from './AssetLogo';
 import { parseAmount } from '@/lib/amountParse';
+import { amountToStroops } from '@/lib/formatStroops';
 
 interface InvoiceFormProps {
   onSuccess?: (invoice: any) => void;
@@ -23,6 +24,7 @@ interface InvoiceFormProps {
 }
 
 const amountErrorId = 'amount-error';
+const STROOP_AMOUNT_ERROR = 'Amount can have at most 7 decimal places (1 stroop = 0.0000001)';
 const draftStoragePrefix = 'quittance:invoice-draft:';
 const rememberedAssetStorageKey = 'quittance:last-invoiced-asset';
 
@@ -289,6 +291,8 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       setAmountError('Amount can have at most 7 decimal places');
     } else if (value && (isNaN(parseFloat(value)) || parseFloat(value) <= 0)) {
       setAmountError('Amount must be greater than 0');
+    } else if (value && amountToStroops(value) === undefined) {
+      setAmountError(STROOP_AMOUNT_ERROR);
     } else {
       setAmountError('');
     }
