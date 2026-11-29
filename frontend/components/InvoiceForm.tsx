@@ -718,7 +718,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
           placeholder="Client or company name"
           value={customerName}
           onChange={(e) => setCustomerName(e.target.value)}
-          maxLength={255}
+          maxLength={80}
         />
       </div>
 
