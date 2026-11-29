@@ -412,6 +412,13 @@ export default function PaymentPage() {
                 </div>
               )}
 
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                <p className="text-sm text-gray-600 mb-1">Invoice Number</p>
+                <p className="font-mono text-sm text-gray-900 break-all">
+                  {invoice.invoiceNumber?.trim() || invoice.id}
+                </p>
+              </div>
+
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <p className="text-sm text-blue-600 font-semibold">Pay to</p>
                 {invoice.sellerName && <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>}
@@ -707,6 +714,7 @@ export default function PaymentPage() {
               <PaymentReceipt
                 invoice={invoice}
                 userWallet={userWallet}
+                showPrivateContacts={sellerWalletConnected}
                 showProofActions={sellerWalletConnected}
               />
             )}

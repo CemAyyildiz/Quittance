@@ -15,6 +15,7 @@ export interface Invoice {
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   sellerName?: string;
+  sellerEmail?: string;
   amount: number;
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
@@ -92,6 +93,7 @@ class MemoryStorage {
       sellerPublicKey: data.sellerPublicKey!,
       sellerMuxedAddress: data.sellerMuxedAddress,
       sellerName: data.sellerName,
+      sellerEmail: data.sellerEmail,
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,

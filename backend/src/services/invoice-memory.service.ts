@@ -98,6 +98,7 @@ class InvoiceMemoryService {
         : input.sellerPublicKey,
       sellerMuxedAddress,
       sellerName: input.sellerName,
+      sellerEmail: input.sellerEmail,
       amount: input.amount,
       lineItems: input.lineItems,
       assetCode,

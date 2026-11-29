@@ -102,6 +102,23 @@ describe('PaymentReceipt', () => {
     expect(withEmail).toContain('Email Proof');
   });
 
+  it('hides private contacts and email actions in the public receipt', () => {
+    const html = renderToStaticMarkup(
+      <PaymentReceipt
+        invoice={{
+          ...baseInvoice,
+          customerEmail: 'client@example.com',
+          sellerEmail: 'seller@example.com',
+        }}
+        showPrivateContacts={false}
+      />,
+    );
+
+    expect(html).not.toContain('client@example.com');
+    expect(html).not.toContain('seller@example.com');
+    expect(html).not.toContain('Email Proof');
+  });
+
   it('disables Email Proof unless the seller wallet is connected', () => {
     render(
       <PaymentReceipt
