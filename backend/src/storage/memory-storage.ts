@@ -58,6 +58,7 @@ export interface Invoice {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  anchoringTxHash?: string;
   paymentLedger?: number;
   payerPublicKey?: string;
   ledger?: number;
@@ -66,7 +67,6 @@ export interface Invoice {
   refundTxHash?: string;
   refundedAt?: Date;
   refundLedger?: number;
-  anchoringTxHash?: string;
   expiresAt: Date;
   /** Expiry at creation (or before the one allowed extension). */
   originalExpiresAt: Date;
@@ -283,6 +283,8 @@ class MemoryStorage {
   }
 
   markUncollectible(id: string): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING') return invoice;
     return this.updateInvoice(id, { status: 'UNCOLLECTIBLE' });
   }
 

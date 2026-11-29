@@ -22,6 +22,7 @@ interface Invoice {
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
+  anchoringTxHash?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: Date;
@@ -29,7 +30,6 @@ interface Invoice {
   refundTxHash?: string;
   refundedAt?: Date;
   refundLedger?: number;
-  anchoringTxHash?: string;
   expiresAt: Date;
   originalExpiresAt: Date;
   expiryExtended: boolean;

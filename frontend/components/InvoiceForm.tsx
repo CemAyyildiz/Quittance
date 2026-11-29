@@ -126,11 +126,11 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [submitError, setSubmitError] = useState('');
   const [memoSubmitted, setMemoSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [draftReadyFor, setDraftReadyFor] = useState<string | null>(null);
   // `loading` only disables the button after a re-render, so a fast double
   // click could start two requests; this ref blocks re-entry synchronously.
   const submittingRef = useRef(false);
   const [amount, setAmount] = useState('');
-  const [draftReadyFor, setDraftReadyFor] = useState<string | null>(null);
   const [rememberedAssetCode, setRememberedAssetCode] = useState<string | null>(null);
   const [lineItems, setLineItems] = useState<InvoiceLineInput[]>([
     { label: '', quantity: '1', unitPrice: '' },
