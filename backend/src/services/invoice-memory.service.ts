@@ -10,16 +10,12 @@ import { assertCanExtendExpiry } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
+import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
-import memoryStorage from '../storage/memory-storage';
+import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
-import {
-  AnchorError,
-  AnchorErrorCode,
-  canonicalDigestMatches,
-} from '../utils/canonical-proof';
 
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave

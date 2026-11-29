@@ -89,6 +89,7 @@ describe('invoice seller labels', () => {
       transaction: {
         successful: true,
         memo: invoice.memo,
+        memo_type: 'text',
         ledger_sequence: 123,
         source_account: PAYER,
         created_at: new Date().toISOString(),
@@ -105,6 +106,7 @@ describe('invoice seller labels', () => {
       transaction: {
         successful: true,
         memo: invoice.memo,
+        memo_type: 'text',
         ledger_sequence: 123,
         source_account: PAYER,
         created_at: new Date().toISOString(),

@@ -35,6 +35,7 @@ function horizonPayment(memo: string, destination: Record<string, unknown>) {
     transaction: {
       successful: true,
       memo,
+      memo_type: 'text',
       ledger_sequence: 12345,
       source_account: PAYER,
       created_at: new Date().toISOString(),

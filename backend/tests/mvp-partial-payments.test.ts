@@ -31,9 +31,11 @@ function receipt(memo: string, amount: string) {
     transaction: {
       successful: true,
       memo,
+      memo_type: 'text',
       ledger_sequence: 123,
       source_account: PAYER,
       created_at: new Date().toISOString(),
+      successful: true,
       preconditions: { timebounds: { max_time: String(nowSeconds + 3600) } },
     },
     operations: [{

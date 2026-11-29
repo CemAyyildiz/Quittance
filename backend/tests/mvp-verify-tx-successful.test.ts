@@ -57,6 +57,7 @@ function horizonTx(
     transaction: {
       successful,
       memo,
+      memo_type: 'text',
       source_account: PAYER,
       ledger_sequence: 12345,
       created_at: new Date().toISOString(),

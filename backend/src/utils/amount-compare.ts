@@ -143,9 +143,9 @@ export const decimalsEqual = isDecimalEqual;
 export const decimalsLessThan = isDecimalLessThan;
 export const decimalsGreaterThan = isDecimalGreaterThan;
 
-export const STROOPS_PER_UNIT = 10_000_000n;
-export const MAX_STROOPS = 9_223_372_036_854_775_807n;
 const STELLAR_SCALE = 7;
+export const STROOPS_PER_UNIT = 10n ** BigInt(STELLAR_SCALE);
+export const MAX_STROOPS = 9_223_372_036_854_775_807n;
 
 function expandScientificNotation(value: string): string {
   const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value);
@@ -205,25 +205,20 @@ export function isValidAmount(value: unknown): value is string | number {
   }
 }
 
-function toScaledUnits(value: string): bigint {
-  return amountToStroops(value);
-}
-
 function fromScaledUnits(value: bigint): string {
-  const scale = 10n ** BigInt(STELLAR_SCALE);
-  const whole = value / scale;
-  const fraction = (value % scale).toString().padStart(STELLAR_SCALE, '0').replace(/0+$/, '');
+  const whole = value / STROOPS_PER_UNIT;
+  const fraction = (value % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0').replace(/0+$/, '');
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
 /** Add Stellar decimal amounts without IEEE-754 rounding. */
 export function addDecimalAmounts(a: string, b: string): string {
-  return fromScaledUnits(toScaledUnits(a) + toScaledUnits(b));
+  return fromScaledUnits(amountToStroops(a) + amountToStroops(b));
 }
 
 /** Subtract non-negative Stellar decimal amounts without rounding. */
 export function subtractDecimalAmounts(a: string, b: string): string {
-  const result = toScaledUnits(a) - toScaledUnits(b);
+  const result = amountToStroops(a) - amountToStroops(b);
   if (result < 0n) throw new Error('Amount subtraction cannot be negative');
   return fromScaledUnits(result);
 }

@@ -70,6 +70,7 @@ function matchingHorizonTx(memo: string) {
     transaction: {
       successful: true,
       memo,
+      memo_type: 'text',
       source_account: PAYER,
       ledger_sequence: 1,
       created_at: new Date().toISOString(),

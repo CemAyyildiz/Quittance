@@ -22,10 +22,10 @@ export interface InvoiceDTO {
   id: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
+  sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
   amount: number;
-  sellerMuxedAddress?: string;
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;

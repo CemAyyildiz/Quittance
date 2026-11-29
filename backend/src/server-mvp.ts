@@ -1,7 +1,7 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { z } from 'zod';
 import { requestId } from './middleware/request-id';
 import {
   createInvoiceSchema,
@@ -11,8 +11,8 @@ import {
 } from './utils/validation';
 import { MemoError } from './utils/memo';
 import invoiceService from './services/invoice-memory.service';
-import { startMvpPaymentMonitor } from './services/mvp-payment-monitor';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
+import { startMvpPaymentMonitor } from './services/mvp-payment-monitor';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService, {
   HorizonUnavailableError,
@@ -44,12 +44,12 @@ import {
 } from './utils/invoice-expiry';
 import {
   checkTransactionTimeBounds,
+  feeBumpWrapsOnlyPayment,
+  isFeeBumpTransaction,
+  isNestedFeeBump,
   isSelfPayment,
   paymentDestinationMatchesInvoice,
   paymentAssetMatchesInvoice,
-  isFeeBumpTransaction,
-  isNestedFeeBump,
-  feeBumpWrapsOnlyPayment,
   remainingInvoiceAmount,
 } from './utils/verify-invoice-payment';
 import { MAX_PAGE_LIMIT, parsePaginationQuery } from './utils/parse-pagination';
@@ -135,16 +135,17 @@ app.get('/api/health', (req: Request, res: Response) => {
 /** Builds the create-invoice response payload (shared by new creates and replays). */
 async function buildCreateInvoiceResponse(invoice: any) {
   const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
+  const paymentDestination = invoice.sellerMuxedAddress || invoice.sellerPublicKey;
   const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
   const stellarQrCode = await generateStellarPaymentQR(
-    invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+    paymentDestination,
     invoice.amount.toString(),
     invoice.assetCode,
     invoice.memo,
     invoice.assetIssuer
   );
   const stellarPaymentUri = buildStellarPaymentUri(
-    invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+    paymentDestination,
     invoice.amount.toString(),
     invoice.assetCode,
     invoice.memo,
@@ -306,7 +307,11 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
     });
   }
 
-  memoryStorage.importInvoices(newRows);
+  memoryStorage.importInvoices(newRows.map((row) => ({
+    ...row,
+    payments: [],
+    receivedAmount: '0',
+  })));
   res.json({ success: true, data: { imported: newRows.length, skippedIds } });
 });
 
@@ -344,33 +349,59 @@ app.get('/api/invoices/stats', async (req: Request, res: Response) => {
 
 // Register static export routes before `/api/invoices/:id` so their paths are
 // not treated as invoice IDs.
-app.get('/api/invoices/export', (req: Request, res: Response) => {
-  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
-  const includeCustomerEmail = req.query.includeCustomerEmail;
-  if (
-    !seller.success ||
-    (includeCustomerEmail !== undefined &&
-      includeCustomerEmail !== 'true' &&
-      includeCustomerEmail !== 'false')
-  ) {
-    return res.status(400).json({
+app.get('/api/invoices/export', async (req: Request, res: Response) => {
+  try {
+    await runExpirySweep(invoiceService);
+
+    const sellerPublicKey = req.query.sellerPublicKey;
+    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'sellerPublicKey query parameter is required',
+      });
+    }
+    const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
+    if (!seller.success) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid sellerPublicKey',
+      });
+    }
+
+    const includeCustomerEmail = req.query.includeCustomerEmail;
+    if (
+      includeCustomerEmail !== undefined &&
+      (typeof includeCustomerEmail !== 'string' ||
+        (includeCustomerEmail !== 'true' && includeCustomerEmail !== 'false'))
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: 'includeCustomerEmail must be true or false',
+      });
+    }
+
+    const { invoices } = await invoiceService.getInvoicesBySeller(
+      seller.data,
+      undefined,
+      MAX_PAGE_LIMIT,
+    );
+    const backup = createInvoiceBackup(
+      invoices,
+      seller.data,
+      includeCustomerEmail === 'true',
+    );
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="quittance-invoices.json"');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).send(JSON.stringify(backup));
+  } catch (error: any) {
+    console.error('Invoice JSON export error:', error);
+    return res.status(500).json({
       success: false,
-      error: 'Invalid sellerPublicKey or includeCustomerEmail',
+      error: error.message || 'Failed to export invoice backup',
     });
   }
-
-  const backup = createInvoiceBackup(
-    memoryStorage.getAllInvoices(),
-    seller.data,
-    includeCustomerEmail === 'true',
-  );
-  res.set({
-    'Content-Disposition': `attachment; filename="quittance-invoices-${new Date()
-      .toISOString()
-      .slice(0, 10)}.json"`,
-    'Cache-Control': 'private, no-store',
-  });
-  res.json(backup);
 });
 app.get('/api/invoices/export.csv', handleInvoiceCsvExport);
 app.get('/api/invoices/csv', handleInvoiceCsvExport);
@@ -633,13 +664,6 @@ app.post('/api/invoices/:id/partial-payment', async (req: Request, res: Response
         success: false,
         code: VerifyErrorCode.INVALID_TX_HASH,
         error: VerifyErrorMessages[VerifyErrorCode.INVALID_TX_HASH],
-      });
-    }
-    if (!/^[0-9a-fA-F]{64}$/.test(txHash)) {
-      return res.status(400).json({
-        success: false,
-        code: 'INVALID_TX_HASH',
-        error: 'Invalid Stellar transaction hash format',
       });
     }
 
@@ -1227,6 +1251,14 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
         success: false,
         code: VerifyErrorCode.INVOICE_NOT_PENDING,
         error: VerifyErrorMessages[VerifyErrorCode.INVOICE_NOT_PENDING],
+      });
+    }
+    const hashValidation = verifyTxHashSchema.safeParse(txHash);
+    if (!hashValidation.success) {
+      return res.status(400).json({
+        success: false,
+        code: VerifyErrorCode.INVALID_TX_HASH,
+        error: VerifyErrorMessages[VerifyErrorCode.INVALID_TX_HASH],
       });
     }
 
