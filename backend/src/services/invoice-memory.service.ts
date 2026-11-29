@@ -11,7 +11,15 @@ import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
+import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
+import memoryStorage from '../storage/memory-storage';
+import { queueInvoicePaidWebhook } from './webhook.service';
+import {
+  AnchorError,
+  AnchorErrorCode,
+  canonicalDigestMatches,
+} from '../utils/canonical-proof';
 
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave
@@ -76,22 +84,30 @@ class InvoiceMemoryService {
       memo = await this.generateFreeMemo();
     }
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
+    const expiresAt = input.expiresAt
+      ? new Date(input.expiresAt)
+      : new Date();
+    if (!input.expiresAt) {
+      expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
+    }
 
     const storage = await getStorage();
     const sellerMuxedAddress = StrKey.isValidMed25519PublicKey(input.sellerPublicKey)
       ? input.sellerPublicKey
       : undefined;
+    const assetCode = normalizeAssetCode(input.assetCode);
     const invoice = await storage.createInvoice({
-      sellerPublicKey: input.sellerPublicKey, // Dynamic wallet of the caller.
+      sellerPublicKey: sellerMuxedAddress
+        ? extractBaseAddress(sellerMuxedAddress)
+        : input.sellerPublicKey,
+      sellerMuxedAddress,
       sellerName: input.sellerName,
       sellerEmail: input.sellerEmail,
       amount: input.amount,
       lineItems: input.lineItems,
-      assetCode: input.assetCode || 'XLM',
-      assetIssuer: input.assetIssuer,
-      lineItems: input.lineItems,
+      assetCode,
+      // Native XLM has no issuer; never persist one even if a caller sends it.
+      assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer,
       memo,
       description: input.description,
       customerName: input.customerName,
@@ -141,6 +157,7 @@ class InvoiceMemoryService {
 
     return this.createInvoice({
       sellerPublicKey,
+      sellerName: source.sellerName,
       amount: source.amount,
       assetCode: source.assetCode,
       assetIssuer: source.assetIssuer,
@@ -199,8 +216,13 @@ class InvoiceMemoryService {
     paid: boolean,
   ): Promise<any> {
     const storage = await getStorage();
+    const existing = await storage.getInvoiceById(invoiceId);
+    if (!existing) throw new Error('Invoice not found');
     const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
     if (!invoice) throw new Error('Invoice not found');
+    if (paid && existing.status !== 'PAID') {
+      queueInvoicePaidWebhook(invoice);
+    }
     return invoice;
   }
 
@@ -229,7 +251,7 @@ class InvoiceMemoryService {
       assetCode?: string;
       createdFrom?: Date;
       createdTo?: Date;
-    } = {}
+    } = {},
     search?: string
   ): Promise<{ invoices: any[]; nextCursor?: string; limit: number }> {
     const pageLimit = Number.isFinite(limit)
@@ -543,4 +565,3 @@ class InvoiceMemoryService {
 }
 
 export default new InvoiceMemoryService();
-

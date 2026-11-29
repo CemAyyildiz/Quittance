@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { subtractDecimalAmounts } from './amount-compare';
+import { remainingInvoiceAmount } from './verify-invoice-payment';
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 
@@ -25,15 +25,21 @@ export interface InvoiceDTO {
   sellerName?: string;
   sellerEmail?: string;
   amount: number;
+  sellerMuxedAddress?: string;
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
   description?: string;
-  lineItems?: unknown[];
   customerName?: string;
   customerEmail?: string;
-  status: 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+  status:
+    | 'PENDING'
+    | 'PAID'
+    | 'REFUNDED'
+    | 'EXPIRED'
+    | 'CANCELLED'
+    | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
   payerPublicKey?: string;
   ledger?: number;
@@ -54,12 +60,10 @@ export interface InvoiceDTO {
   proofCanonical?: string;
 }
 
-export function toInvoiceDTO(invoice: {
-  id: string;
-  sellerPublicKey: string;
-  sellerMuxedAddress?: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+export interface ProofDigestFields {
+  network: string;
+  invoiceId: string;
+  amount: number | string;
   assetCode: string;
   /** Empty string for native XLM — never the word "null". */
   assetIssuer: string;
@@ -126,6 +130,7 @@ export function toInvoiceDTO(
     invoiceNo?: string;
     invoice_number?: string;
     sellerPublicKey: string;
+    sellerMuxedAddress?: string;
     sellerName?: string;
     sellerEmail?: string;
     amount: number;
@@ -133,10 +138,16 @@ export function toInvoiceDTO(
     assetIssuer?: string;
     memo: string;
     description?: string;
-    lineItems?: unknown[];
+    lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
     customerName?: string;
     customerEmail?: string;
-    status: 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+    status:
+      | 'PENDING'
+      | 'PAID'
+      | 'REFUNDED'
+      | 'EXPIRED'
+      | 'CANCELLED'
+      | 'UNCOLLECTIBLE';
     paymentTxHash?: string;
     payerPublicKey?: string;
     ledger?: number;
@@ -177,7 +188,6 @@ export function toInvoiceDTO(
     assetIssuer: invoice.assetIssuer,
     memo: invoice.memo,
     description: invoice.description,
-    lineItems: invoice.lineItems,
     customerName: invoice.customerName,
     status: invoice.status,
     paymentTxHash: invoice.paymentTxHash,
@@ -196,7 +206,7 @@ export function toInvoiceDTO(
       paidAt: payment.paidAt.toISOString(),
     })),
     receivedAmount: invoice.receivedAmount ?? '0',
-    remainingAmount: subtractDecimalAmounts(String(invoice.amount), invoice.receivedAmount ?? '0'),
+    remainingAmount: remainingInvoiceAmount(invoice.amount, invoice.receivedAmount),
   };
 
   // The label belongs to this invoice; it must never become payment identity.
