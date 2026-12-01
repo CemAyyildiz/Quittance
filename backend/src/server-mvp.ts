@@ -12,7 +12,6 @@ import {
 import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
-import memoryStorage, { type Invoice } from './storage/memory-storage';
 import { startMvpPaymentMonitor } from './services/mvp-payment-monitor';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService, {
@@ -210,7 +209,7 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
 const backupDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid date');
 const backupInvoice = z.object({
   id: z.string().min(1),
-  sellerPublicKey: stellarPublicKeySchema,
+  sellerPublicKey: z.string().min(1),
   sellerName: z.string().optional(),
   sellerMuxedAddress: z.string().optional(),
   amount: z.number().positive().finite(),
@@ -259,60 +258,15 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
     return res.status(400).json({ success: false, error: 'Invalid invoice backup or sellerPublicKey' });
   }
 
-  const rows = parsed.data;
-  if (rows.some((row) => row.sellerPublicKey !== seller.data)) {
-    return res.status(400).json({ success: false, error: 'Backup contains invoices for another seller' });
-  }
-
-  const ids = new Set<string>();
-  const memos = new Set<string>();
-  const hashes = new Set<string>();
-  const skippedIds: string[] = [];
-  const newRows: Invoice[] = [];
-  for (const row of rows) {
-    if (ids.has(row.id)) {
-      return res.status(400).json({ success: false, error: 'Backup contains duplicate invoice IDs' });
-    }
-    ids.add(row.id);
-
-    if (memoryStorage.getInvoiceById(row.id)) {
-      skippedIds.push(row.id);
-      continue;
-    }
-
-    if (memos.has(row.memo) || memoryStorage.getInvoiceByMemo(row.memo)) {
-      return res.status(400).json({ success: false, error: 'Backup contains a memo already in use' });
-    }
-    memos.add(row.memo);
-    if (row.paymentTxHash) {
-      if (hashes.has(row.paymentTxHash) || memoryStorage.getInvoiceByTxHash(row.paymentTxHash)) {
-        return res.status(400).json({ success: false, error: 'Backup contains a payment hash already in use' });
-      }
-      hashes.add(row.paymentTxHash);
-    }
-    const expiresAt = new Date(row.expiresAt);
-    newRows.push({
-      ...row,
-      createdAt: new Date(row.createdAt),
-      paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
-      refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
-      expiresAt,
-      originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
-      expiryExtended: row.expiryExtended ?? false,
-      payments: row.payments?.map((payment) => ({
-        ...payment,
-        paidAt: new Date(payment.paidAt),
-      })) ?? [],
-      receivedAmount: row.receivedAmount ?? '0',
+  try {
+    const result = invoiceService.importInvoices(seller.data, parsed.data);
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    return res.status(error?.status || 400).json({
+      success: false,
+      error: error?.message || 'Invalid invoice backup',
     });
   }
-
-  memoryStorage.importInvoices(newRows.map((row) => ({
-    ...row,
-    payments: [],
-    receivedAmount: '0',
-  })));
-  res.json({ success: true, data: { imported: newRows.length, skippedIds } });
 });
 
 // Registered before `/api/invoices/:id`: Express matches in registration
