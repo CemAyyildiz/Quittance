@@ -51,17 +51,24 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
       message: !networkIsValid
         ? 'Invalid Stellar network configuration'
         : 'Horizon URL not configured',
+      horizonReachable: false,
       ...base,
     });
     return;
   }
 
-  const horizon = await stellarService.checkHorizonHealth();
+  let horizon: { reachable: boolean; latestLedger?: number };
+  try {
+    horizon = await stellarService.checkHorizonHealth();
+  } catch {
+    horizon = { reachable: false };
+  }
 
   if (!horizon.reachable) {
     res.status(503).json({
       status: 'error',
       message: 'Horizon unreachable',
+      horizonReachable: false,
       ...base,
     });
     return;
@@ -69,6 +76,7 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
 
   res.json({
     status: 'ok',
+    horizonReachable: true,
     ...base,
     latestLedger: horizon.latestLedger,
   });

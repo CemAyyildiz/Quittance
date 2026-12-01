@@ -16,7 +16,16 @@ const api = axios.create({
 
 export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
   const response = await api.post('/invoices/import', invoices, { params: { sellerPublicKey } });
-  return response.data as { success: true; data: { imported: number; skippedIds: string[] } };
+  return response.data as {
+    success: true;
+    data: {
+      imported: number;
+      skipped?: number;
+      skippedIds: string[];
+      rejected?: number;
+      rejectedIds?: string[];
+    };
+  };
 }
 
 api.interceptors.response.use(

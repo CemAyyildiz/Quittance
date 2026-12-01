@@ -99,15 +99,16 @@ export const MAX_LINE_ITEMS = 20;
 
 export const lineItemSchema = z.object({
   label: z.string().trim().min(1).max(255),
-  quantity: z.number().finite().positive(),
-  unitPrice: z.number().finite().positive(),
+  quantity: z.number().finite().positive('Quantity must be greater than 0'),
+  unitPrice: z.number().finite().positive('Unit price must be greater than 0'),
 }).superRefine((line, ctx) => {
   for (const [field, value] of [
     ['quantity', line.quantity],
     ['unitPrice', line.unitPrice],
   ] as const) {
-    const [whole, fraction = ''] = String(value).split('.');
-    if (fraction.length > MAX_STELLAR_DECIMALS) {
+    const decimal = numberToDecimalString(value);
+    const fraction = decimal?.split('.')[1] ?? '';
+    if (!decimal || fraction.length > MAX_STELLAR_DECIMALS) {
       ctx.addIssue({
         code: 'custom',
         path: [field],
