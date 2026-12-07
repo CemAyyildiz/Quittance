@@ -11,10 +11,17 @@ process.env.SELLER_RATE_LIMIT_ENABLED = 'false';
 
 const SELLER_A = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const SELLER_B = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const USDC_ISSUER_A = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const USDC_ISSUER_B = 'GCKFBEIYV2U22IO2BJ4KVJOIP7XPWQGQFKKWXR6DOSJBV7STMAQSMTGG';
 
 const { default: app } = await import('../src/server-mvp');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
-const { clearIdempotencyStore } = await import('../src/utils/idempotency');
+const {
+  clearIdempotencyStore,
+  createOnce,
+  buildIdempotencyFingerprint,
+  IdempotencyConflictError,
+} = await import('../src/utils/idempotency');
 
 let server: Server;
 let baseUrl: string;
@@ -147,5 +154,136 @@ describe('MVP invoice create Idempotency-Key', () => {
     expect(tooLong.body).toMatchObject({ success: false });
     expect(tooLong.body.error).toMatch(/128/);
     expect(memoryStorage.getAllInvoices().length).toBe(1);
+  });
+
+  it('rejects reusing the same key with a different amount and keeps the original invoice unchanged (issue #1159)', async () => {
+    const fixture = {
+      key: 'invoice-amount-conflict',
+      original: createBody(SELLER_A, { amount: 12.5, assetCode: 'XLM' }),
+      mutatedAmount: createBody(SELLER_A, { amount: 25, assetCode: 'XLM' }),
+      sameAmountDifferentFormat: createBody(SELLER_A, { amount: '12.50', assetCode: 'xlm' }),
+    };
+
+    const first = await create(fixture.original, fixture.key);
+    expect(first.status).toBe(201);
+    const originalInvoice = first.body.data.invoice;
+
+    const mismatch = await create(fixture.mutatedAmount, fixture.key);
+    expect(mismatch.status).toBe(409);
+    expect(mismatch.body).toMatchObject({
+      success: false,
+      code: 'IDEMPOTENCY_KEY_REUSED',
+    });
+    expect(mismatch.headers.get('Idempotent-Replayed')).toBeNull();
+
+    // Original invoice in storage is completely unchanged and no second invoice was created.
+    const stored = memoryStorage.getAllInvoices();
+    expect(stored.length).toBe(1);
+    expect(stored[0].id).toBe(originalInvoice.id);
+    expect(stored[0].amount).toBe(12.5);
+    expect(stored[0].assetCode).toBe('XLM');
+    expect(stored[0].memo).toBe(originalInvoice.memo);
+
+    // Retrying with the original amount (even formatted as '12.50') still replays the original invoice.
+    const replay = await create(fixture.sameAmountDifferentFormat, fixture.key);
+    expect(replay.status).toBe(201);
+    expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(replay.body.data.invoice.id).toBe(originalInvoice.id);
+    expect(replay.body.data.invoice.amount).toBe(12.5);
+    expect(memoryStorage.getAllInvoices().length).toBe(1);
+  });
+
+  it('rejects reusing the same key with a different asset code or issuer for the same amount', async () => {
+    const fixture = {
+      key: 'invoice-asset-conflict',
+      xlm: createBody(SELLER_A, { amount: 10, assetCode: 'XLM' }),
+      usdcA: createBody(SELLER_A, {
+        amount: 10,
+        assetCode: 'USDC',
+        assetIssuer: USDC_ISSUER_A,
+      }),
+      usdcB: createBody(SELLER_A, {
+        amount: 10,
+        assetCode: 'USDC',
+        assetIssuer: USDC_ISSUER_B,
+      }),
+    };
+
+    const first = await create(fixture.xlm, fixture.key);
+    expect(first.status).toBe(201);
+
+    const diffAsset = await create(fixture.usdcA, fixture.key);
+    expect(diffAsset.status).toBe(409);
+    expect(diffAsset.body).toMatchObject({
+      success: false,
+      code: 'IDEMPOTENCY_KEY_REUSED',
+    });
+    expect(memoryStorage.getAllInvoices().length).toBe(1);
+    expect(memoryStorage.getAllInvoices()[0].assetCode).toBe('XLM');
+
+    // Also verify differing issuer for the same credit asset code is rejected.
+    const issuerKey = 'invoice-issuer-conflict';
+    const usdcFirst = await create(fixture.usdcA, issuerKey);
+    expect(usdcFirst.status).toBe(201);
+
+    const diffIssuer = await create(fixture.usdcB, issuerKey);
+    expect(diffIssuer.status).toBe(409);
+    expect(diffIssuer.body).toMatchObject({
+      success: false,
+      code: 'IDEMPOTENCY_KEY_REUSED',
+    });
+    expect(memoryStorage.getAllInvoices().length).toBe(2);
+    expect(
+      memoryStorage.getInvoiceById(usdcFirst.body.data.invoice.id)?.assetIssuer,
+    ).toBe(USDC_ISSUER_A);
+  });
+
+  it('still creates a new invoice when a new key is used with a different amount', async () => {
+    const first = await create(createBody(SELLER_A, { amount: 10 }), 'key-amount-10');
+    const second = await create(createBody(SELLER_A, { amount: 25 }), 'key-amount-25');
+
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(second.body.data.invoice.id).not.toBe(first.body.data.invoice.id);
+    expect(second.body.data.invoice.amount).toBe(25);
+    expect(memoryStorage.getAllInvoices().length).toBe(2);
+  });
+
+  it('rejects a concurrent in-flight request with the same key and a different amount', async () => {
+    let releaseCreate!: (invoice: { id: string; amount: number }) => void;
+    const deferred = new Promise<{ id: string; amount: number }>((resolve) => {
+      releaseCreate = resolve;
+    });
+    const stored = new Map<string, { id: string; amount: number }>();
+
+    const firstPromise = createOnce(
+      SELLER_A,
+      'in-flight-conflict',
+      async (id) => stored.get(id),
+      async () => {
+        const inv = await deferred;
+        stored.set(inv.id, inv);
+        return inv;
+      },
+      undefined,
+      buildIdempotencyFingerprint({ amount: 10, assetCode: 'XLM' }),
+    );
+
+    const secondPromise = createOnce(
+      SELLER_A,
+      'in-flight-conflict',
+      async (id) => stored.get(id),
+      async () => ({ id: 'should-not-be-created', amount: 20 }),
+      undefined,
+      buildIdempotencyFingerprint({ amount: 20, assetCode: 'XLM' }),
+    );
+
+    await expect(secondPromise).rejects.toBeInstanceOf(IdempotencyConflictError);
+
+    releaseCreate({ id: 'inv-original', amount: 10 });
+    const firstResult = await firstPromise;
+    expect(firstResult.replayed).toBe(false);
+    expect(firstResult.invoice.id).toBe('inv-original');
+    expect(stored.size).toBe(1);
   });
 });
