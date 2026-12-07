@@ -66,6 +66,8 @@ import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp'
 import { STELLAR_NETWORK } from './config/stellar';
 import {
   IDEMPOTENCY_KEY_HEADER,
+  IdempotencyConflictError,
+  buildIdempotencyFingerprint,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
@@ -179,11 +181,18 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     let invoice: any;
     let replayed = false;
     if (parsedKey.key) {
+      const fingerprint = buildIdempotencyFingerprint({
+        amount: validatedData.amount,
+        assetCode: validatedData.assetCode,
+        assetIssuer: validatedData.assetIssuer,
+      });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
         parsedKey.key,
         (invoiceId) => invoiceService.getInvoiceById(invoiceId),
         () => invoiceService.createInvoice(validatedData),
+        undefined,
+        fingerprint,
       ));
     } else {
       invoice = await invoiceService.createInvoice(validatedData);
@@ -199,9 +208,11 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     });
   } catch (error: any) {
     console.error('Create invoice error:', error);
-    res.status(error instanceof MemoError ? error.status : 400).json({
+    const isHttpError =
+      error instanceof MemoError || error instanceof IdempotencyConflictError;
+    res.status(isHttpError ? error.status : 400).json({
       success: false,
-      ...(error instanceof MemoError ? { code: error.code } : {}),
+      ...(isHttpError ? { code: error.code } : {}),
       error: error.message || 'Failed to create invoice',
     });
   }
