@@ -66,9 +66,11 @@ import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp'
 import { STELLAR_NETWORK } from './config/stellar';
 import {
   IDEMPOTENCY_KEY_HEADER,
+  IdempotencyConflictError,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
+import { normalizeAssetCode } from './utils/asset-helpers';
 
 // Load environment variables
 dotenv.config();
@@ -179,11 +181,14 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     let invoice: any;
     let replayed = false;
     if (parsedKey.key) {
+      const fingerprint = `${validatedData.amount}|${normalizeAssetCode(validatedData.assetCode)}|${validatedData.assetIssuer ?? ''}`;
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
         parsedKey.key,
         (invoiceId) => invoiceService.getInvoiceById(invoiceId),
         () => invoiceService.createInvoice(validatedData),
+        undefined,
+        fingerprint,
       ));
     } else {
       invoice = await invoiceService.createInvoice(validatedData);
@@ -199,9 +204,17 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     });
   } catch (error: any) {
     console.error('Create invoice error:', error);
-    res.status(error instanceof MemoError ? error.status : 400).json({
+    const status =
+      error instanceof MemoError || error instanceof IdempotencyConflictError
+        ? error.status
+        : 400;
+    const code =
+      error instanceof MemoError || error instanceof IdempotencyConflictError
+        ? error.code
+        : undefined;
+    res.status(status).json({
       success: false,
-      ...(error instanceof MemoError ? { code: error.code } : {}),
+      ...(code ? { code } : {}),
       error: error.message || 'Failed to create invoice',
     });
   }
