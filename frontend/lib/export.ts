@@ -24,6 +24,14 @@ interface Invoice {
   payerPublicKey?: string;
   paymentTxHash?: string;
   invoiceNumber?: string;
+  network?: string;
+}
+
+export function resolveProofNetworkLabel(invoiceNetwork?: string | null): 'Testnet' | 'Mainnet' {
+  const raw = (invoiceNetwork || process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET')
+    .trim()
+    .toUpperCase();
+  return raw === 'PUBLIC' || raw === 'MAINNET' ? 'Mainnet' : 'Testnet';
 }
 
 /**
@@ -99,7 +107,7 @@ export function generatePDFContent(
     .filter((tx) => tx.type === 'sent')
     .reduce((sum, tx) => sum + parseFloat(tx.amount), 0);
 
-  const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET' ? 'Testnet' : 'Mainnet';
+  const network = resolveProofNetworkLabel();
 
   return `
 <!DOCTYPE html>
@@ -410,6 +418,7 @@ interface Invoice {
   payerPublicKey?: string;
   paymentTxHash?: string;
   invoiceNumber?: string;
+  network?: string;
 }
 
 
@@ -505,7 +514,7 @@ export function downloadInvoiceCSV(invoices: Invoice[], filename?: string) {
 }
 
 export function generateInvoicePDF(invoice: Invoice): string {
-  const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET' ? 'Testnet' : 'Mainnet';
+  const network = resolveProofNetworkLabel(invoice.network);
   const isPaid = invoice.status === 'PAID';
   
   // Get Stellar Expert link for paid invoices
