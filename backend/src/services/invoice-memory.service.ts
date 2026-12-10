@@ -653,8 +653,10 @@ class InvoiceMemoryService {
 
         const assetCode = normalizeAssetCode(row.assetCode);
         const expiresAt = new Date(row.expiresAt);
-        const nextStatus: InvoiceStatus =
-          row.status === 'PAID' && row.paymentTxHash ? 'PAID' : 'PENDING';
+        if (row.status === 'PAID' && !row.paymentTxHash) {
+          throw Object.assign(new Error('Paid invoices require a paymentTxHash'), { status: 400 });
+        }
+        const nextStatus: InvoiceStatus = row.status === 'PAID' ? 'PAID' : 'PENDING';
 
         rowsToWrite.push({
           ...existing,

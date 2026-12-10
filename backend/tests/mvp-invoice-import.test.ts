@@ -257,4 +257,18 @@ describe('POST /api/invoices/import', () => {
     expect(storage.size()).toBe(1);
     expect(storage.getInvoiceById('new')).toBeUndefined();
   });
+
+  it('rejects updating an existing pending invoice to PAID without paymentTxHash', async () => {
+    storage.createInvoice({ id: 'pending-paid', sellerPublicKey: SELLER, amount: 10, memo: 'PEND-1' });
+    const response = await importRows([
+      invoice('pending-paid', {
+        status: 'PAID',
+        paymentTxHash: undefined,
+        memo: 'PEND-1',
+      }),
+    ]);
+    expect(response.status).toBe(400);
+    const existing = storage.getInvoiceById('pending-paid')!;
+    expect(existing.status).toBe('PENDING');
+  });
 });
