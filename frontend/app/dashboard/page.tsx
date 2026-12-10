@@ -275,10 +275,34 @@ export default function DashboardPage() {
     if (!file || !publicKey) return;
     setImporting(true);
     try {
-      const backup = JSON.parse(await file.text());
+      const raw = (await file.text()).trim();
+      if (!raw) {
+        toast.success('Imported 0 invoices; skipped 0');
+        return;
+      }
+      const backup = JSON.parse(raw);
+      if (!Array.isArray(backup)) {
+        toast.error('Invalid invoice backup');
+        return;
+      }
       const result = await importInvoiceBackup(publicKey, backup);
-      const skipped = result.data.skippedIds.length;
-      toast.success(`Imported ${result.data.imported} invoices; skipped ${skipped} existing IDs`);
+      const imported = result.data.imported;
+      const skipped = result.data.skipped ?? result.data.skippedIds.length;
+      const rejected = result.data.rejected ?? result.data.rejectedIds?.length ?? 0;
+      if (rejected > 0 && imported === 0 && skipped === 0) {
+        toast.error(
+          `Rejected ${rejected} invoice${rejected === 1 ? '' : 's'} belonging to another wallet`,
+        );
+      } else {
+        const parts = [
+          `Imported ${imported} invoice${imported === 1 ? '' : 's'}`,
+          `skipped ${skipped}`,
+        ];
+        if (rejected > 0) {
+          parts.push(`rejected ${rejected} from another wallet`);
+        }
+        toast.success(parts.join('; '));
+      }
       setCursorStack([undefined]);
       setPageIndex(0);
       await loadPage(undefined);

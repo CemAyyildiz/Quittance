@@ -86,6 +86,47 @@ describe('createInvoiceSchema', () => {
     expect(emptyList.success).toBe(true);
   });
 
+  it('rejects line items with zero or negative quantity even when invoice amount is positive', () => {
+    const zeroQty = createInvoiceSchema.safeParse({
+      amount: 10,
+      lineItems: [
+        { label: 'Design', quantity: 1, unitPrice: 10 },
+        { label: 'Unused', quantity: 0, unitPrice: 5 },
+      ],
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(zeroQty.success).toBe(false);
+    if (!zeroQty.success) {
+      expect(zeroQty.error.issues.some((issue) => issue.path.includes('quantity'))).toBe(true);
+    }
+
+    const negativeQty = createInvoiceSchema.safeParse({
+      amount: 10,
+      lineItems: [
+        { label: 'Design', quantity: 2, unitPrice: 6 },
+        { label: 'Credit', quantity: -1, unitPrice: 2 },
+      ],
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(negativeQty.success).toBe(false);
+    if (!negativeQty.success) {
+      expect(negativeQty.error.issues.some((issue) => issue.path.includes('quantity'))).toBe(true);
+    }
+
+    const nonPositiveUnitPrice = createInvoiceSchema.safeParse({
+      amount: 10,
+      lineItems: [{ label: 'Design', quantity: 2, unitPrice: 0 }],
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(nonPositiveUnitPrice.success).toBe(false);
+
+    const missingLineItems = createInvoiceSchema.safeParse({
+      amount: 10,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(missingLineItems.success).toBe(true);
+  });
+
   it('accepts a valid invoice payload', () => {
     const result = createInvoiceSchema.safeParse({
       amount: 125,

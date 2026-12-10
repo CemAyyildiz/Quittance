@@ -123,6 +123,10 @@ class MemoryStorage {
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
     for (const invoice of invoices) {
+      const previous = this.invoices.get(invoice.id);
+      if (previous && previous.memo !== invoice.memo) {
+        this.invoicesByMemo.delete(previous.memo);
+      }
       this.invoices.set(invoice.id, invoice);
       this.invoicesByMemo.set(invoice.memo, invoice.id);
       if (invoice.paymentTxHash) {

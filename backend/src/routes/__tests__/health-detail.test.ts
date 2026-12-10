@@ -58,6 +58,7 @@ describe('GET /health/detail', () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({
       status: 'ok',
+      horizonReachable: true,
       network: expect.any(String),
       latestLedger: 5_432_100,
       timestamp: expect.any(String),
@@ -75,37 +76,78 @@ describe('GET /health/detail', () => {
     expect(body.uptime.seconds).toBeGreaterThanOrEqual(0);
   });
 
-  it('returns 503 when Horizon is unreachable', async () => {
+  it('returns 503 and keeps response available when Horizon is unreachable', async () => {
     checkHorizonHealth.mockResolvedValue({ reachable: false });
 
     const { status, body } = await request();
 
     expect(status).toBe(503);
     expect(body.status).toBe('error');
+    expect(body.horizonReachable).toBe(false);
+    expect(body.network).toBe('TESTNET');
     expect(body.message).toBe('Horizon unreachable');
     expect(body.latestLedger).toBeUndefined();
   });
 
-  it('returns 503 when the Horizon probe times out', async () => {
-    checkHorizonHealth.mockResolvedValue({ reachable: false });
+  it('returns 503 when the Horizon probe throws or times out', async () => {
+    checkHorizonHealth.mockRejectedValue(new Error('Horizon timeout'));
 
     const { status, body } = await request();
 
     expect(status).toBe(503);
+    expect(body.status).toBe('error');
+    expect(body.horizonReachable).toBe(false);
     expect(body.message).toBe('Horizon unreachable');
   });
 
-  it('does not leak secrets in the response', async () => {
-    vi.stubEnv('SELLER_SECRET_KEY', 'SSECRETVALUE');
-    vi.stubEnv('STELLAR_SECRET', 'another-secret');
+  it('does not leak DATABASE_URL, secrets, seeds, or webhook signing keys when Horizon is up or down', async () => {
+    const secretFixture = {
+      DATABASE_URL: 'postgres://quittance:db-pass-secret@db.internal:5432/quittance',
+      SELLER_SECRET_KEY: 'SSECRETVALUE1234567890',
+      STELLAR_SECRET: 'another-stellar-secret',
+      STELLAR_SEED: 'stellar-seed-phrase-fixture',
+      WEBHOOK_SECRET: 'whsec_signing_key_fixture',
+      WEBHOOK_SIGNING_KEY: 'webhook-signing-key-fixture',
+      STELLAR_HORIZON_URL: 'https://user:horizon-pass@horizon.example.com',
+    };
+    for (const [key, value] of Object.entries(secretFixture)) {
+      vi.stubEnv(key, value);
+    }
 
-    const { body } = await request();
-    const serialized = JSON.stringify(body);
+    for (const reachable of [true, false]) {
+      checkHorizonHealth.mockResolvedValueOnce(
+        reachable ? { reachable: true, latestLedger: 5_432_100 } : { reachable: false },
+      );
 
-    expect(serialized).not.toContain('SSECRETVALUE');
-    expect(serialized).not.toContain('another-secret');
-    expect(body).not.toHaveProperty('SELLER_SECRET_KEY');
-    expect(body).not.toHaveProperty('secret');
+      const { status, body } = await request();
+      expect(status).toBe(reachable ? 200 : 503);
+      expect(body.horizonReachable).toBe(reachable);
+
+      const serialized = JSON.stringify(body);
+      for (const [key, value] of Object.entries(secretFixture)) {
+        expect(serialized).not.toContain(value);
+        expect(body).not.toHaveProperty(key);
+      }
+      expect(body).not.toHaveProperty('databaseUrl');
+      expect(body).not.toHaveProperty('secret');
+      expect(body).not.toHaveProperty('seed');
+      expect(body).not.toHaveProperty('webhookSecret');
+      expect(body).not.toHaveProperty('webhookSigningKey');
+      expect(body).not.toHaveProperty('horizonUrl');
+    }
+  });
+
+  it('omits missing optional secrets instead of returning empty secret fields', async () => {
+    vi.stubEnv('DATABASE_URL', '');
+    vi.stubEnv('WEBHOOK_SECRET', '');
+    vi.stubEnv('SELLER_SECRET_KEY', '');
+    vi.stubEnv('STELLAR_SEED', '');
+
+    const { status, body } = await request();
+
+    expect(status).toBe(200);
+    const keys = Object.keys(body);
+    expect(keys.some((key) => /secret|seed|database|webhook|signing/i.test(key))).toBe(false);
   });
 
   it('honors STELLAR_NETWORK env var for the network field', async () => {

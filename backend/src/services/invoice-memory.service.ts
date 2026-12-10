@@ -5,17 +5,61 @@ import {
   generateInvoiceMemo,
   validateMemoByteLength,
 } from '../utils/memo';
-import { CreateInvoiceInput } from '../utils/validation';
+import { CreateInvoiceInput, stellarPublicKeySchema } from '../utils/validation';
 import { assertCanExtendExpiry } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
-import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
+import type { Invoice, InvoiceStatus, StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
+
+export interface BackupInvoiceRow {
+  id: string;
+  sellerPublicKey: string;
+  sellerName?: string;
+  sellerMuxedAddress?: string;
+  amount: number;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  description?: string;
+  customerName?: string;
+  customerEmail?: string;
+  status?: InvoiceStatus;
+  paymentTxHash?: string;
+  payerPublicKey?: string;
+  ledger?: number;
+  refundTxHash?: string;
+  refundedAt?: Date | string;
+  refundLedger?: number;
+  anchoringTxHash?: string;
+  payments?: Array<{
+    txHash: string;
+    amount: string;
+    payerPublicKey: string;
+    ledger: number;
+    paidAt: Date | string;
+  }>;
+  receivedAmount?: string;
+  createdAt: Date | string;
+  paidAt?: Date | string;
+  expiresAt: Date | string;
+  originalExpiresAt?: Date | string;
+  expiryExtended?: boolean;
+}
+
+export interface ImportInvoicesResult {
+  imported: number;
+  skipped: number;
+  skippedIds: string[];
+  rejected: number;
+  rejectedIds: string[];
+}
 
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave
@@ -541,6 +585,168 @@ class InvoiceMemoryService {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
     return updated;
+  }
+
+  /**
+   * Import invoices from a JSON backup for the connected wallet.
+   *
+   * - Rows whose sellerPublicKey does not match the connected wallet are rejected
+   *   and never rewritten to the connected wallet; matching rows in the same file
+   *   are still imported.
+   * - Already-paid (or refunded/closed) invoices are skipped so their paid status
+   *   and payment hash remain intact.
+   * - Existing pending invoices owned by the connected wallet can be updated from
+   *   a backup of that same pending invoice.
+   */
+  importInvoices(connectedWallet: string, rows: BackupInvoiceRow[]): ImportInvoicesResult {
+    const walletCheck = stellarPublicKeySchema.safeParse(connectedWallet);
+    if (!walletCheck.success) {
+      throw Object.assign(new Error('Invalid connected wallet public key'), { status: 400 });
+    }
+    if (!Array.isArray(rows)) {
+      throw Object.assign(new Error('Invalid invoice backup'), { status: 400 });
+    }
+    if (rows.length === 0) {
+      return { imported: 0, skipped: 0, skippedIds: [], rejected: 0, rejectedIds: [] };
+    }
+
+    const seenIds = new Set<string>();
+    const memos = new Set<string>();
+    const hashes = new Set<string>();
+    const skippedIds: string[] = [];
+    const rejectedIds: string[] = [];
+    const rowsToWrite: Invoice[] = [];
+
+    for (const row of rows) {
+      if (seenIds.has(row.id)) {
+        throw Object.assign(new Error('Backup contains duplicate invoice IDs'), { status: 400 });
+      }
+      seenIds.add(row.id);
+
+      // Reject rows belonging to another wallet without rewriting them.
+      if (row.sellerPublicKey !== walletCheck.data) {
+        rejectedIds.push(row.id);
+        continue;
+      }
+
+      const existing = memoryStorage.getInvoiceById(row.id);
+      if (existing) {
+        // Never overwrite another seller's invoice or turn a paid/finalized invoice back into pending.
+        if (existing.sellerPublicKey !== walletCheck.data || existing.status !== 'PENDING') {
+          skippedIds.push(row.id);
+          continue;
+        }
+
+        const memoHolder = memoryStorage.getInvoiceByMemo(row.memo);
+        if (memos.has(row.memo) || (memoHolder && memoHolder.id !== row.id)) {
+          throw Object.assign(new Error('Backup contains a memo already in use'), { status: 400 });
+        }
+        memos.add(row.memo);
+
+        if (row.paymentTxHash) {
+          const hashHolder = memoryStorage.getInvoiceByTxHash(row.paymentTxHash);
+          if (hashes.has(row.paymentTxHash) || (hashHolder && hashHolder.id !== row.id)) {
+            throw Object.assign(new Error('Backup contains a payment hash already in use'), { status: 400 });
+          }
+          hashes.add(row.paymentTxHash);
+        }
+
+        const assetCode = normalizeAssetCode(row.assetCode);
+        const expiresAt = new Date(row.expiresAt);
+        if (row.status === 'PAID' && !row.paymentTxHash) {
+          throw Object.assign(new Error('Paid invoices require a paymentTxHash'), { status: 400 });
+        }
+        const nextStatus: InvoiceStatus = row.status === 'PAID' ? 'PAID' : 'PENDING';
+
+        rowsToWrite.push({
+          ...existing,
+          sellerPublicKey: walletCheck.data,
+          sellerName: row.sellerName ?? existing.sellerName,
+          sellerMuxedAddress: row.sellerMuxedAddress ?? existing.sellerMuxedAddress,
+          amount: row.amount,
+          lineItems: row.lineItems ? row.lineItems.map((item) => ({ ...item })) : existing.lineItems,
+          assetCode,
+          assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : row.assetIssuer,
+          memo: row.memo,
+          description: row.description,
+          customerName: row.customerName,
+          customerEmail: row.customerEmail,
+          status: nextStatus,
+          paymentTxHash: nextStatus === 'PAID' ? row.paymentTxHash : existing.paymentTxHash,
+          payerPublicKey: nextStatus === 'PAID' ? row.payerPublicKey : existing.payerPublicKey,
+          ledger: nextStatus === 'PAID' ? row.ledger : existing.ledger,
+          paidAt: nextStatus === 'PAID' && row.paidAt ? new Date(row.paidAt) : existing.paidAt,
+          expiresAt,
+          originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : existing.originalExpiresAt,
+          expiryExtended: row.expiryExtended ?? existing.expiryExtended,
+        });
+        continue;
+      }
+
+      if (memos.has(row.memo) || memoryStorage.getInvoiceByMemo(row.memo)) {
+        throw Object.assign(new Error('Backup contains a memo already in use'), { status: 400 });
+      }
+      memos.add(row.memo);
+
+      if (row.paymentTxHash) {
+        if (hashes.has(row.paymentTxHash) || memoryStorage.getInvoiceByTxHash(row.paymentTxHash)) {
+          throw Object.assign(new Error('Backup contains a payment hash already in use'), { status: 400 });
+        }
+        hashes.add(row.paymentTxHash);
+      }
+
+      const status: InvoiceStatus = row.status ?? 'PENDING';
+      if (status === 'PAID' && !row.paymentTxHash) {
+        throw Object.assign(new Error('Paid invoices require a paymentTxHash'), { status: 400 });
+      }
+
+      const assetCode = normalizeAssetCode(row.assetCode);
+      const expiresAt = new Date(row.expiresAt);
+      rowsToWrite.push({
+        id: row.id,
+        sellerPublicKey: walletCheck.data,
+        sellerName: row.sellerName,
+        sellerMuxedAddress: row.sellerMuxedAddress,
+        amount: row.amount,
+        lineItems: row.lineItems ? row.lineItems.map((item) => ({ ...item })) : undefined,
+        assetCode,
+        assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : row.assetIssuer,
+        memo: row.memo,
+        description: row.description,
+        customerName: row.customerName,
+        customerEmail: row.customerEmail,
+        status,
+        paymentTxHash: row.paymentTxHash,
+        payerPublicKey: row.payerPublicKey,
+        ledger: row.ledger,
+        refundTxHash: row.refundTxHash,
+        refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
+        refundLedger: row.refundLedger,
+        anchoringTxHash: row.anchoringTxHash,
+        createdAt: new Date(row.createdAt),
+        paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
+        expiresAt,
+        originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
+        expiryExtended: row.expiryExtended ?? false,
+        payments: row.payments?.map((payment) => ({
+          ...payment,
+          paidAt: new Date(payment.paidAt),
+        })) ?? [],
+        receivedAmount: row.receivedAmount ?? '0',
+      });
+    }
+
+    if (rowsToWrite.length > 0) {
+      memoryStorage.importInvoices(rowsToWrite);
+    }
+
+    return {
+      imported: rowsToWrite.length,
+      skipped: skippedIds.length,
+      skippedIds,
+      rejected: rejectedIds.length,
+      rejectedIds,
+    };
   }
 
   /**
