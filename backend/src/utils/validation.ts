@@ -145,6 +145,7 @@ const createInvoiceObjectSchema = z.object({
     .optional(),
   assetCode: z.string()
     .trim()
+    .min(1, 'Asset code cannot be empty')
     .transform(normalizeAssetCode)
     .pipe(z.string().max(12, 'Asset code must be at most 12 characters'))
     .default(NATIVE_ASSET_CODE),
