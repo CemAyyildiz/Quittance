@@ -42,13 +42,31 @@ export function parseIdempotencyKey(raw: unknown): IdempotencyKeyParseResult {
   return { ok: true, key: raw };
 }
 
+export class IdempotencyConflictError extends Error {
+  readonly status = 409;
+  readonly code = 'IDEMPOTENCY_CONFLICT';
+
+  constructor(
+    message = 'Idempotency-Key was already used with a different invoice payload',
+  ) {
+    super(message);
+    this.name = 'IdempotencyConflictError';
+  }
+}
+
 interface CompletedEntry {
   invoiceId: string;
+  fingerprint?: string;
   expiresAt: number;
 }
 
+interface InFlightEntry {
+  fingerprint?: string;
+  promise: Promise<{ id: string }>;
+}
+
 const completed = new Map<string, CompletedEntry>();
-const inFlight = new Map<string, Promise<{ id: string }>>();
+const inFlight = new Map<string, InFlightEntry>();
 
 function scopeOf(sellerPublicKey: string, key: string): string {
   // Stellar public keys are base32 and never contain '|'.
@@ -72,7 +90,8 @@ export function clearIdempotencyStore(): void {
 /**
  * Runs `create` at most once per (seller, key). A replay resolves the stored
  * invoice through `lookup`; if it no longer exists the key is forgotten and a
- * new invoice is created.
+ * new invoice is created. If a `fingerprint` is supplied and differs from the
+ * recorded payload fingerprint, throws IdempotencyConflictError.
  */
 export async function createOnce<T extends { id: string }>(
   sellerPublicKey: string,
@@ -80,6 +99,7 @@ export async function createOnce<T extends { id: string }>(
   lookup: (invoiceId: string) => Promise<T | null | undefined>,
   create: () => Promise<T>,
   ttlMs: number = DEFAULT_TTL_MS,
+  fingerprint?: string,
 ): Promise<{ invoice: T; replayed: boolean }> {
   const scope = scopeOf(sellerPublicKey, key);
   const now = Date.now();
@@ -89,6 +109,13 @@ export async function createOnce<T extends { id: string }>(
   if (done) {
     const existing = await lookup(done.invoiceId);
     if (existing) {
+      if (
+        fingerprint !== undefined &&
+        done.fingerprint !== undefined &&
+        done.fingerprint !== fingerprint
+      ) {
+        throw new IdempotencyConflictError();
+      }
       return { invoice: existing, replayed: true };
     }
     completed.delete(scope);
@@ -96,20 +123,31 @@ export async function createOnce<T extends { id: string }>(
 
   const pending = inFlight.get(scope);
   if (pending) {
+    if (
+      fingerprint !== undefined &&
+      pending.fingerprint !== undefined &&
+      pending.fingerprint !== fingerprint
+    ) {
+      throw new IdempotencyConflictError();
+    }
     try {
-      return { invoice: (await pending) as T, replayed: true };
+      return { invoice: (await pending.promise) as T, replayed: true };
     } catch {
       // The first attempt failed and recorded nothing; start over so exactly
       // one of the waiting retries performs the create.
-      return createOnce(sellerPublicKey, key, lookup, create, ttlMs);
+      return createOnce(sellerPublicKey, key, lookup, create, ttlMs, fingerprint);
     }
   }
 
   const attempt = create();
-  inFlight.set(scope, attempt);
+  inFlight.set(scope, { fingerprint, promise: attempt });
   try {
     const invoice = await attempt;
-    completed.set(scope, { invoiceId: invoice.id, expiresAt: Date.now() + ttlMs });
+    completed.set(scope, {
+      invoiceId: invoice.id,
+      fingerprint,
+      expiresAt: Date.now() + ttlMs,
+    });
     return { invoice, replayed: false };
   } finally {
     inFlight.delete(scope);

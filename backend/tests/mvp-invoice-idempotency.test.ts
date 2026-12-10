@@ -148,4 +148,42 @@ describe('MVP invoice create Idempotency-Key', () => {
     expect(tooLong.body.error).toMatch(/128/);
     expect(memoryStorage.getAllInvoices().length).toBe(1);
   });
+
+  it('rejects reusing the same key with a different amount and keeps the original invoice unchanged (#1159)', async () => {
+    const first = await create(createBody(SELLER_A, { amount: 10 }), 'amount-key');
+    expect(first.status).toBe(201);
+
+    const changedAmount = await create(createBody(SELLER_A, { amount: 25 }), 'amount-key');
+    expect(changedAmount.status).toBe(409);
+    expect(changedAmount.body).toMatchObject({
+      success: false,
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+
+    const replaySame = await create(createBody(SELLER_A, { amount: 10 }), 'amount-key');
+    expect(replaySame.status).toBe(201);
+    expect(replaySame.body.data.invoice.id).toBe(first.body.data.invoice.id);
+    expect(replaySame.body.data.invoice.amount).toBe(10);
+    expect(memoryStorage.getAllInvoices().length).toBe(1);
+  });
+
+  it('rejects reusing the same key with a different asset code for the same amount (#1159)', async () => {
+    const first = await create(
+      createBody(SELLER_A, { amount: 10, assetCode: 'XLM' }),
+      'asset-key',
+    );
+    expect(first.status).toBe(201);
+
+    const changedAsset = await create(
+      createBody(SELLER_A, {
+        amount: 10,
+        assetCode: 'USDC',
+        assetIssuer: SELLER_B,
+      }),
+      'asset-key',
+    );
+    expect(changedAsset.status).toBe(409);
+    expect(changedAsset.body.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(memoryStorage.getAllInvoices().length).toBe(1);
+  });
 });
