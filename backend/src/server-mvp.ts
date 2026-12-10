@@ -53,6 +53,7 @@ import {
   remainingInvoiceAmount,
 } from './utils/verify-invoice-payment';
 import { MAX_PAGE_LIMIT, parsePaginationQuery } from './utils/parse-pagination';
+import { parseSellerPublicKeyQuery } from './utils/query-public-key';
 import {
   AnchorError,
   AnchorErrorCode,
@@ -325,10 +326,11 @@ app.get('/api/invoices/stats', async (req: Request, res: Response) => {
 
     const { sellerPublicKey } = req.query;
 
-    if (!sellerPublicKey) {
+    const parsedSellerKey = parseSellerPublicKeyQuery(sellerPublicKey);
+    if (!parsedSellerKey.ok) {
       return res.status(400).json({
         success: false,
-        error: 'sellerPublicKey query parameter is required',
+        error: parsedSellerKey.error,
       });
     }
 
@@ -456,10 +458,11 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
       search,
     } = req.query;
 
-    if (!sellerPublicKey) {
+    const parsedSellerKey = parseSellerPublicKeyQuery(sellerPublicKey);
+    if (!parsedSellerKey.ok) {
       return res.status(400).json({
         success: false,
-        error: 'sellerPublicKey query parameter is required',
+        error: parsedSellerKey.error,
       });
     }
 
@@ -551,7 +554,7 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
     const { limit } = parsePaginationQuery(req.query);
 
     const result = await invoiceService.getInvoicesBySeller(
-      sellerPublicKey as string,
+      parsedSellerKey.value,
       typeof status === 'string' ? status.toUpperCase() : undefined,
       limit,
       cursor,
@@ -599,10 +602,11 @@ app.get('/api/invoices/:id/history', async (req: Request, res: Response) => {
     const { id } = req.params;
     const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
 
-    if (!sellerPublicKey) {
+    const parsedSellerKey = parseSellerPublicKeyQuery(sellerPublicKey);
+    if (!parsedSellerKey.ok) {
       return res.status(400).json({
         success: false,
-        error: 'sellerPublicKey query parameter is required',
+        error: parsedSellerKey.error,
       });
     }
 
