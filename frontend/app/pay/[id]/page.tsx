@@ -13,9 +13,11 @@ import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
 import PaymentStatus from '@/components/PaymentStatus';
 import AssetLogo from '@/components/AssetLogo';
+import CopyButton from '@/components/CopyButton';
 import AmountDisplay from '@/components/AmountDisplay';
 import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
+import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -422,9 +424,22 @@ export default function PaymentPage() {
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <p className="text-sm text-blue-600 font-semibold">Pay to</p>
                 {invoice.sellerName && <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>}
-                <p className="font-mono text-sm text-blue-800" title={invoice.sellerPublicKey}>
-                  {invoice.sellerPublicKey.slice(0, 8)}…{invoice.sellerPublicKey.slice(-8)}
-                </p>
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <p
+                    data-testid="seller-address-short"
+                    className="font-mono text-sm text-blue-800"
+                    title={invoice.sellerPublicKey}
+                  >
+                    {shortenAddress(invoice.sellerPublicKey, { prefixLength: 8, suffixLength: 8 })}
+                  </p>
+                  <CopyButton
+                    text={invoice.sellerPublicKey}
+                    label="Copy"
+                    ariaLabel="Copy seller address"
+                    data-testid="copy-seller-address"
+                    className="text-xs px-2 py-1"
+                  />
+                </div>
               </div>
 
               <div className="border-b pb-4">
