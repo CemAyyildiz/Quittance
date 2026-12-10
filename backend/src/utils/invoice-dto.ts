@@ -218,7 +218,7 @@ export function toInvoiceDTO(
   }
 
   if (
-    (invoice.status === 'PAID' || invoice.status === 'REFUNDED') &&
+    invoice.status === 'PAID' &&
     invoice.paymentTxHash &&
     invoice.payerPublicKey
   ) {
