@@ -391,6 +391,7 @@ export function downloadJSON(transactions: Transaction[], filename?: string) {
 
 interface Invoice {
   id: string;
+  network?: string;
   amount: number;
   assetCode: string;
   assetIssuer?: string;
@@ -505,11 +506,16 @@ export function downloadInvoiceCSV(invoices: Invoice[], filename?: string) {
 }
 
 export function generateInvoicePDF(invoice: Invoice): string {
-  const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET' ? 'Testnet' : 'Mainnet';
+  const configuredNetwork = invoice.network?.trim().toUpperCase();
+  const network = configuredNetwork === 'TESTNET' || configuredNetwork === 'PUBLIC'
+    ? configuredNetwork
+    : undefined;
   const isPaid = invoice.status === 'PAID';
   
   // Get Stellar Expert link for paid invoices
-  const explorerLink = isPaid ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network as 'Testnet' | 'Mainnet') : undefined;
+  const explorerLink = isPaid && network
+    ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network === 'TESTNET' ? 'Testnet' : 'Mainnet')
+    : undefined;
 
   return `
 <!DOCTYPE html>
@@ -734,7 +740,7 @@ export function generateInvoicePDF(invoice: Invoice): string {
     ${invoice.payerPublicKey ? `<tr><td>Payer Address</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.payerPublicKey)}</td></tr>` : ''}
     ${invoice.payerName ? `<tr><td>Payer Name</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerName)}</td></tr>` : ''}
     ${invoice.payerEmail ? `<tr><td>Payer Email</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerEmail)}</td></tr>` : ''}` : ''}
-    <tr><td>Network</td><td style="font-size: 11px;">${network}</td></tr>
+    <tr><td>Network</td><td style="font-size: 11px;">${network ?? 'Unknown'}</td></tr>
   </table>
 
   ${isPaid && explorerLink ? `<div class="blockchain-info"><p><strong>✓ Payment Verified on Stellar Blockchain</strong></p><p>View transaction on Stellar Expert:</p><p><a href="${explorerLink}" style="color: #0284c7; text-decoration: none; word-break: break-all; font-size: 10px;">${explorerLink}</a></p></div>` : ''}
