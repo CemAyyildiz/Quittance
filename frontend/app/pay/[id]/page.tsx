@@ -872,12 +872,13 @@ export default function PaymentPage() {
                   </div>
 
                   <PaymentButton
-                    destination={invoice.sellerPublicKey}
+                    destination={invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
                     amount={payableAmount}
                     memo={invoice.memo}
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
                     disabled={verifying}
                     onSuccess={handlePaymentSuccess}

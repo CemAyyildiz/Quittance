@@ -19,6 +19,7 @@ import {
   requestWalletAccess,
   getUserPublicKey,
   buildPaymentTransaction,
+  buildPathPaymentTransaction,
   buildFeeBumpPaymentTransaction,
   getWalletNetwork,
   getConfiguredNetwork,
@@ -342,4 +343,23 @@ describe('buildPaymentTransaction time bounds', () => {
     expect(max).toBeGreaterThan(Math.floor(Date.now() / 1000));
     expect(max).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 181);
   });
+});
+
+
+it('builds one strict-receive operation with exact delivery, bounded spend and invoice expiry', () => {
+  const payer = StellarSdk.Keypair.random().publicKey();
+  const account = new StellarSdk.Account(payer, '10') as unknown as StellarSdk.Horizon.AccountResponse;
+  const destination = new StellarSdk.Asset('USDC', VALID_KEY);
+  const maxTime = Math.floor(Date.now() / 1000) + 40;
+  const tx = buildPathPaymentTransaction(account, VALID_KEY, '5', 'invoice', {
+    payer, source: StellarSdk.Asset.native(), destination, sourceAmount: '6',
+    destinationAmount: '5', path: [], quotedAt: Date.now(), available: 100_000_000n,
+  }, 50, maxTime);
+  expect(tx.operations).toHaveLength(1);
+  expect(tx.operations[0]).toMatchObject({
+    type: 'pathPaymentStrictReceive', destination: VALID_KEY, destAmount: '5.0000000',
+    sendMax: '6.0300000',
+  });
+  expect(tx.memo.value?.toString()).toBe('invoice');
+  expect(tx.timeBounds?.maxTime).toBe(String(maxTime));
 });
