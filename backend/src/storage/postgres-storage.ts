@@ -11,6 +11,7 @@ interface Invoice {
   amount: number;
   assetCode: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   memo: string;
   description?: string;
   customerName?: string;
@@ -44,6 +45,7 @@ class PostgresStorage {
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
       this.schemaReady = pool.query(`
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS ledger BIGINT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS original_expires_at TIMESTAMP;
@@ -73,8 +75,8 @@ class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        status, created_at, expires_at, original_expires_at, expiry_extended, sponsorship_enabled
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       RETURNING *`,
       [
         id,
@@ -93,6 +95,7 @@ class PostgresStorage {
         expiresAt,
         originalExpiresAt,
         data.expiryExtended ?? false,
+        data.sponsorshipEnabled === true,
       ]
     );
 
@@ -352,6 +355,7 @@ class PostgresStorage {
       expiresAt: new Date(row.expires_at),
       originalExpiresAt: row.original_expires_at ? new Date(row.original_expires_at) : new Date(row.expires_at),
       expiryExtended: Boolean(row.expiry_extended),
+      ...(row.sponsorship_enabled ? { sponsorshipEnabled: true } : {}),
       payments: Array.isArray(row.payments)
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],

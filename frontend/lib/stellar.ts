@@ -489,3 +489,73 @@ export default {
   formatStellarAmount,
   isValidPublicKey,
 };
+
+/** Check the sponsor's envelope before requesting the payer's signature. */
+export function verifySponsoredTrustlineEnvelope(
+  xdr: string, hash: string, sponsor: string, payer: string, assetCode: string, assetIssuer: string,
+) {
+  const transaction = StellarSdk.TransactionBuilder.fromXDR(xdr, NETWORK_PASSPHRASE);
+  if (!(transaction instanceof StellarSdk.Transaction) || transaction.source !== payer ||
+      transaction.hash().toString('hex') !== hash || transaction.operations.length !== 3 ||
+      transaction.memo.type !== 'none' || Number(transaction.fee) !== Number(StellarSdk.BASE_FEE) * 3) {
+    throw new Error('Invalid sponsorship envelope.');
+  }
+  const [begin, trust, end] = transaction.operations;
+  if (begin.type !== 'beginSponsoringFutureReserves' || begin.source !== sponsor || begin.sponsoredId !== payer ||
+      trust.type !== 'changeTrust' || (trust.source && trust.source !== payer) ||
+      !(trust.line instanceof StellarSdk.Asset) || trust.line.getCode() !== assetCode || trust.line.getIssuer() !== assetIssuer ||
+      end.type !== 'endSponsoringFutureReserves' || (end.source && end.source !== payer)) {
+    throw new Error('The sponsorship does not match this trustline.');
+  }
+  const expires = Number(transaction.timeBounds?.maxTime);
+  if (!Number.isFinite(expires) || expires <= Date.now() / 1000 || expires > Date.now() / 1000 + 150) {
+    throw new Error('The sponsorship has expired or has invalid time bounds.');
+  }
+  const sponsorKey = StellarSdk.Keypair.fromPublicKey(sponsor);
+  const signature = transaction.signatures.find((sig) => sponsorKey.verify(transaction.hash(), sig.signature()));
+  if (!signature) throw new Error('The sponsor signature is missing.');
+  return { transaction, signature: signature.signature().toString('base64') };
+}
+
+export async function openSponsoredTrustline(
+  grant: { xdr: string; txHash: string; sponsor: string },
+  payer: string, assetCode: string, assetIssuer: string,
+) {
+  const { transaction, signature } = verifySponsoredTrustlineEnvelope(
+    grant.xdr, grant.txHash, grant.sponsor, payer, assetCode, assetIssuer,
+  );
+  const signedXdr = await signTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE, accountToSign: payer,
+  });
+  const signed = StellarSdk.TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  if (!(signed instanceof StellarSdk.Transaction) || signed.hash().toString('hex') !== grant.txHash) {
+    throw new Error('The wallet changed the sponsorship envelope.');
+  }
+  const sponsorKey = StellarSdk.Keypair.fromPublicKey(grant.sponsor);
+  if (!signed.signatures.some((sig) => sponsorKey.verify(signed.hash(), sig.signature()))) {
+    signed.addSignature(grant.sponsor, signature);
+  }
+  const receipt = await server.submitTransaction(signed);
+  if (!receipt.successful || receipt.hash !== grant.txHash) throw new Error('Trustline confirmation failed.');
+  return receipt.hash;
+}
+
+/** Compare the available native balance with the extra trustline reserve. */
+export async function getTrustlineReserveRisk(payer: string): Promise<'needs-sponsor' | 'self-funded' | 'needs-fee'> {
+  const [account, ledgers] = await Promise.all([loadAccount(payer), server.ledgers().order('desc').limit(1).call()]);
+  const reserve = BigInt(ledgers.records[0].base_reserve_in_stroops);
+  const details = account as typeof account & { num_sponsoring?: number; num_sponsored?: number };
+  const native = account.balances.find(line => line.asset_type === 'native');
+  if (!native || !Number.isSafeInteger(details.num_sponsoring) || !Number.isSafeInteger(details.num_sponsored) || reserve <= 0n) {
+    throw new Error('Could not determine the wallet reserve.');
+  }
+  const stroops = (amount: string) => {
+    const [whole, fraction = ''] = amount.split('.');
+    return BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, '0'));
+  };
+  const entries = 2 + account.subentry_count + Number(details.num_sponsoring) - Number(details.num_sponsored);
+  const available = stroops(native.balance) - stroops(native.selling_liabilities ?? '0') - BigInt(entries) * reserve;
+  const fee = BigInt(StellarSdk.BASE_FEE) * 3n;
+  if (available < fee) return 'needs-fee';
+  return available < fee + reserve ? 'needs-sponsor' : 'self-funded';
+}

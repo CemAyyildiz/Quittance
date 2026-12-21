@@ -878,6 +878,7 @@ export default function PaymentPage() {
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    sponsorshipEnabled={invoice.sponsorshipEnabled === true}
                     expiresAt={invoice.expiresAt}
                     disabled={verifying}
                     onSuccess={handlePaymentSuccess}

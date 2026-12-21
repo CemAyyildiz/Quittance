@@ -149,6 +149,7 @@ const createInvoiceObjectSchema = z.object({
     .pipe(z.string().max(12, 'Asset code must be at most 12 characters'))
     .default(NATIVE_ASSET_CODE),
   assetIssuer: stellarPublicKeySchema.optional(),
+  sponsorshipEnabled: z.boolean().optional(),
   description: z.string().max(500).optional(),
   customerName: z.string().trim().max(80).optional().transform((name) => name || undefined),
   customerEmail: z.string().email().optional(),

@@ -20,6 +20,7 @@ export interface Invoice {
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   memo: string;
   description?: string;
   customerName?: string;
@@ -97,6 +98,7 @@ class MemoryStorage {
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
+      ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
       lineItems: data.lineItems ? [...data.lineItems] : undefined,

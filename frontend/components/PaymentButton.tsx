@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react';
 import {
   sendPayment,
   checkWalletConnection,
+  checkAssetReadiness,
+  getTrustlineReserveRisk,
+  openSponsoredTrustline,
   requestWalletAccess,
   getWalletNetwork,
   getConfiguredNetwork,
@@ -18,7 +21,7 @@ import {
 } from '@/lib/stellar';
 import { toast } from 'sonner';
 import { Wallet, Loader2 } from 'lucide-react';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, requestTrustlineSponsorship, confirmTrustlineSponsorship } from '@/lib/api';
 import { getAssetByCode } from '@/lib/assets';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
@@ -30,6 +33,7 @@ interface PaymentButtonProps {
   assetCode?: string;
   assetIssuer?: string;
   invoiceId?: string;
+  sponsorshipEnabled?: boolean;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
   payerName?: string;
@@ -52,6 +56,7 @@ export default function PaymentButton({
   assetCode = 'XLM',
   assetIssuer,
   invoiceId,
+  sponsorshipEnabled = false,
   expiresAt,
   payerName,
   payerEmail,
@@ -60,6 +65,9 @@ export default function PaymentButton({
   onError,
 }: PaymentButtonProps) {
   const [loading, setLoading] = useState(false);
+  const [offerSponsorship, setOfferSponsorship] = useState(false);
+  const [sponsoring, setSponsoring] = useState(false);
+  const [sponsoredTrustline, setSponsoredTrustline] = useState(false);
   const [verifying, setVerifying] = useState(false);
   // A verified payment has settled the invoice; paying again would duplicate it.
   const [settled, setSettled] = useState(false);
@@ -161,6 +169,22 @@ export default function PaymentButton({
         return;
       }
 
+      if (sponsorshipEnabled && invoiceId && issuer && assetCode !== 'XLM') {
+        const payer = await getUserPublicKey();
+        if (!payer) throw new Error('Connect a wallet first.');
+        const readiness = await checkAssetReadiness(payer, assetCode, issuer, amount);
+        if (readiness === 'no-trustline') {
+          const risk = await getTrustlineReserveRisk(payer);
+          if (risk === 'needs-sponsor') {
+            setOfferSponsorship(true);
+          } else if (risk === 'needs-fee') {
+            toast.error('Fund enough XLM for the trustline transaction fee first.');
+          } else {
+            toast.error(`Your XLM reserve can cover a trustline. Open the ${assetCode} trustline in your wallet, fund it, then pay.`);
+          }
+          return;
+        }
+      }
       toast.loading('Confirm in wallet...', { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
       const txHash =
@@ -231,6 +255,31 @@ export default function PaymentButton({
     }
   };
 
+  const handleSponsorTrustline = async () => {
+    if (!invoiceId || !issuer || !sponsorshipEnabled || sponsoring) return;
+    setSponsoring(true);
+    try {
+      const network = await getWalletNetwork();
+      if (getNetworkMismatch(network, configuredNetwork)) throw new Error('Wallet network mismatch.');
+      const payer = await getUserPublicKey();
+      if (!payer) throw new Error('Connect a wallet first.');
+      const grant = await requestTrustlineSponsorship(invoiceId, payer);
+      const hash = await openSponsoredTrustline(grant, payer, assetCode, issuer);
+      setSponsoredTrustline(true);
+      setOfferSponsorship(false);
+      toast.success('Trustline opened. Fund it with the invoice asset, then pay.');
+      try {
+        await confirmTrustlineSponsorship(invoiceId, hash);
+      } catch {
+        // The confirmed on-chain grant can be reconciled by hash later.
+      }
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || error.message || 'Could not open the sponsored trustline.');
+    } finally {
+      setSponsoring(false);
+    }
+  };
+
   const handlePayment = () => {
     void pay(true);
   };
@@ -273,6 +322,19 @@ export default function PaymentButton({
             least {amount} {assetCode}. Without it the payment cannot go through.
           </p>
         </div>
+      )}
+      {offerSponsorship && (
+        <div className="rounded-lg border border-gray-200 p-3 mb-4" role="status">
+          <p className="text-sm mb-2">A sponsor can cover the reserve required to open this {assetCode} trustline.
+            You will still need to fund the trustline before paying the invoice.</p>
+          <button type="button" className="btn btn-outline w-full" onClick={handleSponsorTrustline}
+            disabled={sponsoring || loading || networkMismatch || disabled}>
+            {sponsoring ? 'Opening trustline…' : 'Open sponsored trustline'}
+          </button>
+        </div>
+      )}
+      {sponsoredTrustline && (
+        <p role="status" className="text-sm text-green-700 mb-3">Trustline opened. Add {assetCode} to your wallet before paying.</p>
       )}
       {timeBounds && !timeBounds.ok && (
         <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
@@ -351,6 +413,7 @@ export default function PaymentButton({
         onClick={handlePayment}
         disabled={
           loading ||
+          sponsoring ||
           verifying ||
           settled ||
           disabled ||

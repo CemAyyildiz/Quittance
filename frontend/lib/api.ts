@@ -32,6 +32,7 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
     assetCode?: string;
     assetIssuer?: string;
+    sponsorshipEnabled?: boolean;
     description?: string;
     memo?: string;
     customerName?: string;
@@ -191,3 +192,13 @@ export const healthCheck = USE_MOCK_API ? mockHealthCheck : async () => {
 
 export default api;
 
+
+export async function requestTrustlineSponsorship(invoiceId: string, payerAddress: string) {
+  const response = await api.post(`/invoices/${encodeURIComponent(invoiceId)}/sponsor-trustline`, { payerAddress });
+  return response.data.data as { xdr: string; txHash: string; sponsor: string; expiresAt: string };
+}
+
+export async function confirmTrustlineSponsorship(invoiceId: string, txHash: string) {
+  const response = await api.post(`/invoices/${encodeURIComponent(invoiceId)}/sponsor-trustline/confirm`, { txHash });
+  return response.data;
+}

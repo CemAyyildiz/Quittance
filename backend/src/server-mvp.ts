@@ -64,6 +64,7 @@ import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
 import { STELLAR_NETWORK } from './config/stellar';
+import { confirmSponsoredTrustline, issueSponsoredTrustline, sponsorshipEnabled, SponsorshipError } from './services/trustline-sponsor';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -83,7 +84,9 @@ function toInvoiceDTO(
   invoice: Parameters<typeof mapInvoiceDTO>[0],
   options?: Parameters<typeof mapInvoiceDTO>[1],
 ) {
-  return mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK });
+  return { ...mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK }),
+    ...(sponsorshipEnabled(invoice as Invoice) ? { sponsorshipEnabled: true } : {}),
+  };
 }
 
 // Middleware
@@ -1185,6 +1188,35 @@ app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) 
     });
   }
 });
+
+// The route exists only on configured sponsor deployments. The signed
+// envelope opens a trustline; it does not settle an invoice.
+if (process.env.SPONSORED_TRUSTLINE_SEED && process.env.DATABASE_URL) {
+  app.post('/api/invoices/:id/sponsor-trustline', invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    try {
+      const body = z.object({ payerAddress: stellarPublicKeySchema }).strict().parse(req.body);
+      const invoice = await invoiceService.getInvoiceById(req.params.id);
+      if (!invoice) return res.status(404).json({ success: false, error: 'Invoice not found.' });
+      const data = await issueSponsoredTrustline(invoice, body.payerAddress);
+      return res.json({ success: true, data });
+    } catch (error) {
+      const status = error instanceof SponsorshipError ? error.status : error instanceof z.ZodError ? 400 : 503;
+      return res.status(status).json({ success: false, error: status === 503
+        ? 'Trustline sponsorship is temporarily unavailable.' : (error as Error).message });
+    }
+  });
+  app.post('/api/invoices/:id/sponsor-trustline/confirm', invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    try {
+      const body = z.object({ txHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
+      const data = await confirmSponsoredTrustline(req.params.id, body.txHash);
+      return res.json({ success: true, data });
+    } catch (error) {
+      const status = error instanceof SponsorshipError ? error.status : error instanceof z.ZodError ? 400 : 503;
+      return res.status(status).json({ success: false, error: status === 503
+        ? 'Trustline confirmation is temporarily unavailable.' : (error as Error).message });
+    }
+  });
+}
 
 // Verify payment against Horizon (memo + amount + destination).
 // Per-invoice rate limit is on by default and short-circuits before Horizon.
