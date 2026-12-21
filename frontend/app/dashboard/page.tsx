@@ -532,22 +532,22 @@ export default function DashboardPage() {
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created from
+                Created from (UTC)
                 <input
                   type="date"
                   value={createdFrom}
                   onChange={(event) => setCreatedFrom(event.target.value)}
-                  aria-label="Created from"
+                  aria-label="Created from (UTC)"
                   className="input mt-1 w-full"
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created to
+                Created to (UTC)
                 <input
                   type="date"
                   value={createdTo}
                   onChange={(event) => setCreatedTo(event.target.value)}
-                  aria-label="Created to"
+                  aria-label="Created to (UTC)"
                   className="input mt-1 w-full"
                 />
               </label>
