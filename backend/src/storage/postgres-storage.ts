@@ -3,40 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 
-interface Invoice {
-  id: string;
-  sellerPublicKey: string;
-  sellerMuxedAddress?: string;
-  sellerEmail?: string;
-  amount: number;
-  assetCode: string;
-  assetIssuer?: string;
-  memo: string;
-  description?: string;
-  customerName?: string;
-  customerEmail?: string;
-  status:
-    | 'PENDING'
-    | 'PAID'
-    | 'REFUNDED'
-    | 'EXPIRED'
-    | 'CANCELLED'
-    | 'UNCOLLECTIBLE';
-  paymentTxHash?: string;
-  anchoringTxHash?: string;
-  payerPublicKey?: string;
-  ledger?: number;
-  createdAt: Date;
-  paidAt?: Date;
-  refundTxHash?: string;
-  refundedAt?: Date;
-  refundLedger?: number;
-  expiresAt: Date;
-  originalExpiresAt: Date;
-  expiryExtended: boolean;
-  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
-  receivedAmount: string;
-}
+import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
 
 export class PostgresStorage {
   constructor(private readonly db: Pick<typeof pool, 'query'> = pool) {}
@@ -58,6 +25,8 @@ export class PostgresStorage {
           END IF;
         END
         $$;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_pending_memo ON invoices(memo) WHERE status = 'PENDING';
+        ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_memo_key;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS ledger BIGINT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS original_expires_at TIMESTAMP;
@@ -68,6 +37,41 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        CREATE TABLE IF NOT EXISTS invoice_status_history (
+          event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+          status TEXT NOT NULL,
+          occurred_at TIMESTAMPTZ NOT NULL,
+          tx_hash TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_invoice_status_history_invoice
+          ON invoice_status_history(invoice_id, occurred_at, event_id);
+        CREATE OR REPLACE FUNCTION record_invoice_status() RETURNS TRIGGER AS $$
+        BEGIN
+          IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+            INSERT INTO invoice_status_history (invoice_id, status, occurred_at, tx_hash)
+            VALUES (
+              NEW.id,
+              CASE NEW.status WHEN 'PENDING' THEN 'CREATED' WHEN 'CANCELLED' THEN 'VOIDED' ELSE NEW.status END,
+              clock_timestamp(),
+              CASE WHEN NEW.status = 'PAID' THEN NEW.payment_tx_hash
+                   WHEN NEW.status = 'REFUNDED' THEN NEW.refund_tx_hash END
+            );
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger WHERE tgrelid = 'invoices'::regclass
+              AND tgname = 'invoice_status_history_write'
+          ) THEN
+            CREATE TRIGGER invoice_status_history_write AFTER INSERT OR UPDATE OF status ON invoices
+              FOR EACH ROW EXECUTE FUNCTION record_invoice_status();
+          END IF;
+        END
+        $$;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
       `).then(() => undefined);
@@ -114,6 +118,66 @@ export class PostgresStorage {
     return this.mapRow(result.rows[0]);
   }
 
+  async importInvoices(invoices: Invoice[]): Promise<void> {
+    if (!invoices.length) return;
+    await this.ensureSchema();
+    const fields = {
+      id: 'id', seller_public_key: 'sellerPublicKey', seller_muxed_address: 'sellerMuxedAddress',
+      seller_name: 'sellerName', seller_email: 'sellerEmail', amount: 'amount', asset_code: 'assetCode',
+      asset_issuer: 'assetIssuer', memo: 'memo', description: 'description', customer_name: 'customerName',
+      customer_email: 'customerEmail', status: 'status', payment_tx_hash: 'paymentTxHash',
+      payer_public_key: 'payerPublicKey', ledger: 'ledger', created_at: 'createdAt', paid_at: 'paidAt',
+      refund_tx_hash: 'refundTxHash', refunded_at: 'refundedAt', refund_ledger: 'refundLedger',
+      expires_at: 'expiresAt', original_expires_at: 'originalExpiresAt', expiry_extended: 'expiryExtended',
+      anchoring_tx_hash: 'anchoringTxHash', payments: 'payments', received_amount: 'receivedAmount',
+    } as const;
+    const columns = [...Object.keys(fields), 'metadata'];
+    const rows = invoices.map(invoice => ({
+      ...Object.fromEntries(Object.entries(fields).map(([column, field]) => {
+        const value = invoice[field];
+        // Match pg's Date parameter serialization for the legacy TIMESTAMP columns.
+        const localTimestamp = value instanceof Date
+          ? new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
+          : value;
+        return [column, localTimestamp];
+      })),
+      metadata: invoice.lineItems ? { lineItems: invoice.lineItems } : null,
+    }));
+    const names = columns.join(', ');
+    await this.db.query(
+      `INSERT INTO invoices (${names})
+       SELECT ${names} FROM jsonb_populate_recordset(NULL::invoices, $1::jsonb)
+       ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(rows)],
+    );
+  }
+
+  async appendStatusEvent(
+    invoiceId: string, status: StatusEventStatus, txHash?: string, at: Date = new Date(),
+  ): Promise<StatusEvent | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `INSERT INTO invoice_status_history (invoice_id, status, occurred_at, tx_hash)
+       SELECT id, $2, $3, $4 FROM invoices WHERE id = $1
+       RETURNING status, occurred_at, tx_hash`,
+      [invoiceId, status, at, txHash ?? null],
+    );
+    const row = result.rows[0];
+    return row && { status: row.status, at: new Date(row.occurred_at), ...(row.tx_hash ? { txHash: row.tx_hash } : {}) };
+  }
+
+  async getStatusHistory(invoiceId: string): Promise<StatusEvent[]> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `SELECT status, occurred_at, tx_hash FROM invoice_status_history
+       WHERE invoice_id = $1 ORDER BY occurred_at, event_id`,
+      [invoiceId],
+    );
+    return result.rows.map(row => ({
+      status: row.status, at: new Date(row.occurred_at), ...(row.tx_hash ? { txHash: row.tx_hash } : {}),
+    }));
+  }
+
   // Get invoice by ID
   async getInvoiceById(id: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
@@ -129,7 +193,7 @@ export class PostgresStorage {
   async getInvoiceByMemo(memo: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
     const result = await this.db.query(
-      'SELECT * FROM invoices WHERE memo = $1',
+      "SELECT * FROM invoices WHERE memo = $1 ORDER BY (status = 'PENDING') DESC, created_at DESC, id DESC LIMIT 1",
       [memo]
     );
 
@@ -156,7 +220,10 @@ export class PostgresStorage {
     const values: any[] = [];
     let paramIndex = 1;
 
-    if (updates.status !== undefined) {
+    const extending = updates.expiryExtended === true && updates.expiresAt !== undefined;
+    if (extending) {
+      fields.push("status = CASE WHEN status = 'EXPIRED' THEN 'PENDING' ELSE status END");
+    } else if (updates.status !== undefined) {
       fields.push(`status = $${paramIndex++}`);
       values.push(updates.status);
     }
@@ -208,13 +275,14 @@ export class PostgresStorage {
     if (fields.length === 0) return invoice;
 
     values.push(id);
+    const eligibility = extending ? " AND status IN ('PENDING', 'EXPIRED') AND NOT expiry_extended" : '';
     const result = await this.db.query(
-      `UPDATE invoices SET ${fields.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+      `UPDATE invoices SET ${fields.join(', ')} WHERE id = $${paramIndex}${eligibility} RETURNING *`,
       values
     );
 
     console.log('✅ Invoice updated in Postgres:', id);
-    return this.mapRow(result.rows[0]);
+    return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
   }
 
   // Mark as paid
@@ -355,7 +423,9 @@ export class PostgresStorage {
       id: row.id,
       sellerPublicKey: row.seller_public_key,
       sellerMuxedAddress: row.seller_muxed_address || undefined,
+      sellerName: row.seller_name || undefined,
       sellerEmail: row.seller_email || undefined,
+      lineItems: Array.isArray(row.metadata?.lineItems) ? row.metadata.lineItems : undefined,
       amount: parseFloat(row.amount),
       assetCode: row.asset_code,
       assetIssuer: row.asset_issuer || undefined,
@@ -365,6 +435,7 @@ export class PostgresStorage {
       customerEmail: row.customer_email || undefined,
       status: row.status,
       paymentTxHash: row.payment_tx_hash || undefined,
+      anchoringTxHash: row.anchoring_tx_hash || undefined,
       payerPublicKey: row.payer_public_key || undefined,
       ledger: row.ledger === null || row.ledger === undefined ? undefined : Number(row.ledger),
       createdAt: new Date(row.created_at),

@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MemoryStorage } from '../memory-storage';
+import { MemoryStorage, type Invoice } from '../memory-storage';
 import { PostgresStorage } from '../postgres-storage';
 import type { InvoiceStore } from '../storage-factory';
 
-type Fixture = { store: InvoiceStore; close?: () => Promise<void> };
+type Store = InvoiceStore & { importInvoices(rows: Invoice[]): void | Promise<void> };
+type Fixture = { store: Store; close?: () => Promise<void> };
 type Factory = () => Fixture | Promise<Fixture>;
 const DB_URL = process.env.INVOICE_TEST_DATABASE_URL;
 const seller = 'GSELLER';
@@ -68,6 +69,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       const refunded = await store.markAsRefunded(invoice.id, 'refund', { ledger: 125, refundedAt: paidAt });
       expect(refunded).toMatchObject({ status: 'REFUNDED', refundTxHash: 'refund', refundLedger: 125, refundedAt: paidAt });
       expect(await store.getInvoiceByTxHash('refund')).toEqual(refunded);
+      expect((await store.getStatusHistory!(invoice.id)).map(event => event.status)).toEqual(['CREATED', 'PAID', 'REFUNDED']);
     });
 
     it('lists and counts expired and pending invoices for the seller', async () => {
@@ -80,6 +82,41 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       expect(await store.getStats(seller)).toMatchObject({
         total_invoices: 2, expired_invoices: 1, pending_invoices: 1, paid_invoices: 0, total_revenue: 0,
       });
+    });
+
+    it('imports a backup and keeps memo, payment and refund lookups', async () => {
+      const { store } = fixture;
+      const invoice: Invoice = {
+        ...input, id: randomUUID(), status: 'REFUNDED', createdAt: paidAt,
+        expiresAt, originalExpiresAt: expiresAt, expiryExtended: false,
+        payments: [], receivedAmount: '0', sellerName: 'Example shop',
+        lineItems: [{ label: 'Service', quantity: 1, unitPrice: input.amount }],
+        paymentTxHash: 'imported-payment', refundTxHash: 'imported-refund',
+        refundedAt: paidAt, refundLedger: 123,
+      };
+      await store.importInvoices([invoice]);
+      await store.importInvoices([invoice]);
+      expect(await store.getAllInvoices()).toHaveLength(1);
+      expect(await store.getInvoiceByMemo(invoice.memo)).toEqual(invoice);
+      expect(await store.getInvoiceByTxHash('imported-payment')).toEqual(invoice);
+      expect(await store.getInvoiceByTxHash('imported-refund')).toEqual(invoice);
+      const history = await store.getStatusHistory!(invoice.id);
+      expect(history).toHaveLength(1);
+      expect(history[0]).toMatchObject({ status: 'REFUNDED', txHash: 'imported-refund' });
+    });
+
+    it('keeps an extended unpaid invoice pending when expiry runs', async () => {
+      const { store } = fixture;
+      const invoice = await store.createInvoice({ ...input, expiresAt: new Date('2000-01-01') });
+      const extend = () => store.updateInvoice(invoice.id, { expiresAt, expiryExtended: true });
+      if (concurrent) {
+        await Promise.all([store.markExpiredInvoices(), extend()]);
+      } else {
+        await store.markExpiredInvoices();
+        await extend();
+      }
+      expect(await store.getInvoiceById(invoice.id)).toMatchObject({ status: 'PENDING', expiresAt, expiryExtended: true });
+      expect(await store.markExpiredInvoices()).toBe(0);
     });
 
     it('preserves a unique memo when creates compete', async () => {

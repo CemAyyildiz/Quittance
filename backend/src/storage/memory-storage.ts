@@ -87,7 +87,7 @@ export class MemoryStorage {
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
-    if (data.memo && this.invoicesByMemo.has(data.memo)) {
+    if (data.memo && this.getInvoiceByMemo(data.memo)?.status === 'PENDING') {
       throw new Error('An invoice with that memo already exists');
     }
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -125,12 +125,29 @@ export class MemoryStorage {
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
+    const pendingMemos = new Set([...this.invoices.values()].filter(invoice => invoice.status === 'PENDING').map(invoice => invoice.memo));
+    const imported = new Set(this.invoices.keys());
     for (const invoice of invoices) {
+      if (imported.has(invoice.id)) continue;
+      if (invoice.status === 'PENDING') {
+        if (pendingMemos.has(invoice.memo)) throw new Error('An invoice with that memo already exists');
+        pendingMemos.add(invoice.memo);
+      }
+      imported.add(invoice.id);
+    }
+    for (const invoice of invoices) {
+      if (this.invoices.has(invoice.id)) continue;
       this.invoices.set(invoice.id, invoice);
-      this.invoicesByMemo.set(invoice.memo, invoice.id);
+      const prior = this.getInvoiceByMemo(invoice.memo);
+      if (!prior || invoice.status === 'PENDING' || (prior.status !== 'PENDING' && invoice.createdAt >= prior.createdAt)) {
+        this.invoicesByMemo.set(invoice.memo, invoice.id);
+      }
       if (invoice.paymentTxHash) {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
+      if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
+      const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
+      this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }
   }
 
@@ -198,11 +215,22 @@ export class MemoryStorage {
     const invoice = this.invoices.get(id);
     if (!invoice) return undefined;
 
-    const updated = { ...invoice, ...updates };
+    const extending = updates.expiryExtended === true && updates.expiresAt !== undefined;
+    if (extending && (invoice.expiryExtended || (invoice.status !== 'PENDING' && invoice.status !== 'EXPIRED'))) {
+      return undefined;
+    }
+    const updated: Invoice = { ...invoice, ...updates };
+    if (extending) updated.status = 'PENDING';
+    const memoOwner = this.getInvoiceByMemo(updated.memo);
+    if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {
+      throw new Error('An invoice with that memo already exists');
+    }
     this.invoices.set(id, updated);
+    if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
-    if (updates.status && updates.status !== invoice.status) {
-      this.appendStatusEvent(id, statusEventFor(updates.status), updates.paymentTxHash);
+    if (updated.status !== invoice.status) {
+      const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
+      this.appendStatusEvent(id, statusEventFor(updated.status), hash);
     }
 
     console.log('✅ Invoice updated:', id);
