@@ -38,12 +38,26 @@ interface Invoice {
   receivedAmount: string;
 }
 
-class PostgresStorage {
+export class PostgresStorage {
+  constructor(private readonly db: Pick<typeof pool, 'query'> = pool) {}
   private schemaReady: Promise<void> | null = null;
 
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
-      this.schemaReady = pool.query(`
+      this.schemaReady = this.db.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'invoices'::regclass AND conname = 'invoices_status_check'
+              AND pg_get_constraintdef(oid) NOT LIKE '%REFUNDED%'
+          ) THEN
+            ALTER TABLE invoices DROP CONSTRAINT invoices_status_check;
+            ALTER TABLE invoices ADD CONSTRAINT invoices_status_check
+              CHECK (status IN ('PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'));
+          END IF;
+        END
+        $$;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS ledger BIGINT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS original_expires_at TIMESTAMP;
@@ -69,7 +83,7 @@ class PostgresStorage {
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const originalExpiresAt = data.originalExpiresAt || expiresAt;
 
-    const result = await pool.query(
+    const result = await this.db.query(
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
@@ -103,7 +117,7 @@ class PostgresStorage {
   // Get invoice by ID
   async getInvoiceById(id: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'SELECT * FROM invoices WHERE id = $1',
       [id]
     );
@@ -114,7 +128,7 @@ class PostgresStorage {
   // Get invoice by memo
   async getInvoiceByMemo(memo: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'SELECT * FROM invoices WHERE memo = $1',
       [memo]
     );
@@ -124,7 +138,7 @@ class PostgresStorage {
 
   async getInvoiceByTxHash(txHash: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'SELECT * FROM invoices WHERE payment_tx_hash = $1 OR refund_tx_hash = $1',
       [txHash]
     );
@@ -194,7 +208,7 @@ class PostgresStorage {
     if (fields.length === 0) return invoice;
 
     values.push(id);
-    const result = await pool.query(
+    const result = await this.db.query(
       `UPDATE invoices SET ${fields.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
       values
     );
@@ -210,13 +224,20 @@ class PostgresStorage {
     payerPublicKey: string,
     meta?: { ledger?: number; paidAt?: Date }
   ): Promise<Invoice | undefined> {
-    return this.updateInvoice(id, {
-      status: 'PAID',
-      paymentTxHash: txHash,
-      payerPublicKey,
-      paidAt: meta?.paidAt ?? new Date(),
-      ledger: meta?.ledger,
-    });
+    await this.ensureSchema();
+    const existing = await this.getInvoiceById(id);
+    if (!existing || existing.status === 'PAID') return existing;
+    if (!Number.isFinite(meta?.ledger)) {
+      throw new Error('Ledger sequence is required to mark invoice as paid');
+    }
+    const result = await this.db.query(
+      `UPDATE invoices
+       SET status = 'PAID', payment_tx_hash = $2, payer_public_key = $3, paid_at = $4, ledger = $5
+       WHERE id = $1 AND status <> 'PAID'
+       RETURNING *`,
+      [id, txHash, payerPublicKey, meta?.paidAt ?? new Date(), meta?.ledger],
+    );
+    return result.rows[0] ? this.mapRow(result.rows[0]) : this.getInvoiceById(id);
   }
 
   async markAsRefunded(
@@ -239,7 +260,7 @@ class PostgresStorage {
     paid: boolean,
   ): Promise<Invoice | undefined> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `UPDATE invoices
        SET payments = COALESCE(payments, '[]'::jsonb) || $2::jsonb,
            received_amount = $3,
@@ -277,19 +298,20 @@ class PostgresStorage {
 
     query += ' ORDER BY created_at DESC';
 
-    const result = await pool.query(query, values);
+    const result = await this.db.query(query, values);
     return result.rows.map(row => this.mapRow(row));
   }
 
   // Get stats
   async getStats(sellerPublicKey: string): Promise<any> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `SELECT 
         COUNT(*) as total_invoices,
         COUNT(*) FILTER (WHERE status = 'PAID') as paid_invoices,
         COUNT(*) FILTER (WHERE status = 'PENDING') as pending_invoices,
         COUNT(*) FILTER (WHERE status = 'EXPIRED') as expired_invoices,
+        COUNT(*) FILTER (WHERE status = 'UNCOLLECTIBLE') as uncollectible_invoices,
         COALESCE(SUM(amount) FILTER (WHERE status = 'PAID'), 0) as total_revenue,
         COALESCE(MAX(asset_code), 'XLM') as asset_code
       FROM invoices
@@ -303,6 +325,7 @@ class PostgresStorage {
       paid_invoices: parseInt(row.paid_invoices, 10),
       pending_invoices: parseInt(row.pending_invoices, 10),
       expired_invoices: parseInt(row.expired_invoices, 10),
+      uncollectible_invoices: parseInt(row.uncollectible_invoices, 10),
       total_revenue: parseFloat(row.total_revenue),
       asset_code: row.asset_code,
     };
@@ -311,7 +334,7 @@ class PostgresStorage {
   // Mark expired invoices
   async markExpiredInvoices(): Promise<number> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `UPDATE invoices 
        SET status = 'EXPIRED' 
        WHERE status = 'PENDING' AND expires_at < NOW()

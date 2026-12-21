@@ -79,7 +79,7 @@ function statusEventFor(
   }
 }
 
-class MemoryStorage {
+export class MemoryStorage {
   private invoices: Map<string, Invoice> = new Map();
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
@@ -87,6 +87,9 @@ class MemoryStorage {
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
+    if (data.memo && this.invoicesByMemo.has(data.memo)) {
+      throw new Error('An invoice with that memo already exists');
+    }
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invoice: Invoice = {
       id: data.id || uuidv4(),
