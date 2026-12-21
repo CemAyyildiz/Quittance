@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { invoiceApi } from '@/lib/api';
+import { loadSellerSettings, saveSellerSettings, sellerAssetId, type SellerProfile } from '@/lib/sellerSettings';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { STELLAR_ASSETS, getAssetByCode } from '@/lib/assets';
@@ -137,7 +138,9 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [lineItems, setLineItems] = useState<InvoiceLineInput[]>([
     { label: '', quantity: '1', unitPrice: '' },
   ]);
-  const [assetCode, setAssetCode] = useState('XLM');
+  const [assetChoice, setAssetCode] = useState('XLM');
+  const [sellerSettings, setSellerSettings] = useState<SellerProfile | null>(null);
+  const appliedSellerProfile = useRef<SellerProfile | null>(null);
   const [description, setDescription] = useState('');
   const [memo, setMemo] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -155,14 +158,56 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
   const [networkMismatch, setNetworkMismatch] = useState(false);
   const configuredNetwork = getConfiguredNetwork();
+  const presetAssets = configuredNetwork === 'PUBLIC' ? STELLAR_ASSETS.filter(asset => !asset.issuer) : STELLAR_ASSETS;
 
   useEffect(() => {
-    const storedAssetCode = readRememberedAsset();
+    const storedAssetCode = configuredNetwork === 'TESTNET' ? readRememberedAsset() : null;
     setAssetCode(storedAssetCode ?? 'XLM');
     setRememberedAssetCode(storedAssetCode);
-  }, []);
+  }, [configuredNetwork]);
 
-  const selectedAsset = getAssetByCode(assetCode);
+  useEffect(() => {
+    setSellerSettings(null);
+    const previous = appliedSellerProfile.current;
+    if (previous) {
+      setSellerName(old => old === previous.displayName ? '' : old);
+      setMuxedAddress(old => old === previous.preferredMuxedAddress ? '' : old);
+      setAssetCode(old => old === sellerAssetId(previous.defaultAsset) ? (readRememberedAsset() ?? 'XLM') : old);
+      appliedSellerProfile.current = null;
+    }
+    if (!userWallet) return;
+    let current = true;
+    void loadSellerSettings(userWallet).then(async result => {
+      if (!result || !current) return;
+      let profile = result.profile;
+      if (!result.hasProfile) {
+        const remembered = configuredNetwork === 'TESTNET' ? readRememberedAsset() : null;
+        const legacy = remembered ? getAssetByCode(remembered) : undefined;
+        if (legacy) {
+          const migrated = await saveSellerSettings(userWallet, {
+            ...profile, defaultAsset: { code: legacy.code, issuer: legacy.issuer },
+          });
+          profile = migrated.profile;
+        }
+      }
+      if (!current) return;
+      discardRememberedAsset();
+      setRememberedAssetCode(null);
+      appliedSellerProfile.current = profile;
+      setSellerSettings(profile);
+      setAssetCode(sellerAssetId(profile.defaultAsset));
+      setSellerName(old => old || profile.displayName);
+      setMuxedAddress(old => old || profile.preferredMuxedAddress || '');
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [userWallet, configuredNetwork]);
+
+  const assetOptions = sellerSettings
+    ? (sellerSettings.acceptedAssets.length ? sellerSettings.acceptedAssets :
+      [...new Map([sellerSettings.defaultAsset, ...presetAssets].map(asset => [sellerAssetId(asset), asset])).values()])
+    : presetAssets;
+  const selectedAsset = assetOptions.find(asset => (sellerSettings ? sellerAssetId(asset) : asset.code) === assetChoice);
+  const assetCode = selectedAsset?.code ?? assetChoice;
   const memoBytes = getUtf8ByteLength(memo);
   const memoTooLong = memoBytes > MAX_MEMO_BYTES;
   const lineItemValues = lineItems.map((line) => {
@@ -263,7 +308,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     setTrustlineWarning(null);
     setServerWarning(null);
     setAcknowledgedWarning(false);
-    const asset = getAssetByCode(assetCode);
+    const asset = selectedAsset;
     if (!userWallet || !asset?.issuer) return;
     let cancelled = false;
     checkAssetReadiness(userWallet, asset.code, asset.issuer)
@@ -278,7 +323,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     return () => {
       cancelled = true;
     };
-  }, [userWallet, assetCode]);
+  }, [userWallet, selectedAsset?.code, selectedAsset?.issuer]);
 
   const handleAmountChange = (value: string) => {
     setAmount(value);
@@ -375,7 +420,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     }
     setMuxedAddressError('');
 
-    const chosenAsset = getAssetByCode(assetCode);
+    const chosenAsset = selectedAsset;
     if (!chosenAsset) {
       setSubmitError('Select a supported asset');
       return;
@@ -441,7 +486,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         lineItems: submittedLineItems,
         assetCode: assetCode,
         assetIssuer: chosenAsset.issuer,
-        expiresInDays: 7,
+        expiresInDays: sellerSettings?.defaultExpiryDays ?? 7,
         ...(expiryMs !== undefined && expiryValue
           ? { expiresAt: new Date(expiryMs).toISOString() }
           : {}),
@@ -454,18 +499,17 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         ...(acknowledgedWarning ? { acknowledgeNoTrustline: true } : {}),
       }, { idempotencyKey });
 
-      try {
-        window.localStorage.setItem(
-          rememberedAssetStorageKey,
-          JSON.stringify({
-            assetCode: chosenAsset.code,
-            assetIssuer: chosenAsset.issuer ?? null,
-          }),
-        );
-        setRememberedAssetCode(chosenAsset.code);
-      } catch (error) {
-        console.warn('Could not remember invoice asset:', error);
-        toast.warning('Invoice created, but this asset could not be remembered in this browser');
+      if (!sellerSettings) {
+        try {
+          window.localStorage.setItem(
+            rememberedAssetStorageKey,
+            JSON.stringify({ assetCode: chosenAsset.code, assetIssuer: chosenAsset.issuer ?? null }),
+          );
+          setRememberedAssetCode(chosenAsset.code);
+        } catch (error) {
+          console.warn('Could not remember invoice asset:', error);
+          toast.warning('Invoice created, but this asset could not be remembered in this browser');
+        }
       }
 
       toast.success('Invoice created');
@@ -513,7 +557,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       return;
     }
     setRememberedAssetCode(null);
-    setAssetCode('XLM');
+    setAssetCode(sellerSettings ? sellerAssetId(sellerSettings.defaultAsset) : 'XLM');
   };
 
   return (
@@ -540,13 +584,13 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             <label className="label" htmlFor="invoice-asset">Asset</label>
             <select
               id="invoice-asset"
-              value={assetCode}
+              value={assetChoice}
               onChange={(e) => setAssetCode(e.target.value)}
               className="input w-full sm:w-40 text-sm font-semibold pl-12 pr-3 appearance-none cursor-pointer"
             >
-              {STELLAR_ASSETS.map((asset) => (
-                <option key={asset.code} value={asset.code}>
-                  {asset.code}
+              {assetOptions.map((asset) => (
+                <option key={sellerAssetId(asset)} value={sellerSettings ? sellerAssetId(asset) : asset.code}>
+                  {sellerSettings ? sellerAssetId(asset) : asset.code}
                 </option>
               ))}
             </select>
@@ -573,7 +617,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
           <div className="text-xs text-gray-500 mt-2 break-all">
             <p>
               {selectedAsset.code} payments require a {selectedAsset.code} trustline in the
-              payer's Freighter wallet (testnet issuer {selectedAsset.issuer}). XLM needs no
+              payer's Freighter wallet (issuer {selectedAsset.issuer}). XLM needs no
               setup.
             </p>
             {trustlineWarning && (

@@ -15,6 +15,8 @@ import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { STELLAR_NETWORK } from '../config/stellar';
+import { readSellerProfile } from '../storage/seller-profile-storage';
 import { queueInvoicePaidWebhook } from './webhook.service';
 
 class InvoiceMemoryService {
@@ -151,6 +153,7 @@ class InvoiceMemoryService {
       throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
     }
 
+    const profile = await readSellerProfile(STELLAR_NETWORK, sellerPublicKey);
     return this.createInvoice({
       sellerPublicKey,
       sellerName: source.sellerName,
@@ -161,7 +164,7 @@ class InvoiceMemoryService {
       lineItems: source.lineItems,
       customerName: source.customerName,
       customerEmail: copyCustomerEmail ? source.customerEmail : undefined,
-      expiresInDays: 7,
+      expiresInDays: profile?.defaultExpiryDays ?? 7,
     });
   }
 

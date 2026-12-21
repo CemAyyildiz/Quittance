@@ -89,6 +89,7 @@ export default function HomePage() {
             >
               Dashboard
             </Link>
+            {connected && <Link href="/settings" className="text-sm text-[var(--muted)] hover:text-[var(--ink)]">Settings</Link>}
             {!connected ? (
               <WalletConnect
                 onConnect={handleWalletConnected}

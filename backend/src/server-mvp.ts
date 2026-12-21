@@ -64,6 +64,10 @@ import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
 import { STELLAR_NETWORK } from './config/stellar';
+import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
+import sellerProfileRouter from './routes/seller-profile';
+import { readSellerProfile } from './storage/seller-profile-storage';
+import { applySellerProfile } from './utils/seller-profile';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -98,6 +102,7 @@ app.use(express.urlencoded({ extended: true }));
 // Rate limiting (opt-in — enabled only when RATE_LIMIT_ENABLED=true)
 app.use(rateLimitIfEnabled());
 app.use(requestId);
+app.use('/api/seller', sellerProfileRouter);
 
 // Request logging
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -174,7 +179,11 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
       });
     }
 
-    const validatedData = createInvoiceSchema.parse(req.body);
+    const submittedWallet = req.body?.sellerPublicKey;
+    const wallet = typeof submittedWallet !== 'string' ? '' :
+      StrKey.isValidMed25519PublicKey(submittedWallet) ? extractBaseAddress(submittedWallet) : submittedWallet;
+    const profile = StrKey.isValidEd25519PublicKey(wallet) ? await readSellerProfile(STELLAR_NETWORK, wallet) : undefined;
+    const validatedData = createInvoiceSchema.parse(applySellerProfile(req.body, profile));
 
     let invoice: any;
     let replayed = false;
@@ -428,9 +437,13 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
       typeof sellerPublicKey === 'string' &&
       sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
 
+    const profile = !invoice.sellerName ? await readSellerProfile(STELLAR_NETWORK, invoice.sellerPublicKey) : undefined;
     res.json({
       success: true,
-      data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+      data: toInvoiceDTO(
+        profile?.displayName ? { ...invoice, sellerName: profile.displayName } : invoice,
+        { includePrivateContacts: isSeller },
+      ),
     });
   } catch (error: any) {
     console.error('Get invoice error:', error);

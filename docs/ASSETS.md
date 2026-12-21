@@ -30,3 +30,20 @@ Quittance is designed around the Stellar testnet MVP and keeps the initial payme
 - This documentation is for the MVP and testnet experience only.
 - No mainnet configuration is required for the documented flow.
 - The goal is to keep the asset model clear, predictable, and suitable for early testing and demos.
+
+## Seller profiles
+
+Apply `db/migrations/20261222_seller_profiles.sql` to PostgreSQL. To
+import historical seller contact rows, set `quittance.stellar_network`
+to `TESTNET` or `PUBLIC` in the migration session. The old user rows
+remain available to historical invoice foreign keys. Without
+`DATABASE_URL`, profiles and authenticated sessions live in memory.
+
+Configure a dedicated `SELLER_PROFILE_AUTH_SEED` and
+`SELLER_PROFILE_AUTH_DOMAIN`. Open Settings and verify the connected seller
+wallet to access its Profile, Assets and Defaults. No transaction is broadcast
+during verification. Credit assets are validated against the configured
+network and identified by code and issuer. The create form imports the
+browser's remembered asset on the first authenticated visit with no profile.
+Profile changes apply to new invoices, and older invoices without a written
+seller name can display the current profile name.
