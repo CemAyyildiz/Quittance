@@ -179,3 +179,91 @@ describe('Invoice PDF Export (Issue #989)', () => {
     expect(document.body.removeChild).toHaveBeenCalled();
   });
 });
+
+describe('Proof PDF customer email opt-in (Issue #1146)', () => {
+  const fixture = {
+    id: 'inv-fixture-pdf-1146',
+    amount: 42.5,
+    assetCode: 'USDC',
+    memo: 'INV-FIXTURE-1146',
+    status: 'PAID',
+    paymentTxHash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00',
+    sellerPublicKey: 'GSELLERPUBLICKEYFIXTUREAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    payerPublicKey: 'GPAYERPUBLICKEYFIXTUREAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    customerName: 'Fixture Client',
+    customerEmail: 'client@example.com',
+    description: 'Fixture services',
+    createdAt: '2026-01-01T00:00:00Z',
+    expiresAt: '2026-01-08T00:00:00Z',
+    paidAt: '2026-01-15T10:30:00Z',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    document.createElement = vi.fn((tagName: string) => {
+      const element = {
+        innerHTML: '',
+        style: {},
+        remove: vi.fn(),
+      };
+      return element as any;
+    });
+
+    document.body.appendChild = vi.fn();
+    document.body.removeChild = vi.fn();
+  });
+
+  it('omits the customer email from the default proof PDF', () => {
+    const pdfContent = generateInvoicePDF(fixture as any);
+
+    expect(pdfContent).not.toContain(fixture.customerEmail);
+    expect(pdfContent).not.toContain('>Email<');
+    expect(pdfContent).toContain(fixture.customerName);
+    expect(pdfContent).toContain(fixture.paymentTxHash);
+  });
+
+  it('adds the customer email when the seller opts in for that download', () => {
+    const pdfContent = generateInvoicePDF(fixture as any, { includeCustomerEmail: true });
+
+    expect(pdfContent).toContain(fixture.customerEmail);
+    expect(pdfContent).toContain(fixture.paymentTxHash);
+  });
+
+  it('does not print the word "null" when the opted-in email is missing', () => {
+    const missingEmailPdf = generateInvoicePDF(
+      { ...fixture, customerEmail: null } as any,
+      { includeCustomerEmail: true },
+    );
+    const literalNullPdf = generateInvoicePDF(
+      { ...fixture, customerEmail: 'null' } as any,
+      { includeCustomerEmail: true },
+    );
+
+    expect(missingEmailPdf).not.toContain('>null<');
+    expect(missingEmailPdf).not.toMatch(/Email<\/div><div class="info-value">null/);
+    expect(missingEmailPdf).toContain(fixture.paymentTxHash);
+    expect(literalNullPdf).not.toContain('>null<');
+    expect(literalNullPdf).toContain(fixture.paymentTxHash);
+  });
+
+  it('keeps the default download email-free when openInvoicePDF is called without opt-in', async () => {
+    await openInvoicePDF(fixture as any);
+
+    const container = vi.mocked(document.createElement).mock.results[0]?.value as {
+      innerHTML: string;
+    };
+    expect(container.innerHTML).not.toContain(fixture.customerEmail);
+    expect(container.innerHTML).toContain(fixture.paymentTxHash);
+  });
+
+  it('includes the customer email in the downloaded PDF after opt-in', async () => {
+    await openInvoicePDF(fixture as any, { includeCustomerEmail: true });
+
+    const container = vi.mocked(document.createElement).mock.results[0]?.value as {
+      innerHTML: string;
+    };
+    expect(container.innerHTML).toContain(fixture.customerEmail);
+    expect(container.innerHTML).toContain(fixture.paymentTxHash);
+  });
+});

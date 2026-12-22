@@ -5,7 +5,7 @@ import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 import { Check, Download, ExternalLink, FileText, Mail } from 'lucide-react';
 import AssetLogo from './AssetLogo';
-import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
+import { openInvoicePDF, proofPdfCustomerEmail, shareInvoiceByEmail } from '@/lib/export';
 import { toast } from 'sonner';
 import CopyButton from './CopyButton';
 
@@ -31,9 +31,18 @@ export default function PaymentReceipt({
     typeof userWallet === 'string' &&
     userWallet.toLowerCase() === String(invoice.sellerPublicKey ?? '').toLowerCase();
 
-  const handleDownloadPDF = () => {
+  const customerEmail = proofPdfCustomerEmail(invoice.customerEmail);
+  const canOptInCustomerEmail =
+    showPrivateContacts && showProofActions && Boolean(customerEmail);
+
+  const handleDownloadPDF = (event: { currentTarget: HTMLButtonElement }) => {
     if (!isSellerWallet) return;
-    openInvoicePDF(invoice as any);
+    const optIn = event.currentTarget.parentElement?.querySelector<HTMLInputElement>(
+      'input[name="includeCustomerEmail"]',
+    );
+    openInvoicePDF(invoice as any, {
+      includeCustomerEmail: canOptInCustomerEmail && Boolean(optIn?.checked),
+    });
     toast.success('Opening payment proof');
   };
 
@@ -203,6 +212,18 @@ Stellar Blockchain Payment System
       </div>
 
       <div className="border-t pt-6 space-y-3 print:hidden">
+        {canOptInCustomerEmail && (
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              name="includeCustomerEmail"
+              defaultChecked={false}
+              disabled={!isSellerWallet}
+            />
+            Include customer email in this PDF
+          </label>
+        )}
+
         {showProofActions && invoice.status === 'PAID' && (
           <button
             onClick={handleDownloadPDF}

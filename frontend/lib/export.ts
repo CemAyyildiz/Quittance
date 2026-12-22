@@ -504,9 +504,29 @@ export function downloadInvoiceCSV(invoices: Invoice[], filename?: string) {
   URL.revokeObjectURL(url);
 }
 
-export function generateInvoicePDF(invoice: Invoice): string {
+/** Opt-in options for a single proof PDF download. Email stays off unless requested. */
+export type InvoicePdfOptions = {
+  includeCustomerEmail?: boolean;
+};
+
+/**
+ * Return a customer email that is safe to print. Missing, blank, or the
+ * literal strings "null"/"undefined" become empty so the PDF never shows them.
+ */
+export function proofPdfCustomerEmail(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const email = value.trim();
+  if (!email) return '';
+  const lowered = email.toLowerCase();
+  if (lowered === 'null' || lowered === 'undefined') return '';
+  return email;
+}
+
+export function generateInvoicePDF(invoice: Invoice, options?: InvoicePdfOptions): string {
   const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET' ? 'Testnet' : 'Mainnet';
   const isPaid = invoice.status === 'PAID';
+  const includeCustomerEmail = options?.includeCustomerEmail === true;
+  const customerEmail = includeCustomerEmail ? proofPdfCustomerEmail(invoice.customerEmail) : '';
   
   // Get Stellar Expert link for paid invoices
   const explorerLink = isPaid ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network as 'Testnet' | 'Mainnet') : undefined;
@@ -683,8 +703,8 @@ export function generateInvoicePDF(invoice: Invoice): string {
     <div class="info-section">
       <h3>Bill To</h3>
       ${invoice.customerName ? `<div class="info-row"><div class="info-label">Customer Name</div><div class="info-value">${escapePrintHtml(invoice.customerName)}</div></div>` : ''}
-      ${invoice.customerEmail ? `<div class="info-row"><div class="info-label">Email</div><div class="info-value">${escapePrintHtml(invoice.customerEmail)}</div></div>` : ''}
-      ${!invoice.customerName && !invoice.customerEmail ? `<div class="info-value">N/A</div>` : ''}
+      ${customerEmail ? `<div class="info-row"><div class="info-label">Email</div><div class="info-value">${escapePrintHtml(customerEmail)}</div></div>` : ''}
+      ${!invoice.customerName && !customerEmail ? `<div class="info-value">N/A</div>` : ''}
     </div>
 
     <div class="info-section">
@@ -783,13 +803,13 @@ export function buildProofPdfFilename(invoice: {
  * Download invoice as PDF file
  * Uses html2pdf.js to generate PDF from HTML content
  */
-export async function openInvoicePDF(invoice: Invoice): Promise<void> {
+export async function openInvoicePDF(invoice: Invoice, options?: InvoicePdfOptions): Promise<void> {
   // Only generate PDF for paid invoices
   if (invoice.status !== 'PAID') {
     throw new Error('PDF proof is only available for paid invoices');
   }
 
-  const pdfContent = generateInvoicePDF(invoice);
+  const pdfContent = generateInvoicePDF(invoice, options);
   
   // Create a temporary container for the HTML content
   const container = document.createElement('div');
