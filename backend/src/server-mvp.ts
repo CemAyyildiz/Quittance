@@ -46,6 +46,7 @@ import {
 import {
   checkTransactionTimeBounds,
   feeBumpWrapsOnlyPayment,
+  invoicePaymentOperation,
   isFeeBumpTransaction,
   isNestedFeeBump,
   isSelfPayment,
@@ -1357,7 +1358,7 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       });
     }
 
-    const paymentOp = txDetails.operations.find((op: any) => op.type === 'payment');
+    const paymentOp = invoicePaymentOperation(txDetails.operations);
 
     if (!paymentOp) {
       return res.status(400).json({
@@ -1445,7 +1446,8 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
     const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
     if (
       compareDecimals(paymentOp.amount, '0') <= 0 ||
-      compareDecimals(paymentOp.amount, remainingAmount) > 0
+      compareDecimals(paymentOp.amount, remainingAmount) > 0 ||
+      (paymentOp.type === 'path_payment_strict_receive' && !isDecimalEqual(paymentOp.amount, remainingAmount))
     ) {
       return res.status(400).json({
         success: false,

@@ -205,3 +205,28 @@ describe('MVP verify requires a successful transaction', () => {
     expect(body.data.status).toBe('PAID');
   });
 });
+
+describe('strict-receive invoice payments', () => {
+  it('settles the exact destination amount even if the payer spent a different asset and amount', async () => {
+    const invoice = seedInvoice();
+    const tx = horizonTx(invoice.memo, { opType: 'path_payment_strict_receive' });
+    Object.assign(tx.operations[0], { source_asset_type: 'credit_alphanum4', source_asset_code: 'USDC',
+      source_asset_issuer: PAYER, source_amount: '3.7500000' });
+    getTransaction.mockResolvedValue(tx);
+    const { status, body } = await call('POST', `/api/invoices/${invoice.id}/verify`, { txHash: TX_HASH });
+    expect(status).toBe(200);
+    expect(body.data.status).toBe('PAID');
+  });
+
+  it('does not treat an unrelated transaction or a partial path as settlement', async () => {
+    const invoice = seedInvoice();
+    const tx = horizonTx(invoice.memo, { opType: 'path_payment_strict_receive', amount: '1.0' });
+    getTransaction.mockResolvedValue(tx);
+    expect((await call('POST', `/api/invoices/${invoice.id}/verify`, { txHash: TX_HASH })).body.code)
+      .toBe('AMOUNT_MISMATCH');
+    tx.operations.push({ ...tx.operations[0], type: 'manage_data' });
+    expect((await call('POST', `/api/invoices/${invoice.id}/verify`, { txHash: TX_HASH })).body.code)
+      .toBe('NO_PAYMENT_OPERATION');
+    await expectStillPending(invoice.id);
+  });
+});
