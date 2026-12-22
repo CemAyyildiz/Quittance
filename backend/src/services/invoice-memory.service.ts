@@ -363,6 +363,41 @@ class InvoiceMemoryService {
     return storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
   }
 
+  /**
+   * Update the description of a pending invoice for its owning seller.
+   */
+  async updateDescription(
+    invoiceId: string,
+    sellerPublicKey: string,
+    description: string,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.getInvoiceById(invoiceId);
+
+    if (!invoice) {
+      throw Object.assign(new Error('Invoice not found'), {
+        code: 'NOT_FOUND',
+        status: 404,
+      });
+    }
+
+    if (invoice.sellerPublicKey !== sellerPublicKey) {
+      throw Object.assign(new Error('Only the owning seller can edit this invoice'), {
+        code: 'NOT_OWNER',
+        status: 403,
+      });
+    }
+
+    if (invoice.status !== 'PENDING') {
+      throw Object.assign(new Error('Only a pending invoice can be edited'), {
+        code: 'NOT_EDITABLE',
+        status: 400,
+      });
+    }
+
+    return storage.updateInvoice(invoiceId, { description });
+  }
+
   /** Mark a pending invoice as uncollectible for its owning seller. */
   async markUncollectible(invoiceId: string, sellerPublicKey: string): Promise<any> {
     const storage = await getStorage();

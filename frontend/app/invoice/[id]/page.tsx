@@ -29,6 +29,9 @@ export default function InvoiceDetailPage() {
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [voiding, setVoiding] = useState(false);
+  const [uncollecting, setUncollecting] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState('');
+  const [savingDescription, setSavingDescription] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
@@ -45,6 +48,10 @@ export default function InvoiceDetailPage() {
   useEffect(() => {
     void loadInvoice(userWallet ?? undefined);
   }, [id, userWallet]);
+
+  useEffect(() => {
+    setDescriptionDraft(invoice?.description ?? '');
+  }, [invoice?.id, invoice?.description]);
 
   useEffect(() => {
     if (!invoice || invoice.status !== 'PENDING') return;
@@ -115,6 +122,37 @@ export default function InvoiceDetailPage() {
       toast.error(error.response?.data?.error ?? 'Refund could not be verified');
     } finally {
       setRefunding(false);
+    }
+  };
+
+  const handleSaveDescription = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
+    setSavingDescription(true);
+    try {
+      const result = await invoiceApi.updateDescription(id, {
+        sellerPublicKey: userWallet,
+        description: descriptionDraft,
+      });
+      setInvoice(result.data);
+      toast.success('Invoice updated');
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? 'Could not update invoice');
+    } finally {
+      setSavingDescription(false);
+    }
+  };
+
+  const handleMarkUncollectible = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
+    setUncollecting(true);
+    try {
+      const result = await invoiceApi.markUncollectible(id, userWallet);
+      setInvoice(result.data);
+      toast.success('Invoice marked uncollectible');
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? 'Could not mark invoice uncollectible');
+    } finally {
+      setUncollecting(false);
     }
   };
 
@@ -255,8 +293,7 @@ export default function InvoiceDetailPage() {
                   <span className="hidden sm:inline">Share</span>
                 </button>
               )}
-              {invoice.status === 'PENDING' &&
-                userWallet === invoice.sellerPublicKey && (
+              {invoice.status === 'PENDING' && isSeller && (
                   <button
                     type="button"
                     onClick={() => void handleVoidInvoice()}
@@ -269,6 +306,16 @@ export default function InvoiceDetailPage() {
                       <Ban className="w-5 h-5" aria-hidden="true" />
                     )}
                     <span>Void Invoice</span>
+                  </button>
+                )}
+              {invoice.status === 'PENDING' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkUncollectible()}
+                    disabled={uncollecting}
+                    className="btn btn-outline flex items-center gap-2"
+                  >
+                    {uncollecting ? 'Marking…' : 'Mark uncollectible'}
                   </button>
                 )}
               {invoice.status === 'PAID' && isSeller && (
@@ -411,11 +458,36 @@ export default function InvoiceDetailPage() {
                   </div>
                 )}
 
-                {invoice.description && (
+                {invoice.description && !(isSeller && invoice.status === 'PENDING') && (
                   <div className="border-b pb-4">
                     <p className="text-sm text-gray-600 mb-1">Description</p>
                     <p className="text-gray-900">{invoice.description}</p>
                   </div>
+                )}
+
+                {isSeller && invoice.status === 'PENDING' && (
+                  <form
+                    className="border-b pb-4 space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleSaveDescription();
+                    }}
+                  >
+                    <label htmlFor="invoice-description" className="text-sm text-gray-600">
+                      Description
+                    </label>
+                    <textarea
+                      id="invoice-description"
+                      value={descriptionDraft}
+                      onChange={(event) => setDescriptionDraft(event.target.value)}
+                      className="input w-full"
+                      maxLength={500}
+                      rows={3}
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={savingDescription}>
+                      {savingDescription ? 'Saving…' : 'Save description'}
+                    </button>
+                  </form>
                 )}
 
                 {invoice.customerName && (

@@ -1044,6 +1044,44 @@ app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
   }
 });
 
+// Edit a pending invoice description (owning seller only).
+app.patch('/api/invoices/:id', async (req: Request, res: Response) => {
+  try {
+    await runExpirySweep(invoiceService);
+
+    const { id } = req.params;
+    const { sellerPublicKey, description } = req.body ?? {};
+    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
+      return res.status(400).json({
+        success: false,
+        code: 'SELLER_REQUIRED',
+        error: 'sellerPublicKey is required',
+      });
+    }
+    if (typeof description !== 'string' || description.length > 500) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_DESCRIPTION',
+        error: 'description must be a string of at most 500 characters',
+      });
+    }
+
+    const invoice = await invoiceService.updateDescription(id, sellerPublicKey, description);
+
+    res.json({
+      success: true,
+      data: toInvoiceDTO(invoice, { includePrivateContacts: true }),
+    });
+  } catch (error: any) {
+    const status = typeof error.status === 'number' ? error.status : 400;
+    res.status(status).json({
+      success: false,
+      code: error.code,
+      error: error.message || 'Failed to update invoice',
+    });
+  }
+});
+
 // Cancel invoice
 app.post('/api/invoices/:id/cancel', async (req: Request, res: Response) => {
   try {

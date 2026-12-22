@@ -109,6 +109,11 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     return response.data;
   },
 
+  updateDescription: async (id: string, data: { sellerPublicKey: string; description: string }) => {
+    const response = await api.patch(`/invoices/${id}`, data);
+    return response.data;
+  },
+
   cancel: async (id: string, sellerPublicKey: string) => {
     const response = await api.post(`/invoices/${id}/cancel`, {
       sellerPublicKey,
