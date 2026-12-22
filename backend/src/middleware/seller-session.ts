@@ -31,3 +31,18 @@ export function requireSellerSession(config: AuthConfig | undefined): RequestHan
     next();
   };
 }
+
+export function optionalSellerSession(config: AuthConfig | undefined): RequestHandler {
+  return (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store').vary('Authorization');
+    const match = /^Bearer ([^\s]+)$/i.exec(req.get('Authorization') ?? '');
+    if (config && match) {
+      try {
+        req.sellerAccount = verifySellerToken(config, match[1]);
+      } catch {
+        // Invalid credentials get the same public response as anonymous payers.
+      }
+    }
+    next();
+  };
+}

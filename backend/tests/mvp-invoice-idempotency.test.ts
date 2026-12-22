@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-invoice-idempotency.test.ts
  *
@@ -29,7 +30,7 @@ async function create(
   }
   const response = await fetch(`${baseUrl}/api/invoices`, {
     method: 'POST',
-    headers,
+    headers: { ...headers, ...sellerHeaders(body.sellerPublicKey ?? SELLER_A) },
     body: JSON.stringify(body),
   });
   return {

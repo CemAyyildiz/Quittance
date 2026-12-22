@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-verify-tx-successful.test.ts
  *
@@ -77,10 +78,10 @@ function horizonTx(
   };
 }
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };

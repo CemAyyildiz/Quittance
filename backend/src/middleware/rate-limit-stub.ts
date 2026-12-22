@@ -201,7 +201,7 @@ export function sellerCreateRateLimit(options: RateLimitOptions = {}) {
     }
 
     const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
-    const sellerAccount = isMuxedAddress ? extractBaseAddress(sellerKey) : sellerKey;
+    const sellerAccount = req.sellerAccount ?? (isMuxedAddress ? extractBaseAddress(sellerKey) : sellerKey);
     const clientKey = `seller-create|${sellerAccount}`;
 
     if (!consumeRateLimit(clientKey, windowMs, maxRequests, res)) {

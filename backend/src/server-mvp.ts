@@ -1,5 +1,6 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
@@ -65,6 +66,7 @@ import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { createSellerAuthRouter } from './routes/seller-auth';
+import { requireSellerSession, optionalSellerSession } from './middleware/seller-session';
 import { loadAuthConfig } from './services/auth.service';
 import {
   IDEMPOTENCY_KEY_HEADER,
@@ -76,6 +78,27 @@ import {
 dotenv.config();
 
 const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
+const sellerOnly = requireSellerSession(authConfig);
+const sellerIfPresent = optionalSellerSession(authConfig);
+
+function isOwnedSellerAddress(address: string, account: string) {
+  return address === account ||
+    (StrKey.isValidMed25519PublicKey(address) && extractBaseAddress(address) === account);
+}
+
+function invoiceBelongsToSeller(invoice: Invoice, account: string | undefined): boolean {
+  return Boolean(account && isOwnedSellerAddress(invoice.sellerPublicKey, account));
+}
+
+async function loadOwnedInvoice(req: Request) {
+  const invoice = await invoiceService.getInvoiceById(req.params.id);
+  return invoice && invoiceBelongsToSeller(invoice, req.sellerAccount) ? invoice : undefined;
+}
+
+function invoiceNotFound(res: Response) {
+  return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+}
+
 
 const app: Application = express();
 const PORT = process.env.PORT || 3001;
@@ -170,7 +193,7 @@ async function buildCreateInvoiceResponse(invoice: any) {
 // Create invoice (per-seller rate limit on by default).
 // An optional Idempotency-Key header makes a double submit safe: the same
 // seller and key return the original invoice instead of minting a new memo.
-app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Response) => {
+app.post('/api/invoices', sellerOnly, sellerCreateRateLimit(), async (req: Request, res: Response) => {
   try {
     const parsedKey = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER));
     if (!parsedKey.ok) {
@@ -181,6 +204,9 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     }
 
     const validatedData = createInvoiceSchema.parse(req.body);
+    if (extractBaseAddress(validatedData.sellerPublicKey) !== req.sellerAccount) {
+      return res.status(403).json({ success: false, code: 'SELLER_MISMATCH' });
+    }
 
     let invoice: any;
     let replayed = false;
@@ -258,16 +284,16 @@ const backupInvoice = z.object({
 
 // The request body is the JSON array saved by the dashboard. Validate every
 // row and every conflict before writing any row to the in-memory store.
-app.post('/api/invoices/import', (req: Request, res: Response) => {
-  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
+app.post('/api/invoices/import', sellerOnly, (req: Request, res: Response) => {
   const parsed = z.array(backupInvoice).safeParse(req.body);
-  if (!seller.success || !parsed.success) {
-    return res.status(400).json({ success: false, error: 'Invalid invoice backup or sellerPublicKey' });
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: 'Invalid invoice backup' });
   }
 
   const rows = parsed.data;
-  if (rows.some((row) => row.sellerPublicKey !== seller.data)) {
-    return res.status(400).json({ success: false, error: 'Backup contains invoices for another seller' });
+  if (rows.some((row) => row.sellerPublicKey !== req.sellerAccount ||
+      (row.sellerMuxedAddress && !isOwnedSellerAddress(row.sellerMuxedAddress, req.sellerAccount!)))) {
+    return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Backup contains invoices for another seller' });
   }
 
   const ids = new Set<string>();
@@ -325,20 +351,11 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
 // order, so with `:id` first this route was shadowed and every request for
 // it returned "Invoice not found".
 // Get stats (scoped to seller)
-app.get('/api/invoices/stats', async (req: Request, res: Response) => {
+app.get('/api/invoices/stats', sellerOnly, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
-    const { sellerPublicKey } = req.query;
-
-    if (!sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-
-    const stats = await invoiceService.getInvoiceStats(sellerPublicKey as string);
+    const stats = await invoiceService.getInvoiceStats(req.sellerAccount!);
 
     res.json({
       success: true,
@@ -355,24 +372,9 @@ app.get('/api/invoices/stats', async (req: Request, res: Response) => {
 
 // Register static export routes before `/api/invoices/:id` so their paths are
 // not treated as invoice IDs.
-app.get('/api/invoices/export', async (req: Request, res: Response) => {
+app.get('/api/invoices/export', sellerOnly, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
-
-    const sellerPublicKey = req.query.sellerPublicKey;
-    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-    const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
-    if (!seller.success) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid sellerPublicKey',
-      });
-    }
 
     const includeCustomerEmail = req.query.includeCustomerEmail;
     if (
@@ -387,13 +389,13 @@ app.get('/api/invoices/export', async (req: Request, res: Response) => {
     }
 
     const { invoices } = await invoiceService.getInvoicesBySeller(
-      seller.data,
+      req.sellerAccount!,
       undefined,
       MAX_PAGE_LIMIT,
     );
     const backup = createInvoiceBackup(
       invoices,
-      seller.data,
+      req.sellerAccount!,
       includeCustomerEmail === 'true',
     );
 
@@ -409,11 +411,11 @@ app.get('/api/invoices/export', async (req: Request, res: Response) => {
     });
   }
 });
-app.get('/api/invoices/export.csv', handleInvoiceCsvExport);
-app.get('/api/invoices/csv', handleInvoiceCsvExport);
+app.get('/api/invoices/export.csv', sellerOnly, handleInvoiceCsvExport);
+app.get('/api/invoices/csv', sellerOnly, handleInvoiceCsvExport);
 
 // Get invoice by ID
-app.get('/api/invoices/:id', async (req: Request, res: Response) => {
+app.get('/api/invoices/:id', sellerIfPresent, async (req: Request, res: Response) => {
   try {
     // Swept on read as well as on the timer, so a lookup one second after
     // expiry cannot report a stale PENDING while waiting for the next sweep.
@@ -429,10 +431,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
       });
     }
 
-    const sellerPublicKey = req.query.sellerPublicKey;
-    const isSeller =
-      typeof sellerPublicKey === 'string' &&
-      sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
+    const isSeller = invoiceBelongsToSeller(invoice, req.sellerAccount);
 
     res.json({
       success: true,
@@ -447,8 +446,8 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
   }
 });
 
-// Get all invoices (scoped by sellerPublicKey when provided)
-app.get('/api/invoices', async (req: Request, res: Response) => {
+// Get invoices for the signed-in seller.
+app.get('/api/invoices', sellerOnly, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
@@ -458,16 +457,8 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
       createdFrom,
       createdTo,
       cursor,
-      sellerPublicKey,
       search,
     } = req.query;
-
-    if (!sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
 
     const validStatuses = new Set([
       'PENDING',
@@ -557,7 +548,7 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
     const { limit } = parsePaginationQuery(req.query);
 
     const result = await invoiceService.getInvoicesBySeller(
-      sellerPublicKey as string,
+      req.sellerAccount!,
       typeof status === 'string' ? status.toUpperCase() : undefined,
       limit,
       cursor,
@@ -600,25 +591,11 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
 
 // Append-only status history. Seller-scoped: the payer's payment page never
 // calls this endpoint and the rows deliberately carry no customer email.
-app.get('/api/invoices/:id/history', async (req: Request, res: Response) => {
+app.get('/api/invoices/:id/history', sellerOnly, async (req: Request, res: Response) => {
   try {
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
     const { id } = req.params;
-    const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
-
-    if (!sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
 
     const history = await invoiceService.getStatusHistory(id);
     return res.json({ success: true, data: history.map(toStatusHistoryDTO) });
@@ -635,22 +612,12 @@ app.get('/api/invoices/:id/history', async (req: Request, res: Response) => {
 // the full amount; this endpoint is the explicit partial-payment transition.
 // It is a seller-only write AND the hash must be a real, confirmed partial
 // payment to this invoice, otherwise anyone could pad the seller's history.
-app.post('/api/invoices/:id/partial-payment', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/partial-payment', sellerOnly, async (req: Request, res: Response) => {
   try {
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
     const { id } = req.params;
-    const { txHash, sellerPublicKey } = req.body ?? {};
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({
-        success: false,
-        code: VerifyErrorCode.INVOICE_NOT_FOUND,
-        error: VerifyErrorMessages[VerifyErrorCode.INVOICE_NOT_FOUND],
-      });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const { txHash } = req.body ?? {};
     if (invoice.status !== 'PENDING') {
       return res.status(400).json({
         success: false,
@@ -786,18 +753,10 @@ app.post('/api/invoices/:id/partial-payment', async (req: Request, res: Response
 
 // Canonical digest the seller must write on chain. Offered only after payment
 // and only to the owning seller; the server never signs anything.
-app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) => {
+app.get('/api/invoices/:id/proof-digest', sellerOnly, async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
-    const invoice = await invoiceService.getInvoiceById(id);
-
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
     if (invoice.status !== 'PAID') {
       return res.status(400).json({
         success: false,
@@ -822,18 +781,11 @@ app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) =>
 
 // Validate a proposed digest BEFORE the wallet is asked to sign anything.
 // The frontend calls this with the digest it intends to submit on chain.
-app.post('/api/invoices/:id/anchor/prepare', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/anchor/prepare', sellerOnly, async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const { digest, sellerPublicKey } = req.body;
-    const invoice = await invoiceService.getInvoiceById(id);
-
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
+    const { digest } = req.body ?? {};
     if (invoice.status !== 'PAID') {
       return res.status(400).json({
         success: false,
@@ -874,18 +826,12 @@ app.post('/api/invoices/:id/anchor/prepare', async (req: Request, res: Response)
 // Seller-only, and the hash must be a confirmed anchor call for THIS invoice
 // and digest: an unverified hash would let a caller record a fake anchor and
 // permanently block the real one (an invoice anchors at most once).
-app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/anchor', sellerOnly, async (req: Request, res: Response) => {
   try {
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
     const { id } = req.params;
-    const { digest, txHash, sellerPublicKey } = req.body ?? {};
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const { digest, txHash } = req.body ?? {};
     if (!txHash || !/^[0-9a-fA-F]{64}$/.test(txHash)) {
       return res.status(400).json({
         success: false,
@@ -917,7 +863,7 @@ app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
     const check = verifyAnchorTransaction({
       transaction: txDetails.transaction,
       operations: txDetails.operations,
-      sellerPublicKey,
+      sellerPublicKey: req.sellerAccount!,
       contractId,
       invoiceId: invoice.id,
       digest,
@@ -1002,18 +948,12 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
 });
 
 // Duplicate an invoice (owner only). The new invoice is always pending and unpaid.
-app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/duplicate', sellerOnly, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey, copyCustomerEmail = false } = req.body ?? {};
-
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({
-        success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'sellerPublicKey is required',
-      });
-    }
+    const owned = await loadOwnedInvoice(req);
+    if (!owned) return invoiceNotFound(res);
+    const { copyCustomerEmail = false } = req.body ?? {};
     if (typeof copyCustomerEmail !== 'boolean') {
       return res.status(400).json({
         success: false,
@@ -1022,7 +962,7 @@ app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
       });
     }
 
-    const invoice = await invoiceService.duplicateInvoice(id, sellerPublicKey, copyCustomerEmail);
+    const invoice = await invoiceService.duplicateInvoice(id, owned.sellerPublicKey, copyCustomerEmail);
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerPublicKey,
@@ -1051,21 +991,15 @@ app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
 });
 
 // Cancel invoice
-app.post('/api/invoices/:id/cancel', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/cancel', sellerOnly, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
     const { id } = req.params;
-    const { sellerPublicKey } = req.body ?? {};
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({
-        success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'sellerPublicKey is required',
-      });
-    }
+    const owned = await loadOwnedInvoice(req);
+    if (!owned) return invoiceNotFound(res);
 
-    const invoice = await invoiceService.cancelInvoice(id, sellerPublicKey);
+    const invoice = await invoiceService.cancelInvoice(id, owned.sellerPublicKey);
 
     res.json({
       success: true,
@@ -1083,16 +1017,13 @@ app.post('/api/invoices/:id/cancel', async (req: Request, res: Response) => {
 });
 
 // Mark an invoice uncollectible (owning seller only; idempotent).
-app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/uncollectible', sellerOnly, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey } = req.body ?? {};
+    const owned = await loadOwnedInvoice(req);
+    if (!owned) return invoiceNotFound(res);
 
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-
-    const invoice = await invoiceService.markUncollectible(id, sellerPublicKey);
+    const invoice = await invoiceService.markUncollectible(id, owned.sellerPublicKey);
     res.json({ success: true, data: toInvoiceDTO(invoice) });
   } catch (error: any) {
     const status = typeof error.status === 'number' ? error.status : 400;
@@ -1101,17 +1032,10 @@ app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) 
 });
 
 // Send invoice via email (SMTP). Email is delivery only, not a login.
-app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/send', sellerOnly, async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const invoice = await invoiceService.getInvoiceById(id);
-
-    if (!invoice) {
-      return res.status(404).json({
-        success: false,
-        error: 'Invoice not found',
-      });
-    }
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
 
     if (!invoice.customerEmail) {
       return res.status(400).json({
@@ -1154,18 +1078,12 @@ app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
 });
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
-app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/extend-expiry', sellerOnly, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey, expiresAt } = req.body ?? {};
-
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({
-        success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'sellerPublicKey is required',
-      });
-    }
+    const owned = await loadOwnedInvoice(req);
+    if (!owned) return invoiceNotFound(res);
+    const { expiresAt } = req.body ?? {};
 
     if (!expiresAt) {
       return res.status(400).json({
@@ -1175,7 +1093,7 @@ app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) 
       });
     }
 
-    const invoice = await invoiceService.extendExpiry(id, sellerPublicKey, expiresAt);
+    const invoice = await invoiceService.extendExpiry(id, owned.sellerPublicKey, expiresAt);
 
     res.json({
       success: true,
@@ -1499,23 +1417,17 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
   }
 });
 
-// Record an on-chain reversal. The connected seller identity is supplied in
-// the request and every payment field is independently checked against the
+// Record an on-chain reversal for the authenticated seller. The payment
+// fields are independently checked against the
 // original paid invoice before its status changes.
-app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
+app.post('/api/invoices/:id/refund', sellerOnly, async (req: Request, res: Response) => {
   try {
+    const invoice = await loadOwnedInvoice(req);
+    if (!invoice) return invoiceNotFound(res);
     const { id } = req.params;
-    const { sellerPublicKey, refundTxHash } = req.body ?? {};
-    if (!sellerPublicKey || !refundTxHash) {
-      return res.status(400).json({ success: false, code: 'REFUND_FIELDS_REQUIRED', error: 'sellerPublicKey and refundTxHash are required' });
-    }
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
-    }
-    if (invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Only the invoice seller can record a refund' });
+    const { refundTxHash } = req.body ?? {};
+    if (!refundTxHash) {
+      return res.status(400).json({ success: false, code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash is required' });
     }
     if (invoice.status === 'REFUNDED') {
       return res.status(400).json({ success: false, code: 'ALREADY_REFUNDED', error: 'Invoice has already been refunded' });
@@ -1654,10 +1566,8 @@ function csvEscapeBackend(value: unknown): string {
 async function handleInvoiceCsvExport(req: Request, res: Response) {
   try {
     await runExpirySweep(invoiceService);
-    const { sellerPublicKey, status } = req.query;
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({ success: false, error: 'sellerPublicKey query parameter is required' });
-    }
+    const { status } = req.query;
+    const sellerPublicKey = req.sellerAccount!;
 
     const exportStatus = typeof status === 'string' && status ? status.toLowerCase() : 'paid';
     if (exportStatus !== 'paid' && exportStatus !== 'all') {

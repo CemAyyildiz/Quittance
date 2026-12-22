@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'http';
 import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
@@ -20,10 +21,12 @@ const { default: memoryStorage } = await import('../src/storage/memory-storage')
 let server: Server;
 let baseUrl: string;
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, session: string | null = SELLER) {
+  const key = (body as { sellerPublicKey?: string } | undefined)?.sellerPublicKey;
+  const account = key && [SELLER, SELLER_MUXED, OTHER_MUXED].includes(key) ? key : session ?? undefined;
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(account, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };

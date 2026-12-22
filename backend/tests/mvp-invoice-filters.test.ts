@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Server } from 'http';
 
@@ -37,7 +38,7 @@ function seedInvoice({
 }
 
 async function get(path: string) {
-  const response = await fetch(`${baseUrl}${path}`);
+  const response = await fetch(`${baseUrl}${path}`, { headers: sellerHeaders(SELLER) });
   return { status: response.status, body: (await response.json()) as any };
 }
 
