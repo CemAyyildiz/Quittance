@@ -230,8 +230,8 @@ class InvoiceService {
       SELECT 
         COUNT(*) as total_invoices,
         SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END) as paid_invoices,
-        SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) as pending_invoices,
-        SUM(CASE WHEN status = 'EXPIRED' THEN 1 ELSE 0 END) as expired_invoices,
+        SUM(CASE WHEN status = 'PENDING' AND (expires_at IS NULL OR expires_at > NOW()) THEN 1 ELSE 0 END) as pending_invoices,
+        SUM(CASE WHEN status = 'EXPIRED' OR (status = 'PENDING' AND expires_at IS NOT NULL AND expires_at <= NOW()) THEN 1 ELSE 0 END) as expired_invoices,
         SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END) as total_revenue,
         asset_code
       FROM invoices
