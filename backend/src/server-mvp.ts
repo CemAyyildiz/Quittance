@@ -64,6 +64,7 @@ import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
 import { STELLAR_NETWORK } from './config/stellar';
+import { createSellerAuthRouter } from './routes/seller-auth';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -116,6 +117,9 @@ app.get('/', (req: Request, res: Response) => {
     smtp: isSmtpConfigured(),
   });
 });
+
+// Seller wallet authentication (challenge, token, session)
+app.use('/api/auth', createSellerAuthRouter());
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
