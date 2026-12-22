@@ -15,7 +15,7 @@ import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
 import { openInvoicePDF } from '@/lib/export';
-import { submitAnchorTransaction } from '@/lib/anchor';
+import { configuredReceiptAnchorId, submitAnchorTransaction } from '@/lib/anchor';
 import { useCountdown } from '@/lib/useCountdown';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
 import { toast } from 'sonner';
@@ -165,7 +165,8 @@ export default function InvoiceDetailPage() {
       }
 
       const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet);
-      const contractId = preparedResult.data?.contractId;
+      const contractId = process.env.NEXT_PUBLIC_RECEIPT_ANCHOR_CONTRACT_ID?.trim() ||
+        preparedResult.data?.contractId || configuredReceiptAnchorId();
       if (typeof contractId !== 'string' || !contractId) {
         throw new Error('Receipt anchoring contract is not configured');
       }

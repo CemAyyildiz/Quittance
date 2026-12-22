@@ -113,3 +113,35 @@ itself). The workflow is path-filtered so PRs that only touch `frontend/`,
 
 [cargo-workspace]: https://doc.rust-lang.org/book/ch14-03-cargo-workspaces.html
 [rust]: https://www.rust-lang.org/tools/install
+
+### Receipt anchor deployment
+
+Install Stellar CLI 27.0.0, Rust's `wasm32v1-none` target, Node and jq. Run
+`npm ci --prefix backend` for the SDK used to read the instance ledger.
+The deployment scripts build only the receipt anchor because the other
+crates are example contracts and application-specific helpers.
+
+```sh
+scripts/contracts/build.sh
+scripts/contracts/bindings.sh
+QUITTANCE_DEPLOYER_IDENTITY=my-testnet-key scripts/contracts/deploy.sh testnet quittance_receipt_hash
+scripts/contracts/verify.sh testnet quittance_receipt_hash
+```
+
+The deployer can be a Stellar CLI identity or a seed in the
+`STELLAR_ACCOUNT` environment variable. Use a funded account on the
+selected network. `scripts/contracts/config.json` holds the RPC defaults
+and per-network constructor arguments. Set `STELLAR_RPC_URL` to use a
+different RPC on the same network. For local verification, start a
+Stellar Quickstart instance in local mode and use the `local` network argument.
+
+The manifest records the current contract and its deployment history.
+Repeated deployment reuses an existing instance when the Wasm and
+constructor settings match. Set `QUITTANCE_DEPLOYMENT_MANIFEST` to use an
+alternate manifest in a temporary environment. The frontend and backend
+use the configured network's committed contract ID. Use
+`NEXT_PUBLIC_RECEIPT_ANCHOR_CONTRACT_ID` and `RECEIPT_ANCHOR_CONTRACT_ID`
+to override it. `NEXT_PUBLIC_STELLAR_RPC_URL` sets a custom browser RPC.
+
+CI checks the binding derived from the compiled Wasm and deploys to its
+own local Quickstart container.

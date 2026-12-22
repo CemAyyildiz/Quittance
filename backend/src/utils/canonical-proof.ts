@@ -8,7 +8,11 @@
  */
 import { createHash } from 'crypto';
 
-import { NETWORK_PASSPHRASE } from '../config/stellar';
+import testnetDeployment from '../../../deployments/testnet.json';
+import publicDeployment from '../../../deployments/public.json';
+import localDeployment from '../../../deployments/local.json';
+
+import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from '../config/stellar';
 import { amountToStroops } from './amount-compare';
 
 export const RECEIPT_DOMAIN = 'Quittance/ReceiptHash/v1/STELLAR';
@@ -121,5 +125,9 @@ export function canonicalDigestMatches(
 /** Configured Soroban contract id the seller calls to write the anchor. */
 export function getAnchorContractId(): string | undefined {
   const id = process.env.RECEIPT_ANCHOR_CONTRACT_ID || process.env.ANCHOR_CONTRACT_ID;
-  return id && id.trim() !== '' ? id.trim() : undefined;
+  if (id?.trim()) return id.trim();
+  const manifests = { TESTNET: testnetDeployment, PUBLIC: publicDeployment, LOCAL: localDeployment };
+  const deployment = manifests[STELLAR_NETWORK as keyof typeof manifests] as
+    { contracts: Record<string, { current?: { contractId?: string } }> } | undefined;
+  return deployment?.contracts.quittance_receipt_hash?.current?.contractId;
 }

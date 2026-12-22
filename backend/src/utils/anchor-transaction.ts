@@ -9,6 +9,10 @@
  * network access so it can be unit-tested with plain objects.
  */
 import * as StellarSdk from '@stellar/stellar-sdk';
+import binding from '../../../contracts/bindings/receipt-anchor.json';
+import { NETWORK_PASSPHRASE } from '../config/stellar';
+
+const anchorSpec = new StellarSdk.contract.Spec(binding.entries);
 
 export type AnchorTransactionFailure =
   | 'TRANSACTION_FAILED'
@@ -19,78 +23,59 @@ export type AnchorTransactionCheck =
   | { ok: true }
   | { ok: false; reason: AnchorTransactionFailure };
 
-/** Decode a Horizon ScVal argument (base64 XDR string) safely. */
-function decodeArg(arg: unknown): StellarSdk.xdr.ScVal | undefined {
-  if (typeof arg !== 'string') return undefined;
-  try {
-    return StellarSdk.xdr.ScVal.fromXDR(arg, 'base64');
-  } catch {
-    return undefined;
-  }
-}
-
-function scValString(value: StellarSdk.xdr.ScVal | undefined): string | undefined {
-  if (!value) return undefined;
-  try {
-    const raw = value.str();
-    return Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
-  } catch {
-    return undefined;
-  }
-}
-
-function scValHex(value: StellarSdk.xdr.ScVal | undefined): string | undefined {
-  if (!value) return undefined;
-  try {
-    return value.bytes().toString('hex');
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * True when `operations` contains the `anchor(invoice_id, digest)` invocation
- * for `contractId` with exactly the expected arguments.
- */
-export function anchorOperationMatches(input: {
-  operations: any[];
+type AnchorArguments = {
   contractId: string;
   invoiceId: string;
   digest: string;
-}): AnchorTransactionCheck {
-  const expectedDigest = input.digest.trim().toLowerCase();
+  sellerPublicKey: string;
+};
 
+function expectedArguments(input: AnchorArguments) {
+  return anchorSpec.funcArgsToScVals('anchor', {
+    seller: input.sellerPublicKey,
+    invoice_id: input.invoiceId,
+    digest: Buffer.from(input.digest, 'hex'),
+  }).map((argument) => argument.toXDR('base64'));
+}
+
+function sameArguments(expected: string[], observed: unknown[]) {
+  return expected.length === observed.length && expected.every((argument, index) => argument === observed[index]);
+}
+
+export function anchorOperationMatches(input: AnchorArguments & { operations: any[] }): AnchorTransactionCheck {
+  const expected = expectedArguments(input);
   for (const operation of input.operations ?? []) {
-    if (operation?.type !== 'invoke_host_function') continue;
-
-    const fn = operation.function;
-    const invoke = fn?.invoke_contract;
-    if (!invoke) continue;
-
-    const contractId = invoke.contract_id ?? invoke.contract;
-    if (contractId !== input.contractId) continue;
-
-    const functionName = invoke.function_name;
-    if (functionName !== 'anchor') continue;
-
-    const args: unknown[] = invoke.args ?? [];
-    const invoiceId = scValString(decodeArg(args[0]));
-    if (invoiceId !== input.invoiceId) continue;
-
-    const digest = scValHex(decodeArg(args[1]));
-    if (digest !== expectedDigest) continue;
-
-    return { ok: true };
+    const call = operation?.function?.invoke_contract;
+    if (operation?.type === 'invoke_host_function' &&
+        (call?.contract_id ?? call?.contract) === input.contractId &&
+        call.function_name === 'anchor' && sameArguments(expected, call.args ?? [])) {
+      return { ok: true };
+    }
   }
-
   return { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+}
+
+function anchorEnvelopeMatches(input: AnchorArguments, envelope: string): boolean {
+  const expected = expectedArguments(input);
+  const decoded = StellarSdk.TransactionBuilder.fromXDR(envelope, NETWORK_PASSPHRASE);
+  const transaction = decoded instanceof StellarSdk.FeeBumpTransaction ? decoded.innerTransaction : decoded;
+  if (transaction.source !== input.sellerPublicKey) return false;
+  return transaction.operations.some((operation) => {
+    if (operation.type !== 'invokeHostFunction' || operation.func.switch().name !== 'hostFunctionTypeInvokeContract') {
+      return false;
+    }
+    const call = operation.func.invokeContract();
+    return StellarSdk.Address.fromScAddress(call.contractAddress()).toString() === input.contractId &&
+      call.functionName().toString() === 'anchor' &&
+      sameArguments(expected, call.args().map((argument) => argument.toXDR('base64')));
+  });
 }
 
 /**
  * Validate a Horizon transaction receipt as the anchor for this invoice.
  *
  * The transaction must be successful, sourced by the owning seller's wallet,
- * and contain the expected `anchor(invoice_id, digest)` contract call.
+ * and contain the expected `anchor(seller, invoice_id, digest)` contract call.
  */
 export function verifyAnchorTransaction(input: {
   transaction: any;
@@ -102,20 +87,22 @@ export function verifyAnchorTransaction(input: {
 }): AnchorTransactionCheck {
   const { transaction } = input;
 
-  if (!transaction || transaction.successful === false) {
+  if (!transaction || transaction.successful !== true) {
     return { ok: false, reason: 'TRANSACTION_FAILED' };
   }
 
-  if (transaction.source_account && transaction.source_account !== input.sellerPublicKey) {
+  if (transaction.source_account !== input.sellerPublicKey) {
     return { ok: false, reason: 'WRONG_SOURCE' };
   }
 
-  const match = anchorOperationMatches({
-    operations: input.operations,
-    contractId: input.contractId,
-    invoiceId: input.invoiceId,
-    digest: input.digest,
-  });
-
-  return match.ok ? match : { ok: false, reason: match.reason };
+  try {
+    if (typeof transaction.envelope_xdr === 'string') {
+      return anchorEnvelopeMatches(input, transaction.envelope_xdr)
+        ? { ok: true }
+        : { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+    }
+    return anchorOperationMatches(input);
+  } catch {
+    return { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+  }
 }
