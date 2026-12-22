@@ -498,12 +498,18 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
         throw new Error('Date filters must be valid date strings');
       }
 
-      const date = new Date(value);
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      // Timestamps need an explicit timezone; otherwise Date uses the server's.
+      if (!dateOnly && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+        throw new Error('Date filters must be valid date strings');
+      }
+
+      const date = new Date(dateOnly ? `${value}T00:00:00.000Z` : value);
       if (Number.isNaN(date.getTime())) {
         throw new Error('Date filters must be valid date strings');
       }
 
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      if (dateOnly) {
         if (date.toISOString().slice(0, 10) !== value) {
           throw new Error('Date filters must be valid date strings');
         }
