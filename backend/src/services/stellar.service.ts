@@ -82,7 +82,72 @@ export interface HorizonHealthResult {
 /** Default probe timeout — slow Horizon must become 503, not a hung request. */
 const HORIZON_HEALTH_TIMEOUT_MS = 3000;
 
+/** Brief per-account cache so repeated sign-ins do not multiply Horizon traffic. */
+const ACCOUNT_AUTH_CACHE_TTL_MS = 15_000;
+
+/** On-ledger signers and thresholds used to authenticate a seller account. */
+export interface AccountAuthState {
+  exists: boolean;
+  medThreshold: number;
+  signers: Array<{ key: string; weight: number; type: string }>;
+}
+
+interface AccountAuthCacheEntry {
+  expiresAt: number;
+  state: AccountAuthState;
+}
+
 class StellarService {
+  private readonly accountAuthCache = new Map<string, AccountAuthCacheEntry>();
+
+  /** Drop cached signer lookups. Used by tests and after a known ledger change. */
+  clearAccountAuthCache(): void {
+    this.accountAuthCache.clear();
+  }
+
+  /**
+   * Load the account's signers and medium threshold for seller authentication.
+   *
+   * A 404 means the account is not on the ledger yet (`exists: false`). Any
+   * other Horizon failure is `HorizonUnavailableError` so callers never treat
+   * an outage as an unfunded account.
+   */
+  async loadAccountAuthState(publicKey: string): Promise<AccountAuthState> {
+    const cached = this.accountAuthCache.get(publicKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.state;
+    }
+
+    let state: AccountAuthState;
+    try {
+      const account = await server.loadAccount(publicKey);
+      state = {
+        exists: true,
+        medThreshold: Number(account.thresholds?.med_threshold ?? 0),
+        signers: (account.signers ?? []).map((signer) => ({
+          key: signer.key,
+          weight: Number(signer.weight ?? 0),
+          type: String(signer.type ?? ''),
+        })),
+      };
+    } catch (error: any) {
+      const status = error?.response?.status ?? error?.status;
+      const notFound =
+        status === 404 || /not\s*found|not_found/i.test(String(error?.message ?? ''));
+      if (notFound) {
+        state = { exists: false, medThreshold: 0, signers: [] };
+      } else {
+        throw new HorizonUnavailableError(error);
+      }
+    }
+
+    this.accountAuthCache.set(publicKey, {
+      expiresAt: Date.now() + ACCOUNT_AUTH_CACHE_TTL_MS,
+      state,
+    });
+    return state;
+  }
+
   /**
    * Probe Horizon with a short timeout via the root endpoint.
    * Returns the latest ledger sequence on success; never throws.
