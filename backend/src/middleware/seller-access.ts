@@ -12,6 +12,12 @@ import {
   SellerSessionError,
   verifySellerSession,
 } from '../auth/seller-session';
+import { NETWORK_PASSPHRASE } from '../config/stellar';
+import {
+  loadAuthConfig,
+  verifyWalletToken,
+  WalletSessionError,
+} from '../services/wallet-session';
 import { getSellerDelegateStore } from '../storage/seller-delegates';
 
 export interface SellerAccess {
@@ -50,6 +56,21 @@ function stampSellerOnRequest(req: Request, sellerAccount: string): void {
     }
     req.body.sellerPublicKey = sellerAccount;
   }
+}
+
+/** Accept a wallet-signed session, and the test HMAC session used by unit tests. */
+function verifySessionAccount(token: string): string {
+  if (token.split('.').length === 3) {
+    const config = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
+    if (!config) throw new SellerSessionError('INVALID_SESSION');
+    try {
+      return verifyWalletToken(config, token);
+    } catch (error) {
+      const code = error instanceof WalletSessionError ? error.code : 'INVALID_SESSION';
+      throw new SellerSessionError(code === 'EXPIRED_SESSION' ? 'EXPIRED_SESSION' : 'INVALID_SESSION');
+    }
+  }
+  return verifySellerSession(token);
 }
 
 async function resolveRole(
@@ -93,7 +114,7 @@ export async function sellerAccessMiddleware(
 
   let sessionAccount: string;
   try {
-    sessionAccount = verifySellerSession(token);
+    sessionAccount = verifySessionAccount(token);
   } catch (error) {
     const code = error instanceof SellerSessionError ? error.code : 'INVALID_SESSION';
     res.status(401).json({ success: false, code, error: 'Seller session is invalid' });

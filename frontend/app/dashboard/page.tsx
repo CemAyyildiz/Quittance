@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { importInvoiceBackup, invoiceApi, roleAllows, sellerApi, setActingForAccount, type SellerMembership, type SellerRole } from '@/lib/api';
+import { importInvoiceBackup, invoiceApi, roleAllows, sellerApi, setActingForAccount, setSellerSessionToken, type SellerMembership, type SellerRole } from '@/lib/api';
+import { signInSeller } from '@/lib/seller-session';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import WalletConnect from '@/components/WalletConnect';
@@ -69,10 +70,12 @@ export default function DashboardPage() {
     setActingForAccount(null);
     if (!connected || !publicKey || typeof sellerApi?.getMemberships !== 'function') {
       setMemberships([]);
+      setSellerSessionToken(null);
       return;
     }
     let cancelled = false;
-    sellerApi.getMemberships()
+    signInSeller(publicKey)
+      .then(() => sellerApi.getMemberships())
       .then((result) => {
         if (!cancelled) setMemberships(result.data ?? []);
       })

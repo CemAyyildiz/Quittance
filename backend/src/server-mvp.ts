@@ -63,7 +63,9 @@ import {
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
-import { STELLAR_NETWORK } from './config/stellar';
+import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
+import { createWalletAuthRouter } from './routes/wallet-auth';
+import { loadAuthConfig } from './services/wallet-session';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -80,6 +82,7 @@ const app: Application = express();
 const PORT = process.env.PORT || 3001;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
 const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
+const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 /** Map invoices through the DTO helper with the configured Stellar network. */
 function toInvoiceDTO(
@@ -102,6 +105,9 @@ app.use(express.urlencoded({ extended: true }));
 // Rate limiting (opt-in — enabled only when RATE_LIMIT_ENABLED=true)
 app.use(rateLimitIfEnabled());
 app.use(requestId);
+// Wallet session for seller delegation. The full seller challenge flow from
+// #1284 is not on main yet; this is the minimum signed session delegation needs.
+app.use('/api/auth', createWalletAuthRouter(authConfig));
 app.use((req: Request, res: Response, next: NextFunction) => {
   void sellerAccessMiddleware(req, res, next).catch(next);
 });

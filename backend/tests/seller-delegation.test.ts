@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, WebAuth } from '@stellar/stellar-sdk';
 import app from '../src/server-mvp';
 import memoryStorage from '../src/storage/memory-storage';
 import { issueSellerSession } from '../src/auth/seller-session';
+import { loadAuthConfig, type AuthConfig } from '../src/services/wallet-session';
+import { NETWORK_PASSPHRASE } from '../src/config/stellar';
 import { resetSellerDelegateStore } from '../src/storage/seller-delegates';
 import {
   SELLER_ROUTE_ROLES,
@@ -23,6 +25,7 @@ const viewer = Keypair.random().publicKey();
 const operator = Keypair.random().publicKey();
 const manager = Keypair.random().publicKey();
 const stranger = Keypair.random().publicKey();
+const authConfig = loadAuthConfig({ NODE_ENV: 'test' }, NETWORK_PASSPHRASE) as AuthConfig;
 
 function auth(account: string, actingFor?: string) {
   const { token } = issueSellerSession(account);
@@ -246,6 +249,41 @@ describe('seller delegation', () => {
       .get(`/api/invoices/${invoiceB.id}/history`)
       .set(auth(viewer, sellerA))
       .expect(403);
+  });
+
+  it('accepts a wallet-signed session for memberships and rejects a replayed challenge', async () => {
+    const account = Keypair.random();
+    const challengeResponse = await request(app)
+      .get('/api/auth/challenge')
+      .query({ account: account.publicKey() })
+      .expect(200);
+    const challenge = WebAuth.readChallengeTx(
+      challengeResponse.body.transaction,
+      authConfig.signer.publicKey(),
+      NETWORK_PASSPHRASE,
+      authConfig.domain,
+      authConfig.domain,
+    ).tx;
+    challenge.sign(account);
+    const signed = challenge.toXDR();
+
+    const tokenResponse = await request(app)
+      .post('/api/auth/token')
+      .send({ transaction: signed })
+      .expect(200);
+
+    const memberships = await request(app)
+      .get('/api/seller/memberships')
+      .set({ Authorization: `Bearer ${tokenResponse.body.token}` })
+      .expect(200);
+    expect(memberships.body.data).toEqual([
+      { sellerAccount: account.publicKey(), role: 'owner' },
+    ]);
+
+    await request(app)
+      .post('/api/auth/token')
+      .send({ transaction: signed })
+      .expect(401);
   });
 
   it('does not rewrite history rows that name a removed delegate', async () => {

@@ -23,6 +23,10 @@ vi.mock('@/lib/api', async () => {
   };
 });
 
+vi.mock('@/lib/seller-session', () => ({
+  signInSeller: vi.fn().mockResolvedValue('session-token'),
+}));
+
 vi.mock('@/lib/store', () => ({
   useWalletStore: vi.fn(),
 }));

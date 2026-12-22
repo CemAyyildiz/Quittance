@@ -17,6 +17,11 @@ vi.mock('@/lib/api', () => ({
   sellerApi: { getMemberships: vi.fn().mockResolvedValue({ data: [] }) },
   roleAllows: () => true,
   setActingForAccount: vi.fn(),
+  setSellerSessionToken: vi.fn(),
+}));
+
+vi.mock('@/lib/seller-session', () => ({
+  signInSeller: vi.fn().mockResolvedValue('session-token'),
 }));
 
 vi.mock('@/lib/store', () => ({
