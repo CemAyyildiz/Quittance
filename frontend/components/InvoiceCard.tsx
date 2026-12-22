@@ -11,8 +11,8 @@ import AssetLogo from './AssetLogo';
 import MemoChip from './MemoChip';
 import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
-import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useMarkUncollectible } from '@/lib/queries/invoice-queries';
+import { useWalletAddress } from '@/lib/store';
 
 interface Invoice {
   id: string;
@@ -41,9 +41,12 @@ interface InvoiceCardProps {
 }
 
 export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
-  const { publicKey } = useWalletStore();
+  const publicKey = useWalletAddress();
   const [confirmUncollectible, setConfirmUncollectible] = useState(false);
-  const [markingUncollectible, setMarkingUncollectible] = useState(false);
+  // Optimistic mutation (#1265): the dashboard list/stats update
+  // immediately and roll back if the server rejects the change.
+  const markUncollectible = useMarkUncollectible();
+  const markingUncollectible = markUncollectible.isPending;
   const statusColor = getStatusColor(invoice.status);
   const paymentUrl = `${window.location.origin}/pay/${invoice.id}`;
   const timeRemaining = useCountdown(invoice.status === 'PENDING' ? invoice.expiresAt : null);
@@ -83,16 +86,16 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
       setConfirmUncollectible(false);
       return;
     }
-    setMarkingUncollectible(true);
     try {
-      await invoiceApi.markUncollectible(invoice.id, publicKey);
+      await markUncollectible.mutateAsync({
+        id: invoice.id,
+        sellerPublicKey: publicKey,
+      });
       toast.success('Invoice marked uncollectible');
       setConfirmUncollectible(false);
       onUpdated?.();
     } catch {
       toast.error('Could not mark invoice uncollectible');
-    } finally {
-      setMarkingUncollectible(false);
     }
   };
 

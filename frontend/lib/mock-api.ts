@@ -2,7 +2,26 @@
 
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      const error = new Error('Mock request was aborted');
+      error.name = 'AbortError';
+      reject(error);
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        const error = new Error('Mock request was aborted');
+        error.name = 'AbortError';
+        reject(error);
+      },
+      { once: true },
+    );
+  });
 
 type MockInvoice = {
   id: string;
@@ -85,6 +104,12 @@ const mockInvoices: MockInvoice[] = [
   },
 ];
 
+/** Completed mock batches by `${seller}|${key}`, for idempotent replay. */
+const mockBatchIdempotency = new Map<
+  string,
+  { fingerprint: string; result: { success: true; data: any } }
+>();
+
 export const mockInvoiceApi = {
   create: async (data: any, _options?: { idempotencyKey?: string }) => {
     await delay(1000); // Simulate network delay
@@ -124,8 +149,130 @@ export const mockInvoiceApi = {
     };
   },
 
-  getById: async (id: string) => {
+  /**
+   * Atomic batch create (#1266), mirroring the backend contract: seller
+   * match per row, memo uniqueness within the batch and against pending
+   * mock invoices, generated memos, credit-asset issuer required, and
+   * idempotent replay under the same key (a different batch under the
+   * same key is a conflict). Errors carry `rowErrors` like the API body.
+   */
+  createBatch: async (
+    sellerPublicKey: string,
+    invoices: any[],
+    options?: { idempotencyKey?: string },
+  ) => {
     await delay(500);
+    const fingerprint = JSON.stringify(invoices);
+    const scope = options?.idempotencyKey
+      ? `${sellerPublicKey}|${options.idempotencyKey}`
+      : undefined;
+    if (scope) {
+      const previous = mockBatchIdempotency.get(scope);
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) {
+          throw Object.assign(
+            new Error('Idempotency-Key was already used with a different batch of invoices.'),
+            { code: 'IDEMPOTENCY_KEY_REUSED', rowErrors: [] },
+          );
+        }
+        return previous.result;
+      }
+    }
+
+    const pendingMemos = new Set(
+      mockInvoices.filter((inv) => inv.status === 'PENDING').map((inv) => inv.memo),
+    );
+    const claimed = new Set<string>();
+    const rowErrors: Array<{ index: number; fields: Record<string, string[]> }> = [];
+
+    invoices.forEach((row: any, index: number) => {
+      const fields: Record<string, string[]> = {};
+      if (row.sellerPublicKey && row.sellerPublicKey !== sellerPublicKey) {
+        fields.sellerPublicKey = ['Invoice seller must match the batch seller account.'];
+      }
+      if (!(Number(row.amount) > 0)) {
+        fields.amount = ['Amount must be a positive decimal'];
+      }
+      const assetCode = (row.assetCode || 'XLM').toUpperCase();
+      if (assetCode !== 'XLM' && !row.assetIssuer) {
+        fields.assetIssuer = [`${assetCode} requires an asset issuer`];
+      }
+      if (row.memo) {
+        if (claimed.has(row.memo)) {
+          fields.memo = ['This memo is used by another row in this batch.'];
+        } else if (pendingMemos.has(row.memo)) {
+          fields.memo = ['This memo is already used by a pending invoice.'];
+        }
+        claimed.add(row.memo);
+      }
+      if (Object.keys(fields).length > 0) rowErrors.push({ index, fields });
+    });
+
+    if (rowErrors.length > 0) {
+      throw Object.assign(new Error('Some rows are invalid; no invoices were created.'), {
+        code: 'BATCH_VALIDATION_FAILED',
+        rowErrors,
+      });
+    }
+
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const created = invoices.map((row: any, index: number) => {
+      let memo = row.memo;
+      if (!memo) {
+        do {
+          memo = `INV-${Date.now().toString(36).toUpperCase()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)
+            .toUpperCase()}${index}`;
+        } while (pendingMemos.has(memo) || claimed.has(memo));
+        claimed.add(memo);
+      }
+      const invoice: MockInvoice = {
+        id: Math.random().toString(36).slice(2, 11),
+        amount: Number(row.amount),
+        assetCode: (row.assetCode || 'XLM').toUpperCase(),
+        assetIssuer:
+          (row.assetCode || 'XLM').toUpperCase() === 'XLM' ? undefined : row.assetIssuer,
+        description: row.description || '',
+        customerName: row.customerName || '',
+        customerEmail: row.customerEmail,
+        status: 'PENDING',
+        memo,
+        sellerPublicKey,
+        createdAt: new Date().toISOString(),
+        expiresAt:
+          row.expiresAt ||
+          new Date(Date.now() + (row.expiresInDays || 7) * 24 * 60 * 60 * 1000).toISOString(),
+      };
+      return {
+        invoice,
+        paymentUrl: `${origin}/pay/${invoice.id}`,
+        stellarPaymentUri: buildStellarPaymentUri(
+          sellerPublicKey,
+          invoice.amount.toString(),
+          invoice.assetCode,
+          invoice.memo,
+          invoice.assetIssuer,
+        ),
+      };
+    });
+    // Insert only after every row validated: all or none, input order kept
+    // in the response (the list itself is newest-first).
+    for (const { invoice } of [...created].reverse()) {
+      mockInvoices.unshift(invoice);
+    }
+
+    const result = {
+      success: true as const,
+      data: { count: created.length, invoices: created },
+    };
+    if (scope) mockBatchIdempotency.set(scope, { fingerprint, result });
+    return result;
+  },
+
+  getById: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     const invoice = mockInvoices.find(inv => inv.id === id);
     
     if (!invoice) {
@@ -138,8 +285,8 @@ export const mockInvoiceApi = {
     };
   },
 
-  getAll: async (params?: any) => {
-    await delay(700);
+  getAll: async (params?: any, options?: { signal?: AbortSignal }) => {
+    await delay(700, options?.signal);
     let filtered = [...mockInvoices];
 
     if (params?.status && params.status !== 'ALL') {
@@ -165,8 +312,8 @@ export const mockInvoiceApi = {
     };
   },
 
-  getHistory: async (id: string, _sellerPublicKey?: string) => {
-    await delay(200);
+  getHistory: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(200, options?.signal);
     const invoice = mockInvoices.find((inv) => inv.id === id);
     return {
       success: true,
@@ -191,8 +338,8 @@ export const mockInvoiceApi = {
     return { success: true, data: {} };
   },
 
-  getPaymentInfo: async (id: string) => {
-    await delay(500);
+  getPaymentInfo: async (id: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     const invoice = mockInvoices.find(inv => inv.id === id);
     
     if (!invoice) {
@@ -297,6 +444,19 @@ export const mockInvoiceApi = {
     return { success: true, data: invoice };
   },
 
+  extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {
+    await delay(500);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice || invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Only the owning seller can extend this invoice');
+    }
+    if (invoice.status !== 'PENDING') {
+      throw new Error('Only a pending invoice can be extended');
+    }
+    invoice.expiresAt = data.expiresAt;
+    return { success: true, data: invoice };
+  },
+
   refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
@@ -325,8 +485,8 @@ export const mockInvoiceApi = {
     };
   },
 
-  getStats: async () => {
-    await delay(500);
+  getStats: async (_sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     
     const stats = {
       total_invoices: mockInvoices.length,

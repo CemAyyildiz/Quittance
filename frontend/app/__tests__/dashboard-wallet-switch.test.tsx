@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { renderWithTestCache } from './test-query-provider';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const FIRST_WALLET = 'GFIRSTWALLET';
 const SECOND_WALLET = 'GSECONDWALLET';
@@ -17,7 +18,10 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+  // The query cache registers its account-change clearer here (#1265).
+  registerAccountScopedClearer: vi.fn(() => () => undefined),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -52,10 +56,10 @@ function invoice(id: string, sellerPublicKey: string) {
 }
 
 function connectWallet(publicKey: string | null) {
-  vi.mocked(useWalletStore).mockReturnValue({
-    connected: publicKey !== null,
-    publicKey,
-  } as never);
+  vi.mocked(useWalletAddress).mockReturnValue(publicKey);
+  vi.mocked(useWalletStatus).mockReturnValue(
+    publicKey !== null ? 'connected' : 'disconnected',
+  );
 }
 
 afterEach(() => {
@@ -80,12 +84,12 @@ describe('dashboard wallet switching', () => {
 
   it('removes the previous wallet invoice after Freighter switches accounts', async () => {
     connectWallet(FIRST_WALLET);
-    const view = render(<DashboardPage />);
+    const view = renderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('first-wallet-invoice')).toBeInTheDocument();
 
     connectWallet(SECOND_WALLET);
-    view.rerender(<DashboardPage />);
+    view.rerenderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('second-wallet-invoice')).toBeInTheDocument();
     await waitFor(() =>
@@ -93,14 +97,24 @@ describe('dashboard wallet switching', () => {
     );
   });
 
+  it('shows a neutral checking state, not a connect prompt or invoices, while the wallet is unknown', async () => {
+    vi.mocked(useWalletAddress).mockReturnValue(null);
+    vi.mocked(useWalletStatus).mockReturnValue('unknown');
+    renderWithTestCache(<DashboardPage />);
+
+    expect(await screen.findByText(/checking wallet/i)).toBeInTheDocument();
+    expect(screen.queryByText('Connect your wallet')).not.toBeInTheDocument();
+    expect(invoiceApi.getAll).not.toHaveBeenCalled();
+  });
+
   it('clears the list when the wallet disconnects', async () => {
     connectWallet(FIRST_WALLET);
-    const view = render(<DashboardPage />);
+    const view = renderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('first-wallet-invoice')).toBeInTheDocument();
 
     connectWallet(null);
-    view.rerender(<DashboardPage />);
+    view.rerenderWithTestCache(<DashboardPage />);
 
     await waitFor(() =>
       expect(screen.queryByText('first-wallet-invoice')).not.toBeInTheDocument(),

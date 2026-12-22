@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'motion/react';
 import InvoiceForm from '@/components/InvoiceForm';
@@ -9,11 +9,10 @@ import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import AssetLogo from '@/components/AssetLogo';
 import NetworkBadge from '@/components/NetworkBadge';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import { Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { shareInvoiceByEmail } from '@/lib/export';
-import { checkWalletConnection } from '@/lib/stellar';
 import {
   FREIGHTER_INSTALL_URL,
   shouldShowFreighterInstallGuidance,
@@ -39,10 +38,12 @@ function FreighterInstallGuidance() {
 export default function HomePage() {
   const [createdInvoice, setCreatedInvoice] = useState<any>(null);
   const [freighterUnavailable, setFreighterUnavailable] = useState(false);
-  const { publicKey, connected } = useWalletStore();
+  const publicKey = useWalletAddress();
+  const walletStatus = useWalletStatus();
+  const connected = walletStatus === 'connected' && publicKey !== null;
   const showFreighterGuidance = shouldShowFreighterInstallGuidance(
     connected,
-    freighterUnavailable,
+    freighterUnavailable || walletStatus === 'unavailable',
   );
 
   const handleInvoiceCreated = (result: any) => setCreatedInvoice(result);
@@ -53,20 +54,21 @@ export default function HomePage() {
   useEffect(() => {
     if (connected) {
       setFreighterUnavailable(false);
-      return;
     }
-
-    let active = true;
-    checkWalletConnection().then((available) => {
-      if (active && !available) {
-        setFreighterUnavailable(true);
-      }
-    });
-
-    return () => {
-      active = false;
-    };
   }, [connected]);
+
+  // A created-invoice result belongs to the account that created it: an
+  // account switch (or disconnect) must not keep showing it.
+  const previousWalletRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      previousWalletRef.current !== null &&
+      previousWalletRef.current !== publicKey
+    ) {
+      setCreatedInvoice(null);
+    }
+    previousWalletRef.current = publicKey;
+  }, [publicKey]);
 
   const scrollToCreate = () => {
     document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' });

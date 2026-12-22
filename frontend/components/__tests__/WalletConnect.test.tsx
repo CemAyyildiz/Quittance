@@ -17,15 +17,24 @@ vi.mock('@/lib/stellar', () => ({
     wallet !== 'UNKNOWN' && wallet !== configured,
 }));
 
+const mockConnect = vi.hoisted(() => vi.fn());
+const mockDisconnect = vi.hoisted(() => vi.fn());
+const mockRefreshBalances = vi.hoisted(() => vi.fn());
+
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(() => ({
-    publicKey: null,
-    balance: '0',
-    connected: false,
-    setWallet: vi.fn(),
-    updateBalance: vi.fn(),
-    disconnect: vi.fn(),
-  })),
+  useWalletStatus: vi.fn(() => 'disconnected'),
+  useWalletAddress: vi.fn(() => null),
+  useBalances: vi.fn(() => []),
+  useWalletNetwork: vi.fn(() => 'TESTNET'),
+  useConfiguredNetwork: vi.fn(() => 'TESTNET'),
+  useNetworkMismatch: vi.fn(() => false),
+  useWalletStore: vi.fn((selector: (state: unknown) => unknown) =>
+    selector({
+      connect: mockConnect,
+      disconnect: mockDisconnect,
+      refreshBalances: mockRefreshBalances,
+    }),
+  ),
 }));
 
 vi.mock('@/lib/payment-monitor', () => ({
@@ -64,8 +73,11 @@ vi.mock('@/lib/explorerUrl', () => ({
 }));
 
 import WalletConnect from '../WalletConnect';
-import { requestWalletAccess } from '@/lib/stellar';
-import { useWalletStore } from '@/lib/store';
+import {
+  useBalances,
+  useWalletAddress,
+  useWalletStatus,
+} from '@/lib/store';
 import { paymentMonitor } from '@/lib/payment-monitor';
 import { toast } from 'sonner';
 
@@ -90,6 +102,20 @@ function FreighterGuard() {
 describe('WalletConnect', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useWalletStatus).mockReturnValue('disconnected');
+    vi.mocked(useWalletAddress).mockReturnValue(null);
+    vi.mocked(useBalances).mockReturnValue([]);
+    mockConnect.mockResolvedValue(null);
+  });
+
+  it('renders a neutral checking state while the wallet status is unknown', () => {
+    vi.mocked(useWalletStatus).mockReturnValue('unknown');
+    render(<WalletConnect />);
+    const button = screen.getByRole('button', { name: /checking wallet/i });
+    expect(button).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: /connect wallet/i }),
+    ).not.toBeInTheDocument();
   });
 
   it('renders Connect Wallet button when not connected', () => {
@@ -104,7 +130,7 @@ describe('WalletConnect', () => {
     screen.getByRole('button', { name: /connect wallet/i }).click();
 
     await waitFor(() => {
-      expect(requestWalletAccess).toHaveBeenCalled();
+      expect(mockConnect).toHaveBeenCalled();
     });
 
     await waitFor(() => {
@@ -148,34 +174,22 @@ describe('WalletConnect connected-state button names', () => {
   const MONITORING_ON = 'Monitoring active';
   const MONITORING_OFF = 'Start monitoring';
 
-  const connectedStore = () => ({
-    publicKey: PUBLIC_KEY,
-    balance: '100.00',
-    connected: true,
-    setWallet: vi.fn(),
-    updateBalance: vi.fn(),
-    disconnect: vi.fn(),
-  });
-
-  const disconnectedStore = () => ({
-    publicKey: null,
-    balance: '0',
-    connected: false,
-    setWallet: vi.fn(),
-    updateBalance: vi.fn(),
-    disconnect: vi.fn(),
-  });
-
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockImplementation(connectedStore);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
+    vi.mocked(useWalletAddress).mockReturnValue(PUBLIC_KEY);
+    vi.mocked(useBalances).mockReturnValue([
+      { assetCode: 'XLM', balance: '100.0000000' },
+    ]);
     vi.mocked(paymentMonitor.isMonitoring).mockImplementation(() => false);
   });
 
   afterEach(() => {
     // Restore the module-level defaults so the disconnected suite above and any
     // later file importing these mocks see the original behaviour.
-    vi.mocked(useWalletStore).mockImplementation(disconnectedStore);
+    vi.mocked(useWalletStatus).mockReturnValue('disconnected');
+    vi.mocked(useWalletAddress).mockReturnValue(null);
+    vi.mocked(useBalances).mockReturnValue([]);
     vi.mocked(paymentMonitor.isMonitoring).mockImplementation(() => false);
   });
 

@@ -5,9 +5,6 @@ import {
   sendPayment,
   checkWalletConnection,
   requestWalletAccess,
-  getWalletNetwork,
-  getConfiguredNetwork,
-  getNetworkMismatch,
   getUserPublicKey,
   getAccountBalance,
   getPaymentPathQuotes,
@@ -15,8 +12,14 @@ import {
   isTestnetNetwork,
   isValidPublicKey,
   hasEnoughXlmForFee,
-  type WalletNetwork,
 } from '@/lib/stellar';
+import {
+  useConfiguredNetwork,
+  useNetworkMismatch,
+  useWalletAddress,
+  useWalletNetwork,
+  useWalletStore,
+} from '@/lib/store';
 import { toast } from 'sonner';
 import { Wallet, Loader2 } from 'lucide-react';
 import { invoiceApi } from '@/lib/api';
@@ -73,9 +76,13 @@ export default function PaymentButton({
   const [offerFunding, setOfferFunding] = useState(false);
   const [funding, setFunding] = useState(false);
   const [fundingError, setFundingError] = useState<string | null>(null);
-  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
-  const [networkMismatch, setNetworkMismatch] = useState(false);
-  const configuredNetwork = getConfiguredNetwork();
+  // Wallet/network state comes from the single wallet store (#1264); the
+  // shared watcher keeps it current instead of a per-component interval.
+  const walletNetwork = useWalletNetwork();
+  const configuredNetwork = useConfiguredNetwork();
+  const networkMismatch = useNetworkMismatch();
+  const storeWalletAddress = useWalletAddress();
+  const effectiveWalletAddress = walletAddress ?? storeWalletAddress;
   const [quotes, setQuotes] = useState<PathQuote[]>([]);
   const [selectedAsset, setSelectedAsset] = useState('');
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
@@ -84,44 +91,31 @@ export default function PaymentButton({
   const quoteRequest = useRef<AbortController | undefined>();
   const activeQuote = quotes.find(quote => assetId(quote.source) === selectedAsset);
 
-  useEffect(() => {
-    let cancelled = false;
-    const recheckNetwork = async () => {
-      const wallet = await getWalletNetwork();
-      if (!cancelled) {
-        setWalletNetwork(wallet);
-        setNetworkMismatch(getNetworkMismatch(wallet, configuredNetwork));
-      }
-    };
-    void recheckNetwork();
-    const interval = window.setInterval(recheckNetwork, 500);
-    window.addEventListener('focus', recheckNetwork);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('focus', recheckNetwork);
-    };
-  }, [configuredNetwork]);
-
   const issuer = assetIssuer || getAssetByCode(assetCode)?.issuer;
   const timeBounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
-  const canQuote = !!walletAddress && !networkMismatch && !settled && !loading && !verifying &&
+  const canQuote = !!effectiveWalletAddress && !networkMismatch && !settled && !loading && !verifying &&
     (!timeBounds || timeBounds.ok) && (assetCode === 'XLM' || !!issuer);
 
+  // Quotes and fee-bump inputs are tied to the paying account: an account
+  // switch resets them so nothing from the previous account is reused.
   useEffect(() => {
     setQuotes([]);
     setSelectedAsset('');
     setQuoteStatus('');
-  }, [walletAddress, assetCode, issuer, amount]);
+    setFeeBumpEnabled(false);
+    setFeeSource('');
+    setOfferFunding(false);
+    setFundingError(null);
+  }, [effectiveWalletAddress, assetCode, issuer, amount]);
 
   useEffect(() => {
-    if (!canQuote || !walletAddress) return;
+    if (!canQuote || !effectiveWalletAddress) return;
     const request = async () => {
       quoteRequest.current?.abort();
       const controller = new AbortController();
       quoteRequest.current = controller;
       try {
-        const next = await getPaymentPathQuotes(walletAddress, assetCode, issuer, amount, controller.signal);
+        const next = await getPaymentPathQuotes(effectiveWalletAddress, assetCode, issuer, amount, controller.signal);
         if (!controller.signal.aborted) {
           setQuotes(next);
           setQuoteStatus(next.length ? '' : 'No alternative payment quotes are currently available.');
@@ -137,7 +131,7 @@ export default function PaymentButton({
       window.clearInterval(interval);
       quoteRequest.current?.abort();
     };
-  }, [canQuote, walletAddress, assetCode, issuer, amount, selectedAsset, refreshCount]);
+  }, [canQuote, effectiveWalletAddress, assetCode, issuer, amount, selectedAsset, refreshCount]);
 
   /**
    * A fresh testnet account with no XLM cannot pay the network fee; that is a
@@ -181,14 +175,19 @@ export default function PaymentButton({
     setLoading(true);
     setOfferFunding(false);
     setFundingError(null);
+    // The account this payment is started from. If the extension switches
+    // accounts mid-payment, verification of the already-sent transaction
+    // still proceeds, but balance refreshes and account-scoped UI must not
+    // be attributed to the new account.
+    let payerAtStart = useWalletStore.getState().address;
     try {
-      const liveWalletNetwork = await getWalletNetwork();
-      const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
-      setWalletNetwork(liveWalletNetwork);
-      setNetworkMismatch(mismatch);
-      if (mismatch) {
+      // Explicit recheck through the single store (deduplicated with the
+      // watcher) rather than a private network query.
+      await useWalletStore.getState().refreshWallet({ force: true });
+      const wallet = useWalletStore.getState();
+      if (wallet.networkMismatch) {
         toast.error(
-          `Network mismatch: Freighter is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
+          `Network mismatch: Freighter is on ${wallet.walletNetwork}, but the API is configured for ${wallet.configuredNetwork}.`,
         );
         return;
       }
@@ -200,6 +199,9 @@ export default function PaymentButton({
           return;
         }
       }
+      // Access granted in the pay flow adopts the wallet into the store.
+      await useWalletStore.getState().syncConnectedWallet();
+      payerAtStart = useWalletStore.getState().address ?? payerAtStart;
 
       if (checkFeeBalance && !feeBumpEnabled && (await needsTestnetFunding())) {
         setOfferFunding(true);
@@ -263,6 +265,13 @@ export default function PaymentButton({
         });
       }
 
+      if (useWalletStore.getState().address !== payerAtStart && payerAtStart) {
+        toast.warning(
+          'Wallet account switched during payment. The payment was sent from the previous account.',
+        );
+      }
+      // Payment event: refresh balances (deduplicated in the store).
+      void useWalletStore.getState().refreshBalances({ force: true });
       onSuccess?.(txHash);
     } catch (error: any) {
       if (error instanceof RequotePathPayment) {
@@ -298,6 +307,7 @@ export default function PaymentButton({
       }
 
       await requestFriendbotFunding(publicKey);
+      void useWalletStore.getState().refreshBalances({ force: true });
       setOfferFunding(false);
       // Skip the balance check on the retry: Horizon may lag behind Friendbot.
       await pay(false);

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { User, LogOut, Wallet, ChevronDown, Check, Copy } from 'lucide-react';
-import { useWalletStore } from '@/lib/store';
+import { useBalances, useWalletStore } from '@/lib/store';
 import { copyToClipboard } from '@/lib/utils';
 import { shortenAddress } from '@/lib/shortenAddress';
 
@@ -16,7 +16,10 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const dropdownRef = useRef<HTMLDivElement>(null);
   const copyStatusTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
-  const { balance, disconnect } = useWalletStore();
+  const balances = useBalances();
+  const disconnect = useWalletStore((state) => state.disconnect);
+  const xlm = balances.find((entry) => entry.assetCode === 'XLM');
+  const balance = xlm ? Number.parseFloat(xlm.balance).toFixed(2) : null;
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -102,7 +105,7 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
             <div className="mt-3 rounded-lg bg-gray-50 px-3 py-2">
               <p className="text-xs font-medium text-gray-500">XLM balance</p>
               <p className="mt-0.5 text-sm font-semibold text-gray-900">
-                {balance} XLM
+                {balance === null ? '—' : `${balance} XLM`}
               </p>
             </div>
           </div>

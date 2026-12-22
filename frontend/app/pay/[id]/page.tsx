@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi } from '@/lib/api';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
@@ -25,6 +24,15 @@ import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
 import { streamInvoicePayments } from '@/lib/payment-monitor';
+import { useWalletAddress, useWalletStore } from '@/lib/store';
+import { useQueryClient } from '@/lib/queries/client';
+import {
+  applyInvoiceRealtimeEvent,
+  useInvoice,
+  usePaymentInfo,
+  useVerifyInvoicePayment,
+} from '@/lib/queries/invoice-queries';
+import { isNotFoundError } from '@/lib/queries/types';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -35,8 +43,9 @@ const VERIFY_FIELD_BY_CODE: Record<string, string> = {
   ASSET_MISMATCH: 'asset',
 };
 
-function describeVerifyFailure(error: any): string {
-  const data = error?.response?.data;
+function describeVerifyFailure(error: unknown): string {
+  const data = (error as { response?: { data?: { code?: unknown; error?: unknown } } } | null)
+    ?.response?.data;
   const field = typeof data?.code === 'string' ? VERIFY_FIELD_BY_CODE[data.code] : undefined;
 
   if (field) {
@@ -58,46 +67,96 @@ export default function PaymentPage() {
   const params = useParams();
   const id = params.id as string;
 
-  const [invoice, setInvoice] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
-  const loadSeq = useRef(0);
-  const [paymentInfo, setPaymentInfo] = useState<any>(null);
-  const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
-  const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
-  const [polling, setPolling] = useState(true);
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
   const [streamActive, setStreamActive] = useState(false);
   const [streamError, setStreamError] = useState(false);
   const [tabVisible, setTabVisible] = useState(true);
   const verifiedRef = useRef(false);
-  const [userWallet, setUserWallet] = useState<string | null>(null);
+  // The connected wallet comes from the single wallet store (#1264), not
+  // local page state, so an extension account switch is seen here too.
+  const userWallet = useWalletAddress();
+  const queryClient = useQueryClient();
   const [txHash, setTxHash] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  // Server data comes from the typed query cache (#1265), scoped by the
+  // viewer address. A pending invoice revalidates every 3s while the
+  // Horizon stream is not live (replacing the old polling timer); an
+  // unknown id's 404 is cached briefly but Retry always refetches.
+  const invoiceQuery = useInvoice(id, userWallet, {
+    refetchInterval: (invoice) =>
+      invoice?.status === 'PENDING' && !streamActive && tabVisible
+        ? 3000
+        : false,
+  });
+  const paymentInfoQuery = usePaymentInfo(id, userWallet);
+  const verifyPayment = useVerifyInvoicePayment(userWallet);
+  const verifyPaymentAsync = verifyPayment.mutateAsync;
+
+  const invoice = invoiceQuery.data ?? null;
+  const paymentInfo = paymentInfoQuery.data ?? null;
+  const loading = invoiceQuery.isLoading;
+  const loadError: 'not_found' | 'network' | null =
+    invoiceQuery.error && !invoice
+      ? isNotFoundError(invoiceQuery.error)
+        ? 'not_found'
+        : 'network'
+      : null;
+  const paymentInfoLoading = paymentInfoQuery.isLoading;
+  const paymentInfoError = paymentInfoQuery.isError
+    ? 'Payment QR is unavailable right now.'
+    : null;
+
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
+
+  const previousWalletRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      previousWalletRef.current !== null &&
+      previousWalletRef.current !== userWallet
+    ) {
+      setTxHash('');
+      setVerifyError(null);
+    }
+    previousWalletRef.current = userWallet;
+  }, [userWallet]);
+
+  useEffect(() => {
+    if (loadError === 'network') {
+      toast.error('Failed to load invoice');
+    }
+  }, [loadError, invoiceQuery.error]);
+
+  // A payment spotted by background revalidation (not by our own verify
+  // or the stream) still gets its confirmation toast, exactly once.
+  const previousStatusRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const status = invoice?.status;
+    if (
+      previousStatusRef.current === 'PENDING' &&
+      status === 'PAID' &&
+      !verifiedRef.current
+    ) {
+      toast.success('Payment confirmed!');
+    }
+    previousStatusRef.current = status;
+  }, [invoice?.status]);
+
   // Only payments that matched this invoice are recorded on it, and each one
   // is identified by its full 64-character Stellar transaction hash.
-  const matchedPayments: any[] = invoice?.payments ?? [];
+  const matchedPayments = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
   const remainingAmount = invoice?.remainingAmount ?? invoice?.amount?.toString();
   // What the payer still owes while the invoice is open. A fully unpaid
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
   const payableAmount =
-    invoice?.status === 'PENDING' && Number(remainingAmount) < 0
+    invoice?.status === 'PENDING' &&
+    remainingAmount !== undefined &&
+    Number(remainingAmount) < 0
       ? '0'
-      : remainingAmount;
-
-  useEffect(() => {
-    loadSeq.current += 1;
-    setInvoice(null);
-    setPaymentInfo(null);
-    setLoadError(null);
-    setLoading(true);
-    void loadInvoice();
-    void loadPaymentInfo();
-  }, [id]);
+      : (remainingAmount ?? '0');
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -129,6 +188,9 @@ export default function PaymentPage() {
     };
   }, [invoice?.assetCode, invoice?.assetIssuer]);
 
+  // Realtime: the Horizon payment stream is this repo's live channel.
+  // Events fold into the query cache (detail, lists, stats, payment
+  // info) instead of triggering component-level reloads.
   useEffect(() => {
     if (!invoice || invoice.status !== 'PENDING' || !tabVisible) {
       setStreamActive(false);
@@ -140,13 +202,15 @@ export default function PaymentPage() {
     const closeStream = streamInvoicePayments(
       invoice.sellerPublicKey,
       invoice.memo,
-      (txHash) => {
-        void invoiceApi
-          .verify(id, txHash)
-          .then((result) => {
+      (streamedTxHash) => {
+        void verifyPaymentAsync({ id, txHash: streamedTxHash })
+          .then((updated) => {
             if (!active) return;
-            setInvoice(result.data);
-            setPolling(false);
+            verifiedRef.current = true;
+            applyInvoiceRealtimeEvent(queryClient, {
+              type: 'invoice.updated',
+              invoice: updated,
+            });
             toast.success('Payment confirmed!');
           })
           .catch((error) => {
@@ -157,7 +221,6 @@ export default function PaymentPage() {
         if (!active) return;
         console.error('Payment stream error:', error);
         setStreamActive(false);
-        setPolling(true);
         setStreamError(true);
         toast.error('Live payment connection dropped', {
           description: 'Checking for payment periodically.',
@@ -170,85 +233,15 @@ export default function PaymentPage() {
       active = false;
       closeStream();
     };
-  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible]);
+  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible, queryClient, verifyPaymentAsync]);
 
-  // Auto-refresh for pending invoices
-  useEffect(() => {
-    if (
-      !invoice ||
-      invoice.status !== 'PENDING' ||
-      !polling ||
-      streamActive ||
-      !tabVisible
-    ) {
-      return;
-    }
-
-    const intervalId = setInterval(async () => {
-      try {
-        const result = await invoiceApi.getById(id);
-        if (result.data.status !== 'PENDING') {
-          setInvoice(result.data);
-          setPolling(false);
-          if (result.data.status === 'PAID' && !verifiedRef.current) {
-            toast.success('Payment confirmed!');
-          }
-        }
-      } catch (error) {
-        console.error('Polling error:', error);
-      }
-    }, 3000); // Check every 3 seconds
-
-    return () => clearInterval(intervalId);
-  }, [invoice, id, polling, streamActive, tabVisible]);
-
-  const loadInvoice = async () => {
-    const seq = loadSeq.current;
-    try {
-      const invoiceResult = await invoiceApi.getById(id);
-      if (seq !== loadSeq.current) return;
-      setInvoice(invoiceResult.data);
-      setLoadError(null);
-    } catch (error: any) {
-      if (seq !== loadSeq.current) return;
-      setInvoice(null);
-      // Only a missing invoice is "not found". A dropped request stays a
-      // network failure so the payer is not told the link is invalid.
-      if (error?.response?.status === 404) {
-        setLoadError('not_found');
-      } else {
-        setLoadError('network');
-        toast.error('Failed to load invoice');
-      }
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  };
-
-  const loadPaymentInfo = async () => {
-    const seq = loadSeq.current;
-    setPaymentInfoLoading(true);
-    setPaymentInfoError(null);
-    try {
-      const paymentResult = await invoiceApi.getPaymentInfo(id);
-      if (seq !== loadSeq.current) return;
-      setPaymentInfo(paymentResult.data);
-    } catch (error: any) {
-      if (seq !== loadSeq.current) return;
-      setPaymentInfo(null);
-      setPaymentInfoError('Payment QR is unavailable right now.');
-    } finally {
-      if (seq === loadSeq.current) setPaymentInfoLoading(false);
-    }
-  };
-
-  const handlePaymentSuccess = async (txHash: string) => {
+  const handlePaymentSuccess = async () => {
     verifiedRef.current = true;
-    setPolling(true);
-    setTimeout(async () => {
-      await loadInvoice();
-      await loadPaymentInfo();
-    }, 2000);
+    void useWalletStore.getState().refreshBalances({ force: true });
+    // The payment button already verified with the API; revalidate the
+    // cached invoice/payment info now, and background revalidation (or
+    // the stream) keeps checking while it is still PENDING.
+    await Promise.all([invoiceQuery.refetch(), paymentInfoQuery.refetch()]);
   };
 
   const handlePaymentError = (error: unknown) => {
@@ -273,13 +266,13 @@ export default function PaymentPage() {
 
     setVerifying(true);
     try {
-      await invoiceApi.verify(id, candidate);
+      // The mutation folds the settled invoice into the cache and
+      // invalidates payment info/lists/stats; no manual reloads.
+      await verifyPaymentAsync({ id, txHash: candidate });
       verifiedRef.current = true;
-      setPolling(false);
       setTxHash('');
       toast.success('Payment verified');
-      await Promise.all([loadInvoice(), loadPaymentInfo()]);
-    } catch (error: any) {
+    } catch (error) {
       setVerifyError(describeVerifyFailure(error));
     } finally {
       setVerifying(false);
@@ -295,7 +288,7 @@ export default function PaymentPage() {
 
   const handleDownloadPDF = () => {
     if (invoice) {
-      openInvoicePDF(invoice as any);
+      openInvoicePDF(invoice);
       toast.success('Opening payment proof');
     }
   };
@@ -306,7 +299,7 @@ export default function PaymentPage() {
       toast.error('No client email on this invoice');
       return;
     }
-    shareInvoiceByEmail(invoice as any);
+    shareInvoiceByEmail(invoice);
   };
 
   if (loading) {
@@ -339,10 +332,8 @@ export default function PaymentPage() {
           <button
             type="button"
             onClick={() => {
-              setLoading(true);
-              setLoadError(null);
-              void loadInvoice();
-              void loadPaymentInfo();
+              void invoiceQuery.refetch();
+              void paymentInfoQuery.refetch();
             }}
             className="btn btn-primary mt-4"
           >
@@ -361,7 +352,17 @@ export default function PaymentPage() {
         <div className="orb orb-3"></div>
         <div className="card text-center max-w-md relative z-10">
           <h2 className="text-2xl font-bold text-red-600 mb-2">Invoice Not Found</h2>
-          <p className="text-gray-700">The invoice you're looking for doesn't exist.</p>
+          <p className="text-gray-700">The invoice you&apos;re looking for doesn&apos;t exist.</p>
+          <button
+            type="button"
+            onClick={() => {
+              void invoiceQuery.refetch();
+              void paymentInfoQuery.refetch();
+            }}
+            className="btn btn-primary mt-4"
+          >
+            Retry
+          </button>
         </div>
       </div>
     );
@@ -400,9 +401,9 @@ export default function PaymentPage() {
             </Link>
             <div className="flex items-center gap-3">
               {!userWallet ? (
-                <WalletConnect onConnect={setUserWallet} />
+                <WalletConnect />
               ) : (
-                <UserProfile userWallet={userWallet} onDisconnect={() => setUserWallet(null)} />
+                <UserProfile userWallet={userWallet} />
               )}
             </div>
           </div>
@@ -558,7 +559,7 @@ export default function PaymentPage() {
                 <div className="bg-green-50 border border-green-200 rounded-lg p-4">
                   <p className="text-sm text-green-800 font-semibold mb-1">Payment Completed</p>
                   <p className="text-green-700 font-semibold">
-                    {formatDate(invoice.paidAt)}
+                    {invoice.paidAt ? formatDate(invoice.paidAt) : ''}
                   </p>
                 </div>
               )}
@@ -569,36 +570,23 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.status === 'PAID' && invoice.proofDigest && (
+              {invoice.status === 'PAID' && invoice.receiptDigest?.hex && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
                   <div>
-                    <p className="text-sm text-slate-600 font-semibold mb-1">Proof Digest</p>
+                    <p className="text-sm text-slate-600 font-semibold mb-1">
+                      Receipt Digest ({invoice.receiptDigest.scheme})
+                    </p>
                     <code className="block text-xs font-mono text-slate-900 break-all bg-white border rounded p-2">
-                      {invoice.proofDigest}
+                      {invoice.receiptDigest?.hex}
                     </code>
                     <button
                       type="button"
-                      onClick={() => copyInfo(invoice.proofDigest, 'Proof digest')}
+                      onClick={() => copyInfo(invoice.receiptDigest?.hex ?? '', 'Receipt digest')}
                       className="mt-2 text-xs text-cyan-700 hover:underline"
                     >
                       Copy digest
                     </button>
                   </div>
-                  {invoice.proofCanonical && (
-                    <div>
-                      <p className="text-sm text-slate-600 font-semibold mb-1">Canonical String</p>
-                      <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap break-all bg-white border rounded p-2">
-                        {invoice.proofCanonical}
-                      </pre>
-                      <button
-                        type="button"
-                        onClick={() => copyInfo(invoice.proofCanonical, 'Canonical string')}
-                        className="mt-2 text-xs text-cyan-700 hover:underline"
-                      >
-                        Copy canonical string
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -672,25 +660,6 @@ export default function PaymentPage() {
                   </div>
                 </div>
 
-                {invoice.status === 'PAID' && (
-                  <div className="border-t pt-4 mt-4">
-                    <p className="text-xs text-gray-600 mb-1">Payment Details</p>
-                    <div className="grid grid-cols-3 gap-2 text-sm">
-                      <div>
-                        <p className="text-gray-500">Payer</p>
-                        <p className="font-medium">{invoice.payerPublicKey || 'N/A'}</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500">Ledger</p>
-                        <p className="font-medium">{invoice.ledger || 'N/A'}</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500">Paid At</p>
-                        <p className="font-medium">{invoice.paidAt ? formatDate(invoice.paidAt) : 'N/A'}</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
 
                 <div>
                   <p className="text-xs text-gray-600 mb-1">Asset code</p>
@@ -719,7 +688,7 @@ export default function PaymentPage() {
                         {invoice.assetIssuer}
                       </code>
                       <button
-                        onClick={() => copyInfo(invoice.assetIssuer, 'Asset issuer')}
+                        onClick={() => copyInfo(invoice.assetIssuer ?? '', 'Asset issuer')}
                         className="p-2 hover:bg-gray-200 rounded transition"
                         aria-label="Copy asset issuer"
                       >
@@ -818,7 +787,7 @@ export default function PaymentPage() {
                       </div>
                       <div>
                         <dt className="text-gray-500">Remaining</dt>
-                        <dd className="font-semibold">{formatAmount(remainingAmount)} {invoice.assetCode}</dd>
+                        <dd className="font-semibold">{formatAmount(remainingAmount ?? payableAmount)} {invoice.assetCode}</dd>
                       </div>
                     </dl>
                   </div>
@@ -834,7 +803,7 @@ export default function PaymentPage() {
                         className="space-y-2"
                         aria-label="Matched payment transaction hashes"
                       >
-                        {matchedPayments.map((payment: any) => (
+                        {matchedPayments.map((payment) => (
                           <li key={payment.txHash}>
                             <code className="block text-xs font-mono bg-gray-50 border border-gray-200 rounded p-2 break-all">
                               {payment.txHash}
@@ -866,7 +835,7 @@ export default function PaymentPage() {
                       </p>
                       <button
                         type="button"
-                        onClick={() => void loadPaymentInfo()}
+                        onClick={() => void paymentInfoQuery.refetch()}
                         className="btn btn-outline inline-flex items-center gap-2"
                       >
                         <RefreshCw className="w-4 h-4" aria-hidden="true" />
@@ -931,7 +900,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex justify-center mb-4">
-                    <WalletConnect onConnect={setUserWallet} />
+                    <WalletConnect />
                   </div>
 
                   <PaymentButton

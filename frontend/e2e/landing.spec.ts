@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
 
-// The landing page only renders its primary "Create invoice" action once the
-// persisted wallet store reports a connected wallet. Seed that persisted state
-// so the action is testable without going through the Freighter connect flow.
+// Since #1264 only the intent to stay connected is persisted; the address
+// and balances are re-read from Freighter. Seeding a legacy persisted
+// "connected" wallet must therefore NOT make the app claim to be connected
+// (no "Create invoice" action) without a real wallet answering.
 const CONNECTED_WALLET_STATE = {
   state: {
     publicKey: 'G' + 'A'.repeat(55),
@@ -27,7 +28,7 @@ test.describe('Landing page smoke', () => {
     await expect(page.getByText('Quittance').first()).toBeVisible();
   });
 
-  test('shows the Create invoice primary action', async ({ page }) => {
+  test('does not claim to be connected from a legacy persisted wallet', async ({ page }) => {
     await page.addInitScript((walletState) => {
       window.localStorage.setItem('wallet-storage', JSON.stringify(walletState));
     }, CONNECTED_WALLET_STATE);
@@ -35,7 +36,10 @@ test.describe('Landing page smoke', () => {
     await page.goto('/');
 
     await expect(
-      page.getByRole('button', { name: 'Create invoice' }),
+      page.getByRole('button', { name: 'Connect Wallet' }).first(),
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Create invoice' }),
+    ).toHaveCount(0);
   });
 });

@@ -28,14 +28,14 @@ const sampleInvoice = {
 
 describe('InvoiceCard', () => {
   beforeEach(() => {
-    useWalletStore.setState({ publicKey: null, connected: false, balance: '0' });
+    useWalletStore.setState({ status: 'disconnected', address: null, publicKey: null, connected: false, balances: [], balance: '0' });
     vi.mocked(invoiceApi.markUncollectible).mockReset();
   });
 
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
-    useWalletStore.setState({ publicKey: null, connected: false, balance: '0' });
+    useWalletStore.setState({ status: 'disconnected', address: null, publicKey: null, connected: false, balances: [], balance: '0' });
   });
 
   it('renders amount, memo, and status', () => {
@@ -83,7 +83,7 @@ describe('InvoiceCard', () => {
   });
 
   it('asks for confirmation before marking a pending invoice uncollectible', () => {
-    useWalletStore.setState({ publicKey: SELLER, connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: SELLER, publicKey: SELLER, connected: true, balances: [], balance: '0' });
     render(<InvoiceCard invoice={sampleInvoice} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark invoice uncollectible' }));
@@ -93,7 +93,7 @@ describe('InvoiceCard', () => {
   });
 
   it('leaves the invoice pending when confirmation is cancelled', () => {
-    useWalletStore.setState({ publicKey: SELLER, connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: SELLER, publicKey: SELLER, connected: true, balances: [], balance: '0' });
     render(<InvoiceCard invoice={sampleInvoice} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark invoice uncollectible' }));
@@ -105,7 +105,7 @@ describe('InvoiceCard', () => {
   });
 
   it('stores UNCOLLECTIBLE after the seller confirms', async () => {
-    useWalletStore.setState({ publicKey: SELLER, connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: SELLER, publicKey: SELLER, connected: true, balances: [], balance: '0' });
     vi.mocked(invoiceApi.markUncollectible).mockResolvedValue({
       success: true,
       data: { ...sampleInvoice, status: 'UNCOLLECTIBLE' },
@@ -123,7 +123,7 @@ describe('InvoiceCard', () => {
   });
 
   it('does not offer uncollectible for a paid invoice', () => {
-    useWalletStore.setState({ publicKey: SELLER, connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: SELLER, publicKey: SELLER, connected: true, balances: [], balance: '0' });
     render(<InvoiceCard invoice={{ ...sampleInvoice, status: 'PAID' }} />);
 
     expect(screen.queryByRole('button', { name: 'Mark invoice uncollectible' })).not.toBeInTheDocument();

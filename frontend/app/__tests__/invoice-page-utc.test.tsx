@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { renderWithTestCache } from './test-query-provider';
 import '@testing-library/jest-dom/vitest';
 import InvoiceDetailPage from '../invoice/[id]/page';
 import { invoiceApi } from '@/lib/api';
@@ -57,7 +58,7 @@ describe('InvoiceDetailPage UTC timestamps', () => {
 
   it('shows the created time in UTC and omits paid time for a pending invoice', async () => {
     mockInvoice();
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
 
     expect(await screen.findByText('Created (UTC)')).toBeInTheDocument();
     expect(screen.getByTestId('invoice-created-utc')).toHaveTextContent('2024-06-15 12:34 UTC');
@@ -71,7 +72,7 @@ describe('InvoiceDetailPage UTC timestamps', () => {
       paidAt: '2024-06-16T09:05:00.000Z',
       paymentTxHash: 'a'.repeat(64),
     });
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
 
     expect(await screen.findByText('Paid (UTC)')).toBeInTheDocument();
     const paid = screen.getAllByTestId('invoice-paid-utc');
@@ -81,7 +82,7 @@ describe('InvoiceDetailPage UTC timestamps', () => {
 
   it('shows an unparsable created time as unavailable', async () => {
     mockInvoice({ createdAt: 'garbage' });
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
 
     await screen.findByText('Created (UTC)');
     expect(screen.getByTestId('invoice-created-utc')).toHaveTextContent('Unavailable');

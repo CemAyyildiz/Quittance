@@ -17,6 +17,25 @@ import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
 
+/** Per-row field errors for a rejected batch, keyed by input row index. */
+export interface BatchRowError {
+  index: number;
+  fields: Record<string, string[]>;
+}
+
+/** A batch rejected before any row was created (e.g. memo collisions). */
+export class BatchInvoiceError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly status: number,
+    public readonly rowErrors: BatchRowError[],
+  ) {
+    super(message);
+    this.name = 'BatchInvoiceError';
+  }
+}
+
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave
   // with another request using the same memo.
@@ -80,19 +99,24 @@ class InvoiceMemoryService {
       memo = await this.generateFreeMemo();
     }
 
-    const expiresAt = input.expiresAt
-      ? new Date(input.expiresAt)
-      : new Date();
+    const storage = await getStorage();
+    const invoice = await storage.createInvoice(this.buildInvoiceRecord(input, memo));
+
+    console.log('✅ Invoice created:', invoice.id);
+    return invoice;
+  }
+
+  /** Storage record for one validated input with its final memo. */
+  private buildInvoiceRecord(input: CreateInvoiceInput, memo: string): Record<string, unknown> {
+    const expiresAt = input.expiresAt ? new Date(input.expiresAt) : new Date();
     if (!input.expiresAt) {
       expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
     }
-
-    const storage = await getStorage();
     const sellerMuxedAddress = StrKey.isValidMed25519PublicKey(input.sellerPublicKey)
       ? input.sellerPublicKey
       : undefined;
     const assetCode = normalizeAssetCode(input.assetCode);
-    const invoice = await storage.createInvoice({
+    return {
       sellerPublicKey: sellerMuxedAddress
         ? extractBaseAddress(sellerMuxedAddress)
         : input.sellerPublicKey,
@@ -109,10 +133,102 @@ class InvoiceMemoryService {
       customerName: input.customerName,
       customerEmail: input.customerEmail,
       expiresAt,
+    };
+  }
+
+  /**
+   * Create a batch atomically (#1266): every invoice or none.
+   *
+   * Runs on the same queue as single creates, so the memo check and the
+   * insert cannot interleave with another create. Memo uniqueness is
+   * resolved in one step against a single snapshot of pending memos plus
+   * the memos claimed earlier in the batch; rows without a memo get a
+   * generated one that avoids both. Identical rows are fine unless their
+   * memos collide. Any collision rejects the whole batch with per-row
+   * errors before anything is written; the store then inserts all rows
+   * in one transaction (Postgres) or one synchronous, rolled-back-on-
+   * error pass (memory). Created invoices return in input order.
+   */
+  createInvoiceBatch(inputs: CreateInvoiceInput[]): Promise<any[]> {
+    const result = this.createQueue.then(() => this.createInvoiceBatchUnlocked(inputs));
+    this.createQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  private async createInvoiceBatchUnlocked(inputs: CreateInvoiceInput[]): Promise<any[]> {
+    const storage = await getStorage();
+    const pending = await storage.getAllInvoices({ status: 'PENDING' });
+    const reserved = new Set<string>(pending.map((inv: any) => inv.memo));
+    const claimedInBatch = new Set<string>();
+    const rowErrors: BatchRowError[] = [];
+    const memos: string[] = [];
+
+    inputs.forEach((input, index) => {
+      if (!input.sellerPublicKey) {
+        rowErrors.push({ index, fields: { sellerPublicKey: ['Seller public key is required'] } });
+        memos.push('');
+        return;
+      }
+      if (input.memo) {
+        const memoValidation = validateMemoByteLength(input.memo);
+        if (!memoValidation.valid) {
+          rowErrors.push({ index, fields: { memo: [memoValidation.error ?? 'Invalid memo'] } });
+        } else if (claimedInBatch.has(input.memo)) {
+          rowErrors.push({
+            index,
+            fields: { memo: ['This memo is used by another row in this batch.'] },
+          });
+        } else if (reserved.has(input.memo)) {
+          rowErrors.push({
+            index,
+            fields: { memo: ['This memo is already used by a pending invoice.'] },
+          });
+        }
+        claimedInBatch.add(input.memo);
+        memos.push(input.memo);
+        return;
+      }
+      let generated: string | undefined;
+      for (let attempt = 0; attempt < MAX_MEMO_GENERATION_ATTEMPTS; attempt++) {
+        const candidate = generateInvoiceMemo();
+        if (!reserved.has(candidate) && !claimedInBatch.has(candidate)) {
+          generated = candidate;
+          break;
+        }
+      }
+      if (!generated) {
+        throw new MemoError(
+          'Could not generate a unique memo. Please try again.',
+          'MEMO_GENERATION_FAILED',
+          503,
+        );
+      }
+      claimedInBatch.add(generated);
+      memos.push(generated);
     });
 
-    console.log('✅ Invoice created:', invoice.id);
-    return invoice;
+    if (rowErrors.length > 0) {
+      throw new BatchInvoiceError(
+        'Batch contains memo collisions; no invoices were created.',
+        'MEMO_IN_USE',
+        409,
+        rowErrors,
+      );
+    }
+
+    const records = inputs.map((input, index) => this.buildInvoiceRecord(input, memos[index]));
+    if (!storage.createInvoicesBatch) {
+      // Refuse rather than insert row-by-row and risk a partial batch.
+      throw new BatchInvoiceError(
+        'This storage backend does not support atomic batch creation.',
+        'BATCH_NOT_SUPPORTED',
+        501,
+        [],
+      );
+    }
+    const invoices = await storage.createInvoicesBatch(records);
+    console.log(`✅ Invoice batch created: ${invoices.length} invoices`);
+    return invoices;
   }
 
   /**

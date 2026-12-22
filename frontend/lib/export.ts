@@ -410,6 +410,7 @@ interface Invoice {
   sellerPublicKey: string;
   payerPublicKey?: string;
   paymentTxHash?: string;
+  receiptDigest?: { scheme: string; hex: string };
   invoiceNumber?: string;
   lineItems?: Array<{
     label?: string;
@@ -840,6 +841,7 @@ export function generateInvoicePDF(invoice: Invoice): string {
     ${invoice.payerPublicKey ? `<tr><td>Payer Address</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.payerPublicKey)}</td></tr>` : ''}
     ${invoice.payerName ? `<tr><td>Payer Name</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerName)}</td></tr>` : ''}
     ${invoice.payerEmail ? `<tr><td>Payer Email</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerEmail)}</td></tr>` : ''}` : ''}
+    ${isPaid && invoice.receiptDigest?.hex ? `<tr><td>Receipt Digest (${escapePrintHtml(invoice.receiptDigest.scheme)})</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.receiptDigest.hex)}</td></tr>` : ''}
     <tr><td>Network</td><td style="font-size: 11px;">${network ?? 'Unknown'}</td></tr>
   </table>
 

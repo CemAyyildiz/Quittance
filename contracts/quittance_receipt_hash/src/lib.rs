@@ -31,6 +31,6 @@ mod receipt;
 pub use crate::anchor::{
     AnchorError, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor, DIGEST_LEN,
 };
-pub use crate::domain::DomainSeparator;
+pub use crate::domain::{DomainSeparator, RECEIPT_DIGEST_SCHEME};
 pub use crate::hash::{compute, compute_hex, ReceiptHash};
 pub use crate::receipt::{Asset, BuildError, ReceiptFields, ReceiptFieldsBuilder};

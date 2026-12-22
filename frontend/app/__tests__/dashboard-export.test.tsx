@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { renderWithTestCache } from './test-query-provider';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import { downloadAllInvoicesCSV, downloadPaidInvoiceCSV } from '@/lib/export';
 
 const SELLER = 'GSELLER';
@@ -16,7 +17,10 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+  // The query cache registers its account-change clearer here (#1265).
+  registerAccountScopedClearer: vi.fn(() => () => undefined),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -48,10 +52,8 @@ function invoice(id: string, status: string, sellerPublicKey = SELLER) {
 describe('Dashboard CSV exports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({
-      connected: true,
-      publicKey: SELLER,
-    } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
   });
 
@@ -73,7 +75,7 @@ describe('Dashboard CSV exports', () => {
       return { data: [paidSecondPage], pagination: {} } as never;
     });
 
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Export paid CSV' }));
 
     await waitFor(() => {
@@ -98,11 +100,13 @@ describe('Dashboard CSV exports', () => {
     });
     vi.mocked(invoiceApi.getAll).mockImplementation(allStatusPages);
 
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Paid' }));
     await waitFor(() => {
       expect(allStatusPages).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'PAID' }),
+        // The query cache passes an AbortSignal for cancellation (#1265).
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
     });
 
@@ -127,7 +131,7 @@ describe('Dashboard CSV exports', () => {
       return { data: [paid], pagination: {} } as never;
     });
 
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     const optIn = await screen.findByRole('checkbox', {
       name: 'Include customer emails in this CSV',
     });
