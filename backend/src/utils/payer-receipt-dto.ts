@@ -1,4 +1,10 @@
-import { toInvoiceDTO, type InvoiceDTO, type ToInvoiceDTOOptions } from './invoice-dto';
+import {
+  buildProofCanonicalString,
+  computeProofDigest,
+  toInvoiceDTO,
+  type InvoiceDTO,
+  type ToInvoiceDTOOptions,
+} from './invoice-dto';
 import {
   invoicePaidBy,
   payerContribution,
@@ -34,7 +40,7 @@ export function toPayerReceiptDTO(
   }));
 
   const latest = ownPayments[ownPayments.length - 1];
-  return {
+  const receipt: PayerReceiptDTO = {
     ...dto,
     customerEmail: undefined,
     sellerEmail: undefined,
@@ -49,6 +55,29 @@ export function toPayerReceiptDTO(
         }
       : {}),
   };
+
+  // The invoice-level digest is built from the payment that settled the invoice.
+  // A receipt must prove this payer's own payment, not another payer's.
+  if (
+    latest &&
+    (invoice.status === 'PAID' || invoice.status === 'REFUNDED')
+  ) {
+    const proofFields = {
+      network: options?.network || process.env.STELLAR_NETWORK || 'TESTNET',
+      invoiceId: invoice.id,
+      amount: invoice.amount,
+      assetCode: invoice.assetCode,
+      assetIssuer: invoice.assetIssuer ?? '',
+      memo: invoice.memo,
+      sellerPublicKey: invoice.sellerPublicKey,
+      payerPublicKey: account,
+      paymentTxHash: latest.txHash,
+    };
+    receipt.proofCanonical = buildProofCanonicalString(proofFields);
+    receipt.proofDigest = computeProofDigest(proofFields);
+  }
+
+  return receipt;
 }
 
 export function receiptVisibleToPayer(invoice: PayerInvoiceLike, account: string): boolean {

@@ -194,8 +194,14 @@ describe('payer receipts', () => {
     expect(payerList.body.data[0].payerContribution).toBe('3');
     expect(payerList.body.data[0].payments).toHaveLength(1);
     expect(payerList.body.data[0].payments[0].payerPublicKey).toBe(PAYER.publicKey());
+    expect(payerList.body.data[0].paymentTxHash).toBe('c'.repeat(64));
+    expect(payerList.body.data[0].proofCanonical).toContain(PAYER.publicKey());
+    expect(payerList.body.data[0].proofCanonical).toContain('c'.repeat(64));
+    expect(payerList.body.data[0].proofCanonical).not.toContain(OTHER_PAYER.publicKey());
     expect(otherList.body.data[0].payerContribution).toBe('7');
     expect(otherList.body.data[0].payments[0].payerPublicKey).toBe(OTHER_PAYER.publicKey());
+    expect(otherList.body.data[0].proofCanonical).toContain(OTHER_PAYER.publicKey());
+    expect(otherList.body.data[0].proofDigest).not.toBe(payerList.body.data[0].proofDigest);
   });
 
   it('includes refund hash and timestamp for a refunded invoice', async () => {
