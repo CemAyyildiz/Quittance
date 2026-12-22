@@ -58,6 +58,8 @@ export default function PaymentPage() {
 
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
+  const loadSeq = useRef(0);
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
   const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
@@ -86,6 +88,11 @@ export default function PaymentPage() {
       : remainingAmount;
 
   useEffect(() => {
+    loadSeq.current += 1;
+    setInvoice(null);
+    setPaymentInfo(null);
+    setLoadError(null);
+    setLoading(true);
     void loadInvoice();
     void loadPaymentInfo();
   }, [id]);
@@ -194,27 +201,42 @@ export default function PaymentPage() {
   }, [invoice, id, polling, streamActive, tabVisible]);
 
   const loadInvoice = async () => {
+    const seq = loadSeq.current;
     try {
       const invoiceResult = await invoiceApi.getById(id);
+      if (seq !== loadSeq.current) return;
       setInvoice(invoiceResult.data);
+      setLoadError(null);
     } catch (error: any) {
-      toast.error('Failed to load invoice');
+      if (seq !== loadSeq.current) return;
+      setInvoice(null);
+      // Only a missing invoice is "not found". A dropped request stays a
+      // network failure so the payer is not told the link is invalid.
+      if (error?.response?.status === 404) {
+        setLoadError('not_found');
+      } else {
+        setLoadError('network');
+        toast.error('Failed to load invoice');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
   const loadPaymentInfo = async () => {
+    const seq = loadSeq.current;
     setPaymentInfoLoading(true);
     setPaymentInfoError(null);
     try {
       const paymentResult = await invoiceApi.getPaymentInfo(id);
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(paymentResult.data);
     } catch (error: any) {
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(null);
       setPaymentInfoError('Payment QR is unavailable right now.');
     } finally {
-      setPaymentInfoLoading(false);
+      if (seq === loadSeq.current) setPaymentInfoLoading(false);
     }
   };
 
@@ -303,7 +325,33 @@ export default function PaymentPage() {
     );
   }
 
-  if (!invoice) {
+  if (loadError === 'network') {
+    return (
+      <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
+        <div className="orb orb-1"></div>
+        <div className="orb orb-2"></div>
+        <div className="orb orb-3"></div>
+        <div className="card text-center max-w-md relative z-10" role="alert">
+          <h2 className="text-2xl font-bold text-red-600 mb-2">Could not load invoice</h2>
+          <p className="text-gray-700">A network error stopped this payment page from loading. Try again.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              void loadInvoice();
+              void loadPaymentInfo();
+            }}
+            className="btn btn-primary mt-4"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!invoice || loadError === 'not_found') {
     return (
       <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
         <div className="orb orb-1"></div>
