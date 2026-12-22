@@ -3,6 +3,7 @@ import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
   memoByteLengthSchema,
@@ -45,6 +46,7 @@ import {
 import {
   checkTransactionTimeBounds,
   feeBumpWrapsOnlyPayment,
+  invoicePaymentOperation,
   isFeeBumpTransaction,
   isNestedFeeBump,
   isSelfPayment,
@@ -68,6 +70,8 @@ import { createWalletAuthRouter } from './routes/wallet-auth';
 import { loadAuthConfig } from './services/wallet-session';
 import {
   IDEMPOTENCY_KEY_HEADER,
+  IdempotencyConflictError,
+  buildIdempotencyFingerprint,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
@@ -268,11 +272,18 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     let invoice: any;
     let replayed = false;
     if (parsedKey.key) {
+      const fingerprint = buildIdempotencyFingerprint({
+        amount: validatedData.amount,
+        assetCode: validatedData.assetCode,
+        assetIssuer: validatedData.assetIssuer,
+      });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
         parsedKey.key,
         (invoiceId) => invoiceService.getInvoiceById(invoiceId),
         () => invoiceService.createInvoice(validatedData),
+        undefined,
+        fingerprint,
       ));
     } else {
       invoice = await invoiceService.createInvoice(validatedData);
@@ -282,15 +293,26 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
       res.set('Idempotent-Replayed', 'true');
     }
 
+    logger.info('Invoice created', {
+      requestId: req.requestId,
+      invoiceId: invoice.id,
+    });
+
     res.status(201).json({
       success: true,
       data: await buildCreateInvoiceResponse(invoice),
     });
   } catch (error: any) {
-    console.error('Create invoice error:', error);
-    res.status(error instanceof MemoError ? error.status : 400).json({
+    logger.error('Create invoice error', {
+      requestId: req.requestId,
+      invoiceId: null,
+      ...errorFields(error),
+    });
+    const isHttpError =
+      error instanceof MemoError || error instanceof IdempotencyConflictError;
+    res.status(isHttpError ? error.status : 400).json({
       success: false,
-      ...(error instanceof MemoError ? { code: error.code } : {}),
+      ...(isHttpError ? { code: error.code } : {}),
       error: error.message || 'Failed to create invoice',
     });
   }
@@ -508,6 +530,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -587,12 +610,18 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
         throw new Error('Date filters must be valid date strings');
       }
 
-      const date = new Date(value);
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      // Timestamps need an explicit timezone; otherwise Date uses the server's.
+      if (!dateOnly && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+        throw new Error('Date filters must be valid date strings');
+      }
+
+      const date = new Date(dateOnly ? `${value}T00:00:00.000Z` : value);
       if (Number.isNaN(date.getTime())) {
         throw new Error('Date filters must be valid date strings');
       }
 
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      if (dateOnly) {
         if (date.toISOString().slice(0, 10) !== value) {
           throw new Error('Date filters must be valid date strings');
         }
@@ -1044,6 +1073,7 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -1435,7 +1465,7 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       });
     }
 
-    const paymentOp = txDetails.operations.find((op: any) => op.type === 'payment');
+    const paymentOp = invoicePaymentOperation(txDetails.operations);
 
     if (!paymentOp) {
       return res.status(400).json({
@@ -1523,7 +1553,8 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
     const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
     if (
       compareDecimals(paymentOp.amount, '0') <= 0 ||
-      compareDecimals(paymentOp.amount, remainingAmount) > 0
+      compareDecimals(paymentOp.amount, remainingAmount) > 0 ||
+      (paymentOp.type === 'path_payment_strict_receive' && !isDecimalEqual(paymentOp.amount, remainingAmount))
     ) {
       return res.status(400).json({
         success: false,
@@ -1580,7 +1611,11 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       message: isPaid ? 'Payment verified on Stellar' : 'Partial payment recorded on Stellar',
     });
   } catch (error: any) {
-    console.error('Verify payment error:', error);
+    logger.error('Verify payment error', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
     res.status(500).json({
       success: false,
       code: VerifyErrorCode.VERIFY_FAILED,
@@ -1824,7 +1859,11 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if ((err as Error & { status?: number }).status === 400) {
     return res.status(400).json({ success: false, error: 'Malformed request body' });
   }
-  console.error('Unhandled error:', err);
+  logger.error('Unhandled error', {
+    requestId: req.requestId,
+    invoiceId: typeof req.params?.id === 'string' ? req.params.id : null,
+    ...errorFields(err),
+  });
   res.status(500).json({
     success: false,
     error: err.message || 'Internal server error',
