@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Server } from 'http';
+import { recordedPayment } from './stellar-horizon-fixtures';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
@@ -133,7 +134,13 @@ afterEach(async () => {
 describe('MVP fee-bump verification', () => {
   it('accepts a matching inner payment and records the inner source as payer', async () => {
     const invoice = seedInvoice();
-    getTransaction.mockResolvedValue(feeBumpReceipt({ memo: invoice.memo }));
+    getTransaction.mockResolvedValue(recordedPayment('fee-bump-payment', {
+      memo: invoice.memo,
+      payer: PAYER,
+      seller: SELLER,
+      amount: '1.5000000',
+      feeSource: FEE_SOURCE,
+    }));
 
     const { status, body } = await verify(invoice.id);
 

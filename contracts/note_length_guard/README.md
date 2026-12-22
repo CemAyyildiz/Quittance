@@ -1,6 +1,6 @@
 # note-length-guard
 
-Standalone, stateless Soroban contract for validating optional invoice notes.
+Stateless Soroban contract for validating optional invoice notes.
 It is not connected to Quittance's frontend, backend, or payment flow.
 
 ## Rules
@@ -22,4 +22,4 @@ cargo test --manifest-path contracts/note_length_guard/Cargo.toml
 cargo clippy --manifest-path contracts/note_length_guard/Cargo.toml --all-targets -- -D warnings
 ```
 
-The crate is standalone and does not join the contracts workspace.
+The crate is a member of the shared `contracts/` workspace.

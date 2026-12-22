@@ -13,10 +13,13 @@ export const STELLAR_HORIZON_URL =
     : 'https://horizon-testnet.stellar.org');
 
 export const NETWORK_PASSPHRASE =
-  STELLAR_NETWORK === 'PUBLIC' ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
+  process.env.STELLAR_NETWORK_PASSPHRASE?.trim() ||
+  (STELLAR_NETWORK === 'PUBLIC' ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET);
 
 // Stellar server instance
-export const server = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL);
+export const server = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, {
+  allowHttp: STELLAR_NETWORK === 'LOCAL',
+});
 
 // Seller account configuration
 export const SELLER_PUBLIC_KEY = process.env.SELLER_PUBLIC_KEY || '';
