@@ -30,6 +30,27 @@ HEAD_REF="${2:-${HEAD_SHA:-HEAD}}"
 
 echo "PR artifact guard: diffing ${BASE_REF}...${HEAD_REF}"
 
+# Reviewed binary assets. A listed path passes only while its committed
+# content still has this SHA-256; any change to the file is flagged again.
+#   backend/assets/fonts/DejaVuSans*.ttf — DejaVu Sans 2.37 (Bitstream Vera
+#   licence, backend/assets/fonts/LICENSE.txt), embedded in the server-rendered
+#   proof PDF (issue #1262).
+reviewed_asset_sha256() {
+  case "$1" in
+    backend/assets/fonts/DejaVuSans.ttf) echo "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280" ;;
+    backend/assets/fonts/DejaVuSans-Bold.ttf) echo "5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895" ;;
+    *) echo "" ;;
+  esac
+}
+
+blob_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    git show "${HEAD_REF}:$1" | sha256sum | cut -d' ' -f1
+  else
+    git show "${HEAD_REF}:$1" | shasum -a 256 | cut -d' ' -f1
+  fi
+}
+
 CHANGED_FILES="$(git diff --name-only --diff-filter=ACMR "${BASE_REF}" "${HEAD_REF}")"
 
 FAIL=0
@@ -46,8 +67,16 @@ while IFS= read -r f; do
 
   # 2. Suspicious binary/font-like extensions — sometimes disguised code
   if [[ "$f" =~ \.(woff2?|eot|ttf|otf|bin|exe|dll|so|dylib|node|wasm)$ ]]; then
-    FLAGGED+=("$f  — binary/font asset; verify it's a real font/binary, not disguised code")
-    FAIL=1
+    expected="$(reviewed_asset_sha256 "$f")"
+    if [[ -n "$expected" && "$(blob_sha256 "$f")" == "$expected" ]]; then
+      echo "Reviewed asset (checksum matches): $f"
+    elif [[ -n "$expected" ]]; then
+      FLAGGED+=("$f  — reviewed asset whose content changed; re-review it and update its checksum")
+      FAIL=1
+    else
+      FLAGGED+=("$f  — binary/font asset; verify it's a real font/binary, not disguised code")
+      FAIL=1
+    fi
   fi
 
   # 3. Committed build output
