@@ -63,7 +63,9 @@ import {
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
-import { STELLAR_NETWORK } from './config/stellar';
+import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
+import { createSellerAuthRouter } from './routes/seller-auth';
+import { loadAuthConfig } from './services/auth.service';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -72,6 +74,8 @@ import {
 
 // Load environment variables
 dotenv.config();
+
+const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 const app: Application = express();
 const PORT = process.env.PORT || 3001;
@@ -104,6 +108,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
   next();
 });
+
+app.use('/api/auth', createSellerAuthRouter(authConfig));
 
 // Root endpoint
 app.get('/', (req: Request, res: Response) => {
