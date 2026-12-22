@@ -288,8 +288,8 @@ class PostgresStorage {
       `SELECT 
         COUNT(*) as total_invoices,
         COUNT(*) FILTER (WHERE status = 'PAID') as paid_invoices,
-        COUNT(*) FILTER (WHERE status = 'PENDING') as pending_invoices,
-        COUNT(*) FILTER (WHERE status = 'EXPIRED') as expired_invoices,
+        COUNT(*) FILTER (WHERE status = 'PENDING' AND (expires_at IS NULL OR expires_at > NOW())) as pending_invoices,
+        COUNT(*) FILTER (WHERE status = 'EXPIRED' OR (status = 'PENDING' AND expires_at IS NOT NULL AND expires_at <= NOW())) as expired_invoices,
         COALESCE(SUM(amount) FILTER (WHERE status = 'PAID'), 0) as total_revenue,
         COALESCE(MAX(asset_code), 'XLM') as asset_code
       FROM invoices

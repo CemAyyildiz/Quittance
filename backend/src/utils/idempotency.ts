@@ -94,8 +94,7 @@ const completed = new Map<string, CompletedEntry>();
 const inFlight = new Map<string, InFlightEntry>();
 
 function scopeOf(sellerPublicKey: string, key: string): string {
-  // Stellar public keys are base32 and never contain '|'.
-  return `${sellerPublicKey}|${key}`;
+  return JSON.stringify([sellerPublicKey, key]);
 }
 
 function sweepExpired(now: number): void {

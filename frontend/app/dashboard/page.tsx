@@ -56,12 +56,16 @@ export default function DashboardPage() {
     setPaymentOrigin(window.location.origin);
   }, []);
 
-  const loadPage = useCallback(async (cursor?: string) => {
+  const loadPage = useCallback(async (cursor?: string, silent = false) => {
     if (!publicKey) return;
     const sellerPublicKey = publicKey;
     const requestId = ++loadRequestId.current;
     try {
-      setLoading(true);
+      // Keep the invoice cards mounted during the three-second refresh so a
+      // confirmation dialog is not torn down before the seller can answer it.
+      if (!silent) {
+        setLoading(true);
+      }
       setLoadError(false);
       const [invoicesResult, statsResult] = await Promise.all([
         invoiceApi.getAll({
@@ -134,7 +138,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!connected || !publicKey) return;
     const intervalId = setInterval(() => {
-      void loadPage(cursorStack[pageIndex]);
+      void loadPage(cursorStack[pageIndex], true);
     }, 3000);
     return () => clearInterval(intervalId);
   }, [connected, publicKey, cursorStack, pageIndex, loadPage]);
@@ -532,22 +536,22 @@ export default function DashboardPage() {
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created from
+                Created from (UTC)
                 <input
                   type="date"
                   value={createdFrom}
                   onChange={(event) => setCreatedFrom(event.target.value)}
-                  aria-label="Created from"
+                  aria-label="Created from (UTC)"
                   className="input mt-1 w-full"
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created to
+                Created to (UTC)
                 <input
                   type="date"
                   value={createdTo}
                   onChange={(event) => setCreatedTo(event.target.value)}
-                  aria-label="Created to"
+                  aria-label="Created to (UTC)"
                   className="input mt-1 w-full"
                 />
               </label>
@@ -664,7 +668,10 @@ export default function DashboardPage() {
                             )}
                           </div>
                         )}
-                        <InvoiceCard invoice={invoice} />
+                        <InvoiceCard
+                          invoice={invoice}
+                          onUpdated={() => loadPage(cursorStack[pageIndex])}
+                        />
                       </div>
                     );
                   })}

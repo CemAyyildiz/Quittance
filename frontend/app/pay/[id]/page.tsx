@@ -13,9 +13,11 @@ import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
 import PaymentStatus from '@/components/PaymentStatus';
 import AssetLogo from '@/components/AssetLogo';
+import CopyButton from '@/components/CopyButton';
 import AmountDisplay from '@/components/AmountDisplay';
 import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
+import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -58,6 +60,8 @@ export default function PaymentPage() {
 
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
+  const loadSeq = useRef(0);
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
   const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
@@ -86,6 +90,11 @@ export default function PaymentPage() {
       : remainingAmount;
 
   useEffect(() => {
+    loadSeq.current += 1;
+    setInvoice(null);
+    setPaymentInfo(null);
+    setLoadError(null);
+    setLoading(true);
     void loadInvoice();
     void loadPaymentInfo();
   }, [id]);
@@ -194,27 +203,42 @@ export default function PaymentPage() {
   }, [invoice, id, polling, streamActive, tabVisible]);
 
   const loadInvoice = async () => {
+    const seq = loadSeq.current;
     try {
       const invoiceResult = await invoiceApi.getById(id);
+      if (seq !== loadSeq.current) return;
       setInvoice(invoiceResult.data);
+      setLoadError(null);
     } catch (error: any) {
-      toast.error('Failed to load invoice');
+      if (seq !== loadSeq.current) return;
+      setInvoice(null);
+      // Only a missing invoice is "not found". A dropped request stays a
+      // network failure so the payer is not told the link is invalid.
+      if (error?.response?.status === 404) {
+        setLoadError('not_found');
+      } else {
+        setLoadError('network');
+        toast.error('Failed to load invoice');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
   const loadPaymentInfo = async () => {
+    const seq = loadSeq.current;
     setPaymentInfoLoading(true);
     setPaymentInfoError(null);
     try {
       const paymentResult = await invoiceApi.getPaymentInfo(id);
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(paymentResult.data);
     } catch (error: any) {
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(null);
       setPaymentInfoError('Payment QR is unavailable right now.');
     } finally {
-      setPaymentInfoLoading(false);
+      if (seq === loadSeq.current) setPaymentInfoLoading(false);
     }
   };
 
@@ -303,7 +327,33 @@ export default function PaymentPage() {
     );
   }
 
-  if (!invoice) {
+  if (loadError === 'network') {
+    return (
+      <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
+        <div className="orb orb-1"></div>
+        <div className="orb orb-2"></div>
+        <div className="orb orb-3"></div>
+        <div className="card text-center max-w-md relative z-10" role="alert">
+          <h2 className="text-2xl font-bold text-red-600 mb-2">Could not load invoice</h2>
+          <p className="text-gray-700">A network error stopped this payment page from loading. Try again.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              void loadInvoice();
+              void loadPaymentInfo();
+            }}
+            className="btn btn-primary mt-4"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!invoice || loadError === 'not_found') {
     return (
       <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
         <div className="orb orb-1"></div>
@@ -422,9 +472,22 @@ export default function PaymentPage() {
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <p className="text-sm text-blue-600 font-semibold">Pay to</p>
                 {invoice.sellerName && <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>}
-                <p className="font-mono text-sm text-blue-800" title={invoice.sellerPublicKey}>
-                  {invoice.sellerPublicKey.slice(0, 8)}…{invoice.sellerPublicKey.slice(-8)}
-                </p>
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <p
+                    data-testid="seller-address-short"
+                    className="font-mono text-sm text-blue-800"
+                    title={invoice.sellerPublicKey}
+                  >
+                    {shortenAddress(invoice.sellerPublicKey, { prefixLength: 8, suffixLength: 8 })}
+                  </p>
+                  <CopyButton
+                    text={invoice.sellerPublicKey}
+                    label="Copy"
+                    ariaLabel="Copy seller address"
+                    data-testid="copy-seller-address"
+                    className="text-xs px-2 py-1"
+                  />
+                </div>
               </div>
 
               <div className="border-b pb-4">
@@ -872,12 +935,13 @@ export default function PaymentPage() {
                   </div>
 
                   <PaymentButton
-                    destination={invoice.sellerPublicKey}
+                    destination={invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
                     amount={payableAmount}
                     memo={invoice.memo}
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
                     disabled={verifying}
                     onSuccess={handlePaymentSuccess}

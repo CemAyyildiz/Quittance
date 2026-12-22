@@ -114,6 +114,18 @@ describe('log secret sanitization', () => {
     expect(new Date(parsed.timestamp).getTime()).not.toBeNaN();
   });
 
+  it('drops email keys so the log shape stays the same when email is absent', () => {
+    const withEmail = JSON.parse(
+      callLog('info', 'created', { invoiceId: 'inv_1', customerEmail: 'client@example.com' }),
+    );
+    const withoutEmail = JSON.parse(callLog('info', 'created', { invoiceId: 'inv_1' }));
+    expect(withEmail).not.toHaveProperty('customerEmail');
+    expect(JSON.stringify(withEmail)).not.toContain('client@example.com');
+    expect(Object.keys(withEmail).filter((key) => key !== 'timestamp')).toEqual(
+      Object.keys(withoutEmail).filter((key) => key !== 'timestamp'),
+    );
+  });
+
   it('writes to stderr for error level', () => {
     const spied = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     logger.error('bad', { token: 't' });
