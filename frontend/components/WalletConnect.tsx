@@ -11,6 +11,7 @@ import {
   getWalletNetwork,
   type WalletNetwork,
 } from '@/lib/stellar';
+import { localWalletAvailable, setLocalWallet } from '@/lib/dev-wallet';
 import { useWalletStore } from '@/lib/store';
 import { paymentMonitor } from '@/lib/payment-monitor';
 import { Wallet, LogOut, Loader2, ExternalLink, Bell, BellOff } from 'lucide-react';
@@ -24,6 +25,8 @@ interface WalletConnectProps {
 }
 
 export default function WalletConnect({ onConnect, onConnectionFailure }: WalletConnectProps = {}) {
+  const [localAvailable, setLocalAvailable] = useState(false);
+  useEffect(() => setLocalAvailable(localWalletAvailable()), []);
   const [loading, setLoading] = useState(false);
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
@@ -214,6 +217,30 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
           <LogOut className="w-5 h-5" />
         </button>
       </div>
+    );
+  }
+
+  if (localAvailable) {
+    return (
+      <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        try {
+          setLocalWallet(String(data.get('localSeed') ?? ''));
+          form.reset();
+          void handleConnect();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'Local wallet could not connect');
+        }
+      }}>
+        <input type="password" name="localSeed" required autoComplete="off"
+          aria-label="Development wallet seed" placeholder="Development wallet seed"
+          className="input" />
+        <button type="submit" disabled={loading} className="btn btn-primary">
+          Connect local wallet
+        </button>
+      </form>
     );
   }
 

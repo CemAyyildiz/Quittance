@@ -22,7 +22,7 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
 
   const configuredNetwork = process.env.STELLAR_NETWORK?.trim() || 'TESTNET';
   const normalizedNetwork = configuredNetwork.toUpperCase();
-  const networkIsValid = normalizedNetwork === 'TESTNET' || normalizedNetwork === 'PUBLIC';
+  const networkIsValid = normalizedNetwork === 'TESTNET' || normalizedNetwork === 'PUBLIC' || normalizedNetwork === 'LOCAL';
   const horizonUrlConfigured =
     Boolean(process.env.STELLAR_HORIZON_URL?.trim()) || networkIsValid;
   const nodeEnv: string = process.env.NODE_ENV || 'development';

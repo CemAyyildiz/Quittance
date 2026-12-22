@@ -1,22 +1,14 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
 import dotenv from 'dotenv';
+import { readStellarNetworkConfig } from './network-env';
 
 dotenv.config();
 
-// Unknown network values remain visible to health reporting and must never
-// silently select the public network.
-export const STELLAR_NETWORK = process.env.STELLAR_NETWORK?.trim().toUpperCase() || 'TESTNET';
-export const STELLAR_HORIZON_URL =
-  process.env.STELLAR_HORIZON_URL?.trim() ||
-  (STELLAR_NETWORK === 'PUBLIC'
-    ? 'https://horizon.stellar.org'
-    : 'https://horizon-testnet.stellar.org');
-
-export const NETWORK_PASSPHRASE =
-  STELLAR_NETWORK === 'PUBLIC' ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
-
-// Stellar server instance
-export const server = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL);
+const config = readStellarNetworkConfig(process.env);
+export const STELLAR_NETWORK = config.network;
+export const STELLAR_HORIZON_URL = config.endpoint;
+export const NETWORK_PASSPHRASE = config.passphrase;
+export const server = new StellarSdk.Horizon.Server(config.endpoint, { allowHttp: config.allowHttp });
 
 // Seller account configuration
 export const SELLER_PUBLIC_KEY = process.env.SELLER_PUBLIC_KEY || '';

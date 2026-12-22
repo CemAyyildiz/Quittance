@@ -68,7 +68,7 @@ npm run dev:mvp     # http://localhost:3001
 # Frontend
 cd frontend
 npm install
-cp env.mvp.local .env.local
+cp .env.example .env.local
 npm run dev         # http://localhost:3000
 ```
 
