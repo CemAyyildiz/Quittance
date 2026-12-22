@@ -28,7 +28,7 @@ export default function PaymentQrCodes({
         <p className="text-xs text-gray-500 text-center mb-4 max-w-sm mx-auto">
           Opens the Quittance pay page in a browser. Share this URL with your client.
         </p>
-        <QRCodeDisplay value={paymentUrl} size={size} />
+        <QRCodeDisplay value={paymentUrl} size={size} label="payment link" />
       </div>
 
       <div className="border-t pt-8">
@@ -38,7 +38,7 @@ export default function PaymentQrCodes({
         <p className="text-xs text-gray-500 text-center mb-4 max-w-sm mx-auto">
           Scan with a Stellar wallet that supports SEP-0007 to pre-fill destination, amount, asset, and memo.
         </p>
-        <QRCodeDisplay value={stellarPaymentUri} size={size} />
+        <QRCodeDisplay value={stellarPaymentUri} size={size} label="SEP-0007 wallet payment URI" />
       </div>
     </div>
   );

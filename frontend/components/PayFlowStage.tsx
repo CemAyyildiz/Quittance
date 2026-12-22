@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import { PAY_FLOW_STAGE_LABEL, type PayFlowMachine } from '@/lib/payFlow';
 
 /**
@@ -18,14 +19,24 @@ export default function PayFlowStage({
 }) {
   const { state, context } = flow;
   const label = PAY_FLOW_STAGE_LABEL[state];
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const firstRender = useRef(true);
+  // Announcement queue: consecutive stages (submitted -> verified) are both
+  // conveyed instead of overwriting one live region (#1268).
+  const [announcements, setAnnouncements] = useState<string[]>([]);
+  useEffect(() => {
+    setAnnouncements((prev) => [...prev.slice(-3), label]);
+    if (firstRender.current) { firstRender.current = false; return; }
+    if (state !== 'payable') headingRef.current?.focus();
+  }, [label, state]);
   const isError = state === 'error-recoverable' || state === 'error-final';
   const showBanner = !['loading', 'payable', 'partially-paid'].includes(state);
 
   return (
     <>
-      <div aria-live="polite" role="status" className="sr-only">
-        {label}
-      </div>
+      {announcements.map((text, i) => (
+        <div key={`${i}-${text}`} aria-live="polite" role="status" className="sr-only">{text}</div>
+      ))}
       {isError && context.error && (
         <div aria-live="assertive" className="sr-only">
           {context.error}
@@ -37,7 +48,7 @@ export default function PayFlowStage({
           data-pay-flow-state={state}
           className="card mb-6 text-center"
         >
-          <h2 tabIndex={-1} data-pay-flow-heading className="text-xl font-semibold text-gray-900">
+          <h2 ref={headingRef} tabIndex={-1} data-pay-flow-heading className="text-xl font-semibold text-gray-900">
             {label}
           </h2>
           {context.error && <p className="mt-2 text-sm text-red-700">{context.error}</p>}

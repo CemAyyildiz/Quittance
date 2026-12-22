@@ -69,7 +69,9 @@ export default function HomePage() {
   }, [connected]);
 
   const scrollToCreate = () => {
-    document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('create')?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
   };
 
   return (

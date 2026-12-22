@@ -16,7 +16,8 @@ import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
 import { openInvoicePDF } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
-import { useCountdown } from '@/lib/useCountdown';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import Countdown from '@/components/Countdown';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -30,13 +31,14 @@ export default function InvoiceDetailPage() {
   const [loading, setLoading] = useState(true);
   const [voiding, setVoiding] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
-  const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
   const isSeller =
     Boolean(userWallet) &&
     Boolean(invoice) &&
@@ -110,9 +112,12 @@ export default function InvoiceDetailPage() {
       });
       setInvoice(result.data);
       setRefundTxHash('');
+      setRefundError(null);
       toast.success('Refund verified on Stellar');
     } catch (error: any) {
-      toast.error(error.response?.data?.error ?? 'Refund could not be verified');
+      const message = error.response?.data?.error ?? 'Refund could not be verified';
+      setRefundError(message);
+      toast.error(message);
     } finally {
       setRefunding(false);
     }
@@ -124,6 +129,7 @@ export default function InvoiceDetailPage() {
     try {
       const result = await invoiceApi.cancel(id, userWallet);
       setInvoice(result.data);
+      setVoidOpen(false);
       toast.success('Invoice voided');
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? 'Could not void invoice');
@@ -259,7 +265,7 @@ export default function InvoiceDetailPage() {
                 userWallet === invoice.sellerPublicKey && (
                   <button
                     type="button"
-                    onClick={() => void handleVoidInvoice()}
+                    onClick={() => setVoidOpen(true)}
                     disabled={voiding}
                     className="btn btn-outline flex items-center gap-2 text-red-700"
                   >
@@ -295,30 +301,36 @@ export default function InvoiceDetailPage() {
           </div>
         </header>
 
-        {duplicateOpen && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 px-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
-            <div className="card w-full max-w-md">
-              <h2 id="duplicate-title" className="text-xl font-bold text-gray-900 mb-3">Duplicate invoice</h2>
-              <p className="text-sm text-gray-600 mb-5">A new pending invoice will be created with a new ID and payment memo.</p>
-              <label className="flex items-center gap-3 text-sm text-gray-700 mb-6">
-                <input
-                  type="checkbox"
-                  checked={copyCustomerEmail}
-                  onChange={(event) => setCopyCustomerEmail(event.target.checked)}
-                />
-                Copy client email
-              </label>
-              <div className="flex justify-end gap-3">
-                <button type="button" className="btn btn-outline" onClick={() => setDuplicateOpen(false)} disabled={duplicating}>Cancel</button>
-                <button type="button" className="btn btn-primary" onClick={handleDuplicate} disabled={duplicating}>
-                  {duplicating ? 'Duplicating…' : 'Duplicate invoice'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <ConfirmDialog
+          open={duplicateOpen}
+          title="Duplicate invoice"
+          description="A new pending invoice will be created with a new ID and payment memo."
+          confirmLabel={duplicating ? 'Duplicating…' : 'Duplicate invoice'}
+          busy={duplicating}
+          onCancel={() => setDuplicateOpen(false)}
+          onConfirm={() => void handleDuplicate()}
+        >
+          <label className="flex items-center gap-3 text-sm text-gray-700 mb-6">
+            <input
+              type="checkbox"
+              checked={copyCustomerEmail}
+              onChange={(event) => setCopyCustomerEmail(event.target.checked)}
+            />
+            Copy client email
+          </label>
+        </ConfirmDialog>
+        <ConfirmDialog
+          open={voidOpen}
+          title="Void this invoice?"
+          description="The payer will no longer be able to pay this invoice. This cannot be undone."
+          confirmLabel={voiding ? 'Voiding…' : 'Void invoice'}
+          busy={voiding}
+          danger
+          onCancel={() => setVoidOpen(false)}
+          onConfirm={() => void handleVoidInvoice()}
+        />
 
-        <div className="pt-20">
+        <main id="main" className="pt-20">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
             <div className="card">
               <h2 className="text-3xl font-bold text-gray-900 mb-8">Invoice Details</h2>
@@ -474,9 +486,7 @@ export default function InvoiceDetailPage() {
                 {invoice.status === 'PENDING' && (
                   <div className="border-b pb-4">
                     <p className="text-sm text-gray-600 mb-1">Expires In</p>
-                    <p className="text-gray-900 font-semibold">
-                      {timeRemaining}
-                    </p>
+                    <Countdown expiresAt={invoice.expiresAt} className="text-gray-900 font-semibold" />
                   </div>
                 )}
 
@@ -513,7 +523,7 @@ export default function InvoiceDetailPage() {
               {invoice.status === 'PAID' && userWallet === invoice.sellerPublicKey && (
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-2">Record a refund</h3>
-                  <p className="text-sm text-gray-600 mb-4">
+                  <p id="refund-hash-help" className="text-sm text-gray-600 mb-4">
                     Submit the Stellar transaction hash after returning the full amount to {invoice.payerPublicKey} with memo {invoice.memo}.
                   </p>
                   <label htmlFor="refund-hash" className="block text-sm font-medium text-gray-700 mb-1">Refund transaction hash</label>
@@ -523,8 +533,13 @@ export default function InvoiceDetailPage() {
                     onChange={(event) => setRefundTxHash(event.target.value)}
                     className="input w-full font-mono"
                     placeholder="64-character transaction hash"
+                    aria-describedby={refundError ? 'refund-hash-help refund-hash-error' : 'refund-hash-help'}
+                    aria-invalid={refundError ? true : undefined}
                   />
-                  <button type="button" onClick={() => void handleRefund()} disabled={refunding || !refundTxHash.trim()} className="btn btn-primary w-full mt-3">
+                  {refundError && (
+                    <p id="refund-hash-error" role="alert" className="mt-2 text-sm text-red-700">{refundError}</p>
+                  )}
+                  <button type="button" aria-busy={refunding} onClick={() => void handleRefund()} disabled={refunding || !refundTxHash.trim()} className="btn btn-primary w-full mt-3">
                     {refunding ? 'Verifying refund…' : 'Verify refund'}
                   </button>
                 </div>
@@ -559,7 +574,7 @@ export default function InvoiceDetailPage() {
               )}
             </div>
           </div>
-        </div>
+        </main>
       </div>
     </div>
   );

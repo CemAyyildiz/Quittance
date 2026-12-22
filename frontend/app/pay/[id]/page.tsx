@@ -24,6 +24,7 @@ import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
 import { streamInvoicePayments } from '@/lib/payment-monitor';
 import PayFlowStage from '@/components/PayFlowStage';
+import Countdown from '@/components/Countdown';
 import {
   initialPayFlow, isBusy, payFlowReducer,
   type PayFlowEvent,
@@ -611,9 +612,7 @@ export default function PaymentPage() {
               {invoice.status === 'PENDING' && (
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                   <p className="text-sm text-blue-800 font-semibold mb-1">Expires In</p>
-                  <p className="text-blue-700 font-semibold text-lg">
-                    {timeRemaining}
-                  </p>
+                  <Countdown expiresAt={invoice.expiresAt} className="text-blue-700 font-semibold text-lg" />
                 </div>
               )}
               {streamError && (
