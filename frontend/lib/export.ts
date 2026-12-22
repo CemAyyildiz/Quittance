@@ -57,6 +57,7 @@ export function generateCSV(transactions: Transaction[]): string {
   ]);
 
   const csvContent = [
+    `# Quittance transaction export: ${transactions.length} rows included`,
     headers.join(','),
     ...rows.map((row) => row.map((cell) => `"${cell}"`).join(',')),
   ].join('\n');
@@ -373,7 +374,7 @@ export function downloadPDF(transactions: Transaction[], publicKey: string, file
  * Download JSON format (for backup/data portability)
  */
 export function downloadJSON(transactions: Transaction[], filename?: string) {
-  const json = JSON.stringify(transactions, null, 2);
+  const json = JSON.stringify({ count: transactions.length, transactions }, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);

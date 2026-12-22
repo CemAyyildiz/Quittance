@@ -86,6 +86,7 @@ const mockInvoices: MockInvoice[] = [
 ];
 
 export const mockInvoiceApi = {
+  lookupInvoices: async (_sellerPublicKey: string, _txHashes: string[]) => ({ success: true as const, data: {} as Record<string, { invoiceId: string; invoiceNumber: string }> }),
   create: async (data: any, _options?: { idempotencyKey?: string }) => {
     await delay(1000); // Simulate network delay
     

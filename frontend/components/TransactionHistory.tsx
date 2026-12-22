@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   ArrowDownLeft,
@@ -20,20 +20,10 @@ import { downloadCSV, downloadPDF, downloadJSON } from '@/lib/export';
 import { toast } from 'sonner';
 import { networkBadgeModel } from '@/lib/networkBadgeModel';
 import AssetLogo from './AssetLogo';
+import { useTransactionHistory } from '@/lib/useTransactionHistory';
+import type { Transaction } from '@/lib/transactionHistory';
 
-export interface Transaction {
-  id: string;
-  hash: string;
-  type: 'sent' | 'received';
-  from: string;
-  to: string;
-  amount: string;
-  assetCode: string;
-  assetIssuer?: string;
-  memo?: string;
-  createdAt: string;
-  ledger: number;
-}
+export type { Transaction };
 
 interface TransactionHistoryProps {
   publicKey: string;
@@ -55,95 +45,34 @@ export default function TransactionHistory({
   publicKey,
   limit = 20,
 }: TransactionHistoryProps) {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    rows: transactions, loading, loadingMore, error, hasMore, loadMore, refresh,
+  } = useTransactionHistory(publicKey, limit);
   const [filter, setFilter] = useState<'all' | 'sent' | 'received'>('all');
+  const [assetFilter, setAssetFilter] = useState<string>('all');
   const [showExportMenu, setShowExportMenu] = useState(false);
-
-  useEffect(() => {
-    if (publicKey) {
-      loadTransactions();
-    }
-  }, [publicKey]);
+  const loadTransactions = refresh;
 
   // Close export menu when clicking outside
   useEffect(() => {
     const handleClickOutside = () => {
-      if (showExportMenu) {
-        setShowExportMenu(false);
-      }
+      if (showExportMenu) setShowExportMenu(false);
     };
-
-    if (showExportMenu) {
-      document.addEventListener('click', handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener('click', handleClickOutside);
-    };
+    if (showExportMenu) document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
   }, [showExportMenu]);
 
-  const loadTransactions = async () => {
-    setLoading(true);
-    setError(null);
-    setTransactions([]);
-    try {
-      // Import dynamically to avoid SSR issues
-      const { server } = await import('@/lib/stellar');
+  const assetCodes = useMemo(
+    () => [...new Set(transactions.map((tx) => tx.assetCode))].sort(),
+    [transactions],
+  );
 
-      const payments = await server
-        .payments()
-        .forAccount(publicKey)
-        .order('desc')
-        .limit(limit)
-        .call();
-
-      const txs: Transaction[] = [];
-
-      for (const payment of payments.records) {
-        if (payment.type === 'payment' || payment.type === 'create_account') {
-          const op = payment as any;
-          // Get transaction to fetch memo
-          const transaction = await server
-            .transactions()
-            .transaction(payment.transaction_hash)
-            .call();
-
-          const tx: Transaction = {
-            id: payment.id,
-            hash: payment.transaction_hash,
-            type: op.to === publicKey ? 'received' : 'sent',
-            from: op.from || op.funder || '',
-            to: op.to || op.account || '',
-            amount: op.amount || op.starting_balance || '0',
-            assetCode:
-              op.asset_type === 'native' ? 'XLM' : op.asset_code || 'XLM',
-            assetIssuer: op.asset_issuer,
-            memo: transaction.memo || undefined,
-            createdAt: payment.created_at,
-            ledger: op.ledger_attr || 0,
-          };
-
-          txs.push(tx);
-        }
-      }
-
-      setTransactions(txs);
-    } catch (err: any) {
-      console.error('Error loading transactions:', err);
-      setError(
-        err?.message ||
-          'We could not load your transactions. Check your connection and try again.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // Direction/asset filters cover loaded rows only (Horizon's payments
+  // endpoint cannot filter by direction); the UI says so explicitly.
   const filteredTransactions = transactions.filter((tx) => {
-    if (filter === 'all') return true;
-    return tx.type === filter;
+    if (filter !== 'all' && tx.type !== filter) return false;
+    if (assetFilter !== 'all' && tx.assetCode !== assetFilter) return false;
+    return true;
   });
 
   const openExplorer = (hash: string) => {
@@ -157,7 +86,7 @@ export default function TransactionHistory({
   const handleExportCSV = () => {
     try {
       downloadCSV(filteredTransactions);
-      toast.success('CSV file downloaded!');
+      toast.success(`CSV file downloaded (${filteredTransactions.length} rows included)`);
       setShowExportMenu(false);
     } catch (error) {
       toast.error('Failed to export CSV');
@@ -176,7 +105,7 @@ export default function TransactionHistory({
   const handleExportJSON = () => {
     try {
       downloadJSON(filteredTransactions);
-      toast.success('JSON file downloaded!');
+      toast.success(`JSON file downloaded (${filteredTransactions.length} rows included)`);
       setShowExportMenu(false);
     } catch (error) {
       toast.error('Failed to export JSON');
@@ -259,6 +188,18 @@ export default function TransactionHistory({
             ))}
           </div>
 
+          <label className="sr-only" htmlFor="tx-asset-filter">Asset</label>
+          <select
+            id="tx-asset-filter"
+            value={assetFilter}
+            onChange={(event) => setAssetFilter(event.target.value)}
+            className="px-3 py-1 text-sm rounded-lg bg-gray-100 text-gray-700"
+          >
+            <option value="all">All assets</option>
+            {assetCodes.map((code) => (
+              <option key={code} value={code}>{code}</option>
+            ))}
+          </select>
           {/* Export button */}
           {filteredTransactions.length > 0 && (
             <div className="relative">
@@ -303,6 +244,9 @@ export default function TransactionHistory({
         </div>
       </div>
 
+      <p className="text-xs text-gray-500 mb-4">
+        Filters cover the {transactions.length} loaded rows. Exports include all {filteredTransactions.length} filtered rows.
+      </p>
       {filteredTransactions.length === 0 ? (
         <div
           className="text-center py-10 text-gray-500"
@@ -377,6 +321,16 @@ export default function TransactionHistory({
                         <span className="font-mono text-xs">{tx.memo}</span>
                       </>
                     )}
+                    <span>•</span>
+                    <span>Ledger {tx.ledger}</span>
+                    {tx.invoiceId && (
+                      <>
+                        <span>•</span>
+                        <a href={`/invoice/${tx.invoiceId}`} className="text-stellar-600 hover:underline font-medium">
+                          Invoice {tx.invoiceNumber || tx.invoiceId}
+                        </a>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -415,8 +369,18 @@ export default function TransactionHistory({
         </div>
       )}
 
-      {filteredTransactions.length > 0 && (
-        <div className="mt-4 text-center">
+      <div className="mt-4 flex items-center justify-center gap-4">
+        {hasMore && (
+          <button
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+            className="btn btn-outline text-sm"
+            type="button"
+          >
+            {loadingMore ? 'Loading older…' : 'Load more'}
+          </button>
+        )}
+        {filteredTransactions.length > 0 && (
           <button
             onClick={loadTransactions}
             className="text-sm text-stellar-600 hover:text-stellar-700 font-medium"
@@ -424,8 +388,8 @@ export default function TransactionHistory({
           >
             Refresh Transactions
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

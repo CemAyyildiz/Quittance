@@ -144,6 +144,14 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     return response.data;
   },
 
+  lookupInvoices: async (sellerPublicKey: string, txHashes: string[]) => {
+    const response = await api.post('/invoices/lookup', { sellerPublicKey, txHashes });
+    return response.data as {
+      success: true;
+      data: Record<string, { invoiceId: string; invoiceNumber: string }>;
+    };
+  },
+
   getStats: async (sellerPublicKey?: string) => {
     const response = await api.get('/invoices/stats', {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,

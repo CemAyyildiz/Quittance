@@ -414,6 +414,42 @@ app.get('/api/invoices/export', async (req: Request, res: Response) => {
     });
   }
 });
+// Map transaction hashes to the seller's own invoices in one call (#1270).
+// Seller identity follows the existing MVP pattern (sellerPublicKey in the
+// body, as on the partial-payment and anchor routes); hashes belonging to
+// another seller return nothing, so the response never leaks across sellers.
+const MAX_LOOKUP_HASHES = 100;
+app.post('/api/invoices/lookup', (req: Request, res: Response) => {
+  const { sellerPublicKey, txHashes } = req.body ?? {};
+  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, error: 'Invalid sellerPublicKey' });
+  }
+  if (!Array.isArray(txHashes) || txHashes.length === 0) {
+    return res.status(400).json({ success: false, error: 'txHashes must be a non-empty array' });
+  }
+  if (txHashes.length > MAX_LOOKUP_HASHES) {
+    return res.status(400).json({
+      success: false,
+      error: `txHashes is limited to ${MAX_LOOKUP_HASHES} hashes per request`,
+    });
+  }
+  const data: Record<string, { invoiceId: string; invoiceNumber: string }> = {};
+  for (const hash of new Set(txHashes)) {
+    if (typeof hash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(hash)) continue;
+    const invoice = memoryStorage.getInvoiceByTxHash(hash)
+      ?? memoryStorage.getInvoiceByTxHash(hash.toLowerCase());
+    if (!invoice) continue;
+    if (invoice.sellerPublicKey.toLowerCase() !== seller.data.toLowerCase()) continue;
+    const dto = mapInvoiceDTO(invoice as any, { includePrivateContacts: false });
+    data[hash] = {
+      invoiceId: invoice.id,
+      invoiceNumber: (dto as any).invoiceNumber?.trim() || invoice.id,
+    };
+  }
+  return res.json({ success: true, data });
+});
+
 app.get('/api/invoices/export.csv', handleInvoiceCsvExport);
 app.get('/api/invoices/csv', handleInvoiceCsvExport);
 
