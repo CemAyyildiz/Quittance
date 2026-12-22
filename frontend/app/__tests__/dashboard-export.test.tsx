@@ -13,6 +13,9 @@ vi.mock('@/lib/api', () => ({
     getAll: vi.fn(),
     getStats: vi.fn(),
   },
+  sellerApi: { getMemberships: vi.fn().mockResolvedValue({ data: [] }) },
+  roleAllows: () => true,
+  setActingForAccount: vi.fn(),
 }));
 
 vi.mock('@/lib/store', () => ({

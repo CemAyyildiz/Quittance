@@ -69,6 +69,9 @@ import {
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
+import { sellerAccessMiddleware } from './middleware/seller-access';
+import { getSellerDelegateStore } from './storage/seller-delegates';
+import { isDelegateRole } from './auth/seller-roles';
 
 // Load environment variables
 dotenv.config();
@@ -90,6 +93,7 @@ function toInvoiceDTO(
 app.use(cors({
   origin: FRONTEND_URL,
   credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Acting-For', 'Idempotency-Key', 'X-Request-Id'],
 }));
 
 app.use(express.json());
@@ -98,6 +102,9 @@ app.use(express.urlencoded({ extended: true }));
 // Rate limiting (opt-in — enabled only when RATE_LIMIT_ENABLED=true)
 app.use(rateLimitIfEnabled());
 app.use(requestId);
+app.use((req: Request, res: Response, next: NextFunction) => {
+  void sellerAccessMiddleware(req, res, next).catch(next);
+});
 
 // Request logging
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -119,6 +126,82 @@ app.get('/', (req: Request, res: Response) => {
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
+
+// Memberships for the session account: own seller account plus every seller
+// that currently delegates to it. Used by the dashboard account switcher.
+app.get('/api/seller/memberships', async (req: Request, res: Response) => {
+  const sessionAccount = req.sellerAccess?.sessionAccount;
+  if (!sessionAccount) {
+    return res.status(401).json({ success: false, code: 'SESSION_REQUIRED', error: 'Seller session is required' });
+  }
+
+  const delegated = await getSellerDelegateStore().listForDelegate(sessionAccount);
+  return res.json({
+    success: true,
+    data: [
+      { sellerAccount: sessionAccount, role: 'owner' },
+      ...delegated.map((row) => ({ sellerAccount: row.sellerAccount, role: row.role })),
+    ],
+  });
+});
+
+app.get('/api/seller/delegates', async (req: Request, res: Response) => {
+  const sellerAccount = req.sellerAccess?.sessionAccount;
+  if (!sellerAccount) {
+    return res.status(401).json({ success: false, code: 'SESSION_REQUIRED', error: 'Seller session is required' });
+  }
+  const rows = await getSellerDelegateStore().list(sellerAccount);
+  return res.json({
+    success: true,
+    data: rows.map((row) => ({
+      account: row.delegateAccount,
+      role: row.role,
+      createdAt: row.createdAt.toISOString(),
+    })),
+  });
+});
+
+app.post('/api/seller/delegates', async (req: Request, res: Response) => {
+  const sellerAccount = req.sellerAccess?.sessionAccount;
+  if (!sellerAccount) {
+    return res.status(401).json({ success: false, code: 'SESSION_REQUIRED', error: 'Seller session is required' });
+  }
+
+  const account = typeof req.body?.account === 'string' ? req.body.account : '';
+  const role = req.body?.role;
+  const parsed = stellarPublicKeySchema.safeParse(account);
+  if (!parsed.success || !isDelegateRole(role)) {
+    return res.status(400).json({
+      success: false,
+      error: 'account must be a Stellar public key and role must be viewer, operator, or manager',
+    });
+  }
+  if (parsed.data === sellerAccount) {
+    return res.status(400).json({ success: false, error: 'A seller cannot delegate to themselves' });
+  }
+
+  const row = await getSellerDelegateStore().upsert(sellerAccount, parsed.data, role);
+  return res.status(201).json({
+    success: true,
+    data: { account: row.delegateAccount, role: row.role, createdAt: row.createdAt.toISOString() },
+  });
+});
+
+app.delete('/api/seller/delegates/:account', async (req: Request, res: Response) => {
+  const sellerAccount = req.sellerAccess?.sessionAccount;
+  if (!sellerAccount) {
+    return res.status(401).json({ success: false, code: 'SESSION_REQUIRED', error: 'Seller session is required' });
+  }
+  const parsed = stellarPublicKeySchema.safeParse(req.params.account);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: 'Invalid delegate account' });
+  }
+  const removed = await getSellerDelegateStore().remove(sellerAccount, parsed.data);
+  if (!removed) {
+    return res.status(404).json({ success: false, error: 'Delegate not found' });
+  }
+  return res.json({ success: true, data: { account: parsed.data } });
+});
 
 // Health check
 app.get('/api/health', (req: Request, res: Response) => {
@@ -1101,6 +1184,13 @@ app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
     const invoice = await invoiceService.getInvoiceById(id);
 
     if (!invoice) {
+      return res.status(404).json({
+        success: false,
+        error: 'Invoice not found',
+      });
+    }
+
+    if (req.sellerAccess && invoice.sellerPublicKey !== req.sellerAccess.sellerAccount) {
       return res.status(404).json({
         success: false,
         error: 'Invoice not found',

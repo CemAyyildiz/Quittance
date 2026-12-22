@@ -1,6 +1,18 @@
 -- Quittance Database Schema
 -- PostgreSQL Database
 
+-- Seller delegates: a seller account grants a scoped role to another wallet.
+CREATE TABLE IF NOT EXISTS seller_delegates (
+  seller_account VARCHAR(56) NOT NULL,
+  delegate_account VARCHAR(56) NOT NULL,
+  role VARCHAR(16) NOT NULL CHECK (role IN ('viewer', 'operator', 'manager')),
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (seller_account, delegate_account)
+);
+
+CREATE INDEX IF NOT EXISTS idx_seller_delegates_delegate
+  ON seller_delegates(delegate_account);
+
 -- Users Table
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

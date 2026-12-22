@@ -14,6 +14,36 @@ const api = axios.create({
   },
 });
 
+const SESSION_TOKEN_KEY = 'quittance.sellerSession';
+const ACTING_FOR_KEY = 'quittance.actingFor';
+
+export function setSellerSessionToken(token: string | null) {
+  if (typeof window === 'undefined') return;
+  if (token) sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+  else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+}
+
+export function setActingForAccount(account: string | null) {
+  if (typeof window === 'undefined') return;
+  if (account) sessionStorage.setItem(ACTING_FOR_KEY, account);
+  else sessionStorage.removeItem(ACTING_FOR_KEY);
+}
+
+api.interceptors.request.use((config) => {
+  if (typeof window === 'undefined') return config;
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  const actingFor = sessionStorage.getItem(ACTING_FOR_KEY);
+  if (token) {
+    config.headers = config.headers ?? {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  if (actingFor) {
+    config.headers = config.headers ?? {};
+    config.headers['X-Acting-For'] = actingFor;
+  }
+  return config;
+});
+
 export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
   const response = await api.post('/invoices/import', invoices, { params: { sellerPublicKey } });
   return response.data as { success: true; data: { imported: number; skippedIds: string[] } };
@@ -188,6 +218,37 @@ export const healthCheck = USE_MOCK_API ? mockHealthCheck : async () => {
   const response = await api.get('/health');
   return response.data;
 };
+
+export type SellerRole = 'owner' | 'manager' | 'operator' | 'viewer';
+
+export interface SellerMembership {
+  sellerAccount: string;
+  role: SellerRole;
+}
+
+export const sellerApi = {
+  getMemberships: async () => {
+    const response = await api.get('/seller/memberships');
+    return response.data as { success: true; data: SellerMembership[] };
+  },
+  listDelegates: async () => {
+    const response = await api.get('/seller/delegates');
+    return response.data as {
+      success: true;
+      data: Array<{ account: string; role: SellerRole; createdAt: string }>;
+    };
+  },
+};
+
+export function roleAllows(
+  role: SellerRole | null | undefined,
+  action: 'read' | 'operate' | 'manage',
+): boolean {
+  if (!role) return action === 'read' ? false : true;
+  if (role === 'owner' || role === 'manager') return true;
+  if (role === 'operator') return action !== 'manage';
+  return action === 'read';
+}
 
 export default api;
 

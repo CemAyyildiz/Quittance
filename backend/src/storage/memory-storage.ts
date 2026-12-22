@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { currentSellerActor } from '../auth/seller-actor';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -58,6 +59,8 @@ export interface StatusEvent {
   status: StatusEventStatus;
   at: Date;
   txHash?: string;
+  /** Wallet that performed the write, when a seller session was present. */
+  actor?: string;
 }
 
 function statusEventFor(
@@ -167,15 +170,18 @@ class MemoryStorage {
       last &&
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
+      (last.actor ?? undefined) === (currentSellerActor() ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
     }
 
+    const actor = currentSellerActor();
     const event: StatusEvent = {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(actor ? { actor } : {}),
     };
     events.push(event);
     this.statusHistory.set(invoiceId, events);

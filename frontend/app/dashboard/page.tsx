@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { importInvoiceBackup, invoiceApi } from '@/lib/api';
+import { importInvoiceBackup, invoiceApi, roleAllows, sellerApi, setActingForAccount, type SellerMembership, type SellerRole } from '@/lib/api';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import WalletConnect from '@/components/WalletConnect';
@@ -51,14 +51,42 @@ export default function DashboardPage() {
   // The wallet whose invoices the dashboard is currently allowed to show.
   // In-flight responses for a previous Freighter account are dropped.
   const activeSeller = useRef<string | null>(publicKey ?? null);
+  const [memberships, setMemberships] = useState<SellerMembership[]>([]);
+  const [actingFor, setActingFor] = useState<string | null>(publicKey ?? null);
+  const currentRole: SellerRole = memberships.find((row) => row.sellerAccount === actingFor)?.role
+    ?? (actingFor === publicKey ? 'owner' : 'viewer');
+  const canOperate = !publicKey || (typeof roleAllows === 'function' ? roleAllows(currentRole, 'operate') : true);
+  const canManage = !publicKey || (typeof roleAllows === 'function' ? roleAllows(currentRole, 'manage') : true);
+  const delegatedMemberships = memberships.filter((row) => row.sellerAccount !== publicKey);
+  const sellerPublicKey = actingFor ?? publicKey;
 
   useEffect(() => {
     setPaymentOrigin(window.location.origin);
   }, []);
 
+  useEffect(() => {
+    setActingFor(publicKey ?? null);
+    setActingForAccount(null);
+    if (!connected || !publicKey || typeof sellerApi?.getMemberships !== 'function') {
+      setMemberships([]);
+      return;
+    }
+    let cancelled = false;
+    sellerApi.getMemberships()
+      .then((result) => {
+        if (!cancelled) setMemberships(result.data ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setMemberships([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, publicKey]);
+
   const loadPage = useCallback(async (cursor?: string) => {
-    if (!publicKey) return;
-    const sellerPublicKey = publicKey;
+    if (!sellerPublicKey) return;
+    const requestSeller = sellerPublicKey;
     const requestId = ++loadRequestId.current;
     try {
       setLoading(true);
@@ -70,19 +98,19 @@ export default function DashboardPage() {
           createdFrom: createdFrom || undefined,
           createdTo: createdTo || undefined,
           limit: PAGE_SIZE,
-          sellerPublicKey: publicKey,
+          sellerPublicKey: requestSeller,
           cursor,
           search: searchQuery || undefined,
         }),
-        invoiceApi.getStats(publicKey),
+        invoiceApi.getStats(requestSeller),
       ]);
       if (
         requestId === loadRequestId.current &&
-        sellerPublicKey === activeSeller.current
+        requestSeller === activeSeller.current
       ) {
         setInvoices(
           invoicesResult.data.filter(
-            (invoice: any) => invoice?.sellerPublicKey === sellerPublicKey,
+            (invoice: any) => invoice?.sellerPublicKey === requestSeller,
           ),
         );
         setStats(statsResult.data[0] || {});
@@ -91,7 +119,7 @@ export default function DashboardPage() {
     } catch (error) {
       if (
         requestId === loadRequestId.current &&
-        sellerPublicKey === activeSeller.current
+        requestSeller === activeSeller.current
       ) {
         setLoadError(true);
         toast.error('Failed to load data');
@@ -101,10 +129,10 @@ export default function DashboardPage() {
         setLoading(false);
       }
     }
-  }, [assetCode, createdFrom, createdTo, filter, publicKey, searchQuery]);
+  }, [assetCode, createdFrom, createdTo, filter, searchQuery, sellerPublicKey]);
 
   useEffect(() => {
-    activeSeller.current = publicKey;
+    activeSeller.current = sellerPublicKey ?? null;
 
     if (!connected || !publicKey) {
       loadRequestId.current += 1;
@@ -129,7 +157,7 @@ export default function DashboardPage() {
     setPageIndex(0);
     setNextCursor(undefined);
     loadPage(undefined);
-  }, [connected, publicKey, filter, loadPage]);
+  }, [connected, publicKey, sellerPublicKey, filter, loadPage]);
 
   useEffect(() => {
     if (!connected || !publicKey) return;
@@ -168,7 +196,7 @@ export default function DashboardPage() {
   };
 
   const loadInvoicesForExport = async (status?: string) => {
-    if (!publicKey) return [];
+    if (!sellerPublicKey) return [];
 
     const exported: any[] = [];
     const seenCursors = new Set<string>();
@@ -178,7 +206,7 @@ export default function DashboardPage() {
       const result = await invoiceApi.getAll({
         status,
         limit: PAGE_SIZE,
-        sellerPublicKey: publicKey,
+        sellerPublicKey,
         cursor,
       });
 
@@ -187,7 +215,7 @@ export default function DashboardPage() {
       }
 
       exported.push(
-        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === publicKey),
+        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === sellerPublicKey),
       );
 
       cursor = result.pagination?.nextCursor;
@@ -201,7 +229,7 @@ export default function DashboardPage() {
   };
 
   const handleExportCSV = async (type: 'paid' | 'all') => {
-    if (!publicKey || exporting !== null) return;
+    if (!sellerPublicKey || exporting !== null) return;
 
     setExporting(type);
     try {
@@ -210,10 +238,10 @@ export default function DashboardPage() {
 
       if (type === 'paid') {
         const paid = exported.filter((invoice) => invoice.status === 'PAID');
-        downloadPaidInvoiceCSV(paid, publicKey);
+        downloadPaidInvoiceCSV(paid, sellerPublicKey);
         toast.success(`Exported ${paid.length} paid invoices to CSV`);
       } else {
-        downloadAllInvoicesCSV(exported, publicKey);
+        downloadAllInvoicesCSV(exported, sellerPublicKey);
         toast.success(`Exported ${exported.length} invoices to CSV`);
       }
     } catch (error) {
@@ -245,20 +273,20 @@ export default function DashboardPage() {
   };
 
   const handleExportJSON = async () => {
-    if (!publicKey) return;
+    if (!sellerPublicKey) return;
     setExporting('json');
     try {
       const backup: any[] = [];
       let cursor: string | undefined;
       do {
-        const result = await invoiceApi.getAll({ sellerPublicKey: publicKey, limit: 100, cursor });
+        const result = await invoiceApi.getAll({ sellerPublicKey, limit: 100, cursor });
         backup.push(...result.data);
         cursor = result.pagination?.nextCursor;
       } while (cursor);
       const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `quittance-invoices-${publicKey.slice(0, 8)}.json`;
+      link.download = `quittance-invoices-${sellerPublicKey.slice(0, 8)}.json`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -272,11 +300,11 @@ export default function DashboardPage() {
   };
 
   const handleImportJSON = async (file?: File) => {
-    if (!file || !publicKey) return;
+    if (!file || !sellerPublicKey || !canManage) return;
     setImporting(true);
     try {
       const backup = JSON.parse(await file.text());
-      const result = await importInvoiceBackup(publicKey, backup);
+      const result = await importInvoiceBackup(sellerPublicKey, backup);
       const skipped = result.data.skippedIds.length;
       toast.success(`Imported ${result.data.imported} invoices; skipped ${skipped} existing IDs`);
       setCursorStack([undefined]);
@@ -310,6 +338,7 @@ export default function DashboardPage() {
                 window.location.reload();
               }} />
             )}
+            {canOperate && (
             <Link
               href="/"
               className="btn btn-primary flex items-center gap-2"
@@ -318,6 +347,7 @@ export default function DashboardPage() {
               <Plus className="w-5 h-5" aria-hidden="true" />
               <span className="hidden sm:inline">New Invoice</span>
             </Link>
+            )}
           </div>
         </div>
       </header>
@@ -337,6 +367,29 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
+        {delegatedMemberships.length > 0 && (
+          <div className="card mb-6">
+            <label htmlFor="account-switcher" className="label">Acting for</label>
+            <select
+              id="account-switcher"
+              aria-label="Account switcher"
+              className="input w-full"
+              value={actingFor ?? publicKey ?? ''}
+              onChange={(event) => {
+                const next = event.target.value;
+                setActingFor(next);
+                setActingForAccount(next === publicKey ? null : next);
+              }}
+            >
+              <option value={publicKey ?? ''}>My account</option>
+              {delegatedMemberships.map((row) => (
+                <option key={row.sellerAccount} value={row.sellerAccount}>
+                  {row.sellerAccount.slice(0, 6)}…{row.sellerAccount.slice(-4)} ({row.role})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {connected && publicKey && (
           <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2">
             <button
@@ -433,7 +486,7 @@ export default function DashboardPage() {
           </div>
             )}
 
-            <InvoiceBackupExport key={publicKey} sellerPublicKey={publicKey!} />
+            <InvoiceBackupExport key={sellerPublicKey} sellerPublicKey={sellerPublicKey!} />
 
             <div className="flex gap-3 mb-4">
               <div className="card flex-1 mb-0">
@@ -483,6 +536,8 @@ export default function DashboardPage() {
               >
                 {exporting === 'json' ? 'Exporting...' : 'Back up JSON'}
               </button>
+              {canManage && (
+                <>
               <input
                 ref={importInput}
                 type="file"
@@ -500,6 +555,8 @@ export default function DashboardPage() {
               >
                 {importing ? 'Importing...' : 'Import JSON'}
               </button>
+                </>
+              )}
             </div>
 
             <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2 flex-wrap">
@@ -621,7 +678,7 @@ export default function DashboardPage() {
                     ? 'Try adjusting or clearing your filters.'
                     : 'Create your first invoice to start tracking payments.'}
                 </p>
-                {!hasActiveFilters && (
+                {!hasActiveFilters && canOperate && (
                   <Link href="/" className="btn btn-primary inline-flex items-center gap-2">
                     <Plus className="w-5 h-5" aria-hidden="true" />
                     Create invoice
