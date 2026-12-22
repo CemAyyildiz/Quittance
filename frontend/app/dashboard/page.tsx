@@ -34,6 +34,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
+  const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
   const [importing, setImporting] = useState(false);
   const [filter, setFilter] = useState<string>('all');
   const [assetCode, setAssetCode] = useState('');
@@ -55,6 +56,10 @@ export default function DashboardPage() {
   useEffect(() => {
     setPaymentOrigin(window.location.origin);
   }, []);
+
+  useEffect(() => {
+    setIncludeCustomerEmailInCsv(false);
+  }, [publicKey]);
 
   const loadPage = useCallback(async (cursor?: string) => {
     if (!publicKey) return;
@@ -203,17 +208,19 @@ export default function DashboardPage() {
   const handleExportCSV = async (type: 'paid' | 'all') => {
     if (!publicKey || exporting !== null) return;
 
+    const includeCustomerEmail = includeCustomerEmailInCsv;
     setExporting(type);
     try {
       const status = type === 'paid' ? 'PAID' : undefined;
       const exported = await loadInvoicesForExport(status);
+      const downloadOptions = { sellerPublicKey: publicKey, includeCustomerEmail };
 
       if (type === 'paid') {
         const paid = exported.filter((invoice) => invoice.status === 'PAID');
-        downloadPaidInvoiceCSV(paid, publicKey);
+        downloadPaidInvoiceCSV(paid, downloadOptions);
         toast.success(`Exported ${paid.length} paid invoices to CSV`);
       } else {
-        downloadAllInvoicesCSV(exported, publicKey);
+        downloadAllInvoicesCSV(exported, downloadOptions);
         toast.success(`Exported ${exported.length} invoices to CSV`);
       }
     } catch (error) {
@@ -221,6 +228,7 @@ export default function DashboardPage() {
       toast.error('Failed to export invoices');
     } finally {
       setExporting(null);
+      setIncludeCustomerEmailInCsv(false);
     }
   };
 
@@ -453,6 +461,15 @@ export default function DashboardPage() {
                   </p>
                 )}
               </div>
+              <label className="flex items-center gap-2 text-sm whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={includeCustomerEmailInCsv}
+                  onChange={(event) => setIncludeCustomerEmailInCsv(event.target.checked)}
+                  disabled={exporting !== null}
+                />
+                Include customer emails in this CSV
+              </label>
               <button
                 type="button"
                 onClick={() => void handleExportCSV('paid')}
