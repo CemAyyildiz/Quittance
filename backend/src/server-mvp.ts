@@ -63,7 +63,11 @@ import {
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
-import { STELLAR_NETWORK } from './config/stellar';
+import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
+import { createWalletAuthRouter } from './routes/wallet-auth';
+import { createPayerReceiptsRouter } from './routes/payer-receipts';
+import { loadAuthConfig } from './services/wallet-session';
+import { SIMULATED_PAYER_PUBLIC_KEY } from './utils/payer-lookup';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -77,6 +81,7 @@ const app: Application = express();
 const PORT = process.env.PORT || 3001;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
 const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
+const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 /** Map invoices through the DTO helper with the configured Stellar network. */
 function toInvoiceDTO(
@@ -116,6 +121,11 @@ app.get('/', (req: Request, res: Response) => {
     smtp: isSmtpConfigured(),
   });
 });
+
+// Wallet session for payer receipts. Seller challenge routes from #1283 are
+// not on main yet; this is the minimum session those receipts require.
+app.use('/api/auth', createWalletAuthRouter(authConfig));
+app.use('/api/payer/receipts', createPayerReceiptsRouter(authConfig));
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
@@ -1459,9 +1469,12 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       });
     }
 
-    // The inner source of a fee-bump is the real payer; `paymentOp.from`
-    // alone would store the outer fee-bump account.
-    const payerPublicKey = paymentOp.source_account ?? paymentOp.from;
+    // The inner source of a fee-bump is the real payer. Horizon reports that
+    // inner source on the transaction; `paymentOp.from` alone can be the
+    // outer fee-bump account.
+    const payerPublicKey = isFeeBump
+      ? (paymentOp.source_account ?? transaction.source_account ?? paymentOp.from)
+      : (paymentOp.source_account ?? paymentOp.from);
 
     const nextReceivedAmount = addDecimalAmounts(receivedAmount, paymentOp.amount);
     const isPaid = compareDecimals(nextReceivedAmount, String(invoice.amount)) === 0;
@@ -1600,7 +1613,7 @@ app.post('/api/invoices/:id/simulate-payment', async (req: Request, res: Respons
     }
 
     const mockTxHash = `MOCK_TX_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).substr(2, 8).toUpperCase()}`;
-    const mockPayerKey = 'GXXXSIMULATEDPAYERXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
+    const mockPayerKey = SIMULATED_PAYER_PUBLIC_KEY;
 
     const updatedInvoice = await invoiceService.markAsPaid(id, mockTxHash, mockPayerKey, 1);
 
