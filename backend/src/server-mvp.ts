@@ -419,6 +419,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -961,6 +962,7 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
