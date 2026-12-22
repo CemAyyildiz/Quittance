@@ -114,12 +114,40 @@ describe('MVP invoice create Idempotency-Key', () => {
   it("does not return another seller's invoice for the same key", async () => {
     const sellerA = await create(createBody(SELLER_A), 'shared-key');
     const sellerB = await create(createBody(SELLER_B), 'shared-key');
+    const sellerARetry = await create(createBody(SELLER_A), 'shared-key');
+    const sellerBRetry = await create(createBody(SELLER_B), 'shared-key');
 
     expect(sellerA.status).toBe(201);
     expect(sellerB.status).toBe(201);
     expect(sellerB.body.data.invoice.id).not.toBe(sellerA.body.data.invoice.id);
     expect(sellerB.body.data.invoice.sellerPublicKey).toBe(SELLER_B);
     expect(sellerB.headers.get('Idempotent-Replayed')).toBeNull();
+    expect(sellerARetry.body.data.invoice.id).toBe(sellerA.body.data.invoice.id);
+    expect(sellerBRetry.body.data.invoice.id).toBe(sellerB.body.data.invoice.id);
+    expect(sellerARetry.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(sellerBRetry.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(memoryStorage.getAllInvoices().length).toBe(2);
+  });
+
+  it('compares keys as exact strings for the same seller', async () => {
+    const lower = await create(createBody(SELLER_A), 'shared-key');
+    const upper = await create(createBody(SELLER_A), 'Shared-Key');
+
+    expect(lower.status).toBe(201);
+    expect(upper.status).toBe(201);
+    expect(upper.body.data.invoice.id).not.toBe(lower.body.data.invoice.id);
+    expect(upper.headers.get('Idempotent-Replayed')).toBeNull();
+    expect(memoryStorage.getAllInvoices().length).toBe(2);
+  });
+
+  it('does not replay a stored key when the header is missing', async () => {
+    const keyed = await create(createBody(SELLER_A), 'stored-key');
+    const unkeyed = await create(createBody(SELLER_A));
+
+    expect(keyed.status).toBe(201);
+    expect(unkeyed.status).toBe(201);
+    expect(unkeyed.body.data.invoice.id).not.toBe(keyed.body.data.invoice.id);
+    expect(unkeyed.headers.get('Idempotent-Replayed')).toBeNull();
     expect(memoryStorage.getAllInvoices().length).toBe(2);
   });
 
