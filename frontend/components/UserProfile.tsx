@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useState, useRef, useEffect } from 'react';
 import { User, LogOut, Wallet, ChevronDown, Check, Copy } from 'lucide-react';
 import { useWalletStore } from '@/lib/store';
@@ -64,8 +66,8 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
         <div className="w-8 h-8 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-full flex items-center justify-center">
           <User className="w-4 h-4 text-white" aria-hidden="true" />
         </div>
-        <div className="hidden sm:block text-left">
-          <p className="text-sm font-medium text-gray-900">Wallet</p>
+        <div className="hidden sm:block text-start">
+          <p className="text-sm font-medium text-gray-900">{t('ui.wallet.b60862')}</p>
           <p className="text-xs text-gray-500 font-mono">{shortAddress}</p>
         </div>
         <ChevronDown
@@ -75,9 +77,9 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
       </button>
 
       {isOpen && (
-        <div role="menu" className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-lg border border-gray-200 py-2 z-50">
+        <div role="menu" className="absolute end-0 mt-2 w-64 bg-white rounded-xl shadow-lg border border-gray-200 py-2 z-50">
           <div className="px-4 py-3 border-b border-gray-100">
-            <p className="text-sm font-semibold text-gray-900">Connected wallet</p>
+            <p className="text-sm font-semibold text-gray-900">{t('ui.connected.wallet.0563ce')}</p>
             <div className="mt-2 flex items-center justify-between gap-3">
               <span
                 className="text-xs text-gray-500 font-mono"
@@ -89,7 +91,7 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
                 type="button"
                 onClick={handleCopyAddress}
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-cyan-700 hover:bg-cyan-50 transition-colors"
-                aria-label="Copy wallet address"
+                aria-label={t('ui.copy.wallet.address.43b378')}
               >
                 {copyStatus === 'copied' ? (
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -100,7 +102,7 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
               </button>
             </div>
             <div className="mt-3 rounded-lg bg-gray-50 px-3 py-2">
-              <p className="text-xs font-medium text-gray-500">XLM balance</p>
+              <p className="text-xs font-medium text-gray-500">{t('ui.xlm.balance.63b8b7')}</p>
               <p className="mt-0.5 text-sm font-semibold text-gray-900">
                 {balance} XLM
               </p>
@@ -117,7 +119,7 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
               className="w-full flex items-center gap-3 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
             >
               <Wallet className="w-4 h-4" aria-hidden="true" />
-              Dashboard
+              {t('ui.dashboard.d87f47')}
             </button>
           </div>
 
@@ -132,7 +134,7 @@ export default function UserProfile({ userWallet, onDisconnect }: UserProfilePro
               className="w-full flex items-center gap-3 px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
-              Disconnect Wallet
+              {t('ui.disconnect.wallet.9fb0c5')}
             </button>
           </div>
         </div>

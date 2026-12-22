@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { formatDate } from '@/lib/utils';
 
 export interface StatusHistoryRow {
@@ -29,10 +31,10 @@ function labelFor(status: string): string {
  */
 export default function StatusHistory({ entries }: { entries: StatusHistoryRow[] }) {
   return (
-    <section className="card" aria-label="Status history">
-      <h3 className="text-lg font-semibold mb-4 text-gray-900">Status history</h3>
+    <section className="card" aria-label={t('ui.status.history.70ceb3')}>
+      <h3 className="text-lg font-semibold mb-4 text-gray-900">{t('ui.status.history.70ceb3')}</h3>
       {entries.length === 0 ? (
-        <p className="text-sm text-gray-500">No status changes yet.</p>
+        <p className="text-sm text-gray-500">{t('ui.no.status.changes.yet.6678b8')}</p>
       ) : (
         <ol className="space-y-3">
           {entries.map((entry, index) => (

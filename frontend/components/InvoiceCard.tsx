@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useState } from 'react';
 import Link from 'next/link';
 import { formatDecimalAmount, formatDate, getStatusColor } from '@/lib/utils';
@@ -51,13 +53,13 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
   const handleCopyLink = async () => {
     const success = await copyToClipboard(paymentUrl);
     if (success) {
-      toast.success('Invoice link copied');
+      toast.success(t('ui.invoice.link.copied.f9e7a0'));
     }
   };
 
   const handleDownloadPDF = () => {
     openInvoicePDF({ ...invoice, sellerPublicKey: invoice.sellerPublicKey ?? '' });
-    toast.success('Opening payment proof');
+    toast.success(t('ui.opening.payment.proof.d46465'));
   };
 
   const handleEmailShare = () => {
@@ -86,11 +88,11 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
     setMarkingUncollectible(true);
     try {
       await invoiceApi.markUncollectible(invoice.id, publicKey);
-      toast.success('Invoice marked uncollectible');
+      toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
       setConfirmUncollectible(false);
       onUpdated?.();
     } catch {
-      toast.error('Could not mark invoice uncollectible');
+      toast.error(t('ui.could.not.mark.invoice.uncollectible.188deb'));
     } finally {
       setMarkingUncollectible(false);
     }
@@ -140,9 +142,9 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
           <button
             onClick={handleRequestUncollectible}
             className="btn btn-outline flex-1 text-sm"
-            aria-label="Mark invoice uncollectible"
+            aria-label={t('ui.mark.invoice.uncollectible.4b763a')}
           >
-            Uncollectible
+            {t('ui.uncollectible.a28be9')}
           </button>
         )}
       </div>
@@ -156,10 +158,10 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
         >
           <div className="card w-full max-w-md">
             <h2 id="uncollectible-title" className="text-xl font-bold text-gray-900 mb-3">
-              Mark invoice uncollectible?
+              {t('ui.mark.invoice.uncollectible.e0997c')}
             </h2>
             <p className="text-sm text-gray-600 mb-5">
-              The payer will see this status. Confirm only if this invoice will not be collected.
+              {t('ui.the.payer.will.see.this.status.confirm.only.if.t.ad2716')}
             </p>
             <div className="flex justify-end gap-3">
               <button
@@ -167,16 +169,16 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
                 className="btn btn-outline"
                 onClick={handleCancelUncollectible}
                 disabled={markingUncollectible}
-                aria-label="Cancel marking invoice uncollectible"
+                aria-label={t('ui.cancel.marking.invoice.uncollectible.e3ee48')}
               >
-                Cancel
+                {t('ui.cancel.77dfd2')}
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={handleConfirmUncollectible}
                 disabled={markingUncollectible}
-                aria-label="Confirm marking invoice uncollectible"
+                aria-label={t('ui.confirm.marking.invoice.uncollectible.4457e9')}
               >
                 {markingUncollectible ? 'Saving…' : 'Confirm'}
               </button>
@@ -191,13 +193,13 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
           className="btn btn-outline flex-1 flex items-center justify-center gap-2 text-sm"
         >
           <ExternalLink className="w-4 h-4" aria-hidden="true" />
-          View
+          {t('ui.view.69bd4e')}
         </Link>
         {invoice.status === 'PENDING' && (
           <button
             onClick={handleCopyLink}
             className="btn btn-secondary flex items-center justify-center gap-2 px-3"
-            aria-label="Copy invoice link"
+            aria-label={t('ui.copy.invoice.link.43db7e')}
           >
             <Copy className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -208,15 +210,15 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
             className="btn btn-primary flex-1 flex items-center justify-center gap-2 text-sm"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
-            Download Proof
+            {t('ui.download.proof.869ab2')}
           </button>
         )}
         {invoice.status === 'PAID' && invoice.customerEmail && (
           <button
             onClick={handleEmailShare}
             className="btn btn-outline flex items-center justify-center gap-2 px-3"
-            title="Email Proof"
-            aria-label="Email payment proof"
+            title={t('ui.email.proof.adb7f0')}
+            aria-label={t('ui.email.payment.proof.f355ee')}
           >
             <Mail className="w-4 h-4" aria-hidden="true" />
           </button>

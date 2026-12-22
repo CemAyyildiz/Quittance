@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Check } from 'lucide-react';
 import { useState } from 'react';
@@ -29,16 +31,16 @@ export default function QRCodeDisplay({
 
   const handleCopy = async () => {
     if (!shareable) {
-      toast.error('Nothing shareable to copy');
+      toast.error(t('ui.nothing.shareable.to.copy.2e8b46'));
       return;
     }
     const success = await copyToClipboard(value);
     if (success) {
       setCopied(true);
-      toast.success('Copied to clipboard!');
+      toast.success(t('ui.copied.to.clipboard.460308'));
       setTimeout(() => setCopied(false), 2000);
     } else {
-      toast.error('Failed to copy');
+      toast.error(t('ui.failed.to.copy.35654b'));
     }
   };
 
@@ -55,7 +57,7 @@ export default function QRCodeDisplay({
           </span>
         ) : (
           <p className="text-sm text-red-600 text-center px-4 py-8 max-w-xs">
-            QR preview unavailable. Use payment link or SEP-0007 URI from the API.
+            {t('ui.qr.preview.unavailable.use.payment.link.or.sep.0.208eaf')}
           </p>
         )}
       </div>

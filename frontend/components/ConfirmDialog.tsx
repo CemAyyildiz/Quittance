@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 /** Accessible modal dialog (#1268): focus trap, Escape, focus restore. */
@@ -60,7 +62,7 @@ export default function ConfirmDialog({
         <p id={descId} className="text-sm text-gray-600 mb-5">{description}</p>
         {children}
         <div className="flex justify-end gap-3">
-          <button type="button" className="btn btn-outline" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-outline" onClick={onCancel} disabled={busy}>{t('ui.cancel.77dfd2')}</button>
           <button
             type="button" aria-busy={busy} disabled={busy}
             className={danger ? 'btn bg-red-700 text-white hover:bg-red-800' : 'btn btn-primary'}

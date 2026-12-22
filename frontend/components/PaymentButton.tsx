@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useReducer, useRef, useState } from 'react';
 import {
   sendPayment,
@@ -191,7 +193,7 @@ export default function PaymentButton({
 
   const verifySubmitted = async (txHash: string) => {
     dispatch({ type: 'VERIFY_STARTED', txHash });
-    toast.loading('Verifying payment...', { id: PAY_TOAST_ID });
+    toast.loading(t('ui.verifying.payment.00a55a'), { id: PAY_TOAST_ID });
     try {
       const result = await invoiceApi.verify(invoiceId!, txHash, { payerName, payerEmail });
       const verified = result?.data;
@@ -199,7 +201,7 @@ export default function PaymentButton({
         type: 'VERIFY_SUCCEEDED',
         partiallyPaid: verified?.status === 'PENDING' && Number(verified?.receivedAmount ?? 0) > 0,
       });
-      toast.success('Payment verified', {
+      toast.success(t('ui.payment.verified.911fd0'), {
         id: PAY_TOAST_ID,
         description: `TX: ${txHash.slice(0, 8)}...${txHash.slice(-8)}`,
       });
@@ -209,7 +211,7 @@ export default function PaymentButton({
       // Recoverable: the payment may have landed, so building stays locked
       // and the retry re-verifies the same hash (#1271).
       dispatch({ type: 'VERIFY_FAILED', message: 'Payment sent but verification failed. Retry verification with the same transaction hash.' });
-      toast.warning('Payment sent but verification failed', {
+      toast.warning(t('ui.payment.sent.but.verification.failed.3e75e9'), {
         id: PAY_TOAST_ID,
         description: 'Retry verification below; do not pay again.',
       });
@@ -225,7 +227,7 @@ export default function PaymentButton({
     }
     const feeSourceAccount = feeSource.trim();
     if (feeBumpEnabled && !isValidPublicKey(feeSourceAccount)) {
-      toast.error('Enter a valid fee source account');
+      toast.error(t('ui.enter.a.valid.fee.source.account.f6d75e'));
       return;
     }
     dispatch({ type: 'BUILD_STARTED' });
@@ -247,7 +249,7 @@ export default function PaymentButton({
         const allowed = await requestWalletAccess();
         if (!allowed) {
           dispatch({ type: 'BUILD_FAILED', message: 'Access denied' });
-          toast.error('Access denied');
+          toast.error(t('ui.access.denied.64343a'));
           return;
         }
       }
@@ -267,7 +269,7 @@ export default function PaymentButton({
         quote = freshQuote;
       }
       dispatch({ type: 'SIGNATURE_REQUESTED' });
-      toast.loading('Confirm in wallet...', { id: PAY_TOAST_ID });
+      toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
       const txHash = quote
         ? await sendPayment(destination, amount, memo, assetCode, issuer, {
@@ -286,7 +288,7 @@ export default function PaymentButton({
         // No invoice to settle: the control is re-enterable for a new payment.
         dispatch({ type: 'VERIFY_STARTED', txHash });
         dispatch({ type: 'VERIFY_SUCCEEDED', partiallyPaid: true });
-        toast.success('Payment successful', {
+        toast.success(t('ui.payment.successful.8ea238'), {
           id: PAY_TOAST_ID,
           description: `TX: ${txHash.slice(0, 8)}...${txHash.slice(-8)}`,
         });
@@ -306,7 +308,7 @@ export default function PaymentButton({
       if (onError) {
         onError(error);
       } else {
-        toast.error('Payment failed', {
+        toast.error(t('ui.payment.failed.b1e8e7'), {
           id: PAY_TOAST_ID,
           description: horizonStatus(error) || error.message || 'Try again',
         });
@@ -358,21 +360,21 @@ export default function PaymentButton({
       )}
       {(quotes.length > 0 || selectedAsset) && (
         <div className="mb-4 space-y-3 rounded-lg border border-gray-200 p-4">
-          <label className="block text-sm font-medium">Pay with
+          <label className="block text-sm font-medium">{t('ui.pay.with.86b62e')}
             <select className="input mt-1 w-full" value={selectedAsset} disabled={loading}
               onChange={event => setSelectedAsset(event.target.value)}>
               <option value="">Invoice asset · {assetCode}</option>
-              {!activeQuote && selectedAsset && <option value={selectedAsset}>Selected quote unavailable</option>}
+              {!activeQuote && selectedAsset && <option value={selectedAsset}>{t('ui.selected.quote.unavailable.533570')}</option>}
               {quotes.map(quote => <option key={assetId(quote.source)} value={assetId(quote.source)}>
                 {assetId(quote.source)}
               </option>)}
             </select>
           </label>
           {activeQuote && <>
-            <p>Estimated spend <b>{activeQuote.sourceAmount} {activeQuote.source.getCode()}</b></p>
+            <p>{t('ui.estimated.spend.c3f570')} <b>{activeQuote.sourceAmount} {activeQuote.source.getCode()}</b></p>
             <p>Rate {Number(activeQuote.sourceAmount) / Number(amount)} {activeQuote.source.getCode()} per {assetCode}</p>
             <p>Path {[activeQuote.source, ...activeQuote.path, activeQuote.destination].map(asset => asset.getCode()).join(' → ')}</p>
-            <p>Seller receives exactly <b>{amount} {assetCode}</b>.</p>
+            <p>{t('ui.seller.receives.exactly.2a419f')} <b>{amount} {assetCode}</b>.</p>
             <label className="block text-sm">
               Max slippage in basis points (0–{MAX_SLIPPAGE_BPS})
               <input type="number" className="input mt-1" min={0} max={MAX_SLIPPAGE_BPS} step={1} value={slippageBps} disabled={loading}
@@ -381,7 +383,7 @@ export default function PaymentButton({
             <p>Maximum spend {pathSendMax(activeQuote.sourceAmount, slippageBps)} {activeQuote.source.getCode()}</p>
           </>}
           <button type="button" className="text-sm underline" onClick={() => setRefreshCount(count => count + 1)} disabled={loading}>
-            Refresh quote
+            {t('ui.refresh.quote.63b7a5')}
           </button>
           {quoteStatus && <p role="status" className="text-sm">{quoteStatus}</p>}
         </div>
@@ -394,8 +396,7 @@ export default function PaymentButton({
       {isTestnetNetwork() && offerFunding && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4" role="status">
           <p className="text-sm text-amber-800 mb-3">
-            This account has no XLM to pay the network fee. Request test XLM from
-            Friendbot, then the payment will retry.
+            {t('ui.this.account.has.no.xlm.to.pay.the.network.fee.r.1eeea2')}
           </p>
           <button
             type="button"
@@ -407,7 +408,7 @@ export default function PaymentButton({
             {funding ? (
               <>
                 <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
-                Requesting test XLM...
+                {t('ui.requesting.test.xlm.86c3dd')}
               </>
             ) : (
               'Get test XLM from Friendbot'
@@ -429,10 +430,9 @@ export default function PaymentButton({
             className="mt-1 h-4 w-4 rounded border-gray-300"
           />
           <span>
-            Another account pays the network fee
+            {t('ui.another.account.pays.the.network.fee.58871b')}
             <span className="mt-1 block text-xs font-normal text-gray-600">
-              Fee-bump this payment. The fee source account must also be unlocked in
-              Freighter.
+              {t('ui.fee.bump.this.payment.the.fee.source.account.mus.7a1f30')}
             </span>
           </span>
         </label>
@@ -443,14 +443,14 @@ export default function PaymentButton({
               htmlFor="fee-source-account"
               className="mb-1 block text-xs font-medium text-gray-700"
             >
-              Fee source account
+              {t('ui.fee.source.account.132014')}
             </label>
             <input
               id="fee-source-account"
               type="text"
               value={feeSource}
               onChange={(event) => setFeeSource(event.target.value)}
-              placeholder="G..."
+              placeholder={t('ui.g.36b6ba')}
               className="input font-mono text-xs"
               autoComplete="off"
               spellCheck={false}
@@ -460,15 +460,15 @@ export default function PaymentButton({
       </div>
       {verifyFailed && flow.context.submittedTxHash && (
         <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 mb-4 text-sm text-amber-900">
-          <p className="font-semibold mb-1">Payment sent but verification failed</p>
-          <p className="mb-2">Do not pay again. Retry verification with the same transaction:</p>
+          <p className="font-semibold mb-1">{t('ui.payment.sent.but.verification.failed.3e75e9')}</p>
+          <p className="mb-2">{t('ui.do.not.pay.again.retry.verification.with.the.sam.86148e')}</p>
           <code className="block break-all text-xs mb-2">{flow.context.submittedTxHash}</code>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn btn-outline" onClick={() => { dispatch({ type: 'RETRY_VERIFY' }); void verifySubmitted(flow.context.submittedTxHash!); }}>
-              Retry verification
+              {t('ui.retry.verification.a113d8')}
             </button>
             <a className="underline" href={`${explorerBaseUrl}/tx/${flow.context.submittedTxHash}`} target="_blank" rel="noreferrer">
-              View transaction
+              {t('ui.view.transaction.8349b5')}
             </a>
           </div>
         </div>
@@ -487,12 +487,12 @@ export default function PaymentButton({
         {loading ? (
           <>
             <Loader2 aria-hidden="true" className="w-5 h-5 animate-spin" />
-            Processing...
+            {t('ui.processing.272bc0')}
           </>
         ) : (
           <>
             <Wallet aria-hidden="true" className="w-5 h-5" />
-            Pay with Freighter
+            {t('ui.pay.with.freighter.0309a2')}
           </>
         )}
       </button>

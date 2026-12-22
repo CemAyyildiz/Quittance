@@ -1,7 +1,29 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useRef, useState } from 'react';
-import { PAY_FLOW_STAGE_LABEL, type PayFlowMachine } from '@/lib/payFlow';
+import type { PayFlowMachine, PayFlowState } from '@/lib/payFlow';
+import { useI18n } from '@/lib/i18n/I18nProvider';
+import type { MessageKey } from '@/lib/i18n/en';
+
+const STAGE_KEYS: Record<PayFlowState, MessageKey> = {
+  loading: 'pay.stage.loading',
+  'not-found': 'pay.stage.notFound',
+  payable: 'pay.stage.payable',
+  'needs-funding': 'pay.stage.needsFunding',
+  building: 'pay.stage.building',
+  'awaiting-signature': 'pay.stage.awaitingSignature',
+  submitting: 'pay.stage.submitting',
+  confirming: 'pay.stage.confirming',
+  verifying: 'pay.stage.verifying',
+  'partially-paid': 'pay.stage.partiallyPaid',
+  settled: 'pay.stage.settled',
+  expired: 'pay.stage.expired',
+  voided: 'pay.stage.voided',
+  'error-recoverable': 'pay.stage.errorRecoverable',
+  'error-final': 'pay.stage.errorFinal',
+};
 
 /**
  * Presentational stage banner for the pay flow (#1271): renders purely from
@@ -17,8 +39,9 @@ export default function PayFlowStage({
   explorerBaseUrl: string;
   onRetryVerify?: () => void;
 }) {
+  const { t } = useI18n();
   const { state, context } = flow;
-  const label = PAY_FLOW_STAGE_LABEL[state];
+  const label = t(STAGE_KEYS[state]);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
   // Announcement queue: consecutive stages (submitted -> verified) are both
@@ -54,12 +77,12 @@ export default function PayFlowStage({
           {context.error && <p className="mt-2 text-sm text-red-700">{context.error}</p>}
           {state === 'error-recoverable' && context.submittedTxHash && (
             <div className="mt-3 space-y-2 text-sm">
-              <p>Do not pay again. Retry verification with the same transaction:</p>
+              <p>{t('ui.do.not.pay.again.retry.verification.with.the.sam.86148e')}</p>
               <code className="block break-all text-xs">{context.submittedTxHash}</code>
               <div className="flex flex-wrap justify-center gap-3">
                 {onRetryVerify && (
                   <button type="button" className="btn btn-outline" onClick={onRetryVerify}>
-                    Retry verification
+                    {t('ui.retry.verification.a113d8')}
                   </button>
                 )}
                 <a
@@ -68,7 +91,7 @@ export default function PayFlowStage({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  View on explorer
+                  {t('ui.view.on.explorer.60b645')}
                 </a>
               </div>
             </div>

@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
@@ -21,6 +23,7 @@ import { toast } from 'sonner';
 import { networkBadgeModel } from '@/lib/networkBadgeModel';
 import AssetLogo from './AssetLogo';
 import { useTransactionHistory } from '@/lib/useTransactionHistory';
+import { useI18n } from '@/lib/i18n/I18nProvider';
 import type { Transaction } from '@/lib/transactionHistory';
 
 export type { Transaction };
@@ -45,6 +48,7 @@ export default function TransactionHistory({
   publicKey,
   limit = 20,
 }: TransactionHistoryProps) {
+  const { t } = useI18n();
   const {
     rows: transactions, loading, loadingMore, error, hasMore, loadMore, refresh,
   } = useTransactionHistory(publicKey, limit);
@@ -86,10 +90,10 @@ export default function TransactionHistory({
   const handleExportCSV = () => {
     try {
       downloadCSV(filteredTransactions);
-      toast.success(`CSV file downloaded (${filteredTransactions.length} rows included)`);
+      toast.success(t('history.exported', { format: 'CSV', count: filteredTransactions.length }));
       setShowExportMenu(false);
     } catch (error) {
-      toast.error('Failed to export CSV');
+      toast.error(t('ui.failed.to.export.csv.cf87a4'));
     }
   };
 
@@ -98,17 +102,17 @@ export default function TransactionHistory({
       downloadPDF(filteredTransactions, publicKey);
       setShowExportMenu(false);
     } catch (error) {
-      toast.error('Failed to download PDF');
+      toast.error(t('ui.failed.to.download.pdf.3a7ad2'));
     }
   };
 
   const handleExportJSON = () => {
     try {
       downloadJSON(filteredTransactions);
-      toast.success(`JSON file downloaded (${filteredTransactions.length} rows included)`);
+      toast.success(t('history.exported', { format: 'JSON', count: filteredTransactions.length }));
       setShowExportMenu(false);
     } catch (error) {
-      toast.error('Failed to export JSON');
+      toast.error(t('ui.failed.to.export.json.b220db'));
     }
   };
 
@@ -125,10 +129,10 @@ export default function TransactionHistory({
         >
           <Loader2 className="w-8 h-8 animate-spin text-stellar-600" />
           <p className="text-sm font-medium text-gray-700">
-            Loading your transaction history…
+            {t('history.loading')}
           </p>
           <p className="text-xs text-gray-500">
-            This may take a moment on first load.
+            {t('ui.this.may.take.a.moment.on.first.load.67849e')}
           </p>
         </div>
       </div>
@@ -148,7 +152,7 @@ export default function TransactionHistory({
           </div>
           <div>
             <h3 className="text-lg font-semibold text-gray-900 mb-1">
-              Unable to load transactions
+              {t('ui.unable.to.load.transactions.d50099')}
             </h3>
             <p className="text-sm text-gray-600 max-w-md mx-auto">{error}</p>
           </div>
@@ -158,7 +162,7 @@ export default function TransactionHistory({
             type="button"
           >
             <RefreshCw className="w-4 h-4" aria-hidden="true" />
-            <span>Try again</span>
+            <span>{t('ui.try.again.042c86')}</span>
           </button>
         </div>
       </div>
@@ -168,7 +172,7 @@ export default function TransactionHistory({
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-xl font-bold text-gray-900">Transaction History</h2>
+        <h2 className="text-xl font-bold text-gray-900">{t('history.title')}</h2>
         <div className="flex gap-2">
           {/* Filter buttons */}
           <div className="flex gap-2">
@@ -188,14 +192,14 @@ export default function TransactionHistory({
             ))}
           </div>
 
-          <label className="sr-only" htmlFor="tx-asset-filter">Asset</label>
+          <label className="sr-only" htmlFor="tx-asset-filter">{t('ui.asset.4426af')}</label>
           <select
             id="tx-asset-filter"
             value={assetFilter}
             onChange={(event) => setAssetFilter(event.target.value)}
             className="px-3 py-1 text-sm rounded-lg bg-gray-100 text-gray-700"
           >
-            <option value="all">All assets</option>
+            <option value="all">{t('ui.all.assets.9d7596')}</option>
             {assetCodes.map((code) => (
               <option key={code} value={code}>{code}</option>
             ))}
@@ -208,33 +212,33 @@ export default function TransactionHistory({
                 className="px-3 py-1 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium flex items-center gap-2 transition-colors"
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
-                Export
+                {t('ui.export.f3e4fa')}
               </button>
 
               {/* Export dropdown menu */}
               {showExportMenu && (
-                <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
+                <div className="absolute end-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
                   <div className="py-1">
                     <button
                       onClick={handleExportCSV}
-                      className="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 flex items-center gap-3"
+                      className="w-full px-4 py-2 text-start text-sm hover:bg-gray-100 flex items-center gap-3"
                     >
                       <FileSpreadsheet className="w-4 h-4 text-green-600" />
-                      <span>Export as CSV</span>
+                      <span>{t('ui.export.as.csv.629e4f')}</span>
                     </button>
                     <button
                       onClick={handleExportPDF}
-                      className="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 flex items-center gap-3"
+                      className="w-full px-4 py-2 text-start text-sm hover:bg-gray-100 flex items-center gap-3"
                     >
                       <FileText className="w-4 h-4 text-red-600" />
-                      <span>Export as PDF</span>
+                      <span>{t('ui.export.as.pdf.6eebe3')}</span>
                     </button>
                     <button
                       onClick={handleExportJSON}
-                      className="w-full px-4 py-2 text-left text-sm hover:bg-gray-100 flex items-center gap-3"
+                      className="w-full px-4 py-2 text-start text-sm hover:bg-gray-100 flex items-center gap-3"
                     >
                       <FileText className="w-4 h-4 text-blue-600" />
-                      <span>Export as JSON</span>
+                      <span>{t('ui.export.as.json.491c45')}</span>
                     </button>
                   </div>
                 </div>
@@ -245,7 +249,7 @@ export default function TransactionHistory({
       </div>
 
       <p className="text-xs text-gray-500 mb-4">
-        Filters cover the {transactions.length} loaded rows. Exports include all {filteredTransactions.length} filtered rows.
+        {t('history.filtersLoadedOnly', { loaded: transactions.length, filtered: filteredTransactions.length })}
       </p>
       {filteredTransactions.length === 0 ? (
         <div
@@ -256,18 +260,17 @@ export default function TransactionHistory({
           <p className="text-base font-medium text-gray-700 mb-1">
             {filter !== 'all'
               ? `No ${filter} transactions yet`
-              : 'No transactions yet'}
+              : t('history.empty')}
           </p>
           <p className="text-sm text-gray-500 max-w-md mx-auto">
-            Payments you send or receive on this wallet will appear here. Use
-            Refresh to check for new activity.
+            {t('ui.payments.you.send.or.receive.on.this.wallet.will.d5499e')}
           </p>
           <button
             onClick={loadTransactions}
             className="mt-4 text-sm text-stellar-600 hover:text-stellar-700 font-medium"
             type="button"
           >
-            Refresh
+            {t('ui.refresh.56e3ba')}
           </button>
         </div>
       ) : (
@@ -298,7 +301,7 @@ export default function TransactionHistory({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
                     <span className="font-semibold text-gray-900">
-                      {tx.type === 'received' ? 'Received from' : 'Sent to'}
+                      {tx.type === 'received' ? t('history.receivedFrom') : t('history.sentTo')}
                     </span>
                     <span className="text-sm text-gray-600 font-mono">
                       {formatAddress(
@@ -322,12 +325,12 @@ export default function TransactionHistory({
                       </>
                     )}
                     <span>•</span>
-                    <span>Ledger {tx.ledger}</span>
+                    <span>{t('history.ledger', { ledger: tx.ledger })}</span>
                     {tx.invoiceId && (
                       <>
                         <span>•</span>
                         <a href={`/invoice/${tx.invoiceId}`} className="text-stellar-600 hover:underline font-medium">
-                          Invoice {tx.invoiceNumber || tx.invoiceId}
+                          {t('history.invoiceLink', { number: tx.invoiceNumber || tx.invoiceId })}
                         </a>
                       </>
                     )}
@@ -337,7 +340,7 @@ export default function TransactionHistory({
 
               {/* Right side - Amount and asset */}
               <div className="flex items-center gap-3">
-                <div className="text-right">
+                <div className="text-end">
                   <div className="flex items-center gap-2">
                     <span
                       className={`text-lg font-bold ${
@@ -359,7 +362,7 @@ export default function TransactionHistory({
                   title={`View on Stellar Explorer (${
                     explorerNetworkSegment() === 'testnet' ? 'Testnet' : 'Public'
                   })`}
-                  aria-label="View transaction on Stellar Explorer"
+                  aria-label={t('ui.view.transaction.on.stellar.explorer.85f75e')}
                 >
                   <ExternalLink className="w-4 h-4" />
                 </button>
@@ -377,7 +380,7 @@ export default function TransactionHistory({
             className="btn btn-outline text-sm"
             type="button"
           >
-            {loadingMore ? 'Loading older…' : 'Load more'}
+            {loadingMore ? t('history.loadingOlder') : t('history.loadMore')}
           </button>
         )}
         {filteredTransactions.length > 0 && (
@@ -386,7 +389,7 @@ export default function TransactionHistory({
             className="text-sm text-stellar-600 hover:text-stellar-700 font-medium"
             type="button"
           >
-            Refresh Transactions
+            {t('history.refresh')}
           </button>
         )}
       </div>
