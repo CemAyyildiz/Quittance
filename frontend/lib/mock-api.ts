@@ -400,6 +400,45 @@ export const mockStellarApi = {
   },
 };
 
+export const mockPayerApi = {
+  list: async (_account: string, params?: { limit?: number; offset?: number }) => {
+    await delay(300);
+    const paid = mockInvoices.filter(
+      (invoice) => invoice.status === 'PAID' || invoice.status === 'REFUNDED',
+    );
+    const offset = params?.offset ?? 0;
+    const limit = params?.limit ?? 50;
+    return {
+      success: true,
+      data: paid.slice(offset, offset + limit).map((invoice) => ({
+        ...invoice,
+        customerEmail: undefined,
+        payerContribution: String(invoice.amount),
+        remainingAmount: '0',
+        sellerName: invoice.customerName,
+      })),
+      pagination: { limit, offset, total: paid.length },
+    };
+  },
+
+  getById: async (_account: string, id: string) => {
+    await delay(200);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice) {
+      throw new Error('Receipt not found');
+    }
+    return {
+      success: true,
+      data: {
+        ...invoice,
+        customerEmail: undefined,
+        payerContribution: String(invoice.amount),
+        remainingAmount: '0',
+      },
+    };
+  },
+};
+
 export const mockHealthCheck = async () => {
   await delay(200);
   return {

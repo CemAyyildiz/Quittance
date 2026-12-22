@@ -1,6 +1,7 @@
 import axios from 'axios';
-import { mockInvoiceApi, mockStellarApi, mockHealthCheck } from './mock-api';
+import { mockInvoiceApi, mockStellarApi, mockHealthCheck, mockPayerApi } from './mock-api';
 import { isMockEnabled } from './api-config';
+import { getWalletSessionToken } from './auth';
 
 // Mock API is for local development only.
 // Production/demo must use the real API (default when unset).
@@ -26,6 +27,25 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+export const payerApi = USE_MOCK_API ? mockPayerApi : {
+  list: async (account: string, params?: { limit?: number; offset?: number }) => {
+    const token = getWalletSessionToken(account);
+    const response = await api.get('/payer/receipts', {
+      params,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    return response.data;
+  },
+
+  getById: async (account: string, id: string) => {
+    const token = getWalletSessionToken(account);
+    const response = await api.get(`/payer/receipts/${id}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    return response.data;
+  },
+};
+
 export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
   create: async (data: {
     amount: number;
