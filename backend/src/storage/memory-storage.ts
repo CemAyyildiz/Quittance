@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { invoicePaidBy, receiptSortTime } from '../utils/payer-lookup';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -83,7 +84,37 @@ class MemoryStorage {
   private invoices: Map<string, Invoice> = new Map();
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
+  private invoicesByPayer: Map<string, Set<string>> = new Map(); // payer -> invoice ids
   private statusHistory: Map<string, StatusEvent[]> = new Map();
+
+  private payerAccounts(invoice: Invoice): string[] {
+    const accounts = new Set<string>();
+    if (invoice.payerPublicKey) accounts.add(invoice.payerPublicKey);
+    for (const payment of invoice.payments ?? []) {
+      if (payment.payerPublicKey) accounts.add(payment.payerPublicKey);
+    }
+    return Array.from(accounts);
+  }
+
+  private unindexPayer(invoice: Invoice): void {
+    for (const account of this.payerAccounts(invoice)) {
+      const ids = this.invoicesByPayer.get(account);
+      if (!ids) continue;
+      ids.delete(invoice.id);
+      if (ids.size === 0) this.invoicesByPayer.delete(account);
+    }
+  }
+
+  private indexPayer(invoice: Invoice): void {
+    for (const account of this.payerAccounts(invoice)) {
+      let ids = this.invoicesByPayer.get(account);
+      if (!ids) {
+        ids = new Set();
+        this.invoicesByPayer.set(account, ids);
+      }
+      ids.add(invoice.id);
+    }
+  }
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
@@ -113,6 +144,7 @@ class MemoryStorage {
 
     this.invoices.set(invoice.id, invoice);
     this.invoicesByMemo.set(invoice.memo, invoice.id);
+    this.indexPayer(invoice);
     this.appendStatusEvent(invoice.id, 'CREATED');
 
     console.log('✅ Invoice created in memory:', invoice.id);
@@ -123,8 +155,11 @@ class MemoryStorage {
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
     for (const invoice of invoices) {
+      const previous = this.invoices.get(invoice.id);
+      if (previous) this.unindexPayer(previous);
       this.invoices.set(invoice.id, invoice);
       this.invoicesByMemo.set(invoice.memo, invoice.id);
+      this.indexPayer(invoice);
       if (invoice.paymentTxHash) {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
@@ -196,7 +231,9 @@ class MemoryStorage {
     if (!invoice) return undefined;
 
     const updated = { ...invoice, ...updates };
+    this.unindexPayer(invoice);
     this.invoices.set(id, updated);
+    this.indexPayer(updated);
 
     if (updates.status && updates.status !== invoice.status) {
       this.appendStatusEvent(id, statusEventFor(updates.status), updates.paymentTxHash);
@@ -303,6 +340,22 @@ class MemoryStorage {
     return invoices.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
 
+  getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ): { invoices: Invoice[]; total: number } {
+    const ids = this.invoicesByPayer.get(payerPublicKey);
+    const matched = Array.from(ids ?? [])
+      .map((id) => this.invoices.get(id))
+      .filter((invoice): invoice is Invoice => invoice !== undefined && invoicePaidBy(invoice, payerPublicKey))
+      .sort((a, b) => receiptSortTime(b) - receiptSortTime(a));
+
+    return {
+      invoices: matched.slice(pagination.offset, pagination.offset + pagination.limit),
+      total: matched.length,
+    };
+  }
+
   // Get stats
   getStats(sellerPublicKey: string): any {
     const invoices = Array.from(this.invoices.values()).filter(
@@ -347,6 +400,7 @@ class MemoryStorage {
     this.invoices.clear();
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
+    this.invoicesByPayer.clear();
     this.statusHistory.clear();
     console.log('🗑️ Memory storage cleared');
   }

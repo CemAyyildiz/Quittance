@@ -2,6 +2,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { SIMULATED_PAYER_PUBLIC_KEY } from '../utils/payer-lookup';
 
 interface Invoice {
   id: string;
@@ -56,6 +57,8 @@ class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_invoices_payer_public_key ON invoices(payer_public_key);
+        CREATE INDEX IF NOT EXISTS idx_invoices_payments_gin ON invoices USING GIN (payments);
       `).then(() => undefined);
     }
     return this.schemaReady;
@@ -279,6 +282,49 @@ class PostgresStorage {
 
     const result = await pool.query(query, values);
     return result.rows.map(row => this.mapRow(row));
+  }
+
+  async getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ): Promise<{ invoices: Invoice[]; total: number }> {
+    await this.ensureSchema();
+    if (payerPublicKey === SIMULATED_PAYER_PUBLIC_KEY) {
+      return { invoices: [], total: 0 };
+    }
+
+    const paymentMatch = JSON.stringify([{ payerPublicKey }]);
+    const where = `
+      payer_public_key IS DISTINCT FROM $3
+      AND (
+        payer_public_key = $1
+        OR payments @> $2::jsonb
+      )
+    `;
+
+    const countResult = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM invoices WHERE ${where}`,
+      [payerPublicKey, paymentMatch, SIMULATED_PAYER_PUBLIC_KEY],
+    );
+
+    const result = await pool.query(
+      `SELECT * FROM invoices
+       WHERE ${where}
+       ORDER BY COALESCE(paid_at, created_at) DESC, id DESC
+       LIMIT $4 OFFSET $5`,
+      [
+        payerPublicKey,
+        paymentMatch,
+        SIMULATED_PAYER_PUBLIC_KEY,
+        pagination.limit,
+        pagination.offset,
+      ],
+    );
+
+    return {
+      invoices: result.rows.map((row) => this.mapRow(row)),
+      total: countResult.rows[0]?.total ?? 0,
+    };
   }
 
   // Get stats
