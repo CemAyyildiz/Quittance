@@ -63,7 +63,10 @@ import {
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
-import { STELLAR_NETWORK } from './config/stellar';
+import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
+import { createSellerAuthRouter } from './routes/seller-auth';
+import { loadAuthConfig } from './services/auth.service';
+import { getSessionStore, startSessionSweep } from './storage/session-store';
 import {
   IDEMPOTENCY_KEY_HEADER,
   createOnce,
@@ -72,6 +75,8 @@ import {
 
 // Load environment variables
 dotenv.config();
+
+const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 const app: Application = express();
 const PORT = process.env.PORT || 3001;
@@ -98,6 +103,8 @@ app.use(express.urlencoded({ extended: true }));
 // Rate limiting (opt-in — enabled only when RATE_LIMIT_ENABLED=true)
 app.use(rateLimitIfEnabled());
 app.use(requestId);
+
+app.use('/api/auth', createSellerAuthRouter(authConfig));
 
 // Request logging
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -1750,6 +1757,11 @@ app.use((req: Request, res: Response) => {
 if (process.env.NODE_ENV !== 'test') {
   startExpirySweep(invoiceService);
   startMvpPaymentMonitor(invoiceService, stellarService);
+  void getSessionStore()
+    .then((store) => startSessionSweep(store))
+    .catch((error) => {
+      console.error('Failed to start session sweep:', error);
+    });
 
   app.listen(PORT, () => {
     console.log('\n🚀 Quittance Backend (MVP Mode)');
