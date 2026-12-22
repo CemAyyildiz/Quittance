@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import {
   sendPayment,
   checkWalletConnection,
@@ -24,6 +24,7 @@ import { getAssetByCode } from '@/lib/assets';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
 import { amountToStroops } from '@/lib/formatStroops';
+import { canBuildPayment, initialPayFlow, isBusy, payFlowReducer, type PayFlowEvent, type PayFlowMachine } from '@/lib/payFlow';
 import { assetId, DEFAULT_SLIPPAGE_BPS, isQuoteStale, MAX_SLIPPAGE_BPS, pathSendMax, RequotePathPayment, type PathQuote } from '@/lib/pathPayment';
 
 interface PaymentButtonProps {
@@ -45,6 +46,11 @@ interface PaymentButtonProps {
   disabled?: boolean;
   onSuccess?: (txHash: string) => void;
   onError?: (error: unknown) => void;
+  /** Controlled pay-flow machine owned by the page (#1271). */
+  flow?: PayFlowMachine;
+  dispatchFlow?: (event: PayFlowEvent) => void;
+  /** Explorer base URL for the recoverable-verification retry link. */
+  explorerBaseUrl?: string;
 }
 
 const PAY_TOAST_ID = 'payment-flow';
@@ -63,16 +69,34 @@ export default function PaymentButton({
   disabled = false,
   onSuccess,
   onError,
+  flow: controlledFlow,
+  dispatchFlow: controlledDispatch,
+  explorerBaseUrl = 'https://stellar.expert/explorer/public',
 }: PaymentButtonProps) {
-  const [loading, setLoading] = useState(false);
-  const [verifying, setVerifying] = useState(false);
-  // A verified payment has settled the invoice; paying again would duplicate it.
-  const [settled, setSettled] = useState(false);
+  // The pay flow is an explicit machine (#1271): once a hash is submitted,
+  // no state re-enables building a second payment. The button starts
+  // payable; the page owns loading/not-found for the invoice itself.
+  const [internalFlow, internalDispatch] = useReducer(payFlowReducer, {
+    ...initialPayFlow,
+    state: 'payable' as const,
+  });
+  const flow = controlledFlow ?? internalFlow;
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
+  const dispatch = (event: PayFlowEvent) => {
+    flowRef.current = payFlowReducer(flowRef.current, event);
+    if (controlledDispatch) controlledDispatch(event);
+    else internalDispatch(event);
+  };
+  const loading = isBusy(flow);
+  const verifying = flow.state === 'verifying';
+  const settled = flow.state === 'settled';
+  const verifyFailed = flow.state === 'error-recoverable' && flow.context.submittedTxHash !== null;
   const [feeBumpEnabled, setFeeBumpEnabled] = useState(false);
   const [feeSource, setFeeSource] = useState('');
-  const [offerFunding, setOfferFunding] = useState(false);
+  const offerFunding = flow.state === 'needs-funding';
   const [funding, setFunding] = useState(false);
-  const [fundingError, setFundingError] = useState<string | null>(null);
+  const fundingError = offerFunding ? flow.context.error : null;
   const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
   const [networkMismatch, setNetworkMismatch] = useState(false);
   const configuredNetwork = getConfiguredNetwork();
@@ -165,28 +189,54 @@ export default function PaymentButton({
     }
   };
 
+  const verifySubmitted = async (txHash: string) => {
+    dispatch({ type: 'VERIFY_STARTED', txHash });
+    toast.loading('Verifying payment...', { id: PAY_TOAST_ID });
+    try {
+      const result = await invoiceApi.verify(invoiceId!, txHash, { payerName, payerEmail });
+      const verified = result?.data;
+      dispatch({
+        type: 'VERIFY_SUCCEEDED',
+        partiallyPaid: verified?.status === 'PENDING' && Number(verified?.receivedAmount ?? 0) > 0,
+      });
+      toast.success('Payment verified', {
+        id: PAY_TOAST_ID,
+        description: `TX: ${txHash.slice(0, 8)}...${txHash.slice(-8)}`,
+      });
+      onSuccess?.(txHash);
+    } catch (error) {
+      console.error('Verification failed:', error);
+      // Recoverable: the payment may have landed, so building stays locked
+      // and the retry re-verifies the same hash (#1271).
+      dispatch({ type: 'VERIFY_FAILED', message: 'Payment sent but verification failed. Retry verification with the same transaction hash.' });
+      toast.warning('Payment sent but verification failed', {
+        id: PAY_TOAST_ID,
+        description: 'Retry verification below; do not pay again.',
+      });
+    }
+  };
+
   const pay = async (checkFeeBalance: boolean) => {
+    if (!canBuildPayment(flowRef.current) && !['needs-funding','building'].includes(flowRef.current.state)) return;
     const bounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
     if (bounds && !bounds.ok) {
       toast.error(bounds.message, { id: PAY_TOAST_ID });
       return;
     }
-
     const feeSourceAccount = feeSource.trim();
     if (feeBumpEnabled && !isValidPublicKey(feeSourceAccount)) {
       toast.error('Enter a valid fee source account');
       return;
     }
-
-    setLoading(true);
-    setOfferFunding(false);
-    setFundingError(null);
+    dispatch({ type: 'BUILD_STARTED' });
     try {
       const liveWalletNetwork = await getWalletNetwork();
       const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
       setWalletNetwork(liveWalletNetwork);
       setNetworkMismatch(mismatch);
+      dispatch({ type: 'NETWORK_CHANGED', mismatch });
       if (mismatch) {
+        dispatch({ type: 'BUILD_FAILED', message: 'Network mismatch' });
         toast.error(
           `Network mismatch: Freighter is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
         );
@@ -196,16 +246,15 @@ export default function PaymentButton({
       if (!connected) {
         const allowed = await requestWalletAccess();
         if (!allowed) {
+          dispatch({ type: 'BUILD_FAILED', message: 'Access denied' });
           toast.error('Access denied');
           return;
         }
       }
-
       if (checkFeeBalance && !feeBumpEnabled && (await needsTestnetFunding())) {
-        setOfferFunding(true);
+        dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
-
       let quote = activeQuote;
       if (selectedAsset && !quote) throw new RequotePathPayment('The selected asset no longer has a quote. Refresh quotes.');
       if (quote && isQuoteStale(quote)) {
@@ -217,7 +266,7 @@ export default function PaymentButton({
         }
         quote = freshQuote;
       }
-
+      dispatch({ type: 'SIGNATURE_REQUESTED' });
       toast.loading('Confirm in wallet...', { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
       const txHash = quote
@@ -229,42 +278,25 @@ export default function PaymentButton({
           ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, { feeSource: feeSourceAccount })
           : await sendPayment(destination, amount, memo, assetCode, issuer,
               feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime);
-
+      dispatch({ type: 'SUBMIT_STARTED' });
+      dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
-        toast.loading('Verifying payment...', { id: PAY_TOAST_ID });
-        // Hold the pay control from the moment verification starts until it
-        // finishes, so a slow response cannot allow a second submission.
-        setVerifying(true);
-        try {
-          await invoiceApi.verify(invoiceId, txHash, {
-            payerName,
-            payerEmail,
-          });
-          // Verified: the invoice is settled, so the control stays disabled.
-          setSettled(true);
-          toast.success('Payment verified', {
-            id: PAY_TOAST_ID,
-            description: `TX: ${txHash.slice(0, 8)}...${txHash.slice(-8)}`,
-          });
-        } catch (error) {
-          console.error('Verification failed:', error);
-          toast.warning('Payment sent but verification failed', {
-            id: PAY_TOAST_ID,
-            description: 'Refresh the page or wait for status to update',
-          });
-        } finally {
-          // A failed verification (caught above) re-enables the control.
-          setVerifying(false);
-        }
+        await verifySubmitted(txHash);
       } else {
+        // No invoice to settle: the control is re-enterable for a new payment.
+        dispatch({ type: 'VERIFY_STARTED', txHash });
+        dispatch({ type: 'VERIFY_SUCCEEDED', partiallyPaid: true });
         toast.success('Payment successful', {
           id: PAY_TOAST_ID,
           description: `TX: ${txHash.slice(0, 8)}...${txHash.slice(-8)}`,
         });
+        onSuccess?.(txHash);
       }
-
-      onSuccess?.(txHash);
     } catch (error: any) {
+      // Nothing was submitted (no hash), so returning to payable is safe.
+      if (flowRef.current.context.submittedTxHash === null) {
+        dispatch({ type: 'BUILD_FAILED', message: error?.message ?? 'Payment failed' });
+      }
       if (error instanceof RequotePathPayment) {
         setQuoteStatus(error.message);
         setRefreshCount(count => count + 1);
@@ -279,8 +311,6 @@ export default function PaymentButton({
           description: horizonStatus(error) || error.message || 'Try again',
         });
       }
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -290,7 +320,6 @@ export default function PaymentButton({
 
   const handleFriendbotFunding = async () => {
     setFunding(true);
-    setFundingError(null);
     try {
       const publicKey = await getUserPublicKey();
       if (!publicKey) {
@@ -298,12 +327,12 @@ export default function PaymentButton({
       }
 
       await requestFriendbotFunding(publicKey);
-      setOfferFunding(false);
+      dispatch({ type: 'FUNDING_SUCCEEDED' });
       // Skip the balance check on the retry: Horizon may lag behind Friendbot.
       await pay(false);
     } catch (error) {
       console.error('Friendbot funding error:', error);
-      setFundingError('Friendbot could not fund this account. Try again in a moment.');
+      dispatch({ type: 'FUNDING_FAILED', message: 'Friendbot could not fund this account. Try again in a moment.' });
     } finally {
       setFunding(false);
     }
@@ -429,13 +458,26 @@ export default function PaymentButton({
           </div>
         )}
       </div>
+      {verifyFailed && flow.context.submittedTxHash && (
+        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 mb-4 text-sm text-amber-900">
+          <p className="font-semibold mb-1">Payment sent but verification failed</p>
+          <p className="mb-2">Do not pay again. Retry verification with the same transaction:</p>
+          <code className="block break-all text-xs mb-2">{flow.context.submittedTxHash}</code>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="btn btn-outline" onClick={() => { dispatch({ type: 'RETRY_VERIFY' }); void verifySubmitted(flow.context.submittedTxHash!); }}>
+              Retry verification
+            </button>
+            <a className="underline" href={`${explorerBaseUrl}/tx/${flow.context.submittedTxHash}`} target="_blank" rel="noreferrer">
+              View transaction
+            </a>
+          </div>
+        </div>
+      )}
       <button
         type="button"
         onClick={handlePayment}
         disabled={
-          loading ||
-          verifying ||
-          settled ||
+          !canBuildPayment(flow) ||
           disabled ||
           (timeBounds !== undefined && !timeBounds.ok)
         }

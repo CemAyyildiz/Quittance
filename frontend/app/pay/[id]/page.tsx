@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi } from '@/lib/api';
@@ -23,6 +23,11 @@ import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
 import { streamInvoicePayments } from '@/lib/payment-monitor';
+import PayFlowStage from '@/components/PayFlowStage';
+import {
+  initialPayFlow, isBusy, payFlowReducer,
+  type PayFlowEvent,
+} from '@/lib/payFlow';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -67,13 +72,44 @@ export default function PaymentPage() {
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
   const [streamActive, setStreamActive] = useState(false);
   const [streamError, setStreamError] = useState(false);
-  const [tabVisible, setTabVisible] = useState(true);
-  const verifiedRef = useRef(false);
-  const [userWallet, setUserWallet] = useState<string | null>(null);
+  const [userWallet, setUserWalletState] = useState<string | null>(null);
+  // Explicit pay-flow machine (#1271). A submitted hash persisted before a
+  // reload restores as recoverable verification, never as payable.
+  const [flow, dispatchFlow] = useReducer(payFlowReducer, initialPayFlow, (init) => {
+    try {
+      const hash = window.sessionStorage.getItem(`payflow:${id}`);
+      return hash && /^[0-9a-fA-F]{64}$/.test(hash)
+        ? { ...init, context: { ...init.context, submittedTxHash: hash } }
+        : init;
+    } catch { return init; }
+  });
+  const flowRef = useRef(flow);
+  const dispatch = (event: PayFlowEvent) => {
+    flowRef.current = payFlowReducer(flowRef.current, event);
+    dispatchFlow(event);
+  };
+  const setUserWallet = (wallet: string | null) => {
+    setUserWalletState(wallet);
+    dispatch({ type: 'WALLET_CHANGED', wallet });
+  };
+  useEffect(() => {
+    try {
+      if (flow.context.submittedTxHash) {
+        window.sessionStorage.setItem(`payflow:${id}`, flow.context.submittedTxHash);
+      } else if (flow.state === 'settled' || flow.state === 'partially-paid') {
+        window.sessionStorage.removeItem(`payflow:${id}`);
+      }
+    } catch { /* sessionStorage unavailable: flow still works without resume */ }
+  }, [flow.context.submittedTxHash, flow.state, id]);
+  const tabVisible = flow.context.tabVisible;
   const [txHash, setTxHash] = useState('');
-  const [verifying, setVerifying] = useState(false);
+  const verifying = flow.state === 'verifying' && flow.context.manualVerification;
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
+  useEffect(() => {
+    if (timeRemaining === 'Expired') dispatch({ type: 'COUNTDOWN_EXPIRED' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeRemaining]);
   // Only payments that matched this invoice are recorded on it, and each one
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments: any[] = invoice?.payments ?? [];
@@ -99,12 +135,19 @@ export default function PaymentPage() {
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      setTabVisible(document.visibilityState === 'visible');
+      const visible = document.visibilityState === 'visible';
+      dispatch({ type: 'TAB_VISIBILITY_CHANGED', visible });
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () =>
       document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, []);
+
+  useEffect(() => {
+    if (timeRemaining === 'Expired' && invoice?.status === 'PENDING') {
+      dispatchFlow({ type: 'COUNTDOWN_EXPIRED' });
+    }
+  }, [timeRemaining, invoice?.status]);
 
   useEffect(() => {
     if (!invoice || invoice.assetCode === 'XLM' || !invoice.assetIssuer) {
@@ -145,6 +188,9 @@ export default function PaymentPage() {
             if (!active) return;
             setInvoice(result.data);
             setPolling(false);
+            dispatch(result.data.status === 'PAID'
+              ? { type: 'INVOICE_SETTLED_EXTERNALLY' }
+              : { type: 'INVOICE_PARTIALLY_PAID_EXTERNALLY' });
             toast.success('Payment confirmed!');
           })
           .catch((error) => {
@@ -188,8 +234,13 @@ export default function PaymentPage() {
         if (result.data.status !== 'PENDING') {
           setInvoice(result.data);
           setPolling(false);
-          if (result.data.status === 'PAID' && !verifiedRef.current) {
+          if (result.data.status === 'PAID') {
+            dispatch({ type: 'INVOICE_SETTLED_EXTERNALLY' });
             toast.success('Payment confirmed!');
+          } else if (result.data.status === 'CANCELLED') {
+            dispatch({ type: 'INVOICE_VOIDED' });
+          } else if (result.data.status === 'EXPIRED') {
+            dispatch({ type: 'COUNTDOWN_EXPIRED' });
           }
         }
       } catch (error) {
@@ -207,6 +258,12 @@ export default function PaymentPage() {
       if (seq !== loadSeq.current) return;
       setInvoice(invoiceResult.data);
       setLoadError(null);
+      dispatchFlow({ type: 'INVOICE_LOADED', status: invoiceResult.data.status, partiallyPaid: invoiceResult.data.status === 'PENDING' && Number(invoiceResult.data.receivedAmount ?? 0) > 0 });
+      dispatch({
+        type: 'INVOICE_LOADED',
+        status: invoiceResult.data.status,
+        partiallyPaid: Number(invoiceResult.data.receivedAmount ?? 0) > 0,
+      });
     } catch (error: any) {
       if (seq !== loadSeq.current) return;
       setInvoice(null);
@@ -214,8 +271,10 @@ export default function PaymentPage() {
       // network failure so the payer is not told the link is invalid.
       if (error?.response?.status === 404) {
         setLoadError('not_found');
+        dispatch({ type: 'INVOICE_NOT_FOUND' });
       } else {
         setLoadError('network');
+        dispatch({ type: 'LOAD_FAILED', recoverable: true, message: 'Failed to load invoice' });
         toast.error('Failed to load invoice');
       }
     } finally {
@@ -240,14 +299,14 @@ export default function PaymentPage() {
     }
   };
 
-  const handlePaymentSuccess = async (txHash: string) => {
-    verifiedRef.current = true;
+  const handlePaymentSuccess = async (_txHash: string) => {
+    // The machine already reached settled/partially-paid in PaymentButton;
+    // refresh invoice data immediately instead of the old 2s reload timer.
     setPolling(true);
-    setTimeout(async () => {
-      await loadInvoice();
-      await loadPaymentInfo();
-    }, 2000);
+    await Promise.all([loadInvoice(), loadPaymentInfo()]);
   };
+
+  const effectiveFlow = flow;
 
   const handlePaymentError = (error: unknown) => {
     const code = extractHorizonCode(error);
@@ -269,18 +328,42 @@ export default function PaymentPage() {
       return;
     }
 
-    setVerifying(true);
+    dispatch({ type: 'MANUAL_VERIFY_STARTED', txHash: candidate });
     try {
-      await invoiceApi.verify(id, candidate);
-      verifiedRef.current = true;
+      const result = await invoiceApi.verify(id, candidate);
+      dispatch({
+        type: 'VERIFY_SUCCEEDED',
+        partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,
+      });
       setPolling(false);
       setTxHash('');
       toast.success('Payment verified');
       await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
-      setVerifyError(describeVerifyFailure(error));
+      const message = describeVerifyFailure(error);
+      dispatch({ type: 'VERIFY_FAILED', message });
+      setVerifyError(message);
     } finally {
-      setVerifying(false);
+    }
+  };
+
+  const retryVerification = async () => {
+    const hash = effectiveFlow.context.submittedTxHash;
+    if (!hash) return;
+    dispatch({ type: 'RETRY_VERIFY' });
+    try {
+      const result = await invoiceApi.verify(id, hash);
+      dispatch({
+        type: 'VERIFY_SUCCEEDED',
+        partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,
+      });
+      setVerifyError(null);
+      toast.success('Payment verified');
+      await Promise.all([loadInvoice(), loadPaymentInfo()]);
+    } catch (error: any) {
+      const message = describeVerifyFailure(error);
+      dispatch({ type: 'VERIFY_FAILED', message });
+      setVerifyError(message);
     }
   };
 
@@ -398,9 +481,9 @@ export default function PaymentPage() {
             </Link>
             <div className="flex items-center gap-3">
               {!userWallet ? (
-                <WalletConnect onConnect={setUserWallet} />
+                <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
               ) : (
-                <UserProfile userWallet={userWallet} onDisconnect={() => setUserWallet(null)} />
+                <UserProfile userWallet={userWallet} onDisconnect={() => { setUserWallet(null); dispatchFlow({ type: 'WALLET_CHANGED', wallet: null }); }} />
               )}
             </div>
           </div>
@@ -415,6 +498,7 @@ export default function PaymentPage() {
           <p className="text-xl text-white/90">Pay with your Stellar wallet</p>
         </div>
 
+        <PayFlowStage flow={effectiveFlow} explorerBaseUrl={horizonUrl} onRetryVerify={retryVerification} />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
           <div className="card">
             <h2 className="text-3xl font-bold text-gray-900 mb-8">Payment Details</h2>
@@ -746,7 +830,7 @@ export default function PaymentPage() {
                     </p>
                   )}
 
-                  <button type="submit" disabled={verifying} className="btn btn-primary w-full">
+                  <button type="submit" disabled={verifying || isBusy(effectiveFlow)} className="btn btn-primary w-full">
                     {verifying && (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                     )}
@@ -916,7 +1000,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex justify-center mb-4">
-                    <WalletConnect onConnect={setUserWallet} />
+                    <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
                   </div>
 
                   <PaymentButton
@@ -928,7 +1012,10 @@ export default function PaymentPage() {
                     invoiceId={invoice.id}
                     walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
-                    disabled={verifying}
+                    disabled={verifying || effectiveFlow.context.manualVerification}
+                    flow={flow}
+                    dispatchFlow={dispatch}
+                    explorerBaseUrl={horizonUrl}
                     onSuccess={handlePaymentSuccess}
                     onError={handlePaymentError}
                   />
