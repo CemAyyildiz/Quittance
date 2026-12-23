@@ -1,0 +1,198 @@
+/**
+ * Shared zod schemas for route definitions. Schemas carrying `meta({ id })`
+ * become named components (`#/components/schemas/<id>`) in the OpenAPI
+ * document and named types in frontend/lib/generated/api-types.ts.
+ */
+import { z } from 'zod';
+import { createInvoiceSchema } from '../../utils/validation';
+import type { ResponseDefinition } from '../define-route';
+
+export const EXAMPLE_SELLER = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+export const EXAMPLE_PAYER = 'GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ';
+export const EXAMPLE_TX_HASH = '3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889';
+export const EXAMPLE_INVOICE_ID = 'inv_V1StGXR8_Z5jdHi6B';
+
+/** Public key as accepted by handlers that only check presence (not format). */
+export const sellerKeyParam = z
+  .string()
+  .min(1)
+  .meta({ description: 'Stellar public key (G...) of the seller.', example: EXAMPLE_SELLER });
+
+export const invoiceIdParams = z.object({
+  id: z.string().min(1).meta({ description: 'Invoice id.', example: EXAMPLE_INVOICE_ID }),
+});
+
+export const isoDateTime = z.iso.datetime({ offset: true });
+
+export const InvoiceStatus = z
+  .enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .meta({ id: 'InvoiceStatus' });
+
+export const LineItem = z
+  .object({ label: z.string(), quantity: z.number(), unitPrice: z.number() })
+  .meta({ id: 'LineItem' });
+
+export const InvoicePayment = z
+  .object({
+    txHash: z.string(),
+    amount: z.string(),
+    payerPublicKey: z.string(),
+    ledger: z.number().int(),
+    paidAt: isoDateTime,
+  })
+  .meta({ id: 'InvoicePayment' });
+
+const OWNER_ONLY = 'Owner-only: present only when the request establishes the caller as the owning seller.';
+
+/** Mirrors InvoiceDTO in src/utils/invoice-dto.ts. */
+export const Invoice = z
+  .object({
+    id: z.string(),
+    network: z.enum(['TESTNET', 'PUBLIC']),
+    invoiceNumber: z.string().optional(),
+    sellerPublicKey: z.string(),
+    sellerMuxedAddress: z.string().optional(),
+    sellerName: z.string().optional(),
+    sellerEmail: z.string().optional().meta({ description: OWNER_ONLY }),
+    amount: z.number(),
+    lineItems: z.array(LineItem).optional(),
+    assetCode: z.string(),
+    assetIssuer: z.string().optional(),
+    memo: z.string(),
+    description: z.string().optional(),
+    customerName: z.string().optional(),
+    customerEmail: z.string().optional().meta({ description: OWNER_ONLY }),
+    status: InvoiceStatus,
+    paymentTxHash: z.string().optional(),
+    payerPublicKey: z.string().optional(),
+    ledger: z.number().int().optional(),
+    createdAt: isoDateTime,
+    paidAt: isoDateTime.optional(),
+    refundTxHash: z.string().optional(),
+    refundedAt: isoDateTime.optional(),
+    refundLedger: z.number().int().optional(),
+    expiresAt: isoDateTime,
+    originalExpiresAt: isoDateTime,
+    expiryExtended: z.boolean(),
+    payments: z.array(InvoicePayment),
+    receivedAmount: z.string(),
+    remainingAmount: z.string(),
+    proofDigest: z.string().optional().meta({ description: 'Hex SHA-256 of proofCanonical; only set when the invoice is paid.' }),
+    proofCanonical: z.string().optional().meta({ description: 'Canonical proof string; only set when the invoice is paid.' }),
+  })
+  .meta({ id: 'Invoice' });
+
+/** One row of the JSON backup returned by /api/invoices/export (and accepted by import). */
+export const InvoiceBackupRecord = Invoice.omit({
+  sellerEmail: true,
+  proofDigest: true,
+  proofCanonical: true,
+}).meta({
+  id: 'InvoiceBackupRecord',
+  description: 'Invoice as saved in a backup. customerEmail is present only with includeCustomerEmail=true.',
+});
+
+export const StatusHistoryEntry = z
+  .object({
+    status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
+    at: isoDateTime,
+    txHash: z.string().optional(),
+  })
+  .meta({ id: 'StatusHistoryEntry' });
+
+export const InvoiceStats = z
+  .object({
+    total_invoices: z.number().int(),
+    paid_invoices: z.number().int(),
+    pending_invoices: z.number().int(),
+    expired_invoices: z.number().int(),
+    uncollectible_invoices: z.number().int().optional(),
+    total_revenue: z.number(),
+    asset_code: z.string(),
+  })
+  .meta({ id: 'InvoiceStats' });
+
+export const PaymentLinks = {
+  paymentUrl: z.string(),
+  stellarPaymentUri: z.string(),
+};
+
+export const CreateInvoiceResult = z
+  .object({
+    invoice: Invoice,
+    ...PaymentLinks,
+    qrCode: z.string().meta({ description: 'PNG data URL of the payment page link.' }),
+    stellarQrCode: z.string().meta({ description: 'PNG data URL of the SEP-7 payment URI.' }),
+  })
+  .meta({ id: 'CreateInvoiceResult' });
+
+export const PaymentInfo = z
+  .object({
+    ...PaymentLinks,
+    qrCode: z.string(),
+    stellarQrCode: z.string(),
+    invoice: Invoice,
+  })
+  .meta({ id: 'PaymentInfo' });
+
+export const DuplicateInvoiceResult = z
+  .object({ invoice: Invoice, ...PaymentLinks })
+  .meta({ id: 'DuplicateInvoiceResult' });
+
+export const AnchorDigest = z
+  .object({ invoiceId: z.string(), digest: z.string(), contractId: z.string().nullable() })
+  .meta({ id: 'AnchorDigest' });
+
+export const ImportResult = z
+  .object({ imported: z.number().int(), skippedIds: z.array(z.string()) })
+  .meta({ id: 'ImportResult' });
+
+export const Pagination = z
+  .object({ limit: z.number().int(), nextCursor: z.string().optional() })
+  .meta({ id: 'Pagination' });
+
+/** Request body for POST /api/invoices — the same schema the handler always used. */
+export const CreateInvoiceRequest = createInvoiceSchema.meta({ id: 'CreateInvoiceRequest' });
+
+/**
+ * The uniform error envelope (issue #1280). `.loose()` because some routes add
+ * route-specific fields (e.g. `reason` on anchor mismatches).
+ */
+export const ErrorEnvelope = z
+  .object({
+    success: z.literal(false),
+    code: z.string().meta({ description: 'Stable machine-readable error code.' }),
+    error: z.string().meta({ description: 'Human-readable message.' }),
+    requestId: z.string().meta({ description: 'Correlation id, also sent as the x-request-id header.' }),
+    fields: z
+      .record(z.string(), z.array(z.string()))
+      .optional()
+      .meta({ description: 'Per-field messages, present when code is VALIDATION_FAILED.' }),
+    reason: z.string().optional(),
+    retryAfter: z.number().optional().meta({ description: 'Seconds to wait, present on 429.' }),
+  })
+  .loose()
+  .meta({ id: 'ErrorEnvelope' });
+
+/** `{ success: true, data }` wrapper used by most JSON routes. */
+export function success<T extends z.ZodType>(data: T, extra: z.ZodRawShape = {}) {
+  return z.object({ success: z.literal(true), data, ...extra });
+}
+
+const ERROR_DESCRIPTIONS: Record<number, string> = {
+  400: 'Invalid request or a business rule rejected it.',
+  403: 'The caller is not the owning seller.',
+  404: 'Not found.',
+  409: 'Conflict with the current state.',
+  429: 'Rate limit exceeded.',
+  500: 'Unexpected server error.',
+};
+
+/** Error responses for the given statuses, all using the shared envelope. */
+export function errors(...statuses: number[]): Record<number, ResponseDefinition> {
+  const out: Record<number, ResponseDefinition> = {};
+  for (const status of statuses) {
+    out[status] = { description: ERROR_DESCRIPTIONS[status] ?? 'Error.', schema: ErrorEnvelope };
+  }
+  return out;
+}

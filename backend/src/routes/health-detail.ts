@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import { registerMountedRoute } from './define-route';
+import { getHealthDetail } from './definitions/system';
 
 const router = Router();
 
@@ -16,7 +18,8 @@ const startTime: Date = new Date();
  *
  * Persistence health checks remain out of scope (see issue #80).
  */
-router.get('/health/detail', async (_req: Request, res: Response) => {
+// Mounted at /api in server-mvp.ts; the definition carries the full path.
+registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res: Response) => {
   const now: Date = new Date();
   const uptimeSeconds: number = Math.floor((now.getTime() - startTime.getTime()) / 1000);
 

@@ -3,6 +3,10 @@ import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import { registerRoute } from './routes/define-route';
+import * as defs from './routes/definitions';
+import { backupInvoice } from './routes/definitions/invoices';
+import { buildOpenApiDocument } from './openapi/build-document';
 import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
@@ -110,7 +114,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 
 // Root endpoint
-app.get('/', (req: Request, res: Response) => {
+registerRoute(app, defs.system.getRoot, (req: Request, res: Response) => {
   res.json({
     name: 'Quittance API (MVP)',
     version: '1.0.0',
@@ -124,8 +128,16 @@ app.get('/', (req: Request, res: Response) => {
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
 
+// OpenAPI 3.1 document, built from the same definitions that validate the
+// routes below (and identical to the committed backend/openapi.json).
+let openApiDocument: ReturnType<typeof buildOpenApiDocument> | undefined;
+registerRoute(app, defs.system.getOpenApiDocument, (req: Request, res: Response) => {
+  openApiDocument ??= buildOpenApiDocument();
+  res.json(openApiDocument);
+});
+
 // Health check
-app.get('/api/health', (req: Request, res: Response) => {
+registerRoute(app, defs.system.getHealth, (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
@@ -168,7 +180,7 @@ async function buildCreateInvoiceResponse(invoice: any) {
 // Create invoice (per-seller rate limit on by default).
 // An optional Idempotency-Key header makes a double submit safe: the same
 // seller and key return the original invoice instead of minting a new memo.
-app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.createInvoice, sellerCreateRateLimit(), async (req: Request, res: Response) => {
   try {
     const parsedKey = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER));
     if (!parsedKey.ok) {
@@ -229,52 +241,11 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
   }
 });
 
-const backupDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid date');
-const backupInvoice = z.object({
-  id: z.string().min(1),
-  sellerPublicKey: stellarPublicKeySchema,
-  sellerName: z.string().optional(),
-  sellerMuxedAddress: z.string().optional(),
-  amount: z.number().positive().finite(),
-  lineItems: z.array(z.object({
-    label: z.string(),
-    quantity: z.number(),
-    unitPrice: z.number(),
-  })).optional(),
-  assetCode: z.string().min(1),
-  assetIssuer: z.string().optional(),
-  memo: memoByteLengthSchema.min(1),
-  description: z.string().optional(),
-  customerName: z.string().optional(),
-  customerEmail: z.string().optional(),
-  status: z.enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
-  paymentTxHash: z.string().min(1).optional(),
-  payerPublicKey: z.string().optional(),
-  ledger: z.number().int().positive().optional(),
-  refundTxHash: z.string().min(1).optional(),
-  refundedAt: backupDate.optional(),
-  refundLedger: z.number().int().positive().optional(),
-  anchoringTxHash: z.string().min(1).optional(),
-  payments: z.array(z.object({
-    txHash: z.string().min(1),
-    amount: z.string(),
-    payerPublicKey: z.string(),
-    ledger: z.number().int().positive(),
-    paidAt: backupDate,
-  })).optional(),
-  receivedAmount: z.string().optional(),
-  createdAt: backupDate,
-  paidAt: backupDate.optional(),
-  expiresAt: backupDate,
-  originalExpiresAt: backupDate.optional(),
-  expiryExtended: z.boolean().optional(),
-}).refine((invoice) => invoice.status !== 'PAID' || !!invoice.paymentTxHash, {
-  message: 'Paid invoices require a paymentTxHash',
-});
-
+// The backup row schema (backupInvoice) lives in routes/definitions/invoices.ts
+// so the OpenAPI document and this handler share it.
 // The request body is the JSON array saved by the dashboard. Validate every
 // row and every conflict before writing any row to the in-memory store.
-app.post('/api/invoices/import', (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.importInvoices, (req: Request, res: Response) => {
   const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
   const parsed = z.array(backupInvoice).safeParse(req.body);
   if (!seller.success || !parsed.success) {
@@ -341,7 +312,7 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
 // order, so with `:id` first this route was shadowed and every request for
 // it returned "Invoice not found".
 // Get stats (scoped to seller)
-app.get('/api/invoices/stats', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoiceStats, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
@@ -371,7 +342,7 @@ app.get('/api/invoices/stats', async (req: Request, res: Response) => {
 
 // Register static export routes before `/api/invoices/:id` so their paths are
 // not treated as invoice IDs.
-app.get('/api/invoices/export', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.exportInvoices, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
@@ -425,11 +396,11 @@ app.get('/api/invoices/export', async (req: Request, res: Response) => {
     });
   }
 });
-app.get('/api/invoices/export.csv', handleInvoiceCsvExport);
-app.get('/api/invoices/csv', handleInvoiceCsvExport);
+registerRoute(app, defs.invoices.exportInvoicesCsv, handleInvoiceCsvExport);
+registerRoute(app, defs.invoices.exportInvoicesCsvAlias, handleInvoiceCsvExport);
 
 // Get invoice by ID
-app.get('/api/invoices/:id', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoice, async (req: Request, res: Response) => {
   try {
     // Swept on read as well as on the timer, so a lookup one second after
     // expiry cannot report a stale PENDING while waiting for the next sweep.
@@ -465,7 +436,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
 });
 
 // Get all invoices (scoped by sellerPublicKey when provided)
-app.get('/api/invoices', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.listInvoices, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
@@ -623,7 +594,7 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
 
 // Append-only status history. Seller-scoped: the payer's payment page never
 // calls this endpoint and the rows deliberately carry no customer email.
-app.get('/api/invoices/:id/history', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoiceHistory, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
@@ -658,7 +629,7 @@ app.get('/api/invoices/:id/history', async (req: Request, res: Response) => {
 // the full amount; this endpoint is the explicit partial-payment transition.
 // It is a seller-only write AND the hash must be a real, confirmed partial
 // payment to this invoice, otherwise anyone could pad the seller's history.
-app.post('/api/invoices/:id/partial-payment', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.recordPartialPayment, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { txHash, sellerPublicKey } = req.body ?? {};
@@ -809,7 +780,7 @@ app.post('/api/invoices/:id/partial-payment', async (req: Request, res: Response
 
 // Canonical digest the seller must write on chain. Offered only after payment
 // and only to the owning seller; the server never signs anything.
-app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getProofDigest, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
@@ -845,7 +816,7 @@ app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) =>
 
 // Validate a proposed digest BEFORE the wallet is asked to sign anything.
 // The frontend calls this with the digest it intends to submit on chain.
-app.post('/api/invoices/:id/anchor/prepare', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { digest, sellerPublicKey } = req.body;
@@ -897,7 +868,7 @@ app.post('/api/invoices/:id/anchor/prepare', async (req: Request, res: Response)
 // Seller-only, and the hash must be a confirmed anchor call for THIS invoice
 // and digest: an unverified hash would let a caller record a fake anchor and
 // permanently block the real one (an invoice anchors at most once).
-app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { digest, txHash, sellerPublicKey } = req.body ?? {};
@@ -976,7 +947,7 @@ app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
 });
 
 // Get payment info
-app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const invoice = await invoiceService.getInvoiceById(id);
@@ -1026,7 +997,7 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
 });
 
 // Duplicate an invoice (owner only). The new invoice is always pending and unpaid.
-app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.duplicateInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { sellerPublicKey, copyCustomerEmail = false } = req.body ?? {};
@@ -1075,7 +1046,7 @@ app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
 });
 
 // Cancel invoice
-app.post('/api/invoices/:id/cancel', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.cancelInvoice, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
@@ -1107,7 +1078,7 @@ app.post('/api/invoices/:id/cancel', async (req: Request, res: Response) => {
 });
 
 // Mark an invoice uncollectible (owning seller only; idempotent).
-app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.markUncollectible, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { sellerPublicKey } = req.body ?? {};
@@ -1125,7 +1096,7 @@ app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) 
 });
 
 // Send invoice via email (SMTP). Email is delivery only, not a login.
-app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.sendInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const invoice = await invoiceService.getInvoiceById(id);
@@ -1178,7 +1149,7 @@ app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
 });
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
-app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.extendInvoiceExpiry, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { sellerPublicKey, expiresAt } = req.body ?? {};
@@ -1218,7 +1189,7 @@ app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) 
 
 // Verify payment against Horizon (memo + amount + destination).
 // Per-invoice rate limit is on by default and short-circuits before Horizon.
-app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
@@ -1531,7 +1502,7 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
 // Record an on-chain reversal. The connected seller identity is supplied in
 // the request and every payment field is independently checked against the
 // original paid invoice before its status changes.
-app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.refundInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { sellerPublicKey, refundTxHash } = req.body ?? {};
@@ -1601,7 +1572,7 @@ app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
 });
 
 // Simulate payment — only when ALLOW_SIMULATE=true (local testing)
-app.post('/api/invoices/:id/simulate-payment', async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.simulatePayment, async (req: Request, res: Response) => {
   try {
     if (!ALLOW_SIMULATE) {
       return res.status(404).json({
@@ -1655,7 +1626,7 @@ app.post('/api/invoices/:id/simulate-payment', async (req: Request, res: Respons
 
 
 // Mock Stellar endpoints (MVP için)
-app.get('/api/stellar/account', (req: Request, res: Response) => {
+registerRoute(app, defs.system.getStellarAccount, (req: Request, res: Response) => {
   const { publicKey } = req.query;
   res.json({
     success: true,
@@ -1761,7 +1732,12 @@ async function handleInvoiceCsvExport(req: Request, res: Response) {
 // Error handling middleware
 app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if ((err as Error & { status?: number }).status === 400) {
-    return res.status(400).json({ success: false, error: 'Malformed request body' });
+    return res.status(400).json({
+      success: false,
+      code: 'MALFORMED_BODY',
+      error: 'Malformed request body',
+      requestId: req.requestId,
+    });
   }
   logger.error('Unhandled error', {
     requestId: req.requestId,
@@ -1770,7 +1746,9 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   });
   res.status(500).json({
     success: false,
+    code: 'INTERNAL_ERROR',
     error: err.message || 'Internal server error',
+    requestId: req.requestId,
   });
 });
 
@@ -1778,7 +1756,9 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 app.use((req: Request, res: Response) => {
   res.status(404).json({
     success: false,
+    code: 'ENDPOINT_NOT_FOUND',
     error: 'Endpoint not found',
+    requestId: req.requestId,
   });
 });
 
