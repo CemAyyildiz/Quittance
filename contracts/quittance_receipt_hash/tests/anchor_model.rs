@@ -17,6 +17,7 @@
 
 mod common;
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use common::{proptest_config, run_state_machine, AnchorHarness, StateMachine, SELLERS};
@@ -71,15 +72,19 @@ impl StateMachine for AnchorModel {
                 let got = client.try_anchor(&self.h.sellers[s], &self.h.invoices[i], &bytes);
 
                 // Same check order as the contract: duplicate first, then length.
-                if self.model.contains_key(&(s, i)) {
-                    assert_eq!(got, Err(Ok(AnchorError::AlreadyAnchored)));
-                } else if digest.len() != DIGEST_LEN {
-                    assert_eq!(got, Err(Ok(AnchorError::InvalidDigest)));
-                } else {
-                    assert_eq!(got, Ok(Ok(())));
-                    let mut raw = [0u8; DIGEST_LEN];
-                    raw.copy_from_slice(digest);
-                    self.model.insert((s, i), raw);
+                match self.model.entry((s, i)) {
+                    Entry::Occupied(_) => {
+                        assert_eq!(got, Err(Ok(AnchorError::AlreadyAnchored)));
+                    }
+                    Entry::Vacant(_) if digest.len() != DIGEST_LEN => {
+                        assert_eq!(got, Err(Ok(AnchorError::InvalidDigest)));
+                    }
+                    Entry::Vacant(slot) => {
+                        assert_eq!(got, Ok(Ok(())));
+                        let mut raw = [0u8; DIGEST_LEN];
+                        raw.copy_from_slice(digest);
+                        slot.insert(raw);
+                    }
                 }
             }
             Op::Get { seller, invoice } => {
