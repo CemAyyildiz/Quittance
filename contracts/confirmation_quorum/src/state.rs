@@ -8,10 +8,14 @@ const TTL_EXTEND_TO: u32 = 90 * 17_280;
 
 /// Return whether the quorum has already been configured.
 pub fn is_initialized(env: &Env) -> bool {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Initialized)
-        .unwrap_or(false)
+    let key = DataKey::Initialized;
+    let initialized = env.storage().persistent().get(&key).unwrap_or(false);
+    if initialized {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    initialized
 }
 
 /// Mark the quorum as configured.
@@ -25,7 +29,14 @@ pub fn set_initialized(env: &Env) {
 
 /// Return the admin address, or `None` when the quorum is not configured.
 pub fn admin(env: &Env) -> Option<Address> {
-    env.storage().persistent().get(&DataKey::Admin)
+    let key = DataKey::Admin;
+    let admin = env.storage().persistent().get(&key);
+    if admin.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    admin
 }
 
 /// Store the admin address.
@@ -39,7 +50,14 @@ pub fn set_admin(env: &Env, admin: &Address) {
 
 /// Return the pending administrator, if a transfer was proposed.
 pub fn pending_admin(env: &Env) -> Option<Address> {
-    env.storage().persistent().get(&DataKey::PendingAdmin)
+    let key = DataKey::PendingAdmin;
+    let admin = env.storage().persistent().get(&key);
+    if admin.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    admin
 }
 
 /// Store the pending administrator.
@@ -58,10 +76,14 @@ pub fn clear_pending_admin(env: &Env) {
 
 /// Return the configured observer set, or an empty set when not configured.
 pub fn observers(env: &Env) -> Vec<Address> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Observers)
-        .unwrap_or_else(|| Vec::new(env))
+    let key = DataKey::Observers;
+    let observers = env.storage().persistent().get(&key);
+    if observers.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    observers.unwrap_or_else(|| Vec::new(env))
 }
 
 /// Store the configured observer set.
@@ -75,10 +97,14 @@ pub fn set_observers(env: &Env, observers: &Vec<Address>) {
 
 /// Return the stored threshold, or `0` when not configured.
 pub fn threshold(env: &Env) -> u32 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Threshold)
-        .unwrap_or(0)
+    let key = DataKey::Threshold;
+    let threshold = env.storage().persistent().get(&key);
+    if threshold.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    threshold.unwrap_or(0)
 }
 
 /// Store the threshold.
@@ -92,10 +118,14 @@ pub fn set_threshold(env: &Env, threshold: u32) {
 
 /// Return the configured confirmation validity period in ledgers.
 pub fn validity_period(env: &Env) -> u32 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::ValidityPeriod)
-        .unwrap_or(DEFAULT_VALIDITY_LEDGERS)
+    let key = DataKey::ValidityPeriod;
+    let validity = env.storage().persistent().get(&key);
+    if validity.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    validity.unwrap_or(DEFAULT_VALIDITY_LEDGERS)
 }
 
 /// Store the confirmation validity period in ledgers.
@@ -109,10 +139,14 @@ pub fn set_validity_period(env: &Env, validity_period: u32) {
 
 /// Return the current generation of an observer.
 pub fn observer_epoch(env: &Env, observer: &Address) -> u32 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::ObserverEpoch(observer.clone()))
-        .unwrap_or(0)
+    let key = DataKey::ObserverEpoch(observer.clone());
+    let epoch = env.storage().persistent().get(&key);
+    if epoch.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    epoch.unwrap_or(0)
 }
 
 /// Bump an observer's generation, invalidating all their earlier confirmations.
@@ -131,9 +165,14 @@ pub fn confirmation(
     reference: &BytesN<32>,
     observer: &Address,
 ) -> Option<ConfirmationRecord> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Confirmation(reference.clone(), observer.clone()))
+    let key = DataKey::Confirmation(reference.clone(), observer.clone());
+    let confirmation = env.storage().persistent().get(&key);
+    if confirmation.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+    confirmation
 }
 
 /// Record one confirmation at `ledger` and extend its TTL.
