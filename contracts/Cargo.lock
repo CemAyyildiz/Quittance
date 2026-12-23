@@ -687,6 +687,7 @@ dependencies = [
 name = "dispute-flag"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 
@@ -1171,6 +1172,7 @@ version = "0.1.0"
 name = "invoice-status-history"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 
@@ -1199,6 +1201,7 @@ dependencies = [
 name = "issuer-rotation"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 
@@ -1430,6 +1433,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 name = "payer-allowlist-per-invoice"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 
@@ -1625,6 +1629,14 @@ name = "quittance-fee-bps-clamp"
 version = "0.1.0"
 
 [[package]]
+name = "quittance-invoice-key"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "quittance-late-fee-calculator"
 version = "0.1.0"
 
@@ -1652,6 +1664,7 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "proptest",
+ "quittance-invoice-key",
  "serde_json",
  "sha2",
  "soroban-sdk",
@@ -2023,6 +2036,7 @@ dependencies = [
 name = "settlement-batch-id"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 
