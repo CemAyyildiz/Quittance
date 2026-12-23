@@ -25,12 +25,13 @@ class InvoiceController {
         invoice.memo,
         invoice.assetIssuer
       );
-      const stellarPaymentUri = buildStellarPaymentUri(
+      const stellarPaymentUri = await buildStellarPaymentUri(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
         invoice.amount.toString(),
         invoice.assetCode,
         invoice.memo,
-        invoice.assetIssuer
+        invoice.assetIssuer,
+        process.env.FRONTEND_URL || 'http://localhost:3000'
       );
 
       res.status(201).json({
@@ -298,12 +299,13 @@ class InvoiceController {
         invoice.memo,
         invoice.assetIssuer
       );
-      const stellarPaymentUri = buildStellarPaymentUri(
+      const stellarPaymentUri = await buildStellarPaymentUri(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
         invoice.amount.toString(),
         invoice.assetCode,
         invoice.memo,
-        invoice.assetIssuer
+        invoice.assetIssuer,
+        process.env.FRONTEND_URL || 'http://localhost:3000'
       );
 
       res.json({

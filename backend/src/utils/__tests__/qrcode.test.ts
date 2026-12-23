@@ -13,74 +13,74 @@ import QRCode from 'qrcode';
 describe('buildStellarPaymentUri', () => {
   const DEST = 'GA5ZSEJ62SP2X5TSEJD7H4K7RWHPGZKFJXKKB2MM54FHT3MS5LZ4CODE';
 
-  it('builds a native XLM payment URI', () => {
-    const uri = buildStellarPaymentUri(DEST, '100.5');
+  it('builds a native XLM payment URI', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '100.5');
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=100.5`,
     );
   });
 
-  it('includes asset_code and asset_issuer for credit assets', () => {
+  it('includes asset_code and asset_issuer for credit assets', async () => {
     const issuer = 'GDRRIS6OAOVMDEN6SAXNSIVAA5PLH4MBX77Y4MOE7QYGO3K2DQII7CIB';
-    const uri = buildStellarPaymentUri(DEST, '50', 'USDC', undefined, issuer);
+    const uri = await buildStellarPaymentUri(DEST, '50', 'USDC', undefined, issuer);
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=50&asset_code=USDC&asset_issuer=${issuer}`,
     );
   });
 
-  it('appends a memo with memo_type MEMO_TEXT', () => {
-    const uri = buildStellarPaymentUri(DEST, '10', 'XLM', 'hello world');
+  it('appends a memo with memo_type MEMO_TEXT', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '10', 'XLM', 'hello world');
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=10&memo=hello%20world&memo_type=MEMO_TEXT`,
     );
   });
 
-  it('URL-encodes special characters in the memo', () => {
-    const uri = buildStellarPaymentUri(DEST, '1', 'XLM', 'foo&bar=baz?qux');
+  it('URL-encodes special characters in the memo', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '1', 'XLM', 'foo&bar=baz?qux');
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=1&memo=foo%26bar%3Dbaz%3Fqux&memo_type=MEMO_TEXT`,
     );
   });
 
-  it('omits asset fields when asset_code is XLM even if issuer is provided', () => {
+  it('omits asset fields when asset_code is XLM even if issuer is provided', async () => {
     const issuer = 'GDRRIS6OAOVMDEN6SAXNSIVAA5PLH4MBX77Y4MOE7QYGO3K2DQII7CIB';
-    const uri = buildStellarPaymentUri(DEST, '5', 'XLM', undefined, issuer);
+    const uri = await buildStellarPaymentUri(DEST, '5', 'XLM', undefined, issuer);
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=5`,
     );
   });
 
-  it('includes credit asset fields alongside a memo', () => {
+  it('includes credit asset fields alongside a memo', async () => {
     const issuer = 'GDRRIS6OAOVMDEN6SAXNSIVAA5PLH4MBX77Y4MOE7QYGO3K2DQII7CIB';
-    const uri = buildStellarPaymentUri(DEST, '200', 'BTC', 'invoice #42', issuer);
+    const uri = await buildStellarPaymentUri(DEST, '200', 'BTC', 'invoice #42', issuer);
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=200&asset_code=BTC&asset_issuer=${issuer}&memo=invoice%20%2342&memo_type=MEMO_TEXT`,
     );
   });
 
-  it('defaults assetCode to XLM when omitted', () => {
-    const uri = buildStellarPaymentUri(DEST, '7');
+  it('defaults assetCode to XLM when omitted', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '7');
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=7`,
     );
   });
 
-  it('omits memo and memo_type when memo is empty string', () => {
-    const uri = buildStellarPaymentUri(DEST, '10', 'XLM', '');
+  it('omits memo and memo_type when memo is empty string', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '10', 'XLM', '');
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=10`,
     );
   });
 
-  it('omits memo and memo_type when memo is null', () => {
-    const uri = buildStellarPaymentUri(DEST, '10', 'XLM', null as unknown as string);
+  it('omits memo and memo_type when memo is null', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '10', 'XLM', null as unknown as string);
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=10`,
     );
   });
 
-  it('omits memo and memo_type when memo is undefined', () => {
-    const uri = buildStellarPaymentUri(DEST, '10', 'XLM', undefined);
+  it('omits memo and memo_type when memo is undefined', async () => {
+    const uri = await buildStellarPaymentUri(DEST, '10', 'XLM', undefined);
     expect(uri).toBe(
       `web+stellar:pay?destination=${DEST}&amount=10`,
     );

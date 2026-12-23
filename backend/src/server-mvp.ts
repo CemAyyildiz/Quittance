@@ -149,12 +149,13 @@ async function buildCreateInvoiceResponse(invoice: any) {
     invoice.memo,
     invoice.assetIssuer
   );
-  const stellarPaymentUri = buildStellarPaymentUri(
+  const stellarPaymentUri = await buildStellarPaymentUri(
     paymentDestination,
     invoice.amount.toString(),
     invoice.assetCode,
     invoice.memo,
-    invoice.assetIssuer
+    invoice.assetIssuer,
+    FRONTEND_URL
   );
 
   return {
@@ -1011,12 +1012,13 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
       invoice.memo,
       invoice.assetIssuer
     );
-    const stellarPaymentUri = buildStellarPaymentUri(
+    const stellarPaymentUri = await buildStellarPaymentUri(
       invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
       invoice.amount.toString(),
       invoice.assetCode,
       invoice.memo,
-      invoice.assetIssuer
+      invoice.assetIssuer,
+      FRONTEND_URL
     );
 
     res.json({
@@ -1061,12 +1063,13 @@ app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
 
     const invoice = await invoiceService.duplicateInvoice(id, sellerPublicKey, copyCustomerEmail);
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
-    const stellarPaymentUri = buildStellarPaymentUri(
+    const stellarPaymentUri = await buildStellarPaymentUri(
       invoice.sellerPublicKey,
       invoice.amount.toString(),
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer,
+      FRONTEND_URL,
     );
 
     res.status(201).json({

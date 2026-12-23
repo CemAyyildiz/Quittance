@@ -37,6 +37,21 @@ const nextConfig = {
       },
     ],
   },
-};
+  async headers() {
+    const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET';
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+    return [
+      // CORS for API routes
+      {
+        source: '/api/:path*',
+        headers: [
+          { key: 'Access-Control-Allow-Origin', value: '*' },
+          { key: 'Access-Control-Allow-Methods', value: 'GET,POST,PUT,DELETE,OPTIONS' },
+          { key: 'Access-Control-Allow-Headers', value: 'Content-Type' },
+        ],
+      },
+    ];
+  },
+}
 
 module.exports = nextConfig;

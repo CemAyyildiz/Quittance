@@ -24,14 +24,16 @@ export const generatePaymentQR = async (paymentUrl: string): Promise<string> => 
 
 /**
  * SEP-0007 payment URI encoded in wallet QR codes (not a base64 image).
+ * Gains origin_domain and a signature when the signing key is configured.
  */
-export const buildStellarPaymentUri = (
+export const buildStellarPaymentUri = async (
   destination: string,
   amount: string,
   assetCode: string = 'XLM',
   memo?: string,
-  assetIssuer?: string
-): string => {
+  assetIssuer?: string,
+  originDomain?: string
+): Promise<string> => {
   let stellarUri = `web+stellar:pay?destination=${destination}&amount=${amount}`;
 
   if (assetCode !== 'XLM' && assetIssuer) {
@@ -40,6 +42,33 @@ export const buildStellarPaymentUri = (
 
   if (memo) {
     stellarUri += `&memo=${encodeURIComponent(memo)}&memo_type=MEMO_TEXT`;
+  }
+
+  // Add origin_domain and signature when configured (SEP-7 signing)
+  if (originDomain) {
+    const signingKey = process.env.URI_REQUEST_SIGNING_KEY;
+    let signature = '';
+    if (signingKey) {
+      // Compute signature over the SEP-7 payload format
+      const payload = `web+stellar:pay?destination=${destination}&amount=${amount}`;
+      const encoder = new TextEncoder();
+      const data = encoder.encode(payload);
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new Uint8Array(signingKey.split('').map((c) => c.charCodeAt(0))),
+        'RAW',
+        false,
+        ['sign']
+      );
+      const sig = await crypto.subtle.sign('NONE', key, data);
+      signature = btoa(String.fromCharCode(...new Uint8Array(sig)))
+        .replace(/=/, '')
+        .replace(/\+/, '-')
+        .replace(/\//, '_');
+      stellarUri += `&origin_domain=${originDomain}&signature=${signature}`;
+    } else {
+      stellarUri += `&origin_domain=${originDomain}`;
+    }
   }
 
   return stellarUri;
@@ -53,14 +82,16 @@ export const generateStellarPaymentQR = async (
   amount: string,
   assetCode: string = 'XLM',
   memo?: string,
-  assetIssuer?: string
+  assetIssuer?: string,
+  originDomain?: string
 ): Promise<string> => {
-  const stellarUri = buildStellarPaymentUri(
+  const stellarUri = await buildStellarPaymentUri(
     destination,
     amount,
     assetCode,
     memo,
-    assetIssuer
+    assetIssuer,
+    originDomain
   );
 
   return await QRCode.toDataURL(stellarUri, {
