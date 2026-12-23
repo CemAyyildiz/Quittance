@@ -21,7 +21,7 @@ import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
+import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
 import { useWalletAddress, useWalletStore } from '@/lib/store';
@@ -262,10 +262,14 @@ export default function PaymentPage() {
     }
   };
 
-  const handleDownloadPDF = () => {
-    if (invoice) {
-      openInvoicePDF(invoice);
-      toast.success('Opening payment proof');
+  const handleDownloadPDF = async () => {
+    if (!invoice) return;
+    try {
+      // The seller downloads directly; a payer through a signed link.
+      await openInvoicePDF(invoice as any, { sellerPublicKey: userWallet });
+      toast.success('Payment proof downloaded');
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
     }
   };
 

@@ -27,6 +27,7 @@ export interface IdempotencyPayload {
   amount: number | string;
   assetCode?: string | null;
   assetIssuer?: string | null;
+  payees?: Array<{ address: string; bps: number }> | null;
 }
 
 /** Error thrown when an Idempotency-Key is reused with a different amount or asset. */
@@ -53,7 +54,13 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();
-  return `${stroops}|${assetCode}|${assetIssuer}`;
+  const base = `${stroops}|${assetCode}|${assetIssuer}`;
+  if (!payload.payees || payload.payees.length === 0) return base;
+  const payees = payload.payees
+    .map((payee) => `${payee.address}:${payee.bps}`)
+    .sort()
+    .join(',');
+  return `${base}|${payees}`;
 }
 
 /**
