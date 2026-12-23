@@ -26,7 +26,9 @@ const invoice = {
 };
 
 async function mockApi(page: Page) {
-  await page.route('http://localhost:3001/api/**', async (route) => {
+  // Matches whichever API origin the dev server was started with
+  // (NEXT_PUBLIC_API_URL in e2e/playwright.config.ts).
+  await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const data = url.pathname.endsWith('/payment-info')
       ? {
@@ -68,7 +70,7 @@ test.describe('pay page accessibility', () => {
     await expect(hash).toBeFocused();
     await hash.fill('not-a-hash');
     await page.getByRole('button', { name: 'Verify payment' }).click();
-    await expect(page.getByRole('alert')).toContainText('64-character');
+    await expect(page.locator('#transaction-hash-error')).toContainText('64-character');
     await expect(hash).toHaveAttribute('aria-invalid', 'true');
   });
 
