@@ -74,4 +74,6 @@ mod types;
 mod validate;
 
 pub use crate::types::{ReputationError, ReputationResult, ReputationScore, MAX_COUNT};
-pub use crate::validate::{record_dispute, record_success, reputation_key, success_rate, total_invoices, validate_seller};
+pub use crate::validate::{
+    record_dispute, record_success, reputation_key, success_rate, total_invoices, validate_seller,
+};

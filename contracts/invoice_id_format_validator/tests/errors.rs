@@ -69,15 +69,15 @@ fn is_valid_returns_false_for_every_malformed_id() {
     let client = client(&env);
 
     for bad in [
-        "",                              // empty
-        "inv000000000101",               // lowercase prefix
-        "IVN000000000101",               // scrambled prefix
-        "INV000000000102",               // checksum mismatch
-        "INV00000000010",                // too short
-        "INV0000000001010",              // too long
-        "INV000000000A01",               // non-digit body byte
-        "INV00000000010A",               // non-digit checksum byte
-        "1NV000000000101",               // digit inside the prefix
+        "",                 // empty
+        "inv000000000101",  // lowercase prefix
+        "IVN000000000101",  // scrambled prefix
+        "INV000000000102",  // checksum mismatch
+        "INV00000000010",   // too short
+        "INV0000000001010", // too long
+        "INV000000000A01",  // non-digit body byte
+        "INV00000000010A",  // non-digit checksum byte
+        "1NV000000000101",  // digit inside the prefix
     ] {
         assert!(
             !client.is_valid_invoice_id(&String::from_str(&env, bad)),

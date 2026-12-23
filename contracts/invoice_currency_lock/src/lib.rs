@@ -30,10 +30,10 @@
 //!
 //! | Item | Type | Meaning |
 //! |------|------|---------|
-//! | `lock_currency(invoice_id, code)` | `fn(Env, Symbol, Symbol) -> Result<(), CurrencyLockError>` | Lock an invoice to an asset code. |
-//! | `assert_currency(invoice_id, code)` | `fn(Env, Symbol, Symbol) -> bool` | Whether the invoice is locked to `code`. |
-//! | `require_currency(invoice_id, code)` | `fn(Env, Symbol, Symbol) -> Result<(), CurrencyLockError>` | Fail unless the invoice is locked to `code`. |
-//! | `locked_currency(invoice_id)` | `fn(Env, Symbol) -> Option<Symbol>` | Read the locked asset code, if any. |
+//! | `lock_currency(invoice_id, code)` | `fn(Env, Symbol, String) -> Result<(), CurrencyLockError>` | Lock an invoice to an asset code. |
+//! | `assert_currency(invoice_id, code)` | `fn(Env, Symbol, String) -> bool` | Whether the invoice is locked to `code`. |
+//! | `require_currency(invoice_id, code)` | `fn(Env, Symbol, String) -> Result<(), CurrencyLockError>` | Fail unless the invoice is locked to `code`. |
+//! | `locked_currency(invoice_id)` | `fn(Env, Symbol) -> Option<String>` | Read the locked asset code, if any. |
 //! | `is_locked(invoice_id)` | `fn(Env, Symbol) -> bool` | Whether the invoice has a lock. |
 //! | `CurrencyLockError` | `enum` | Stable error codes with `#[repr(u32)]` discriminants. |
 //!
@@ -41,7 +41,7 @@
 //!
 //! ```rust
 //! use invoice_currency_lock::{InvoiceCurrencyLock, InvoiceCurrencyLockClient};
-//! use soroban_sdk::{symbol_short, Env};
+//! use soroban_sdk::{symbol_short, Env, String};
 //!
 //! let env = Env::default();
 //! env.mock_all_auths();
@@ -49,11 +49,11 @@
 //! let client = InvoiceCurrencyLockClient::new(&env, &contract_id);
 //!
 //! let invoice = symbol_short!("INV1");
-//! let usd = symbol_short!("USD");
+//! let usd = String::from_str(&env, "USD");
 //!
 //! client.lock_currency(&invoice, &usd);
 //! assert!(client.assert_currency(&invoice, &usd));
-//! assert!(!client.assert_currency(&invoice, &symbol_short!("EUR")));
+//! assert!(!client.assert_currency(&invoice, &String::from_str(&env, "EUR")));
 //! ```
 //!
 //! # Running the tests
@@ -74,18 +74,16 @@
 #![no_std]
 #![deny(unsafe_code)]
 
-extern crate alloc;
-
 mod lock;
 mod storage;
 mod types;
 
-pub use crate::lock::{matches, validate_asset_code, MAX_ASSET_CODE_LEN};
+pub use crate::lock::{
+    matches, validate_asset_code, validate_asset_code_bytes, MAX_ASSET_CODE_LEN,
+};
 pub use crate::types::CurrencyLockError;
 
-use alloc::string::ToString;
-
-use soroban_sdk::{contract, contractimpl, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, Env, String, Symbol};
 
 /// Invoice currency lock.
 #[contract]
@@ -106,9 +104,9 @@ impl InvoiceCurrencyLock {
     pub fn lock_currency(
         env: Env,
         invoice_id: Symbol,
-        code: Symbol,
+        code: String,
     ) -> Result<(), CurrencyLockError> {
-        validate_asset_code(&code.to_string())?;
+        validate_asset_code_bytes(&code.to_bytes())?;
 
         match storage::locked_currency(&env, &invoice_id) {
             Some(existing) => {
@@ -131,7 +129,7 @@ impl InvoiceCurrencyLock {
     ///
     /// An invoice that is not locked at all returns `false`: without a lock
     /// there is nothing to confirm the requested code against.
-    pub fn assert_currency(env: Env, invoice_id: Symbol, code: Symbol) -> bool {
+    pub fn assert_currency(env: Env, invoice_id: Symbol, code: String) -> bool {
         matches(storage::locked_currency(&env, &invoice_id).as_ref(), &code)
     }
 
@@ -144,7 +142,7 @@ impl InvoiceCurrencyLock {
     pub fn require_currency(
         env: Env,
         invoice_id: Symbol,
-        code: Symbol,
+        code: String,
     ) -> Result<(), CurrencyLockError> {
         match storage::locked_currency(&env, &invoice_id) {
             Some(locked) if locked == code => Ok(()),
@@ -155,7 +153,7 @@ impl InvoiceCurrencyLock {
 
     /// Return the asset code `invoice_id` is locked to, or `None` when the
     /// invoice is not locked.
-    pub fn locked_currency(env: Env, invoice_id: Symbol) -> Option<Symbol> {
+    pub fn locked_currency(env: Env, invoice_id: Symbol) -> Option<String> {
         storage::locked_currency(&env, &invoice_id)
     }
 

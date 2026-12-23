@@ -1,16 +1,11 @@
 [package]
 name = "usdc-testnet-issuer"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Read-only accessor for the Stellar testnet USDC issuer constant used by Quittance."
-license = "MIT"
+license.workspace = true
 repository = "https://github.com/CemAyyildiz/Quittance"
-publish = false
+publish.workspace = true
 
 [lib]
 path = "src/lib.rs"
-
-# Runs as its own standalone crate so `cargo test` works without being
-# registered in `contracts/Cargo.toml` (per the wave single-ownership
-# conflict rule, this directory is owned by this issue exclusively).
-[workspace]

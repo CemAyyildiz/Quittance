@@ -6,7 +6,8 @@ payment reference. A reference is a duplicate from its recorded ledger through
 has elapsed.
 
 This crate is not connected to Quittance's frontend, backend, or other
-contracts, and is intentionally not a member of the root workspace.
+contracts. It is a member of the shared `contracts/` workspace and participates
+in the workspace checks.
 
 ## Public API
 

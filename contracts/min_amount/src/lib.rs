@@ -132,18 +132,11 @@ mod test {
 
     /// Deploy `MinAmount` with the given `floor` and hand back a client.
     ///
-    /// soroban-sdk generates a client that deliberately omits functions
-    /// whose names start with `__` (they are reserved for host callbacks
-    /// and hooks), and the host forbids invoking those reserved functions
-    /// directly. So, to reproduce a native (non-WASM) deployment, this runs
-    /// the real `__constructor` body inside the contract's storage context
-    /// via `Env::as_contract` — the same storage the on-chain constructor
-    /// would write to.
+    /// `__constructor` is reserved for the host and runs as part of
+    /// registration. `Env::register` supplies the constructor arguments and
+    /// returns a client bound to the initialized instance.
     fn deploy(env: &Env, floor: i128) -> MinAmountClient<'_> {
-        let contract_id = env.register_contract(None, MinAmount);
-        env.as_contract(&contract_id, || {
-            MinAmount::__constructor(env.clone(), floor);
-        });
+        let contract_id = env.register(MinAmount, (floor,));
         MinAmountClient::new(env, &contract_id)
     }
 

@@ -1,20 +1,113 @@
 [workspace]
 resolver = "2"
 members = [
+  "address_denylist",
+  "amount_scale",
+  "asset_allowlist",
+  "auth_one_address",
+  "basis_points_math",
+  "batch_create_guard",
+  "confirmation_quorum",
+  "conversion_hint_store",
+  "currency_decimals_registry",
+  "data_key_prefix",
+  "destination_guard",
+  "discount_code_registry",
+  "dispute_evidence_hash_store",
+  "dispute_flag",
+  "error_codes",
+  "event_invoice_created",
+  "event_invoice_paid",
   "example",
   "expiry_check",
+  "fee_bps_clamp",
+  "fee_tier_lookup",
+  "grace_period_guard",
   "init_once",
+  "invoice_amount_history",
+  "invoice_amount_range",
+  "invoice_category_registry",
+  "invoice_claim",
+  "invoice_currency_lock",
+  "invoice_expiry_extend",
+  "invoice_grace_fee_waiver",
+  "invoice_id_format_validator",
+  "invoice_max_count_per_seller",
+  "invoice_priority_flag",
+  "invoice_sequence_counter",
+  "invoice_status_history",
+  "invoice_tag_registry",
+  "invoice_total_cap",
+  "invoice_void_reason",
+  "issuer_rotation",
+  "late_fee_calculator",
+  "ledger_window_guard",
   "max_amount",
+  "memo_collision",
+  "memo_commit_reveal",
+  "memo_template_validator",
+  "memo_validator",
+  "meta_info",
   "min_amount",
+  "multi_currency_invoice_tag",
+  "network_passphrase",
+  "note_length_guard",
+  "paid_status",
+  "partial_payment_ledger",
+  "payer_allowlist_per_invoice",
+  "payer_bind",
+  "payer_rate_limit",
+  "payment_channel_tag",
+  "payment_duplicate_window_guard",
+  "payment_reference_uniqueness",
+  "payment_retry_backoff_guard",
+  "payment_retry_counter",
+  "payment_split_calculator",
+  "payout_memo_binding",
+  "payout_split",
+  "price_snapshot_guard",
+  "proof_meta",
+  "quittance_receipt_hash",
+  "receipt_counter_per_seller",
+  "recurring_schedule",
+  "refund_reason_code",
+  "refund_window",
+  "seller_bind",
+  "seller_currency_allowlist",
+  "seller_invoice_rate_summary",
+  "seller_kyc_flag",
+  "seller_minimum_invoice_amount",
+  "seller_payout_batch_cap",
+  "seller_reputation_counter",
+  "seller_suspension_flag",
+  "settlement_batch_id",
+  "sliding_window_counter",
+  "stale_price_rejector",
+  "status_transitions",
+  "storage_ttl",
+  "tx_hash_validate",
+  "usdc_testnet_issuer",
 ]
 
 [workspace.package]
-edition = "2021"
 version = "0.1.0"
+edition = "2021"
 license = "MIT"
 publish = false
 
+[workspace.dependencies]
+soroban-sdk = "=25.3.1"
+
+[profile.dev]
+debug = 0
+incremental = false
+
 [profile.release]
 opt-level = "z"
-lto = true
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
 codegen-units = 1
+lto = true

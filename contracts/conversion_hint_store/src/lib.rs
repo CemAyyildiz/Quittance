@@ -89,5 +89,10 @@
 mod types;
 mod validate;
 
-pub use crate::types::{ConversionHintError, ConversionHintResult, MAX_CURRENCY_LEN, NON_AUTHORITATIVE};
-pub use crate::validate::{disclaimer_key, hint_key, is_non_authoritative, validate_currency, validate_hint_entry, validate_rate};
+pub use crate::types::{
+    ConversionHintError, ConversionHintResult, MAX_CURRENCY_LEN, NON_AUTHORITATIVE,
+};
+pub use crate::validate::{
+    disclaimer_key, hint_key, is_non_authoritative, validate_currency, validate_hint_entry,
+    validate_rate,
+};

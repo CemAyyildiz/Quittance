@@ -5,6 +5,7 @@
 //! standalone primitive.
 
 use crate::types::AllowlistError;
+use soroban_sdk::Bytes;
 
 /// Longest valid Stellar asset code, in characters.
 ///
@@ -35,7 +36,19 @@ pub fn validate_asset_code(code: &str) -> Result<(), AllowlistError> {
     if bytes.is_empty() || bytes.len() > MAX_ASSET_CODE_LEN {
         return Err(AllowlistError::InvalidAssetCode);
     }
+
     if !bytes.iter().all(u8::is_ascii_alphanumeric) {
+        return Err(AllowlistError::InvalidAssetCode);
+    }
+    Ok(())
+}
+
+/// Validate a Soroban string without relying on host-only `Symbol` formatting.
+pub fn validate_asset_code_bytes(code: &Bytes) -> Result<(), AllowlistError> {
+    if code.is_empty() || code.len() as usize > MAX_ASSET_CODE_LEN {
+        return Err(AllowlistError::InvalidAssetCode);
+    }
+    if !code.iter().all(|byte| byte.is_ascii_alphanumeric()) {
         return Err(AllowlistError::InvalidAssetCode);
     }
     Ok(())
