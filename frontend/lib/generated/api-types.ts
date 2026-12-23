@@ -111,6 +111,8 @@ export type ImportResult = {
 export type Invoice = {
   id: string;
   network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -191,6 +193,8 @@ export type InvoiceBackupImportRow = {
 export type InvoiceBackupRecord = {
   id: string;
   network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
