@@ -45,8 +45,7 @@ cargo clippy --manifest-path contracts/currency_decimals_registry/Cargo.toml --a
 
 The four integration test files cover writes and updates, the `0` and `18`
 boundaries, rejected updates and authorization, and fallback plus case-sensitive
-code lookup. This crate has its own Cargo workspace and is not a member of
-`contracts/Cargo.toml`.
+code lookup. This crate is a member of the shared `contracts/` workspace.
 
 ## Out of scope
 

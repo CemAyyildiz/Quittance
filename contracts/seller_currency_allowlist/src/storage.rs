@@ -4,13 +4,13 @@
 //! key as the ordered list of codes that seller has allowed, so sellers can
 //! never read or overwrite each other's lists.
 
-use soroban_sdk::{Address, Env, Symbol, Vec};
+use soroban_sdk::{Address, Env, String, Vec};
 
 use crate::types::DataKey;
 
 /// Return the codes `seller` has allowed, in insertion order, or an empty
 /// list when the seller has never allowed anything.
-pub(crate) fn allowed_codes(env: &Env, seller: &Address) -> Vec<Symbol> {
+pub(crate) fn allowed_codes(env: &Env, seller: &Address) -> Vec<String> {
     env.storage()
         .persistent()
         .get(&DataKey::Allowed(seller.clone()))
@@ -18,7 +18,7 @@ pub(crate) fn allowed_codes(env: &Env, seller: &Address) -> Vec<Symbol> {
 }
 
 /// Return whether `code` is on `seller`'s allowlist.
-pub(crate) fn is_allowed(env: &Env, seller: &Address, code: &Symbol) -> bool {
+pub(crate) fn is_allowed(env: &Env, seller: &Address, code: &String) -> bool {
     allowed_codes(env, seller).iter().any(|c| c == *code)
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn is_allowed(env: &Env, seller: &Address, code: &Symbol) -> bool {
 /// Returns `true` when the code was newly added and `false` when it was
 /// already present (the stored list is left untouched, so re-allowing a
 /// code is idempotent).
-pub(crate) fn allow(env: &Env, seller: &Address, code: &Symbol) -> bool {
+pub(crate) fn allow(env: &Env, seller: &Address, code: &String) -> bool {
     let mut codes = allowed_codes(env, seller);
     if codes.iter().any(|c| c == *code) {
         return false;

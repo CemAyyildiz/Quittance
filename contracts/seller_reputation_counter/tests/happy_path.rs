@@ -2,7 +2,9 @@
 //!
 //! These tests cover the successful operation scenarios.
 
-use seller_reputation_counter::{record_success, record_dispute, total_invoices, success_rate, ReputationScore};
+use seller_reputation_counter::{
+    record_dispute, record_success, success_rate, total_invoices, ReputationScore,
+};
 
 #[test]
 fn record_success_increments_count() {

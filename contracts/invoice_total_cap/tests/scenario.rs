@@ -3,7 +3,15 @@
 use invoice_total_cap::{CapError, InvoiceTotalCap, InvoiceTotalCapClient};
 use soroban_sdk::{testutils::Address as _, Address, Env};
 
-fn setup(cap: i128) -> (Env, InvoiceTotalCapClient<'static>, Address, Address, Address) {
+fn setup(
+    cap: i128,
+) -> (
+    Env,
+    InvoiceTotalCapClient<'static>,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);

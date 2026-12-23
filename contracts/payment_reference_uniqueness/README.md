@@ -11,8 +11,8 @@ which is what makes a reference usable as an idempotency key.
 This crate is a self-contained learning/utility primitive. It is **not** wired
 into the Quittance frontend, backend, or any other contract in this
 repository — it ships and is tested entirely on its own, exactly like the
-other crates under `contracts/`. It is also *not* a member of the root
-workspace; it declares its own standalone workspace in its `Cargo.toml`.
+other crates under `contracts/`. It is a member of the shared `contracts/` Cargo workspace, but remains
+independently usable as a focused utility primitive.
 
 ## What it does
 
@@ -139,9 +139,7 @@ The suite is split across four integration test files plus a unit-test module:
 ## Building for wasm
 
 ```bash
-# The Soroban environment requires `wasm32v1-none` on Rust 1.84+.
-# On Rust 1.81 and older use `wasm32-unknown-unknown` instead.
-rustup target add wasm32v1-none
+# The pinned contracts toolchain installs this target automatically.
 cargo build \
   --manifest-path contracts/payment_reference_uniqueness/Cargo.toml \
   --target wasm32v1-none \
@@ -156,8 +154,7 @@ cargo build \
 - Releasing a claim, per-payer namespaces, or reference expiry.
 - Storing arbitrary-length references — the `Symbol` type caps references at
   32 characters of `[a-zA-Z0-9_]`.
-- Changes to `contracts/Cargo.toml` — this crate stays a standalone
-  workspace, like most crates under `contracts/`.
+- Changes to this crate's business logic or SDK-specific API.
 
 ## License
 
