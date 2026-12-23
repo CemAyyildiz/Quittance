@@ -13,7 +13,13 @@
  * without spinning up Express, Stellar Horizon, or the in-memory store.
  */
 
-import { amountToStroops, compareDecimals, subtractDecimalAmounts } from './amount-compare';
+import {
+  amountToStroops,
+  compareDecimals,
+  remainingInvoiceStroops,
+  stroopsToCompactDecimal,
+  subtractDecimalAmounts,
+} from './amount-compare';
 import { textMemoMatchesInvoice } from './memo-normalize';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
 import { VerifyErrorCode } from './verify-errors';
@@ -54,10 +60,10 @@ export interface VerifyInvoicePaymentInput {
    * behaviour.
    */
   paymentSource?: string | null;
-  /** Payment amount as a decimal string (`paymentOp.amount`). */
-  paymentAmount: string;
-  /** Invoice amount (`invoice.amount`). */
-  invoiceAmount: number | string;
+  /** Payment amount as a decimal string (`paymentOp.amount`) or stroop bigint. */
+  paymentAmount: string | bigint;
+  /** Invoice amount (`invoice.amount`, stroop bigint or decimal). */
+  invoiceAmount: bigint | number | string;
   /** Resolved payment asset (`'XLM'` for native, else the asset code). */
   paymentAsset: string;
   /** Invoice asset code (`invoice.assetCode`). */
@@ -328,9 +334,23 @@ export function checkTransactionTimeBounds(input: {
  * never surface a negative remainder.
  */
 export function remainingInvoiceAmount(
-  invoiceAmount: number | string,
-  receivedAmount: number | string | null | undefined,
+  invoiceAmount: bigint | number | string,
+  receivedAmount: bigint | number | string | null | undefined,
 ): string {
+  if (typeof invoiceAmount === 'bigint' || typeof receivedAmount === 'bigint') {
+    const totalStroops = amountToStroops(invoiceAmount);
+    let receivedStroops = 0n;
+    if (typeof receivedAmount === 'bigint') {
+      receivedStroops = receivedAmount > 0n ? receivedAmount : 0n;
+    } else if (receivedAmount !== null && receivedAmount !== undefined) {
+      const trimmed = String(receivedAmount).trim();
+      if (trimmed && compareDecimals(trimmed, '0') > 0) {
+        receivedStroops = amountToStroops(trimmed);
+      }
+    }
+    return stroopsToCompactDecimal(remainingInvoiceStroops(totalStroops, receivedStroops));
+  }
+
   const total = String(invoiceAmount ?? '0').trim() || '0';
   const received = String(receivedAmount ?? '0').trim() || '0';
   const settled = compareDecimals(received, '0') > 0 ? received : '0';

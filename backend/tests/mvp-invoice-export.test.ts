@@ -43,17 +43,40 @@ describe('invoice JSON backup export', () => {
     const original = storage.getInvoiceById('paid')!;
     const response = await backup();
     const row = JSON.parse(JSON.stringify(response.body))[0];
-    expect(row).toMatchObject({ id: 'paid', memo: 'MEMO-paid', amount: 1.25, assetCode: 'XLM', sellerPublicKey: SELLER, status: 'PAID', paymentTxHash: 'a'.repeat(64), payerPublicKey: OTHER, ledger: 123 });
+    expect(row).toMatchObject({
+      id: 'paid',
+      memo: 'MEMO-paid',
+      amount: '1.2500000',
+      amountStroops: '12500000',
+      amountNumber: 1.25,
+      assetCode: 'XLM',
+      sellerPublicKey: SELLER,
+      status: 'PAID',
+      paymentTxHash: 'a'.repeat(64),
+      payerPublicKey: OTHER,
+      ledger: 123,
+    });
     expect(new Date(row.createdAt)).toEqual(original.createdAt);
     expect(new Date(row.paidAt)).toEqual(original.paidAt);
     expect(row).not.toHaveProperty('proofDigest');
   });
 
   it('includes line items without mutating the stored invoice', () => {
-    const invoice = { ...seed('lines'), lineItems: [{ description: 'Design', quantity: 2, unitPrice: 0.625 }] };
+    const invoice = {
+      ...seed('lines'),
+      lineItems: [{ label: 'Design', quantity: 2, unitPrice: 6_250_000n }],
+    };
     const [row] = createInvoiceBackup([invoice], SELLER);
-    expect(row.lineItems).toEqual(invoice.lineItems);
+    expect(row.lineItems).toEqual([
+      {
+        label: 'Design',
+        quantity: 2,
+        unitPrice: '0.6250000',
+        unitPriceStroops: '6250000',
+      },
+    ]);
     expect(row.lineItems).not.toBe(invoice.lineItems);
+    expect(() => JSON.stringify(row)).not.toThrow();
   });
 
   it('returns an empty array for a seller with no invoices', async () => {

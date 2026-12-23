@@ -41,7 +41,7 @@ describe('MVP duplicate invoice', () => {
       description: 'Monthly design work',
       customerName: 'Ada',
       customerEmail: 'ada@example.com',
-      lineItems: [{ description: 'Design', amount: 12.5 }],
+      lineItems: [{ label: 'Design', quantity: 1, unitPrice: 12.5 }],
     });
     memoryStorage.markAsPaid(source.id, 'a'.repeat(64), OTHER_SELLER, { ledger: 1 });
 
@@ -58,8 +58,17 @@ describe('MVP duplicate invoice', () => {
     expect(copy.paymentTxHash).toBeUndefined();
     expect(copy.customerEmail).toBeUndefined();
     expect(copy.description).toBe(source.description);
-    expect(copy.lineItems).toEqual(source.lineItems);
-    expect(copy.amount).toBe(source.amount);
+    expect(copy.lineItems).toEqual([
+      {
+        label: 'Design',
+        quantity: 1,
+        unitPrice: '12.5000000',
+        unitPriceStroops: '125000000',
+      },
+    ]);
+    expect(copy.amount).toBe('12.5000000');
+    expect(copy.amountStroops).toBe('125000000');
+    expect(copy.amountNumber).toBe(12.5);
     expect(copy.assetIssuer).toBe(source.assetIssuer);
   });
 

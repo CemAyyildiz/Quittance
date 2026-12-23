@@ -143,50 +143,134 @@ export const decimalsEqual = isDecimalEqual;
 export const decimalsLessThan = isDecimalLessThan;
 export const decimalsGreaterThan = isDecimalGreaterThan;
 
-const STELLAR_SCALE = 7;
+export const STELLAR_SCALE = 7;
+export const MAX_STELLAR_DECIMALS = STELLAR_SCALE;
 export const STROOPS_PER_UNIT = 10n ** BigInt(STELLAR_SCALE);
+/** Maximum Stellar amount: signed 64-bit integer stroops (922,337,203,685.4775807). */
 export const MAX_STROOPS = 9_223_372_036_854_775_807n;
+/** Largest stroop count representable with 1-stroop precision in IEEE-754 float64 (2^53 - 1). */
+export const MAX_SAFE_NUMBER_STROOPS = BigInt(Number.MAX_SAFE_INTEGER);
 
-function expandScientificNotation(value: string): string {
-  const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value);
-  if (!match) return value;
+/**
+ * Expand a finite non-negative JS number into a plain decimal string without
+ * exponent notation. `String(1e-7)` is `"1e-7"`, so exponent forms produced by
+ * JS number serialisation are expanded exactly from their shortest round-trip
+ * representation, while float artefacts like `0.30000000000000004` retain all
+ * their digits so the 7-decimal check rejects them.
+ */
+export function numberToPlainDecimal(value: number): string | undefined {
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  const text = String(value);
+  const match = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(text);
+  if (!match) return text;
 
-  const [, sign, whole, fraction = '', exponentText = '0'] = match;
+  const [, whole, fraction = '', exponentText] = match;
   const digits = whole + fraction;
   const decimalPosition = whole.length + Number(exponentText);
 
   if (decimalPosition <= 0) {
-    return `${sign}0.${'0'.repeat(-decimalPosition)}${digits}`;
+    return `0.${'0'.repeat(-decimalPosition)}${digits}`;
   }
   if (decimalPosition >= digits.length) {
-    return `${sign}${digits}${'0'.repeat(decimalPosition - digits.length)}`;
+    return `${digits}${'0'.repeat(decimalPosition - digits.length)}`;
   }
-  return `${sign}${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`;
+  return `${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`;
 }
 
-export function amountToStroops(value: string | number): bigint {
-  if (typeof value === 'number' && !Number.isFinite(value)) {
-    throw new Error('Amount must be finite');
+export interface ParseStroopsOptions {
+  /** Allow zero (default: true). */
+  allowZero?: boolean;
+  /** Allow a single comma as decimal separator in string inputs (default: false). */
+  allowComma?: boolean;
+  /** Reject JSON numbers above 2^53 - 1 stroops where float64 loses stroop precision (default: false). */
+  requireSafeNumber?: boolean;
+}
+
+export function parseDecimalToStroops(
+  value: string | number | bigint,
+  options: ParseStroopsOptions = {},
+): bigint {
+  const {
+    allowZero = true,
+    allowComma = false,
+    requireSafeNumber = false,
+  } = options;
+
+  if (typeof value === 'bigint') {
+    if (value < 0n || (!allowZero && value === 0n)) {
+      throw new RangeError(
+        allowZero ? 'Amount cannot be negative' : 'Amount must be greater than 0',
+      );
+    }
+    if (value > MAX_STROOPS) {
+      throw new RangeError('Amount exceeds the signed int64 stroop limit');
+    }
+    return value;
   }
-  const trimmed = expandScientificNotation(String(value).trim());
-  if (!/^\d+(?:\.\d{0,7})?$/.test(trimmed)) {
+
+  let normalized: string;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Amount must be finite');
+    }
+    if (value < 0) {
+      throw new Error('Amount must be a non-negative decimal with at most 7 decimal places');
+    }
+    const plain = numberToPlainDecimal(value);
+    if (plain === undefined || !/^\d+(?:\.\d+)?$/.test(plain)) {
+      throw new Error('Amount must be a non-negative decimal with at most 7 decimal places');
+    }
+    normalized = plain;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const pattern = allowComma ? /^\d+(?:[.,]\d+)?$/ : /^\d+(?:\.\d+)?$/;
+    if (!pattern.test(trimmed)) {
+      throw new Error(
+        'Amount must be a non-negative decimal with at most 7 decimal places',
+      );
+    }
+    normalized = allowComma ? trimmed.replace(',', '.') : trimmed;
+  } else {
+    throw new Error('Amount must be a string, number, or bigint');
+  }
+
+  const [whole, fraction = ''] = normalized.split('.');
+  if (fraction.length > STELLAR_SCALE) {
     throw new Error(
-      'Amount must be a non-negative decimal with at most 7 decimal places',
+      `Amount must have no more than ${STELLAR_SCALE} decimal places`,
     );
   }
-  const [whole, fraction = ''] = trimmed.split('.');
+
   const stroops =
     BigInt(whole) * STROOPS_PER_UNIT +
-    BigInt(fraction.padEnd(STELLAR_SCALE, '0'));
+    BigInt(fraction.padEnd(STELLAR_SCALE, '0') || '0');
+
+  if (!allowZero && stroops === 0n) {
+    throw new Error('Amount must be greater than 0');
+  }
   if (stroops > MAX_STROOPS) {
     throw new Error('Amount exceeds the signed int64 stroop limit');
   }
+  if (typeof value === 'number' && requireSafeNumber && stroops > MAX_SAFE_NUMBER_STROOPS) {
+    throw new Error(
+      'Numeric amount exceeds safe floating-point precision; pass a decimal string instead',
+    );
+  }
+
   return stroops;
 }
 
+export function amountToStroops(value: string | number | bigint): bigint {
+  return parseDecimalToStroops(value, {
+    allowZero: true,
+    allowComma: false,
+    requireSafeNumber: false,
+  });
+}
+
 export function amountsMatch(
-  first: string | number,
-  second: string | number,
+  first: string | number | bigint,
+  second: string | number | bigint,
 ): boolean {
   try {
     return amountToStroops(first) === amountToStroops(second);
@@ -195,8 +279,10 @@ export function amountsMatch(
   }
 }
 
-export function isValidAmount(value: unknown): value is string | number {
-  if (typeof value !== 'string' && typeof value !== 'number') return false;
+export function isValidAmount(value: unknown): value is string | number | bigint {
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+    return false;
+  }
   try {
     amountToStroops(value);
     return true;
@@ -205,20 +291,46 @@ export function isValidAmount(value: unknown): value is string | number {
   }
 }
 
-function fromScaledUnits(value: bigint): string {
-  const whole = value / STROOPS_PER_UNIT;
-  const fraction = (value % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0').replace(/0+$/, '');
-  return fraction ? `${whole}.${fraction}` : whole.toString();
+/** Canonical 7-decimal Stellar amount string (e.g. 15_000_000n -> "1.5000000"). */
+export function stroopsToDecimal(value: bigint): string {
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const whole = abs / STROOPS_PER_UNIT;
+  const fraction = (abs % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0');
+  return `${negative ? '-' : ''}${whole}.${fraction}`;
+}
+
+/** Minimal decimal string with trailing fractional zeros removed (e.g. 15_000_000n -> "1.5"). */
+export function stroopsToCompactDecimal(value: bigint): string {
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const whole = abs / STROOPS_PER_UNIT;
+  const fraction = (abs % STROOPS_PER_UNIT)
+    .toString()
+    .padStart(STELLAR_SCALE, '0')
+    .replace(/0+$/, '');
+  const body = fraction ? `${whole}.${fraction}` : whole.toString();
+  return negative ? `-${body}` : body;
+}
+
+/** Remaining stroops still unpaid, clamped at 0n. */
+export function remainingInvoiceStroops(
+  invoiceStroops: bigint,
+  receivedStroops: bigint,
+): bigint {
+  const settled = receivedStroops > 0n ? receivedStroops : 0n;
+  if (settled >= invoiceStroops) return 0n;
+  return invoiceStroops - settled;
 }
 
 /** Add Stellar decimal amounts without IEEE-754 rounding. */
-export function addDecimalAmounts(a: string, b: string): string {
-  return fromScaledUnits(amountToStroops(a) + amountToStroops(b));
+export function addDecimalAmounts(a: string | bigint, b: string | bigint): string {
+  return stroopsToCompactDecimal(amountToStroops(a) + amountToStroops(b));
 }
 
 /** Subtract non-negative Stellar decimal amounts without rounding. */
-export function subtractDecimalAmounts(a: string, b: string): string {
+export function subtractDecimalAmounts(a: string | bigint, b: string | bigint): string {
   const result = amountToStroops(a) - amountToStroops(b);
   if (result < 0n) throw new Error('Amount subtraction cannot be negative');
-  return fromScaledUnits(result);
+  return stroopsToCompactDecimal(result);
 }

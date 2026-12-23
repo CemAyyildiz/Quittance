@@ -421,19 +421,28 @@ describe('createInvoiceSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('rejects amount above max ceiling (1000000001)', () => {
-    const result = createInvoiceSchema.safeParse({
+  it('rejects numeric amounts above safe stroop precision and string amounts above signed 64-bit stroop limit', () => {
+    const unsafeNumber = createInvoiceSchema.safeParse({
       amount: 1000000001,
       sellerPublicKey: validSellerPublicKey,
     });
-
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error('Expected amount above max to fail validation');
+    expect(unsafeNumber.success).toBe(false);
+    if (!unsafeNumber.success) {
+      expect(
+        unsafeNumber.error.issues.some((issue) => issue.path.includes('amount')),
+      ).toBe(true);
     }
-    expect(
-      result.error.issues.some((issue) => issue.path.includes('amount')),
-    ).toBe(true);
+
+    const aboveInt64 = createInvoiceSchema.safeParse({
+      amount: '922337203685.4775808',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(aboveInt64.success).toBe(false);
+    if (!aboveInt64.success) {
+      expect(
+        aboveInt64.error.issues.some((issue) => issue.path.includes('amount')),
+      ).toBe(true);
+    }
   });
 
   it('rejects an amount with more than seven decimal places', () => {
@@ -483,13 +492,24 @@ describe('createInvoiceSchema', () => {
     ).toBe(false);
   });
 
-  it('accepts amount at max ceiling (1000000000)', () => {
-    const result = createInvoiceSchema.safeParse({
-      amount: 1000000000,
+  it('accepts decimal string amounts up to the signed 64-bit stroop limit (922337203685.4775807)', () => {
+    const tenBillion = createInvoiceSchema.safeParse({
+      amount: '1000000000',
       sellerPublicKey: validSellerPublicKey,
     });
+    expect(tenBillion.success).toBe(true);
+    if (tenBillion.success) {
+      expect(tenBillion.data.amount).toBe(10_000_000_000_000_000n);
+    }
 
-    expect(result.success).toBe(true);
+    const maxInt64 = createInvoiceSchema.safeParse({
+      amount: '922337203685.4775807',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(maxInt64.success).toBe(true);
+    if (maxInt64.success) {
+      expect(maxInt64.data.amount).toBe(9_223_372_036_854_775_807n);
+    }
   });
 
   it('accepts description at 500 chars and rejects 501', () => {
@@ -807,5 +827,110 @@ describe('createInvoiceSchema stroop amounts', () => {
   it('rejects zero and negative amounts', () => {
     expect(create(0).success).toBe(false);
     expect(create(-1.5).success).toBe(false);
+  });
+
+  it('handles edge cases: 1e-7, 0.30000000000000004, "1,5", leading plus, exponent strings, unsafe JS numbers', () => {
+    // 1e-7 (JS number) -> 1 stroop
+    const oneStroop = createInvoiceSchema.safeParse({
+      amount: 1e-7,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(oneStroop.success).toBe(true);
+    if (oneStroop.success) {
+      expect(oneStroop.data.amount).toBe(1n);
+    }
+
+    // 0.1 + 0.2 === 0.30000000000000004 -> rejected with field error on amount
+    const floatDrift = createInvoiceSchema.safeParse({
+      amount: 0.1 + 0.2,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(floatDrift.success).toBe(false);
+    if (!floatDrift.success) {
+      expect(floatDrift.error.issues.some((issue) => issue.path.includes('amount'))).toBe(true);
+    }
+
+    // "1,5" -> 15_000_000n stroops
+    const commaDecimal = createInvoiceSchema.safeParse({
+      amount: '1,5',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(commaDecimal.success).toBe(true);
+    if (commaDecimal.success) {
+      expect(commaDecimal.data.amount).toBe(15_000_000n);
+    }
+
+    // Leading plus sign -> rejected
+    for (const bad of ['+1.5', '+10', ' +0.1 ', '1e-7', '1e5', '1E2', '1e+3', '1,2,3', '1.2.3']) {
+      const res = createInvoiceSchema.safeParse({
+        amount: bad,
+        sellerPublicKey: validSellerPublicKey,
+      });
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.some((issue) => issue.path.includes('amount'))).toBe(true);
+      }
+      expect(parseAmount(bad)).toBeUndefined();
+    }
+
+    // Safe JS number within 2^53 - 1 stroops (900719925 XLM = 9_007_199_250_000_000n stroops)
+    const maxSafeNum = createInvoiceSchema.safeParse({
+      amount: 900719925,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(maxSafeNum.success).toBe(true);
+    if (maxSafeNum.success) {
+      expect(maxSafeNum.data.amount).toBe(9_007_199_250_000_000n);
+    }
+
+    // Unsafe JS number above 2^53 - 1 stroops rejected, while decimal strings preserve exact stroops
+    const unsafeNum = createInvoiceSchema.safeParse({
+      amount: 900719926,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(unsafeNum.success).toBe(false);
+
+    const safeStrExact = createInvoiceSchema.safeParse({
+      amount: '900719925.4740991',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(safeStrExact.success).toBe(true);
+    if (safeStrExact.success) {
+      expect(safeStrExact.data.amount).toBe(9_007_199_254_740_991n);
+    }
+
+    const safeStrAboveSafeInt = createInvoiceSchema.safeParse({
+      amount: '900719925.4740992',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(safeStrAboveSafeInt.success).toBe(true);
+    if (safeStrAboveSafeInt.success) {
+      expect(safeStrAboveSafeInt.data.amount).toBe(9_007_199_254_740_992n);
+    }
+  });
+
+  it('computes line item totals in exact stroops without float drift', () => {
+    const exact = createInvoiceSchema.safeParse({
+      amount: '0.3',
+      lineItems: [
+        { label: 'Item A', quantity: 1, unitPrice: '0.1' },
+        { label: 'Item B', quantity: 1, unitPrice: '0.2' },
+      ],
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(exact.success).toBe(true);
+    if (exact.success) {
+      expect(exact.data.amount).toBe(3_000_000n);
+      expect(exact.data.lineItems?.[0].unitPrice).toBe(1_000_000n);
+      expect(exact.data.lineItems?.[1].unitPrice).toBe(2_000_000n);
+    }
+
+    // Rejects a line item whose quantity * unitPrice is not a whole number of stroops
+    const subStroop = createInvoiceSchema.safeParse({
+      amount: '0.0000002',
+      lineItems: [{ label: 'Half stroop', quantity: 1.5, unitPrice: '0.0000001' }],
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(subStroop.success).toBe(false);
   });
 });

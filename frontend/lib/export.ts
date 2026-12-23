@@ -5,7 +5,8 @@ import { mailtoProof } from '@/lib/mailtoProof';
 
 interface Invoice {
   id: string;
-  amount: number;
+  amount: string | number;
+  amountStroops?: string;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
@@ -392,7 +393,8 @@ export function downloadJSON(transactions: Transaction[], filename?: string) {
 interface Invoice {
   id: string;
   network?: string;
-  amount: number;
+  amount: string | number;
+  amountStroops?: string;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
@@ -414,7 +416,7 @@ interface Invoice {
   lineItems?: Array<{
     label?: string;
     quantity?: number;
-    unitPrice?: number;
+    unitPrice?: string | number;
   }>;
 }
 

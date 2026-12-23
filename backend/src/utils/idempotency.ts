@@ -24,7 +24,7 @@ export type IdempotencyKeyParseResult =
 
 /** Request fields that must match when an Idempotency-Key is replayed. */
 export interface IdempotencyPayload {
-  amount: number | string;
+  amount: bigint | number | string;
   assetCode?: string | null;
   assetIssuer?: string | null;
 }

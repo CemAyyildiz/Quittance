@@ -3,6 +3,7 @@
  * Uses nodemailer when SMTP environment variables are configured
  */
 import nodemailer from 'nodemailer';
+import { amountToStroops, stroopsToCompactDecimal } from './amount-compare';
 
 export interface SmtpConfig {
   host: string;
@@ -89,13 +90,19 @@ export async function sendEmail(content: EmailContent): Promise<void> {
  */
 export function generateInvoiceEmail(
   invoiceId: string,
-  amount: number,
+  amount: bigint | number | string,
   assetCode: string,
   memo: string,
   paymentUrl: string,
   customerName?: string
 ): EmailContent {
-  const subject = `Invoice ${invoiceId.substring(0, 8).toUpperCase()} - ${amount} ${assetCode}`;
+  const formattedAmount =
+    typeof amount === 'bigint'
+      ? stroopsToCompactDecimal(amount)
+      : typeof amount === 'number'
+        ? String(amount)
+        : stroopsToCompactDecimal(amountToStroops(amount));
+  const subject = `Invoice ${invoiceId.substring(0, 8).toUpperCase()} - ${formattedAmount} ${assetCode}`;
   
   const greeting = customerName ? `Hello ${customerName},` : 'Hello,';
   
@@ -104,7 +111,7 @@ export function generateInvoiceEmail(
 You have received an invoice from Quittance.
 
 Invoice Details:
-- Amount: ${amount} ${assetCode}
+- Amount: ${formattedAmount} ${assetCode}
 - Memo: ${memo}
 
 Pay this invoice by visiting:
@@ -154,7 +161,7 @@ https://quittance-eosin.vercel.app`;
       <h2>Invoice Details</h2>
       <div class="detail">
         <span class="label">Amount:</span>
-        <span class="value">${amount} ${assetCode}</span>
+        <span class="value">${formattedAmount} ${assetCode}</span>
       </div>
       <div class="detail">
         <span class="label">Memo:</span>

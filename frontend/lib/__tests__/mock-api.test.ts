@@ -111,7 +111,9 @@ describe('mockInvoiceApi', () => {
       expect(paymentUrl).toMatch(/^https?:\/\//);
 
       // Echoed payload and timestamps.
-      expect(invoice.amount).toBe(42);
+      expect(invoice.amount).toBe('42.0000000');
+      expect(invoice.amountStroops).toBe('420000000');
+      expect(invoice.amountNumber).toBe(42);
       expect(invoice.assetCode).toBe('XLM');
       expect(invoice.description).toBe('Wireframe review');
       expect(typeof invoice.id).toBe('string');

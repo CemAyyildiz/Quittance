@@ -16,7 +16,8 @@ import { useWalletStore } from '@/lib/store';
 
 interface Invoice {
   id: string;
-  amount: number;
+  amount: string | number;
+  amountStroops?: string;
   assetCode: string;
   description?: string;
   customerName?: string;

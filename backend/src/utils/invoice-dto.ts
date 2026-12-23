@@ -1,5 +1,10 @@
 import { createHash } from 'crypto';
-import { remainingInvoiceAmount } from './verify-invoice-payment';
+import {
+  amountToStroops,
+  remainingInvoiceStroops,
+  stroopsToCompactDecimal,
+  stroopsToDecimal,
+} from './amount-compare';
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 
@@ -18,6 +23,26 @@ export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
   };
 }
 
+export interface InvoiceLineItemDTO {
+  label: string;
+  quantity: number;
+  /** Canonical 7-decimal unit price string. */
+  unitPrice: string;
+  /** Exact integer stroops as a base-10 string. */
+  unitPriceStroops: string;
+}
+
+export interface InvoicePaymentDTO {
+  txHash: string;
+  /** Canonical 7-decimal payment amount string. */
+  amount: string;
+  /** Exact integer stroops as a base-10 string. */
+  amountStroops: string;
+  payerPublicKey: string;
+  ledger: number;
+  paidAt: string;
+}
+
 export interface InvoiceDTO {
   id: string;
   /** Stellar network used for payment verification. */
@@ -27,8 +52,15 @@ export interface InvoiceDTO {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+  /** Canonical 7-decimal Stellar amount string (e.g. "100.0000000"). */
+  amount: string;
+  /** Exact integer stroops as a base-10 string (e.g. "1000000000"). */
+  amountStroops: string;
+  /**
+   * @deprecated Compatibility numeric amount kept for one release; use `amount` or `amountStroops`.
+   */
+  amountNumber: number;
+  lineItems?: InvoiceLineItemDTO[];
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -53,9 +85,11 @@ export interface InvoiceDTO {
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
-  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: string }>;
+  payments: InvoicePaymentDTO[];
   receivedAmount: string;
+  receivedAmountStroops: string;
   remainingAmount: string;
+  remainingAmountStroops: string;
   /** Hex SHA-256 of the canonical proof string; only set when the invoice is paid. */
   proofDigest?: string;
   /** Documented canonical field string used to compute proofDigest; only set when paid. */
@@ -65,7 +99,10 @@ export interface InvoiceDTO {
 export interface ProofDigestFields {
   network: string;
   invoiceId: string;
-  amount: number | string;
+  /** Exact integer stroops (preferred). */
+  amountStroops?: bigint;
+  /** Invoice amount in stroops (`bigint`) or decimal (`string | number`) when `amountStroops` is omitted. */
+  amount?: bigint | number | string;
   assetCode: string;
   /** Empty string for native XLM — never the word "null". */
   assetIssuer: string;
@@ -82,13 +119,23 @@ export interface ToInvoiceDTOOptions {
   includePrivateContacts?: boolean;
 }
 
+function resolveProofAmountStroops(fields: ProofDigestFields): bigint {
+  if (fields.amountStroops !== undefined) {
+    return fields.amountStroops;
+  }
+  if (fields.amount !== undefined) {
+    return amountToStroops(fields.amount);
+  }
+  throw new Error('ProofDigestFields requires amountStroops or amount');
+}
+
 /**
  * Build the canonical proof string.
  *
  * Field order is fixed (one field per line, joined by `\n`):
  * 1. network
  * 2. invoice id
- * 3. amount (decimal string via String(amount))
+ * 3. amount (derived directly from integer stroops with no float formatting)
  * 4. asset code
  * 5. issuer (empty string for XLM / missing issuer — never the word "null")
  * 6. memo
@@ -97,10 +144,11 @@ export interface ToInvoiceDTOOptions {
  * 9. transaction hash
  */
 export function buildProofCanonicalString(fields: ProofDigestFields): string {
+  const stroops = resolveProofAmountStroops(fields);
   return [
     fields.network,
     fields.invoiceId,
-    String(fields.amount),
+    stroopsToCompactDecimal(stroops),
     fields.assetCode,
     fields.assetIssuer,
     fields.memo,
@@ -137,12 +185,12 @@ export function toInvoiceDTO(
     sellerMuxedAddress?: string;
     sellerName?: string;
     sellerEmail?: string;
-    amount: number;
+    amount: bigint | number | string;
     assetCode: string;
     assetIssuer?: string;
     memo: string;
     description?: string;
-    lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+    lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint | number | string }>;
     customerName?: string;
     customerEmail?: string;
     status:
@@ -163,8 +211,8 @@ export function toInvoiceDTO(
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
-    payments?: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
-    receivedAmount?: string;
+    payments?: Array<{ txHash: string; amount: bigint | string | number; payerPublicKey: string; ledger: number; paidAt: Date }>;
+    receivedAmount?: bigint | string | number;
   },
   options?: ToInvoiceDTOOptions,
 ): InvoiceDTO {
@@ -175,20 +223,54 @@ export function toInvoiceDTO(
     invoice.invoiceNo,
     invoice.invoice_number,
   ].find((value) => typeof value === 'string' && value.trim());
+
+  const amountStroops = amountToStroops(invoice.amount);
+  const amountDecimal = stroopsToDecimal(amountStroops);
+  const receivedStroops =
+    invoice.receivedAmount !== undefined ? amountToStroops(invoice.receivedAmount) : 0n;
+  const remainingStroops = remainingInvoiceStroops(amountStroops, receivedStroops);
+
+  const mappedLineItems: InvoiceLineItemDTO[] = invoice.lineItems
+    ? invoice.lineItems.map((item) => {
+        const unitPriceStroops = amountToStroops(item.unitPrice);
+        return {
+          label: item.label,
+          quantity: item.quantity,
+          unitPrice: stroopsToDecimal(unitPriceStroops),
+          unitPriceStroops: unitPriceStroops.toString(),
+        };
+      })
+    : [
+        {
+          label: invoice.description?.trim() || 'Item',
+          quantity: 1,
+          unitPrice: amountDecimal,
+          unitPriceStroops: amountStroops.toString(),
+        },
+      ];
+
+  const mappedPayments: InvoicePaymentDTO[] = (invoice.payments ?? []).map((payment) => {
+    const paymentStroops = amountToStroops(payment.amount);
+    return {
+      txHash: payment.txHash,
+      amount: stroopsToDecimal(paymentStroops),
+      amountStroops: paymentStroops.toString(),
+      payerPublicKey: payment.payerPublicKey,
+      ledger: payment.ledger,
+      paidAt: payment.paidAt instanceof Date ? payment.paidAt.toISOString() : String(payment.paidAt),
+    };
+  });
+
   const dto: InvoiceDTO = {
     id: invoice.id,
     network: resolveNetwork(options),
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
     sellerPublicKey: invoice.sellerPublicKey,
     ...(invoice.sellerMuxedAddress ? { sellerMuxedAddress: invoice.sellerMuxedAddress } : {}),
-    amount: invoice.amount,
-    lineItems: invoice.lineItems ?? [
-      {
-        label: invoice.description?.trim() || 'Item',
-        quantity: 1,
-        unitPrice: invoice.amount,
-      },
-    ],
+    amount: amountDecimal,
+    amountStroops: amountStroops.toString(),
+    amountNumber: Number(amountDecimal),
+    lineItems: mappedLineItems,
     assetCode: invoice.assetCode,
     assetIssuer: invoice.assetIssuer,
     memo: invoice.memo,
@@ -206,12 +288,11 @@ export function toInvoiceDTO(
     expiresAt: invoice.expiresAt.toISOString(),
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,
-    payments: (invoice.payments ?? []).map((payment) => ({
-      ...payment,
-      paidAt: payment.paidAt.toISOString(),
-    })),
-    receivedAmount: invoice.receivedAmount ?? '0',
-    remainingAmount: remainingInvoiceAmount(invoice.amount, invoice.receivedAmount),
+    payments: mappedPayments,
+    receivedAmount: stroopsToDecimal(receivedStroops),
+    receivedAmountStroops: receivedStroops.toString(),
+    remainingAmount: stroopsToDecimal(remainingStroops),
+    remainingAmountStroops: remainingStroops.toString(),
   };
 
   // The label belongs to this invoice; it must never become payment identity.
@@ -230,7 +311,7 @@ export function toInvoiceDTO(
     const proofFields: ProofDigestFields = {
       network: dto.network,
       invoiceId: invoice.id,
-      amount: invoice.amount,
+      amountStroops,
       assetCode: invoice.assetCode,
       assetIssuer: invoice.assetIssuer ?? '',
       memo: invoice.memo,

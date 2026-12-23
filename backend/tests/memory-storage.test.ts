@@ -43,7 +43,7 @@ beforeEach(() => {
 
   expect(invoice.status).toBe('PENDING');
   expect(invoice.assetCode).toBe('XLM');
-  expect(invoice.amount).toBe(100);
+  expect(invoice.amount).toBe(1_000_000_000n);
   expect(invoice.sellerPublicKey).toBe(SELLER_A);
   expect(invoice.id).toBeTruthy();
   expect(invoice.createdAt instanceof Date).toBeTruthy();
@@ -101,7 +101,7 @@ beforeEach(() => {
   expect(fetched).toBeTruthy();
   expect(fetched!.id).toBe(created.id);
   expect(fetched!.sellerPublicKey).toBe(created.sellerPublicKey);
-  expect(fetched!.amount).toBe(42);
+  expect(fetched!.amount).toBe(420_000_000n);
   expect(fetched!.status).toBe('PENDING');
 });
 

@@ -38,7 +38,10 @@ export interface CanonicalProofInvoice {
   ledger?: number;
   sellerPublicKey: string;
   payerPublicKey?: string;
-  amount: number;
+  /** Canonical integer stroops (`bigint`), or decimal for legacy callers. */
+  amount: bigint | number | string;
+  /** Optional explicit stroop value; takes precedence over `amount` when supplied. */
+  amountStroops?: bigint;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -81,7 +84,12 @@ export function computeCanonicalDigest(invoice: CanonicalProofInvoice): string {
 
   const domainBytes = Buffer.from(RECEIPT_DOMAIN, 'utf8');
   const txHashBytes = Buffer.from(invoice.paymentTxHash, 'hex');
-  const amountStroops = amountToStroops(invoice.amount);
+  const amountStroops =
+    invoice.amountStroops !== undefined
+      ? invoice.amountStroops
+      : typeof invoice.amount === 'bigint'
+        ? invoice.amount
+        : amountToStroops(invoice.amount);
   const assetCode = invoice.assetCode || 'XLM';
 
   const preimage = Buffer.concat([

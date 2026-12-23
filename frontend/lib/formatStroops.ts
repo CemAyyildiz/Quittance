@@ -30,6 +30,21 @@
  */
 
 const STROOPS_PER_UNIT = 10_000_000n;
+/** Maximum Stellar amount: signed 64-bit integer stroops (922,337,203,685.4775807). */
+export const MAX_STROOPS = 9_223_372_036_854_775_807n;
+
+/**
+ * Convert an integer stroop amount into a canonical ungrouped 7-decimal string
+ * (e.g. `15_000_000n` -> `"1.5000000"`, `1n` -> `"0.0000001"`).
+ */
+export function stroopsToDecimal(stroops: bigint | string): string {
+  const value = typeof stroops === 'bigint' ? stroops : BigInt(stroops);
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const units = abs / STROOPS_PER_UNIT;
+  const fraction = (abs % STROOPS_PER_UNIT).toString().padStart(7, '0');
+  return `${negative ? '-' : ''}${units}.${fraction}`;
+}
 
 export function formatStroops(stroops: bigint | number | string): string {
   let amount: bigint;
@@ -98,7 +113,9 @@ export function amountToStroops(amount: string | number | null | undefined): str
     const exp = /^(\d+)(?:\.(\d+))?e-(\d+)$/.exec(text);
     if (exp) text = amount.toFixed(Math.min((exp[2] ?? '').length + Number(exp[3]), 100));
   } else if (typeof amount === 'string') {
-    text = amount.trim();
+    const trimmed = amount.trim();
+    if ((trimmed.match(/[.,]/g) ?? []).length > 1) return undefined;
+    text = trimmed.replace(',', '.');
   } else {
     return undefined;
   }
@@ -109,5 +126,5 @@ export function amountToStroops(amount: string | number | null | undefined): str
   if (fraction.length > 7) return undefined;
 
   const stroops = BigInt(whole) * STROOPS_PER_UNIT + BigInt(fraction.padEnd(7, '0'));
-  return stroops > 0n ? stroops.toString() : undefined;
+  return stroops > 0n && stroops <= MAX_STROOPS ? stroops.toString() : undefined;
 }

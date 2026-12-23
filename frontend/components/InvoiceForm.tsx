@@ -16,7 +16,7 @@ import { MAX_MEMO_BYTES, getUtf8ByteLength, isValidEmail } from '@/lib/utils';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import AssetLogo from './AssetLogo';
 import { parseAmount } from '@/lib/amountParse';
-import { amountToStroops } from '@/lib/formatStroops';
+import { amountToStroops, formatStroops, stroopsToDecimal } from '@/lib/formatStroops';
 
 interface InvoiceFormProps {
   onSuccess?: (invoice: any) => void;
@@ -109,10 +109,6 @@ type InvoiceLineInput = {
   unitPrice: string;
 };
 
-function roundStellarAmount(value: number): number {
-  return Math.round((value + Number.EPSILON) * 10_000_000) / 10_000_000;
-}
-
 /** One fresh key per submit attempt, sent as the Idempotency-Key header. */
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -165,30 +161,23 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const selectedAsset = getAssetByCode(assetCode);
   const memoBytes = getUtf8ByteLength(memo);
   const memoTooLong = memoBytes > MAX_MEMO_BYTES;
+  const parsedAmountStroops = amount ? amountToStroops(amount) : undefined;
   const lineItemValues = lineItems.map((line) => {
     const quantity = Number(line.quantity);
-    const unitPrice = Number(line.unitPrice);
+    const unitPriceStroops = amountToStroops(line.unitPrice);
     return {
       label: line.label.trim(),
       quantity,
-      unitPrice,
-      lineAmount:
-        quantity > 0 && unitPrice > 0
-          ? roundStellarAmount(quantity * unitPrice)
-          : 0,
+      unitPrice: line.unitPrice.trim(),
+      unitPriceStroops,
     };
   });
-  const calculatedAmount = roundStellarAmount(
-    lineItemValues.reduce((sum, line) => sum + line.lineAmount, 0),
-  );
   const invalidLines = lineItemValues.some(
     (line) =>
       !Number.isFinite(line.quantity) ||
       line.quantity <= 0 ||
-      !Number.isFinite(line.unitPrice) ||
-      line.unitPrice <= 0 ||
-      String(line.quantity).split('.')[1]?.length > 7 ||
-      String(line.unitPrice).split('.')[1]?.length > 7,
+      line.unitPriceStroops === undefined ||
+      String(line.quantity).split('.')[1]?.length > 7,
   );
 
   useEffect(() => {
@@ -381,14 +370,15 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       return;
     }
 
-    const amountNum = parseFloat(amount);
-    if (!amount || amountNum <= 0 || !Number.isFinite(amountNum)) {
-      setAmountError('Enter a valid amount');
+    const normalizedAmount = parseAmount(amount);
+    const stroops = normalizedAmount ? amountToStroops(normalizedAmount) : undefined;
+    if (hasTooManyDecimals(amount)) {
+      setAmountError('Amount can have at most 7 decimal places');
       amountInput.current?.focus();
       return;
     }
-    if (hasTooManyDecimals(amount)) {
-      setAmountError('Amount can have at most 7 decimal places');
+    if (!normalizedAmount || !stroops) {
+      setAmountError('Enter a valid amount');
       amountInput.current?.focus();
       return;
     }
@@ -431,13 +421,17 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     setLoading(true);
     const idempotencyKey = newIdempotencyKey();
     try {
-      const submittedLineItems = lineItems.map((line) => ({
-        label: line.label.trim() || description.trim() || 'Item',
-        quantity: Number(line.quantity),
-        unitPrice: Number(line.unitPrice),
-      }));
+      const canonicalAmount = stroopsToDecimal(stroops);
+      const submittedLineItems = lineItems.map((line) => {
+        const lineStroops = amountToStroops(line.unitPrice);
+        return {
+          label: line.label.trim() || description.trim() || 'Item',
+          quantity: Number(line.quantity),
+          unitPrice: lineStroops ? stroopsToDecimal(lineStroops) : canonicalAmount,
+        };
+      });
       const result = await invoiceApi.create({
-        amount: amountNum,
+        amount: canonicalAmount,
         lineItems: submittedLineItems,
         assetCode: assetCode,
         assetIssuer: chosenAsset.issuer,
@@ -564,11 +558,15 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             )}
           </div>
         </div>
-        {amountError && (
+        {amountError ? (
           <p id={amountErrorId} role="alert" className="text-sm text-red-600 mt-1">
             {amountError}
           </p>
-        )}
+        ) : parsedAmountStroops ? (
+          <p className="text-xs text-gray-500 mt-1">
+            {formatStroops(BigInt(parsedAmountStroops))} {assetCode} ({parsedAmountStroops} stroops)
+          </p>
+        ) : null}
         {selectedAsset?.issuer && (
           <div className="text-xs text-gray-500 mt-2 break-all">
             <p>

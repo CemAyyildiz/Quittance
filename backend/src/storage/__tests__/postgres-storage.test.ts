@@ -61,7 +61,7 @@ describe('Postgres Storage (Issue #988)', () => {
     expect(created).toBeDefined();
     expect(created.id).toBeDefined();
     expect(created.sellerPublicKey).toBe(invoiceData.sellerPublicKey);
-    expect(created.amount).toBe(invoiceData.amount);
+    expect(created.amount).toBe(1_005_000_000n);
     expect(created.assetCode).toBe(invoiceData.assetCode);
     expect(created.memo).toBe(invoiceData.memo);
     expect(created.status).toBe('PENDING');
@@ -99,7 +99,7 @@ describe('Postgres Storage (Issue #988)', () => {
 
     expect(retrieved).toBeDefined();
     expect(retrieved!.id).toBe(invoiceId);
-    expect(retrieved!.amount).toBe(invoiceData.amount);
+    expect(retrieved!.amount).toBe(2_507_500_000n);
     expect(retrieved!.memo).toBe(invoiceData.memo);
     expect(retrieved!.status).toBe('PENDING');
   });

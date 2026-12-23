@@ -1,6 +1,6 @@
 import { toInvoiceDTO } from './invoice-dto';
 
-type StoredInvoice = Parameters<typeof toInvoiceDTO>[0] & { lineItems?: unknown[] };
+type StoredInvoice = Parameters<typeof toInvoiceDTO>[0];
 
 /** The import contract is a JSON array of invoice records, never a CSV wrapper. */
 export function createInvoiceBackup(invoices: StoredInvoice[], sellerPublicKey: string, includeCustomerEmail = false) {
@@ -11,12 +11,13 @@ export function createInvoiceBackup(invoices: StoredInvoice[], sellerPublicKey: 
       sellerEmail: _sellerEmail,
       proofDigest: _digest,
       proofCanonical: _canonical,
+      lineItems,
       ...fields
     } = record;
     return {
       ...fields,
       ...(includeCustomerEmail && customerEmail ? { customerEmail } : {}),
-      ...(invoice.lineItems ? { lineItems: structuredClone(invoice.lineItems) } : {}),
+      ...(invoice.lineItems ? { lineItems: structuredClone(lineItems) } : {}),
     };
   });
 }

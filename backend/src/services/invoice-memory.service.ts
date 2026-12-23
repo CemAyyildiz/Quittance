@@ -25,7 +25,12 @@ class InvoiceMemoryService {
   /**
    * Create a new invoice
    */
-  createInvoice(input: CreateInvoiceInput): Promise<any> {
+  createInvoice(
+    input: Omit<CreateInvoiceInput, 'amount' | 'lineItems'> & {
+      amount: bigint | number | string;
+      lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint | number | string }>;
+    },
+  ): Promise<any> {
     const result = this.createQueue.then(() => this.createInvoiceUnlocked(input));
     this.createQueue = result.catch(() => undefined);
     return result;
@@ -55,7 +60,12 @@ class InvoiceMemoryService {
     );
   }
 
-  private async createInvoiceUnlocked(input: CreateInvoiceInput): Promise<any> {
+  private async createInvoiceUnlocked(
+    input: Omit<CreateInvoiceInput, 'amount' | 'lineItems'> & {
+      amount: bigint | number | string;
+      lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint | number | string }>;
+    },
+  ): Promise<any> {
     // The seller public key now comes from the caller (the frontend).
     if (!input.sellerPublicKey) {
       throw new Error('Seller public key is required');
@@ -207,8 +217,8 @@ class InvoiceMemoryService {
 
   async recordPayment(
     invoiceId: string,
-    payment: { txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date },
-    receivedAmount: string,
+    payment: { txHash: string; amount: bigint | string | number; payerPublicKey: string; ledger: number; paidAt: Date },
+    receivedAmount: bigint | string | number,
     paid: boolean,
   ): Promise<any> {
     const storage = await getStorage();

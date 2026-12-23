@@ -1,13 +1,16 @@
 // Mock API - for testing the UI without a backend
 
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { amountToStroops, stroopsToDecimal } from '@/lib/formatStroops';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 type MockInvoice = {
   id: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+  amount: string;
+  amountStroops: string;
+  amountNumber: number;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: string; unitPriceStroops?: string }>;
   assetCode: string;
   assetIssuer?: string;
   description: string;
@@ -29,7 +32,9 @@ type MockInvoice = {
 const mockInvoices: MockInvoice[] = [
   {
     id: '1',
-    amount: 100.50,
+    amount: '100.5000000',
+    amountStroops: '1005000000',
+    amountNumber: 100.5,
     assetCode: 'XLM',
     assetIssuer: undefined,
     description: 'Web development service',
@@ -46,7 +51,9 @@ const mockInvoices: MockInvoice[] = [
   },
   {
     id: '2',
-    amount: 250.00,
+    amount: '250.0000000',
+    amountStroops: '2500000000',
+    amountNumber: 250,
     assetCode: 'XLM',
     assetIssuer: undefined,
     description: 'Logo design',
@@ -59,7 +66,9 @@ const mockInvoices: MockInvoice[] = [
   },
   {
     id: '3',
-    amount: 75.25,
+    amount: '75.2500000',
+    amountStroops: '752500000',
+    amountNumber: 75.25,
     assetCode: 'XLM',
     assetIssuer: undefined,
     description: 'Consulting fee',
@@ -72,7 +81,9 @@ const mockInvoices: MockInvoice[] = [
   },
   {
     id: '4',
-    amount: 500.00,
+    amount: '500.0000000',
+    amountStroops: '5000000000',
+    amountNumber: 500,
     assetCode: 'USDC',
     assetIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
     description: 'Mobile app development',
@@ -88,10 +99,26 @@ const mockInvoices: MockInvoice[] = [
 export const mockInvoiceApi = {
   create: async (data: any, _options?: { idempotencyKey?: string }) => {
     await delay(1000); // Simulate network delay
-    
-    const newInvoice = {
+
+    const amountStroops = amountToStroops(data.amount) ?? '0';
+    const amountDecimal = stroopsToDecimal(amountStroops);
+    const newInvoice: MockInvoice = {
       id: Math.random().toString(36).substr(2, 9),
       ...data,
+      amount: amountDecimal,
+      amountStroops,
+      amountNumber: Number(amountDecimal),
+      lineItems: Array.isArray(data.lineItems)
+        ? data.lineItems.map((item: any) => {
+            const unitStroops = amountToStroops(item.unitPrice) ?? amountStroops;
+            return {
+              label: item.label,
+              quantity: Number(item.quantity),
+              unitPrice: stroopsToDecimal(unitStroops),
+              unitPriceStroops: unitStroops,
+            };
+          })
+        : undefined,
       status: 'PENDING',
       memo: `INV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
       sellerPublicKey: 'GABC123EXAMPLE456789',
@@ -328,14 +355,16 @@ export const mockInvoiceApi = {
   getStats: async () => {
     await delay(500);
     
+    const totalRevenueStroops = mockInvoices
+      .filter(inv => inv.status === 'PAID')
+      .reduce((sum, inv) => sum + BigInt(inv.amountStroops), 0n);
+
     const stats = {
       total_invoices: mockInvoices.length,
       paid_invoices: mockInvoices.filter(inv => inv.status === 'PAID').length,
       pending_invoices: mockInvoices.filter(inv => inv.status === 'PENDING').length,
       expired_invoices: mockInvoices.filter(inv => inv.status === 'EXPIRED').length,
-      total_revenue: mockInvoices
-        .filter(inv => inv.status === 'PAID')
-        .reduce((sum, inv) => sum + inv.amount, 0),
+      total_revenue: Number(stroopsToDecimal(totalRevenueStroops)),
       asset_code: 'XLM',
     };
 

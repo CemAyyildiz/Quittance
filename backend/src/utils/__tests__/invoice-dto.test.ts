@@ -38,8 +38,10 @@ describe('toInvoiceDTO', () => {
       id: 'inv-001',
       network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
-      amount: 100,
-      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
+      amount: '100.0000000',
+      amountStroops: '1000000000',
+      amountNumber: 100,
+      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: '100.0000000', unitPriceStroops: '1000000000' }],
       assetCode: 'XLM',
       assetIssuer: undefined,
       memo: 'memo-abc-123',
@@ -58,8 +60,10 @@ describe('toInvoiceDTO', () => {
       originalExpiresAt: '2026-08-04T10:00:00.000Z',
       expiryExtended: false,
       payments: [],
-      receivedAmount: '0',
-      remainingAmount: '100',
+      receivedAmount: '0.0000000',
+      receivedAmountStroops: '0',
+      remainingAmount: '100.0000000',
+      remainingAmountStroops: '1000000000',
     });
   });
 
@@ -125,8 +129,10 @@ describe('toInvoiceDTO', () => {
       id: 'inv-001',
       network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
-      amount: 100,
-      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
+      amount: '100.0000000',
+      amountStroops: '1000000000',
+      amountNumber: 100,
+      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: '100.0000000', unitPriceStroops: '1000000000' }],
       assetCode: 'XLM',
       assetIssuer: undefined,
       memo: 'memo-abc-123',
@@ -145,8 +151,10 @@ describe('toInvoiceDTO', () => {
       originalExpiresAt: '2026-07-25T10:00:00.000Z',
       expiryExtended: false,
       payments: [],
-      receivedAmount: '0',
-      remainingAmount: '100',
+      receivedAmount: '0.0000000',
+      receivedAmountStroops: '0',
+      remainingAmount: '100.0000000',
+      remainingAmountStroops: '1000000000',
     });
   });
 
@@ -160,8 +168,10 @@ describe('toInvoiceDTO', () => {
       id: 'inv-001',
       network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
-      amount: 100,
-      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
+      amount: '100.0000000',
+      amountStroops: '1000000000',
+      amountNumber: 100,
+      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: '100.0000000', unitPriceStroops: '1000000000' }],
       assetCode: 'XLM',
       assetIssuer: undefined,
       memo: 'memo-abc-123',
@@ -180,8 +190,10 @@ describe('toInvoiceDTO', () => {
       originalExpiresAt: '2026-07-20T10:00:00.000Z',
       expiryExtended: false,
       payments: [],
-      receivedAmount: '0',
-      remainingAmount: '100',
+      receivedAmount: '0.0000000',
+      receivedAmountStroops: '0',
+      remainingAmount: '100.0000000',
+      remainingAmountStroops: '1000000000',
     });
   });
 
@@ -204,6 +216,8 @@ describe('toInvoiceDTO', () => {
 
     expect(Object.keys(result).sort()).toEqual([
       'amount',
+      'amountNumber',
+      'amountStroops',
       'assetCode',
       'assetIssuer',
       'createdAt',
@@ -222,10 +236,12 @@ describe('toInvoiceDTO', () => {
       'paymentTxHash',
       'payments',
       'receivedAmount',
+      'receivedAmountStroops',
       'refundLedger',
       'refundTxHash',
       'refundedAt',
       'remainingAmount',
+      'remainingAmountStroops',
       'sellerPublicKey',
       'status',
     ]);

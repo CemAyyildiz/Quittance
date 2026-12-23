@@ -27,12 +27,12 @@ export interface InvoiceStore {
     invoiceId: string,
     payment: {
       txHash: string;
-      amount: string;
+      amount: bigint | string | number;
       payerPublicKey: string;
       ledger: number;
       paidAt: Date;
     },
-    receivedAmount: string,
+    receivedAmount: bigint | string | number,
     paid: boolean,
   ): Promise<any> | any;
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];

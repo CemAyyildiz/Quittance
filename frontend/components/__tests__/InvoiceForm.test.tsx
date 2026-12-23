@@ -397,14 +397,35 @@ describe('InvoiceForm stroop amounts', () => {
     expect(invoiceApi.create).not.toHaveBeenCalled();
   });
 
-  it('accepts an amount with exactly seven decimal places', async () => {
+  it('accepts an amount with exactly seven decimal places and submits it as a canonical decimal string', async () => {
     const { invoiceApi } = await import('@/lib/api');
     render(<InvoiceForm userWallet="GABC1234567890" />);
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '1.0000001' } });
     fireEvent.submit(screen.getByRole('button', { name: /create invoice/i }).closest('form')!);
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 1.0000001 }),
+        expect.objectContaining({
+          amount: '1.0000001',
+          lineItems: [expect.objectContaining({ unitPrice: '1.0000001' })],
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it('renders the stroop preview using formatStroops and submits whole amounts as 7-decimal strings', async () => {
+    const { invoiceApi } = await import('@/lib/api');
+    render(<InvoiceForm userWallet="GABC1234567890" />);
+    fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '25.5' } });
+    expect(screen.getByText(/25\.5000000 XLM \(255000000 stroops\)/)).toBeTruthy();
+
+    fireEvent.submit(screen.getByRole('button', { name: /create invoice/i }).closest('form')!);
+    await waitFor(() =>
+      expect(invoiceApi.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: '25.5000000',
+          lineItems: [expect.objectContaining({ unitPrice: '25.5000000' })],
+        }),
         expect.anything(),
       ),
     );

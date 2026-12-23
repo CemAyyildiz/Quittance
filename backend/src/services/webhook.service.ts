@@ -5,6 +5,7 @@
 // being marked paid: failures are retried with backoff and then dropped.
 import { createHmac } from 'crypto';
 import logger from '../utils/log';
+import { amountToStroops, stroopsToDecimal } from '../utils/amount-compare';
 
 export const WEBHOOK_SIGNATURE_HEADER = 'X-Quittance-Signature';
 export const WEBHOOK_EVENT = 'invoice.paid';
@@ -16,7 +17,7 @@ const REQUEST_TIMEOUT_MS = 5000;
 /** The subset of an invoice the paid webhook reports. */
 export interface WebhookInvoice {
   id: string;
-  amount: number;
+  amount: bigint | number | string;
   assetCode: string;
   memo: string;
   payerPublicKey?: string;
@@ -25,7 +26,10 @@ export interface WebhookInvoice {
 
 export interface InvoicePaidWebhookPayload {
   invoiceId: string;
-  amount: number;
+  /** Canonical 7-decimal Stellar amount string. */
+  amount: string;
+  /** Exact integer stroops as a base-10 string. */
+  amountStroops: string;
   asset: string;
   memo: string;
   payer: string;
@@ -38,9 +42,11 @@ interface WebhookConfig {
 }
 
 export function buildInvoicePaidPayload(invoice: WebhookInvoice): InvoicePaidWebhookPayload {
+  const stroops = amountToStroops(invoice.amount);
   return {
     invoiceId: invoice.id,
-    amount: invoice.amount,
+    amount: stroopsToDecimal(stroops),
+    amountStroops: stroops.toString(),
     asset: invoice.assetCode,
     memo: invoice.memo,
     payer: invoice.payerPublicKey ?? '',

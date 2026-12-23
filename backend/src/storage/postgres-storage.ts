@@ -2,40 +2,48 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { amountToStroops, stroopsToDecimal } from '../utils/amount-compare';
+import type {
+  CreateInvoiceStorageInput,
+  Invoice,
+  InvoiceLineItemRecord,
+  InvoicePaymentRecord,
+} from './memory-storage';
 
-interface Invoice {
-  id: string;
-  sellerPublicKey: string;
-  sellerMuxedAddress?: string;
-  sellerEmail?: string;
-  amount: number;
-  assetCode: string;
-  assetIssuer?: string;
-  memo: string;
-  description?: string;
-  customerName?: string;
-  customerEmail?: string;
-  status:
-    | 'PENDING'
-    | 'PAID'
-    | 'REFUNDED'
-    | 'EXPIRED'
-    | 'CANCELLED'
-    | 'UNCOLLECTIBLE';
-  paymentTxHash?: string;
-  anchoringTxHash?: string;
-  payerPublicKey?: string;
-  ledger?: number;
-  createdAt: Date;
-  paidAt?: Date;
-  refundTxHash?: string;
-  refundedAt?: Date;
-  refundLedger?: number;
-  expiresAt: Date;
-  originalExpiresAt: Date;
-  expiryExtended: boolean;
-  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
-  receivedAmount: string;
+function parseStoredStroops(
+  stroopsColumn: unknown,
+  decimalFallback: unknown,
+): bigint {
+  if (stroopsColumn !== null && stroopsColumn !== undefined && String(stroopsColumn).trim() !== '') {
+    return BigInt(String(stroopsColumn).trim());
+  }
+  if (decimalFallback !== null && decimalFallback !== undefined && String(decimalFallback).trim() !== '') {
+    return amountToStroops(String(decimalFallback));
+  }
+  return 0n;
+}
+
+function serializePaymentForJsonb(payment: InvoicePaymentRecord) {
+  return {
+    txHash: payment.txHash,
+    amount: stroopsToDecimal(payment.amount),
+    amountStroops: payment.amount.toString(),
+    payerPublicKey: payment.payerPublicKey,
+    ledger: payment.ledger,
+    paidAt: payment.paidAt instanceof Date ? payment.paidAt.toISOString() : String(payment.paidAt),
+  };
+}
+
+function serializeLineItemsForJsonb(lineItems?: InvoiceLineItemRecord[]) {
+  if (!lineItems) return null;
+  return JSON.stringify(
+    lineItems.map((item) => ({
+      label: item.label,
+      quantity: item.quantity,
+      unitPrice: stroopsToDecimal(item.unitPrice),
+      unitPriceStroops: item.unitPrice.toString(),
+    })),
+  );
 }
 
 class PostgresStorage {
@@ -53,7 +61,16 @@ class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_ledger BIGINT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS line_items JSONB;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS amount_stroops BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount_stroops BIGINT NOT NULL DEFAULT 0;
+        UPDATE invoices
+        SET amount_stroops = TRUNC(amount * 10000000)::BIGINT
+        WHERE amount_stroops IS NULL AND amount IS NOT NULL;
+        UPDATE invoices
+        SET received_amount_stroops = TRUNC(received_amount * 10000000)::BIGINT
+        WHERE received_amount_stroops = 0 AND received_amount IS NOT NULL AND received_amount <> 0;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
       `).then(() => undefined);
@@ -62,26 +79,35 @@ class PostgresStorage {
   }
 
   // Create invoice
-  async createInvoice(data: Partial<Invoice>): Promise<Invoice> {
+  async createInvoice(data: CreateInvoiceStorageInput): Promise<Invoice> {
     await this.ensureSchema();
     const id = data.id || uuidv4();
     const createdAt = new Date();
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const originalExpiresAt = data.originalExpiresAt || expiresAt;
+    const amountStroops = amountToStroops(data.amount!);
+    const normalizedLineItems: InvoiceLineItemRecord[] | undefined = data.lineItems?.map((item) => ({
+      label: item.label,
+      quantity: item.quantity,
+      unitPrice: amountToStroops(item.unitPrice),
+    }));
 
     const result = await pool.query(
       `INSERT INTO invoices (
-        id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
+        id, seller_public_key, seller_muxed_address, seller_email, amount, amount_stroops,
+        line_items, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
         status, created_at, expires_at, original_expires_at, expiry_extended
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *`,
       [
         id,
         data.sellerPublicKey,
         data.sellerMuxedAddress || null,
         data.sellerEmail || null,
-        data.amount,
+        stroopsToDecimal(amountStroops),
+        amountStroops.toString(),
+        serializeLineItemsForJsonb(normalizedLineItems),
         normalizeAssetCode(data.assetCode),
         data.assetIssuer || null,
         data.memo,
@@ -234,31 +260,48 @@ class PostgresStorage {
 
   async recordPayment(
     id: string,
-    payment: Invoice['payments'][number],
-    receivedAmount: string,
+    payment: {
+      txHash: string;
+      amount: bigint | string | number;
+      payerPublicKey: string;
+      ledger: number;
+      paidAt: Date;
+    },
+    receivedAmount: bigint | string | number,
     paid: boolean,
   ): Promise<Invoice | undefined> {
     await this.ensureSchema();
+    const paymentStroops = amountToStroops(payment.amount);
+    const receivedStroops = amountToStroops(receivedAmount);
+    const normalizedPayment: InvoicePaymentRecord = {
+      txHash: payment.txHash,
+      amount: paymentStroops,
+      payerPublicKey: payment.payerPublicKey,
+      ledger: payment.ledger,
+      paidAt: payment.paidAt instanceof Date ? payment.paidAt : new Date(payment.paidAt),
+    };
     const result = await pool.query(
       `UPDATE invoices
        SET payments = COALESCE(payments, '[]'::jsonb) || $2::jsonb,
            received_amount = $3,
-           status = CASE WHEN $4 THEN 'PAID' ELSE status END,
-           payment_tx_hash = CASE WHEN $4 THEN $5 ELSE payment_tx_hash END,
-           payer_public_key = CASE WHEN $4 THEN $6 ELSE payer_public_key END,
-           ledger = CASE WHEN $4 THEN $7 ELSE ledger END,
-           paid_at = CASE WHEN $4 THEN $8 ELSE paid_at END
+           received_amount_stroops = $4,
+           status = CASE WHEN $5 THEN 'PAID' ELSE status END,
+           payment_tx_hash = CASE WHEN $5 THEN $6 ELSE payment_tx_hash END,
+           payer_public_key = CASE WHEN $5 THEN $7 ELSE payer_public_key END,
+           ledger = CASE WHEN $5 THEN $8 ELSE ledger END,
+           paid_at = CASE WHEN $5 THEN $9 ELSE paid_at END
        WHERE id = $1
        RETURNING *`,
       [
         id,
-        JSON.stringify([payment]),
-        receivedAmount,
+        JSON.stringify([serializePaymentForJsonb(normalizedPayment)]),
+        stroopsToDecimal(receivedStroops),
+        receivedStroops.toString(),
         paid,
-        payment.txHash,
-        payment.payerPublicKey,
-        payment.ledger,
-        payment.paidAt,
+        normalizedPayment.txHash,
+        normalizedPayment.payerPublicKey,
+        normalizedPayment.ledger,
+        normalizedPayment.paidAt,
       ],
     );
     return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
@@ -333,7 +376,14 @@ class PostgresStorage {
       sellerPublicKey: row.seller_public_key,
       sellerMuxedAddress: row.seller_muxed_address || undefined,
       sellerEmail: row.seller_email || undefined,
-      amount: parseFloat(row.amount),
+      amount: parseStoredStroops(row.amount_stroops, row.amount),
+      lineItems: Array.isArray(row.line_items)
+        ? row.line_items.map((item: any) => ({
+            label: String(item.label),
+            quantity: Number(item.quantity),
+            unitPrice: parseStoredStroops(item.unitPriceStroops, item.unitPrice),
+          }))
+        : undefined,
       assetCode: row.asset_code,
       assetIssuer: row.asset_issuer || undefined,
       memo: row.memo,
@@ -342,6 +392,7 @@ class PostgresStorage {
       customerEmail: row.customer_email || undefined,
       status: row.status,
       paymentTxHash: row.payment_tx_hash || undefined,
+      anchoringTxHash: row.anchoring_tx_hash || undefined,
       payerPublicKey: row.payer_public_key || undefined,
       ledger: row.ledger === null || row.ledger === undefined ? undefined : Number(row.ledger),
       createdAt: new Date(row.created_at),
@@ -353,9 +404,15 @@ class PostgresStorage {
       originalExpiresAt: row.original_expires_at ? new Date(row.original_expires_at) : new Date(row.expires_at),
       expiryExtended: Boolean(row.expiry_extended),
       payments: Array.isArray(row.payments)
-        ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
+        ? row.payments.map((payment: any) => ({
+            txHash: String(payment.txHash),
+            amount: parseStoredStroops(payment.amountStroops, payment.amount),
+            payerPublicKey: String(payment.payerPublicKey),
+            ledger: Number(payment.ledger),
+            paidAt: new Date(payment.paidAt),
+          }))
         : [],
-      receivedAmount: String(row.received_amount ?? '0'),
+      receivedAmount: parseStoredStroops(row.received_amount_stroops, row.received_amount ?? '0'),
     };
   }
 }

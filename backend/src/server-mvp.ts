@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import logger, { errorFields } from './utils/log';
 import {
+  amountSchema,
   createInvoiceSchema,
   memoByteLengthSchema,
   stellarPublicKeySchema,
@@ -31,11 +32,10 @@ import {
   toStatusHistoryDTO,
 } from './utils/invoice-dto';
 import {
-  addDecimalAmounts,
   amountToStroops,
-  compareDecimals,
-  isDecimalEqual,
-  subtractDecimalAmounts,
+  amountsMatch,
+  remainingInvoiceStroops,
+  stroopsToDecimal,
 } from './utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from './utils/verify-errors';
 import {
@@ -96,6 +96,11 @@ app.use(cors({
   credentials: true,
 }));
 
+// Ensure BigInt values can never crash Express JSON serialisation.
+app.set('json replacer', (_key: string, value: unknown) =>
+  typeof value === 'bigint' ? value.toString() : value,
+);
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -140,17 +145,18 @@ app.get('/api/health', (req: Request, res: Response) => {
 async function buildCreateInvoiceResponse(invoice: any) {
   const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
   const paymentDestination = invoice.sellerMuxedAddress || invoice.sellerPublicKey;
+  const amountDecimal = stroopsToDecimal(amountToStroops(invoice.amount));
   const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
   const stellarQrCode = await generateStellarPaymentQR(
     paymentDestination,
-    invoice.amount.toString(),
+    amountDecimal,
     invoice.assetCode,
     invoice.memo,
     invoice.assetIssuer
   );
   const stellarPaymentUri = buildStellarPaymentUri(
     paymentDestination,
-    invoice.amount.toString(),
+    amountDecimal,
     invoice.assetCode,
     invoice.memo,
     invoice.assetIssuer
@@ -230,16 +236,27 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
 });
 
 const backupDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid date');
+const backupNonNegativeAmount = z.union([z.string(), z.number()]).transform((value, ctx) => {
+  try {
+    return amountToStroops(value);
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'Invalid amount' });
+    return z.NEVER;
+  }
+});
 const backupInvoice = z.object({
   id: z.string().min(1),
   sellerPublicKey: stellarPublicKeySchema,
   sellerName: z.string().optional(),
   sellerMuxedAddress: z.string().optional(),
-  amount: z.number().positive().finite(),
+  amount: amountSchema,
+  amountStroops: z.string().regex(/^\d+$/).optional(),
+  amountNumber: z.number().optional(),
   lineItems: z.array(z.object({
     label: z.string(),
     quantity: z.number(),
-    unitPrice: z.number(),
+    unitPrice: amountSchema,
+    unitPriceStroops: z.string().regex(/^\d+$/).optional(),
   })).optional(),
   assetCode: z.string().min(1),
   assetIssuer: z.string().optional(),
@@ -257,12 +274,14 @@ const backupInvoice = z.object({
   anchoringTxHash: z.string().min(1).optional(),
   payments: z.array(z.object({
     txHash: z.string().min(1),
-    amount: z.string(),
+    amount: amountSchema,
+    amountStroops: z.string().regex(/^\d+$/).optional(),
     payerPublicKey: z.string(),
     ledger: z.number().int().positive(),
     paidAt: backupDate,
   })).optional(),
-  receivedAmount: z.string().optional(),
+  receivedAmount: backupNonNegativeAmount.optional(),
+  receivedAmountStroops: z.string().regex(/^\d+$/).optional(),
   createdAt: backupDate,
   paidAt: backupDate.optional(),
   expiresAt: backupDate,
@@ -270,7 +289,12 @@ const backupInvoice = z.object({
   expiryExtended: z.boolean().optional(),
 }).refine((invoice) => invoice.status !== 'PAID' || !!invoice.paymentTxHash, {
   message: 'Paid invoices require a paymentTxHash',
-});
+}).refine(
+  (invoice) =>
+    invoice.amountStroops === undefined ||
+    BigInt(invoice.amountStroops) === invoice.amount,
+  { message: 'amountStroops does not match amount' },
+);
 
 // The request body is the JSON array saved by the dashboard. Validate every
 // row and every conflict before writing any row to the in-memory store.
@@ -313,8 +337,20 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
       hashes.add(row.paymentTxHash);
     }
     const expiresAt = new Date(row.expiresAt);
+    const {
+      amountStroops: _amountStroops,
+      amountNumber: _amountNumber,
+      receivedAmountStroops: _receivedAmountStroops,
+      ...restRow
+    } = row;
     newRows.push({
-      ...row,
+      ...restRow,
+      amount: row.amount,
+      lineItems: row.lineItems?.map((item) => ({
+        label: item.label,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+      })),
       createdAt: new Date(row.createdAt),
       paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
       refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
@@ -322,18 +358,17 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
       originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
       expiryExtended: row.expiryExtended ?? false,
       payments: row.payments?.map((payment) => ({
-        ...payment,
+        txHash: payment.txHash,
+        amount: payment.amount,
+        payerPublicKey: payment.payerPublicKey,
+        ledger: payment.ledger,
         paidAt: new Date(payment.paidAt),
       })) ?? [],
-      receivedAmount: row.receivedAmount ?? '0',
+      receivedAmount: row.receivedAmount ?? 0n,
     });
   }
 
-  memoryStorage.importInvoices(newRows.map((row) => ({
-    ...row,
-    payments: [],
-    receivedAmount: '0',
-  })));
+  memoryStorage.importInvoices(newRows);
   res.json({ success: true, data: { imported: newRows.length, skippedIds } });
 });
 
@@ -990,17 +1025,18 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
     }
 
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
+    const amountDecimal = stroopsToDecimal(amountToStroops(invoice.amount));
     const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
     const stellarQrCode = await generateStellarPaymentQR(
       invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      amountDecimal,
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer
     );
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      amountDecimal,
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer
@@ -1050,7 +1086,7 @@ app.post('/api/invoices/:id/duplicate', async (req: Request, res: Response) => {
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      stroopsToDecimal(amountToStroops(invoice.amount)),
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer,
@@ -1453,12 +1489,23 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       });
     }
 
-    const receivedAmount = String(invoice.receivedAmount ?? '0');
-    const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
+    const invoiceStroops = amountToStroops(invoice.amount);
+    const receivedStroops = amountToStroops(invoice.receivedAmount ?? 0n);
+    const remainingStroops = remainingInvoiceStroops(invoiceStroops, receivedStroops);
+    let paymentStroops: bigint;
+    try {
+      paymentStroops = amountToStroops(paymentOp.amount);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        code: VerifyErrorCode.AMOUNT_MISMATCH,
+        error: VerifyErrorMessages[VerifyErrorCode.AMOUNT_MISMATCH],
+      });
+    }
     if (
-      compareDecimals(paymentOp.amount, '0') <= 0 ||
-      compareDecimals(paymentOp.amount, remainingAmount) > 0 ||
-      (paymentOp.type === 'path_payment_strict_receive' && !isDecimalEqual(paymentOp.amount, remainingAmount))
+      paymentStroops <= 0n ||
+      paymentStroops > remainingStroops ||
+      (paymentOp.type === 'path_payment_strict_receive' && paymentStroops !== remainingStroops)
     ) {
       return res.status(400).json({
         success: false,
@@ -1494,18 +1541,18 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
     // alone would store the outer fee-bump account.
     const payerPublicKey = paymentOp.source_account ?? paymentOp.from;
 
-    const nextReceivedAmount = addDecimalAmounts(receivedAmount, paymentOp.amount);
-    const isPaid = compareDecimals(nextReceivedAmount, String(invoice.amount)) === 0;
+    const nextReceivedStroops = receivedStroops + paymentStroops;
+    const isPaid = nextReceivedStroops === invoiceStroops;
     const updatedInvoice = await invoiceService.recordPayment(
       id,
       {
         txHash,
-        amount: paymentOp.amount,
+        amount: paymentStroops,
         payerPublicKey,
         ledger: ledgerSequence,
         paidAt: transaction.created_at ? new Date(transaction.created_at) : new Date(),
       },
-      nextReceivedAmount,
+      nextReceivedStroops,
       isPaid,
     );
 
@@ -1569,7 +1616,7 @@ app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
       transaction.memo === invoice.memo &&
       refundSource === invoice.sellerPublicKey &&
       paymentOp.to === invoice.payerPublicKey &&
-      isDecimalEqual(paymentOp.amount, String(invoice.amount)) &&
+      amountsMatch(paymentOp.amount, invoice.amount) &&
       Number.isFinite(ledger) && ledger > 0 &&
       paymentAssetMatchesInvoice({
         paymentAsset: opAsset,
@@ -1737,7 +1784,7 @@ async function handleInvoiceCsvExport(req: Request, res: Response) {
       inv.invoiceNumber || inv.number || inv.invoiceNo || '',
       inv.createdAt ? new Date(inv.createdAt).toISOString() : '',
       inv.paidAt ? new Date(inv.paidAt).toISOString() : '',
-      inv.amount,
+      stroopsToDecimal(amountToStroops(inv.amount)),
       inv.assetCode,
       inv.assetIssuer || '',
       inv.memo || '',

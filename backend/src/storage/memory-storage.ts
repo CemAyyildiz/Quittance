@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { amountToStroops, stroopsToDecimal } from '../utils/amount-compare';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -10,14 +11,31 @@ export type InvoiceStatus =
   | 'CANCELLED'
   | 'UNCOLLECTIBLE';
 
+export interface InvoiceLineItemRecord {
+  label: string;
+  quantity: number;
+  /** Unit price in exact integer stroops. */
+  unitPrice: bigint;
+}
+
+export interface InvoicePaymentRecord {
+  txHash: string;
+  /** Payment amount in exact integer stroops. */
+  amount: bigint;
+  payerPublicKey: string;
+  ledger: number;
+  paidAt: Date;
+}
+
 export interface Invoice {
   id: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+  /** Canonical invoice amount in exact integer stroops. */
+  amount: bigint;
+  lineItems?: InvoiceLineItemRecord[];
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -40,8 +58,53 @@ export interface Invoice {
   originalExpiresAt: Date;
   /** True after the seller has used the one allowed extension. */
   expiryExtended: boolean;
-  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
-  receivedAmount: string;
+  payments: InvoicePaymentRecord[];
+  /** Total verified received amount in exact integer stroops. */
+  receivedAmount: bigint;
+}
+
+export interface CreateInvoiceStorageInput
+  extends Partial<
+    Omit<Invoice, 'amount' | 'lineItems' | 'payments' | 'receivedAmount'>
+  > {
+  amount?: bigint | number | string;
+  lineItems?: Array<{
+    label: string;
+    quantity: number;
+    unitPrice: bigint | number | string;
+  }>;
+  payments?: Array<{
+    txHash: string;
+    amount: bigint | number | string;
+    payerPublicKey: string;
+    ledger: number;
+    paidAt: Date;
+  }>;
+  receivedAmount?: bigint | number | string;
+}
+
+function normalizeLineItems(
+  lineItems?: CreateInvoiceStorageInput['lineItems'],
+): InvoiceLineItemRecord[] | undefined {
+  if (!lineItems) return undefined;
+  return lineItems.map((item) => ({
+    label: item.label,
+    quantity: item.quantity,
+    unitPrice: amountToStroops(item.unitPrice),
+  }));
+}
+
+function normalizePayments(
+  payments?: CreateInvoiceStorageInput['payments'],
+): InvoicePaymentRecord[] {
+  if (!payments) return [];
+  return payments.map((payment) => ({
+    txHash: payment.txHash,
+    amount: amountToStroops(payment.amount),
+    payerPublicKey: payment.payerPublicKey,
+    ledger: payment.ledger,
+    paidAt: payment.paidAt instanceof Date ? payment.paidAt : new Date(payment.paidAt),
+  }));
 }
 
 export type StatusEventStatus =
@@ -86,7 +149,7 @@ class MemoryStorage {
   private statusHistory: Map<string, StatusEvent[]> = new Map();
 
   // Create invoice
-  createInvoice(data: Partial<Invoice>): Invoice {
+  createInvoice(data: CreateInvoiceStorageInput): Invoice {
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invoice: Invoice = {
       id: data.id || uuidv4(),
@@ -94,12 +157,12 @@ class MemoryStorage {
       sellerMuxedAddress: data.sellerMuxedAddress,
       sellerName: data.sellerName,
       sellerEmail: data.sellerEmail,
-      amount: data.amount!,
+      amount: amountToStroops(data.amount!),
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
       memo: data.memo!,
       description: data.description,
-      lineItems: data.lineItems ? [...data.lineItems] : undefined,
+      lineItems: normalizeLineItems(data.lineItems),
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
@@ -107,8 +170,9 @@ class MemoryStorage {
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,
-      payments: data.payments ?? [],
-      receivedAmount: data.receivedAmount ?? '0',
+      payments: normalizePayments(data.payments),
+      receivedAmount:
+        data.receivedAmount !== undefined ? amountToStroops(data.receivedAmount) : 0n,
     };
 
     this.invoices.set(invoice.id, invoice);
@@ -121,12 +185,29 @@ class MemoryStorage {
 
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
-  importInvoices(invoices: Invoice[]): void {
-    for (const invoice of invoices) {
+  importInvoices(invoices: Array<Invoice | CreateInvoiceStorageInput>): void {
+    for (const raw of invoices) {
+      const expiresAt = raw.expiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const invoice: Invoice = {
+        ...(raw as Invoice),
+        amount: amountToStroops(raw.amount!),
+        lineItems: normalizeLineItems(raw.lineItems),
+        payments: normalizePayments(raw.payments),
+        receivedAmount:
+          raw.receivedAmount !== undefined ? amountToStroops(raw.receivedAmount) : 0n,
+        expiresAt,
+        originalExpiresAt: raw.originalExpiresAt ?? expiresAt,
+        expiryExtended: raw.expiryExtended ?? false,
+      };
       this.invoices.set(invoice.id, invoice);
       this.invoicesByMemo.set(invoice.memo, invoice.id);
       if (invoice.paymentTxHash) {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
+      }
+      for (const payment of invoice.payments) {
+        if (payment.txHash) {
+          this.invoicesByTxHash.set(payment.txHash, invoice.id);
+        }
       }
     }
   }
@@ -247,27 +328,42 @@ class MemoryStorage {
 
   recordPayment(
     id: string,
-    payment: Invoice['payments'][number],
-    receivedAmount: string,
+    payment: {
+      txHash: string;
+      amount: bigint | string | number;
+      payerPublicKey: string;
+      ledger: number;
+      paidAt: Date;
+    },
+    receivedAmount: bigint | string | number,
     paid: boolean,
   ): Invoice | undefined {
     const existing = this.invoices.get(id);
     if (!existing) return undefined;
 
+    const normalizedPayment: InvoicePaymentRecord = {
+      txHash: payment.txHash,
+      amount: amountToStroops(payment.amount),
+      payerPublicKey: payment.payerPublicKey,
+      ledger: payment.ledger,
+      paidAt: payment.paidAt instanceof Date ? payment.paidAt : new Date(payment.paidAt),
+    };
+    const nextReceivedStroops = amountToStroops(receivedAmount);
+
     const updated = this.updateInvoice(id, {
-      payments: [...existing.payments, payment],
-      receivedAmount,
+      payments: [...existing.payments, normalizedPayment],
+      receivedAmount: nextReceivedStroops,
       ...(paid
         ? {
             status: 'PAID',
-            paymentTxHash: payment.txHash,
-            payerPublicKey: payment.payerPublicKey,
-            ledger: payment.ledger,
-            paidAt: payment.paidAt,
+            paymentTxHash: normalizedPayment.txHash,
+            payerPublicKey: normalizedPayment.payerPublicKey,
+            ledger: normalizedPayment.ledger,
+            paidAt: normalizedPayment.paidAt,
           }
         : {}),
     });
-    if (updated) this.invoicesByTxHash.set(payment.txHash, id);
+    if (updated) this.invoicesByTxHash.set(normalizedPayment.txHash, id);
     return updated;
   }
 
@@ -316,15 +412,17 @@ class MemoryStorage {
       inv.status === 'EXPIRED' ||
       (inv.status === 'PENDING' && Boolean(inv.expiresAt) && inv.expiresAt <= now);
 
+    const totalRevenueStroops = invoices
+      .filter(inv => inv.status === 'PAID')
+      .reduce((sum, inv) => sum + inv.amount, 0n);
+
     return {
       total_invoices: invoices.length,
       paid_invoices: invoices.filter(inv => inv.status === 'PAID').length,
       pending_invoices: invoices.filter(isEffectivePending).length,
       expired_invoices: invoices.filter(isEffectiveExpired).length,
       uncollectible_invoices: invoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
-      total_revenue: invoices
-        .filter(inv => inv.status === 'PAID')
-        .reduce((sum, inv) => sum + inv.amount, 0),
+      total_revenue: Number(stroopsToDecimal(totalRevenueStroops)),
       asset_code: 'XLM',
     };
   }

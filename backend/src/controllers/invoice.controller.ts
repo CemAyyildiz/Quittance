@@ -7,7 +7,7 @@ import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { toInvoiceDTO } from '../utils/invoice-dto';
 import { invoicePaymentOperation, paymentAssetMatchesInvoice, paymentDestinationMatchesInvoice } from '../utils/verify-invoice-payment';
 import { assertInvoiceSettleable } from '../utils/invoice-expiry';
-import { isDecimalEqual } from '../utils/amount-compare';
+import { amountToStroops, amountsMatch, stroopsToDecimal } from '../utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from '../utils/verify-errors';
 
 class InvoiceController {
@@ -18,16 +18,17 @@ class InvoiceController {
       const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
+      const amountDecimal = stroopsToDecimal(amountToStroops(invoice.amount));
       const stellarQrCode = await generateStellarPaymentQR(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amountDecimal,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
       );
       const stellarPaymentUri = buildStellarPaymentUri(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amountDecimal,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
@@ -210,8 +211,8 @@ class InvoiceController {
         });
       }
 
-      // Verify amount
-      if (!isDecimalEqual(paymentOp.amount, String(invoice.amount))) {
+      // Verify amount in exact integer stroops
+      if (!amountsMatch(paymentOp.amount, invoice.amount)) {
         return res.status(400).json({
           success: false,
           code: VerifyErrorCode.AMOUNT_MISMATCH,
@@ -291,16 +292,17 @@ class InvoiceController {
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
 
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
+      const amountDecimal = stroopsToDecimal(amountToStroops(invoice.amount));
       const stellarQrCode = await generateStellarPaymentQR(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amountDecimal,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
       );
       const stellarPaymentUri = buildStellarPaymentUri(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amountDecimal,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer

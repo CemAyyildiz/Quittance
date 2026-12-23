@@ -3,67 +3,149 @@ import { StrKey } from '@stellar/stellar-sdk';
 import { MAX_MEMO_BYTES, getMemoByteLength } from './memo';
 import { isFutureExpiry } from './invoice-expiry';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from './asset-helpers';
+import {
+  MAX_SAFE_NUMBER_STROOPS,
+  MAX_STELLAR_DECIMALS,
+  MAX_STROOPS,
+  STROOPS_PER_UNIT,
+  numberToPlainDecimal,
+  parseDecimalToStroops,
+  stroopsToDecimal,
+} from './amount-compare';
 
-export interface ParsedAmount { decimal: string; stroops: bigint; }
+export { MAX_STELLAR_DECIMALS, MAX_STROOPS };
+
+export interface ParsedAmount {
+  /** Canonical 7-decimal string (e.g. "1.5000000"). */
+  decimal: string;
+  /** Exact integer stroops. */
+  stroops: bigint;
+}
+
 /**
- * Plain decimal form of a JS number. `String(1e-7)` is `"1e-7"`, which the
- * decimal regex would reject, so small numbers are expanded exactly from their
- * shortest round-trip representation.
+ * Parse a positive Stellar amount from a decimal string (`.` or `,` separator)
+ * or a safe finite JSON number into exact integer stroops.
+ *
+ * Returns `undefined` for zero, negative numbers, leading `+` signs, string
+ * exponent notation, more than 7 decimal places (including float artefacts
+ * such as `0.30000000000000004`), unsafe JS numbers (> 2^53 - 1 stroops),
+ * or values exceeding the signed 64-bit stroop limit (`MAX_STROOPS`).
  */
-function numberToDecimalString(value: number): string | undefined {
-  if (!Number.isFinite(value)) return undefined;
-  const text = String(value);
-  const match = /^(\d+)(?:\.(\d+))?e-(\d+)$/.exec(text);
-  if (!match) return text;
-  const fractionDigits = (match[2] ?? '').length + Number(match[3]);
-  return value.toFixed(Math.min(fractionDigits, 100));
+export function parseAmount(input: string | number): ParsedAmount | undefined {
+  try {
+    const stroops = parseDecimalToStroops(input, {
+      allowZero: false,
+      allowComma: true,
+      requireSafeNumber: true,
+    });
+    return { decimal: stroopsToDecimal(stroops), stroops };
+  } catch {
+    return undefined;
+  }
 }
 
-export function parseAmount(input: string | number): ParsedAmount | undefined {
-  const raw = typeof input === 'number' ? numberToDecimalString(input) : input.trim();
-  if (raw === undefined) return undefined;
-  if (!/^\d+(?:[.,]\d+)?$/.test(raw) || (raw.match(/[.,]/g) ?? []).length > 1) return undefined;
-  const decimal = raw.replace(',', '.');
-  const [whole, fraction = ''] = decimal.split('.');
-  if (fraction.length > 7) return undefined;
-  const stroops = BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, '0') || '0');
-  if (stroops <= 0n || stroops > 10_000_000_000_000_000n) return undefined;
-  return { decimal, stroops };
-}
 /**
- * Amount accepted as a string or a number, normalised to a number.
+ * Amount accepted as a decimal string or a safe JSON number, transformed
+ * directly to exact integer stroops (`bigint`).
  *
  * Stellar amounts stop at seven decimal places, so a longer fraction is
  * rejected rather than rounded. The check runs on the submitted text, which
  * is why a string amount with trailing zeros (`1.10000000`) is refused too;
  * a comma is read as the decimal mark before the fraction is counted.
+ * Leading `+` signs, string exponent notation, float artefacts like
+ * `0.30000000000000004`, unsafe JSON numbers above 2^53 - 1 stroops, and
+ * values above the signed 64-bit stroop limit (`MAX_STROOPS`) are rejected
+ * with field errors.
  */
-const amountSchema = z
+export const amountSchema = z
   .union([z.string(), z.number()])
-  .superRefine((value, ctx) => {
-    // Numbers go through numberToDecimalString so exponent forms such as
-    // 1e-7 are checked as their plain decimal (0.0000001).
-    const text = typeof value === 'number' ? numberToDecimalString(value) : value;
-    const raw = (text ?? '').trim().replace(',', '.');
-    if (!/^\d+(?:\.\d+)?$/.test(raw)) {
+  .transform((value, ctx) => {
+    const raw =
+      typeof value === 'number'
+        ? numberToPlainDecimal(value)
+        : value.trim();
+
+    if (raw === undefined || !/^\d+(?:[.,]\d+)?$/.test(raw)) {
       ctx.addIssue({ code: 'custom', message: 'Amount must be a positive decimal' });
-      return;
+      return z.NEVER;
     }
-    const fraction = raw.split('.')[1] ?? '';
+
+    const normalized = raw.replace(',', '.');
+    const [whole, fraction = ''] = normalized.split('.');
     if (fraction.length > MAX_STELLAR_DECIMALS) {
       ctx.addIssue({
         code: 'custom',
         message: `Amount must have no more than ${MAX_STELLAR_DECIMALS} decimal places`,
       });
+      return z.NEVER;
     }
-    const numeric = Number(raw);
-    if (!(numeric > 0) || numeric > 1000000000) {
-      ctx.addIssue({ code: 'custom', message: 'Amount must be between 0 and 1000000000' });
+
+    const stroops =
+      BigInt(whole) * STROOPS_PER_UNIT +
+      BigInt(fraction.padEnd(MAX_STELLAR_DECIMALS, '0') || '0');
+
+    if (stroops <= 0n) {
+      ctx.addIssue({ code: 'custom', message: 'Amount must be greater than 0' });
+      return z.NEVER;
     }
-  })
-  .transform((value) =>
-    typeof value === 'number' ? value : Number(value.trim().replace(',', '.')),
-  );
+
+    if (stroops > MAX_STROOPS) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Amount exceeds the maximum signed 64-bit stroop limit (${stroopsToDecimal(MAX_STROOPS)})`,
+      });
+      return z.NEVER;
+    }
+
+    if (typeof value === 'number' && stroops > MAX_SAFE_NUMBER_STROOPS) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Numeric amount exceeds safe precision; pass a decimal string instead',
+      });
+      return z.NEVER;
+    }
+
+    return stroops;
+  });
+
+/**
+ * Positive decimal quantity (up to 7 decimal places), kept as a finite number
+ * for display while also convertible to exact 10^7-scaled bigint units.
+ */
+const lineQuantitySchema = z
+  .union([z.number(), z.string()])
+  .transform((value, ctx) => {
+    const raw =
+      typeof value === 'number'
+        ? numberToPlainDecimal(value)
+        : value.trim();
+    if (raw === undefined || !/^\d+(?:[.,]\d+)?$/.test(raw)) {
+      ctx.addIssue({ code: 'custom', message: 'Quantity must be a positive decimal' });
+      return z.NEVER;
+    }
+    const normalized = raw.replace(',', '.');
+    const [whole, fraction = ''] = normalized.split('.');
+    if (fraction.length > MAX_STELLAR_DECIMALS) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Must have no more than ${MAX_STELLAR_DECIMALS} decimal places`,
+      });
+      return z.NEVER;
+    }
+    const scaled =
+      BigInt(whole) * STROOPS_PER_UNIT +
+      BigInt(fraction.padEnd(MAX_STELLAR_DECIMALS, '0') || '0');
+    if (scaled <= 0n) {
+      ctx.addIssue({ code: 'custom', message: 'Quantity must be greater than 0' });
+      return z.NEVER;
+    }
+    const numeric = Number(normalized);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      ctx.addIssue({ code: 'custom', message: 'Quantity must be finite and positive' });
+      return z.NEVER;
+    }
+    return numeric;
+  });
 
 // Stellar public key validation
 export const stellarPublicKeySchema = z.string()
@@ -94,43 +176,71 @@ export const memoByteLengthSchema = z
     message: `Memo must be at most ${MAX_MEMO_BYTES} bytes (UTF-8).`,
   });
 
-export const MAX_STELLAR_DECIMALS = 7;
 export const MAX_LINE_ITEMS = 20;
 
 export const lineItemSchema = z.object({
   label: z.string().trim().min(1).max(255),
-  quantity: z.number().finite().positive(),
-  unitPrice: z.number().finite().positive(),
+  quantity: lineQuantitySchema,
+  unitPrice: amountSchema,
 }).superRefine((line, ctx) => {
-  for (const [field, value] of [
-    ['quantity', line.quantity],
-    ['unitPrice', line.unitPrice],
-  ] as const) {
-    const [whole, fraction = ''] = String(value).split('.');
-    if (fraction.length > MAX_STELLAR_DECIMALS) {
-      ctx.addIssue({
-        code: 'custom',
-        path: [field],
-        message: `Must have no more than ${MAX_STELLAR_DECIMALS} decimal places`,
-      });
-    }
+  try {
+    getLineItemAmount(line);
+  } catch (error) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['unitPrice'],
+      message: error instanceof Error ? error.message : 'Line item total must be an exact whole number of stroops',
+    });
   }
 });
 
 export type InvoiceLineItem = z.infer<typeof lineItemSchema>;
 
-export function roundStellarAmount(value: number): number {
-  return Math.round((value + Number.EPSILON) * 10_000_000) / 10_000_000;
+function quantityToScaled(quantity: number): bigint {
+  const plain = numberToPlainDecimal(quantity);
+  if (plain === undefined || !/^\d+(?:\.\d+)?$/.test(plain)) {
+    throw new Error('Quantity must be a positive decimal');
+  }
+  const [whole, fraction = ''] = plain.split('.');
+  if (fraction.length > MAX_STELLAR_DECIMALS) {
+    throw new Error(`Quantity must have no more than ${MAX_STELLAR_DECIMALS} decimal places`);
+  }
+  return BigInt(whole) * STROOPS_PER_UNIT + BigInt(fraction.padEnd(MAX_STELLAR_DECIMALS, '0') || '0');
 }
 
-export function getLineItemAmount(line: InvoiceLineItem): number {
-  return roundStellarAmount(line.quantity * line.unitPrice);
+/**
+ * Exact line item total in integer stroops. Throws if `quantity * unitPrice`
+ * has a sub-stroop fractional part or exceeds `MAX_STROOPS`.
+ */
+export function getLineItemAmount(line: { quantity: number; unitPrice: bigint | number | string }): bigint {
+  const unitPriceStroops =
+    typeof line.unitPrice === 'bigint'
+      ? line.unitPrice
+      : parseDecimalToStroops(line.unitPrice, { allowZero: false, allowComma: true });
+  const scaledQuantity = quantityToScaled(line.quantity);
+  const product = scaledQuantity * unitPriceStroops;
+  if (product % STROOPS_PER_UNIT !== 0n) {
+    throw new Error('Line item total must be an exact whole number of stroops');
+  }
+  const totalStroops = product / STROOPS_PER_UNIT;
+  if (totalStroops <= 0n || totalStroops > MAX_STROOPS) {
+    throw new Error('Line item total exceeds the signed int64 stroop limit');
+  }
+  return totalStroops;
 }
 
-export function sumLineItems(lineItems: InvoiceLineItem[]): number {
-  return roundStellarAmount(
-    lineItems.reduce((sum, line) => sum + getLineItemAmount(line), 0),
-  );
+/** Sum line item totals in exact integer stroops. */
+export function sumLineItems(
+  lineItems: Array<{ quantity: number; unitPrice: bigint | number | string }>,
+): bigint {
+  let total = 0n;
+  for (const line of lineItems) {
+    total += getLineItemAmount(line);
+    if (total > MAX_STROOPS) {
+      throw new Error('Line items total exceeds the signed int64 stroop limit');
+    }
+  }
+  return total;
 }
 
 // Invoice creation schema
@@ -184,13 +294,22 @@ const createInvoiceObjectSchema = z.object({
     }
   }
   if (invoice.lineItems && invoice.lineItems.length > 0) {
-    const lineTotal = sumLineItems(invoice.lineItems);
-    const invoiceAmount = roundStellarAmount(invoice.amount);
-    if (lineTotal !== invoiceAmount) {
+    let lineTotal: bigint;
+    try {
+      lineTotal = sumLineItems(invoice.lineItems);
+    } catch (error) {
       ctx.addIssue({
         code: 'custom',
         path: ['lineItems'],
-        message: `Line items total (${lineTotal}) must equal invoice amount (${invoiceAmount})`,
+        message: error instanceof Error ? error.message : 'Invalid line items total',
+      });
+      return;
+    }
+    if (lineTotal !== invoice.amount) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['lineItems'],
+        message: `Line items total (${stroopsToDecimal(lineTotal)}) must equal invoice amount (${stroopsToDecimal(invoice.amount)})`,
       });
     }
   }

@@ -82,18 +82,26 @@ describe('MVP partial payments', () => {
     expect(first.status).toBe(200);
     expect(first.body.data).toMatchObject({
       status: 'PENDING',
-      receivedAmount: '4.25',
-      remainingAmount: '5.75',
+      receivedAmount: '4.2500000',
+      receivedAmountStroops: '42500000',
+      remainingAmount: '5.7500000',
+      remainingAmountStroops: '57500000',
     });
     expect(first.body.data.payments).toHaveLength(1);
-    expect(first.body.data.payments[0]).toMatchObject({ txHash: firstHash, amount: '4.25' });
+    expect(first.body.data.payments[0]).toMatchObject({
+      txHash: firstHash,
+      amount: '4.2500000',
+      amountStroops: '42500000',
+    });
 
     const second = await verify(invoice.id, secondHash);
     expect(second.status).toBe(200);
     expect(second.body.data).toMatchObject({
       status: 'PAID',
-      receivedAmount: '10',
-      remainingAmount: '0',
+      receivedAmount: '10.0000000',
+      receivedAmountStroops: '100000000',
+      remainingAmount: '0.0000000',
+      remainingAmountStroops: '0',
     });
     expect(second.body.data.payments).toHaveLength(2);
   });

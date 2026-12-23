@@ -54,7 +54,7 @@ describe('InvoiceForm amount decimal places', () => {
 
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 1.1234567 }),
+        expect.objectContaining({ amount: '1.1234567' }),
         expect.anything(),
       ),
     );

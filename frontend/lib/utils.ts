@@ -1,4 +1,5 @@
 import { type ClassValue, clsx } from 'clsx';
+import { amountToStroops, formatStroops } from './formatStroops';
 
 /**
  * Merge class names
@@ -19,7 +20,14 @@ export function formatAmount(amount: number | string, decimals: number = 2): str
 }
 
 export function formatDecimalAmount(amount: number | string, maxDecimals = 7): string {
-  const value = typeof amount === 'string' ? amount.replace(',', '.') : String(amount);
+  const stroops = amountToStroops(amount);
+  if (stroops !== undefined) {
+    const formatted = formatStroops(BigInt(stroops));
+    const [whole, fraction = ''] = formatted.split('.');
+    const trimmedFraction = fraction.slice(0, maxDecimals).replace(/0+$/, '');
+    return trimmedFraction ? `${whole}.${trimmedFraction}` : whole;
+  }
+  const value = typeof amount === 'string' ? amount.trim().replace(',', '.') : String(amount);
   const [whole, fraction = ''] = value.split('.');
   const trimmedFraction = fraction.slice(0, maxDecimals).replace(/0+$/, '');
   return `${Number(whole).toLocaleString('en-US')}${trimmedFraction ? `.${trimmedFraction}` : ''}`;

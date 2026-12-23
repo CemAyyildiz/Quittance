@@ -4,6 +4,7 @@ import { generateInvoiceMemo } from '../utils/memo';
 import { CreateInvoiceInput } from '../utils/validation';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { amountToStroops, stroopsToDecimal } from '../utils/amount-compare';
 
 export interface Invoice {
   id: string;
@@ -12,7 +13,8 @@ export interface Invoice {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  amount: number;
+  /** Canonical invoice amount in exact integer stroops. */
+  amount: bigint;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -47,11 +49,12 @@ class InvoiceService {
       ? input.sellerPublicKey
       : undefined;
 
+    const amountStroops = amountToStroops(input.amount);
     const query = `
       INSERT INTO invoices (
-        id, user_id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
+        id, user_id, seller_public_key, seller_muxed_address, seller_email, amount, amount_stroops, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, status, expires_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
       RETURNING *
     `;
 
@@ -61,7 +64,8 @@ class InvoiceService {
       sellerMuxedAddress ? extractBaseAddress(sellerMuxedAddress) : input.sellerPublicKey,
       sellerMuxedAddress || null,
       input.sellerEmail || null,
-      input.amount,
+      stroopsToDecimal(amountStroops),
+      amountStroops.toString(),
       normalizeAssetCode(input.assetCode),
       input.assetIssuer || null,
       memo,
@@ -254,7 +258,10 @@ class InvoiceService {
       sellerMuxedAddress: row.seller_muxed_address || undefined,
       sellerName: row.seller_name,
       sellerEmail: row.seller_email,
-      amount: parseFloat(row.amount),
+      amount:
+        row.amount_stroops !== null && row.amount_stroops !== undefined
+          ? BigInt(String(row.amount_stroops))
+          : amountToStroops(String(row.amount)),
       assetCode: row.asset_code,
       assetIssuer: row.asset_issuer,
       memo: row.memo,

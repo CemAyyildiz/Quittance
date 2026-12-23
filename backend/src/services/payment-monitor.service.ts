@@ -2,6 +2,7 @@ import stellarService, { PaymentRecord } from './stellar.service';
 import invoiceService from './invoice.service';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { pool } from '../config/database';
+import { amountToStroops, amountsMatch, stroopsToDecimal } from '../utils/amount-compare';
 
 class PaymentMonitorService {
   private closeHandler: (() => void) | null = null;
@@ -85,11 +86,10 @@ class PaymentMonitorService {
         return;
       }
 
-      // Verify payment amount
-      const expectedAmount = invoice.amount.toFixed(7);
-      const receivedAmount = parseFloat(payment.amount).toFixed(7);
-
-      if (expectedAmount !== receivedAmount) {
+      // Verify payment amount in exact integer stroops
+      if (!amountsMatch(payment.amount, invoice.amount)) {
+        const expectedAmount = stroopsToDecimal(amountToStroops(invoice.amount));
+        const receivedAmount = payment.amount;
         console.log('⚠️ Amount mismatch:', {
           expected: expectedAmount,
           received: receivedAmount,
@@ -141,11 +141,12 @@ class PaymentMonitorService {
    * Save transaction to database
    */
   private async saveTransaction(payment: PaymentRecord, invoiceId: string) {
+    const amountStroops = amountToStroops(payment.amount);
     const query = `
       INSERT INTO transactions (
-        invoice_id, from_address, to_address, amount, asset_code, asset_issuer,
+        invoice_id, from_address, to_address, amount, amount_stroops, asset_code, asset_issuer,
         tx_hash, memo, ledger, processed_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
       ON CONFLICT (tx_hash) DO NOTHING
     `;
 
@@ -153,7 +154,8 @@ class PaymentMonitorService {
       invoiceId,
       payment.from,
       payment.to,
-      payment.amount,
+      stroopsToDecimal(amountStroops),
+      amountStroops.toString(),
       payment.assetCode,
       payment.assetIssuer || null,
       payment.txHash,

@@ -208,7 +208,7 @@ describe('MVP invoice create Idempotency-Key', () => {
     const stored = memoryStorage.getAllInvoices();
     expect(stored.length).toBe(1);
     expect(stored[0].id).toBe(originalInvoice.id);
-    expect(stored[0].amount).toBe(12.5);
+    expect(stored[0].amount).toBe(125_000_000n);
     expect(stored[0].assetCode).toBe('XLM');
     expect(stored[0].memo).toBe(originalInvoice.memo);
 
@@ -217,7 +217,9 @@ describe('MVP invoice create Idempotency-Key', () => {
     expect(replay.status).toBe(201);
     expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
     expect(replay.body.data.invoice.id).toBe(originalInvoice.id);
-    expect(replay.body.data.invoice.amount).toBe(12.5);
+    expect(replay.body.data.invoice.amount).toBe('12.5000000');
+    expect(replay.body.data.invoice.amountStroops).toBe('125000000');
+    expect(replay.body.data.invoice.amountNumber).toBe(12.5);
     expect(memoryStorage.getAllInvoices().length).toBe(1);
   });
 
@@ -273,7 +275,9 @@ describe('MVP invoice create Idempotency-Key', () => {
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect(second.body.data.invoice.id).not.toBe(first.body.data.invoice.id);
-    expect(second.body.data.invoice.amount).toBe(25);
+    expect(second.body.data.invoice.amount).toBe('25.0000000');
+    expect(second.body.data.invoice.amountStroops).toBe('250000000');
+    expect(second.body.data.invoice.amountNumber).toBe(25);
     expect(memoryStorage.getAllInvoices().length).toBe(2);
   });
 

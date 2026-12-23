@@ -38,7 +38,7 @@ describe('POST /api/invoices/import', () => {
     expect(response.body.data).toEqual({ imported: 1, skippedIds: [] });
     const restored = storage.getInvoiceById('one')!;
     expect(restored).toMatchObject({
-      status: 'PAID', memo: 'BACKUP-one', amount: 12.5,
+      status: 'PAID', memo: 'BACKUP-one', amount: 125_000_000n,
       assetCode: 'USDC', assetIssuer: OTHER, paymentTxHash: 'one'.padEnd(64, 'a'),
     });
     expect(restored.createdAt.toISOString()).toBe('2026-11-20T10:00:00.000Z');
