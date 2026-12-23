@@ -61,6 +61,8 @@ jobs:
         env:
           PORT: '3001'
           NODE_ENV: production
+          # Production config requires an HTTPS, non-loopback frontend origin.
+          FRONTEND_URL: https://app.example.com
         run: |
           node --enable-source-maps dist/server-mvp.js > server.log 2>&1 &
           pid=$!
