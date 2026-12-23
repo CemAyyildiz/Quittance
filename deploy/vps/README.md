@@ -114,3 +114,18 @@ Owner deploys Vercel — see [`../vercel.md`](../vercel.md). Then:
 
 - `quittance-api.service` — systemd unit
 - `nginx-quittance-api.conf` — reverse proxy template
+
+## Container image (optional)
+
+`backend/Dockerfile` builds the same compiled server as an image (multi-stage, Node base pinned by digest, runs as the unprivileged `node` user, `tini` as PID 1, `HEALTHCHECK` on `/api/health`). It needs no database. Run it with a read-only root filesystem:
+
+```bash
+docker build -t quittance-api backend
+docker run -d --read-only --tmpfs /tmp --env-file backend/.env -p 3001:3001 quittance-api
+```
+
+CI (`.github/workflows/backend-image.yml`) builds amd64 and arm64, scans the image (fails on HIGH/CRITICAL with a fix), publishes an SBOM artifact and smoke-tests the container read-only. To update the pinned base image see the comment at the top of the Dockerfile.
+
+## systemd sandbox
+
+`quittance-api.service` runs the process with `NoNewPrivileges`, a private `/tmp`, a read-only view of the filesystem (`ProtectSystem=strict`, `ReadOnlyPaths=/opt/quittance`), no capabilities and a syscall filter. Check the result on the server with `systemd-analyze security quittance-api`. Do not point `WorkingDirectory` somewhere the service must write to.

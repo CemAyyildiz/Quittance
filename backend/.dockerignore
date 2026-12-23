@@ -1,0 +1,35 @@
+# Keep the build context to what the image needs: package files, tsconfig,
+# scripts/ and src/. Nothing secret or generated is sent to the daemon.
+.git
+.github
+.gitignore
+.vscode
+.idea
+
+# Environment files and examples (secrets are never baked into an image)
+.env
+.env.*
+env.*
+*.pem
+*.key
+
+# Built or installed elsewhere
+node_modules
+dist
+coverage
+*.log
+*.tsbuildinfo
+
+# Tests and their config
+tests
+vitest.config.ts
+src/**/__tests__
+src/**/*.test.ts
+src/**/*.spec.ts
+
+# Not part of the image
+Dockerfile
+.dockerignore
+openapi-mvp.yaml
+render.yaml
+vercel.json

@@ -4,6 +4,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import { VERSION } from './generated/build-info';
+import { installGracefulShutdown } from './utils/graceful-shutdown';
 import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
@@ -1789,10 +1790,10 @@ app.use((req: Request, res: Response) => {
 // Listening (and the sweep timer) are skipped under test so the module can be
 // imported by supertest without binding a port or leaving a timer running.
 if (process.env.NODE_ENV !== 'test') {
-  startExpirySweep(invoiceService);
-  startMvpPaymentMonitor(invoiceService, stellarService);
+  const stopExpirySweep = startExpirySweep(invoiceService);
+  const stopPaymentMonitor = startMvpPaymentMonitor(invoiceService, stellarService);
 
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log('\n🚀 Quittance Backend (MVP Mode)');
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     console.log(`✅ Server running on port ${PORT}`);
@@ -1803,6 +1804,9 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`🌐 Frontend: ${FRONTEND_URL}`);
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
   });
+
+  // `docker stop` and systemd send SIGTERM: stop the jobs, drain, exit 0.
+  installGracefulShutdown({ server, stoppers: [stopExpirySweep, stopPaymentMonitor] });
 }
 
 export default app;
