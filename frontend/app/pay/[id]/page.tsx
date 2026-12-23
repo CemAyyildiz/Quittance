@@ -58,6 +58,7 @@ export default function PaymentPage() {
   const params = useParams();
   const id = params.id as string;
 
+  const [copyFailedFor, setCopyFailedFor] = useState<string | null>(null);
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
@@ -484,10 +485,17 @@ export default function PaymentPage() {
                     text={invoice.sellerPublicKey}
                     label="Copy"
                     ariaLabel="Copy seller address"
+                    onCopy={(success) => setCopyFailedFor(success ? null : invoice.sellerPublicKey)}
                     data-testid="copy-seller-address"
                     className="text-xs px-2 py-1"
                   />
                 </div>
+                {copyFailedFor && copyFailedFor === invoice.sellerPublicKey && (
+                  <p role="alert" className="mt-2 text-sm text-blue-900">
+                    Copy failed. Select the full seller address manually:
+                    <span className="block select-all break-all font-mono">{invoice.sellerPublicKey}</span>
+                  </p>
+                )}
               </div>
 
               <div className="border-b pb-4">
