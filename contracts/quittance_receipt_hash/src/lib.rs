@@ -7,11 +7,11 @@
 //! SHA-256, so the same fields produce the same digest on and off chain.
 //!
 //! The write side is the [`QuittanceAnchor`] Soroban contract: a wallet calls
-//! its `anchor` entry point to persist the invoice id, its fixed-width 32-byte
-//! invoice key (from `contracts/invoice_key`) and the canonical digest in
-//! instance storage. The key is also the event topic so logs can filter by a
-//! fixed-width topic. It is not wired into the Next.js or Express MVP demos in
-//! this PR.
+//! its `anchor` entry point to persist the invoice id and canonical digest.
+//! Each record is its own persistent ledger entry keyed by
+//! `(seller, invoice_id)` ([`DataKey::Anchor`]), so sellers cannot block each
+//! other and the contract instance does not grow with use. It is not wired
+//! into the Next.js or Express MVP demos.
 
 #![no_std]
 #![deny(missing_docs)]
@@ -31,7 +31,8 @@ mod hash;
 mod receipt;
 
 pub use crate::anchor::{
-    AnchorError, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor, DIGEST_LEN,
+    AnchorError, DataKey, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor, DIGEST_LEN,
+    TTL_EXTEND_TO, TTL_THRESHOLD,
 };
 pub use crate::domain::DomainSeparator;
 pub use crate::hash::{compute, compute_hex, ReceiptHash};

@@ -1,0 +1,64 @@
+name: contracts-fuzz
+
+# Coverage-guided fuzzing for contracts/quittance_receipt_hash (issue #1277).
+# Too slow for every PR; the same invariants run as bounded proptests in the
+# regular contracts workflow (tests/fuzz_invariants.rs).
+on:
+  schedule:
+    # Mondays 03:17 UTC.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: Seconds to fuzz each target
+        required: false
+        default: '600'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: cargo fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [decode_anchor_args, digest_encoding]
+    defaults:
+      run:
+        working-directory: contracts/quittance_receipt_hash
+    env:
+      MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '600' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts/quittance_receipt_hash/fuzz
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Fuzz ${{ matrix.target }}
+        # The first corpus dir is writable scratch space; the committed seeds
+        # are read from fuzz/corpus/<target>.
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus"
+          cargo +nightly fuzz run ${{ matrix.target }} \
+            "$RUNNER_TEMP/corpus" fuzz/corpus/${{ matrix.target }} \
+            -- -max_total_time="$MAX_TOTAL_TIME"
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: contracts/quittance_receipt_hash/fuzz/artifacts/
+          if-no-files-found: ignore

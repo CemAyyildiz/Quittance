@@ -25,4 +25,3 @@ soroban-sdk = { workspace = true, features = ["alloc"] }
 soroban-sdk = { workspace = true, features = ["alloc", "testutils"] }
 serde_json = "1.0"
 proptest = "1.6"
-invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

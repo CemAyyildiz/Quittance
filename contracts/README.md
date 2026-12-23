@@ -49,11 +49,13 @@ Crates using the shared key:
 | `issuer_rotation` | `IssuerV2` / `RotatedV2` storage keys and public API |
 | `settlement_batch_id` | batch invoices are `BytesN<32>` keys, sorted lexicographically by raw unsigned byte order |
 | `payer_allowlist_per_invoice` | `AllowlistV2(BytesN<32>)` storage keys and public API |
-| `quittance_receipt_hash` | anchor accepts the key alongside the id string, keys storage by `AnchorV2(BytesN<32>)` and emits the key as a fixed-width event topic |
 
 Each migrated crate keeps the legacy storage-key enum variant beside the new
 `V2` variant so old Symbol/String-keyed layouts cannot collide with the new
 keys. The backend invoice DTO exposes `invoiceKey` (hex) for every invoice.
+The receipt anchor in `quittance_receipt_hash` is not migrated: it is keyed by
+`(seller, invoice_id)` so each seller has its own anchor namespace, and it
+keeps the `anchor(seller, invoice_id, digest)` signature.
 `invoice_id_format_validator` only validates the fixed display format
 (`INV<10 digits><2 digit checksum>`); it does not define the on-chain identity
 and does not use `invoice_key`.

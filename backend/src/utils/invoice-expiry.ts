@@ -14,6 +14,7 @@
  */
 
 import { VerifyErrorCode } from './verify-errors';
+import logger from './log';
 
 /** How often the MVP sweep runs, mirroring `payment-monitor.service.ts`. */
 export const EXPIRY_SWEEP_INTERVAL_MS = 60_000;
@@ -121,7 +122,7 @@ export async function runExpirySweep(sweeper: ExpirySweeper): Promise<number> {
   try {
     return await sweeper.markExpiredInvoices();
   } catch (error) {
-    console.error('Invoice expiry sweep failed:', error);
+    logger.error('Invoice expiry sweep failed', { err: error });
     return 0;
   }
 }
