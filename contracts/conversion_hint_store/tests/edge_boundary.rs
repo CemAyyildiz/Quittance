@@ -1,6 +1,6 @@
 //! Edge and boundary case tests for `conversion-hint-store`.
 
-use conversion_hint_store::{validate_currency, validate_rate, validate_hint_entry};
+use conversion_hint_store::{validate_currency, validate_hint_entry, validate_rate};
 
 #[test]
 fn validate_currency_accepts_max_length() {
@@ -10,13 +10,19 @@ fn validate_currency_accepts_max_length() {
 
 #[test]
 fn validate_currency_rejects_empty() {
-    assert_eq!(validate_currency(""), Err(conversion_hint_store::ConversionHintError::InvalidCurrency));
+    assert_eq!(
+        validate_currency(""),
+        Err(conversion_hint_store::ConversionHintError::InvalidCurrency)
+    );
 }
 
 #[test]
 fn validate_currency_rejects_too_long() {
     let too_long = "A".repeat(13);
-    assert_eq!(validate_currency(&too_long), Err(conversion_hint_store::ConversionHintError::InvalidCurrency));
+    assert_eq!(
+        validate_currency(&too_long),
+        Err(conversion_hint_store::ConversionHintError::InvalidCurrency)
+    );
 }
 
 #[test]
@@ -40,16 +46,28 @@ fn validate_rate_accepts_large_values() {
 
 #[test]
 fn validate_hint_entry_rejects_invalid_from() {
-    assert_eq!(validate_hint_entry("", "XLM", 105000000), Err(conversion_hint_store::ConversionHintError::InvalidCurrency));
+    assert_eq!(
+        validate_hint_entry("", "XLM", 105000000),
+        Err(conversion_hint_store::ConversionHintError::InvalidCurrency)
+    );
 }
 
 #[test]
 fn validate_hint_entry_rejects_invalid_to() {
-    assert_eq!(validate_hint_entry("USD", "", 105000000), Err(conversion_hint_store::ConversionHintError::InvalidCurrency));
+    assert_eq!(
+        validate_hint_entry("USD", "", 105000000),
+        Err(conversion_hint_store::ConversionHintError::InvalidCurrency)
+    );
 }
 
 #[test]
 fn validate_hint_entry_rejects_invalid_rate() {
-    assert_eq!(validate_hint_entry("USD", "XLM", 0), Err(conversion_hint_store::ConversionHintError::InvalidRate));
-    assert_eq!(validate_hint_entry("USD", "XLM", -100), Err(conversion_hint_store::ConversionHintError::InvalidRate));
+    assert_eq!(
+        validate_hint_entry("USD", "XLM", 0),
+        Err(conversion_hint_store::ConversionHintError::InvalidRate)
+    );
+    assert_eq!(
+        validate_hint_entry("USD", "XLM", -100),
+        Err(conversion_hint_store::ConversionHintError::InvalidRate)
+    );
 }

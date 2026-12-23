@@ -13,9 +13,8 @@ and avoid floating-point rounding.
 > on-chain definition of "which bracket does this amount fall into, and what fee
 > does that bracket carry".
 
-This crate mirrors the standalone layout of the other `contracts/*` crates: its
-own `Cargo.toml`, its own `Cargo.lock`, and it is **not** added to the root
-`contracts/Cargo.toml` workspace `members` list.
+This crate is part of the shared `contracts/` workspace and uses its common
+lockfile, toolchain, and build checks.
 
 ## What it does
 

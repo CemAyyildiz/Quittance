@@ -6,7 +6,9 @@ use invoice_expiry_extend::{ExpiryExtender, ExtendError};
 #[test]
 fn a_second_extension_on_the_same_invoice_is_rejected() {
     let mut extender = ExpiryExtender::new();
-    extender.extend_expiry("INV-1", "GISSUER", 1_000, 2_000).unwrap();
+    extender
+        .extend_expiry("INV-1", "GISSUER", 1_000, 2_000)
+        .unwrap();
 
     let result = extender.extend_expiry("INV-1", "GISSUER", 2_000, 3_000);
 
@@ -24,7 +26,9 @@ fn a_decreasing_expiry_is_rejected() {
 #[test]
 fn a_rejected_second_extension_does_not_overwrite_the_original_record() {
     let mut extender = ExpiryExtender::new();
-    extender.extend_expiry("INV-1", "GISSUER", 1_000, 2_000).unwrap();
+    extender
+        .extend_expiry("INV-1", "GISSUER", 1_000, 2_000)
+        .unwrap();
     let _ = extender.extend_expiry("INV-1", "GOTHER_ISSUER", 2_000, 5_000);
 
     let record = extender.history("INV-1").unwrap();
