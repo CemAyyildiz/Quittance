@@ -4,8 +4,8 @@ A standalone Soroban contract for an administrator to suspend or reinstate
 seller addresses. Invoice-creation code can consult `is_suspended` or
 `is_allowed` before accepting an action.
 
-The primitive is intentionally isolated: it is not wired into Quittance's
-invoice flow and is not a member of the repository's root contract workspace.
+The primitive is intentionally isolated from Quittance's invoice flow, but is
+a member of the shared `contracts/` workspace.
 
 ## Public API
 

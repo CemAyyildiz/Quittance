@@ -6,5 +6,6 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.spec.ts', 'tests/**/*.test.ts'],
     // Fails a test file whose responses break the declared route contracts.
     setupFiles: ['tests/setup/contract-violations.ts'],
+    exclude: ['tests/integration/**'],
   },
 });

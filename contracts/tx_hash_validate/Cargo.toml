@@ -1,18 +1,16 @@
-[workspace]
-
 [package]
 name        = "tx-hash-validate"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Pure Soroban helper: validate 64-char hex transaction hashes for the Quittance ecosystem."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["rlib"]
 
 [dependencies]
-soroban-sdk = "25.0.0"
+soroban-sdk = { workspace = true }
 
 [dev-dependencies]
-soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+soroban-sdk = { workspace = true, features = ["testutils"] }

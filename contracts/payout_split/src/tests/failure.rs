@@ -31,8 +31,5 @@ fn negative_amount_panics() {
 
 #[test]
 fn negative_amount_is_an_error_for_the_pure_helper() {
-    assert_eq!(
-        apply_bps(-1, &[10_000]),
-        Err(SplitError::NegativeAmount)
-    );
+    assert_eq!(apply_bps(-1, &[10_000]), Err(SplitError::NegativeAmount));
 }

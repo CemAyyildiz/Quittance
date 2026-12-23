@@ -1,214 +1,177 @@
 /**
- * Tests for invoice PDF export (issue #989)
+ * Proof PDF download (issues #989, #1262): the frontend no longer renders the
+ * proof. It downloads the PDF the server renders from its stored invoice and
+ * saves it under the buildProofPdfFilename name.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { openInvoicePDF, generateInvoicePDF } from '../export';
 
-// Mock html2pdf.js
-const mockSave = vi.fn();
-const mockFrom = vi.fn(() => ({ save: mockSave }));
-const mockSet = vi.fn(() => ({ from: mockFrom }));
-const mockHtml2pdf = vi.fn(() => ({ set: mockSet }));
-
-vi.mock('html2pdf.js', () => ({
-  default: mockHtml2pdf,
+vi.mock('@/lib/api', () => ({
+  invoiceApi: {
+    downloadProofPdf: vi.fn(),
+    createProofLink: vi.fn(),
+  },
+  apiAbsoluteUrl: (path: string) => `https://api.example${path}`,
 }));
 
-describe('Invoice PDF Export (Issue #989)', () => {
-  const paidInvoice = {
-    id: 'test-invoice-123',
-    network: 'TESTNET',
-    amount: 100.50,
-    assetCode: 'XLM',
-    memo: 'TEST-MEMO-001',
-    status: 'PAID',
-    paymentTxHash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
-    sellerPublicKey: 'GTEST1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
-    payerPublicKey: 'GPAYER1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
-    customerName: 'Test Customer',
-    customerEmail: 'customer@example.com',
-    description: 'Test payment',
-    createdAt: '2024-01-01T00:00:00Z',
-    expiresAt: '2024-01-08T00:00:00Z',
-    paidAt: '2024-01-02T12:00:00Z',
-  };
+import { invoiceApi } from '@/lib/api';
+import {
+  createPayerProofLink,
+  hasProofPdf,
+  openInvoicePDF,
+  proofDownloadErrorMessage,
+  proofPdfCustomerEmail,
+} from '../export';
 
-  const paidInvoiceWithIssuer = {
-    ...paidInvoice,
-    assetCode: 'USDC',
-    assetIssuer: 'GISSUER1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
-  };
+const SELLER = 'GTEST1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
 
-  const unpaidInvoice = {
-    ...paidInvoice,
-    status: 'PENDING',
-    paymentTxHash: undefined,
-    payerPublicKey: undefined,
-    paidAt: undefined,
-  };
+const paidInvoice = {
+  id: 'test-invoice-123',
+  network: 'TESTNET',
+  amount: 100.5,
+  assetCode: 'XLM',
+  memo: 'TEST-MEMO-001',
+  status: 'PAID',
+  paymentTxHash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+  sellerPublicKey: SELLER,
+  payerPublicKey: 'GPAYER1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+  customerName: 'Test Customer',
+  customerEmail: 'customer@example.com',
+  createdAt: '2024-01-01T00:00:00Z',
+  expiresAt: '2024-01-08T00:00:00Z',
+  paidAt: '2024-01-02T12:00:00Z',
+};
+
+describe('openInvoicePDF', () => {
+  let anchor: HTMLAnchorElement;
+  let click: ReturnType<typeof vi.fn>;
+  const blob = new Blob(['%PDF-1.7'], { type: 'application/pdf' });
 
   beforeEach(() => {
     vi.clearAllMocks();
-    
-    // Mock document methods
-    document.createElement = vi.fn((tagName: string) => {
-      const element = {
-        innerHTML: '',
-        style: {},
-        remove: vi.fn(),
-      };
-      return element as any;
+    vi.useFakeTimers();
+    vi.mocked(invoiceApi.downloadProofPdf).mockResolvedValue(blob);
+    URL.createObjectURL = vi.fn(() => 'blob:proof');
+    URL.revokeObjectURL = vi.fn();
+    click = vi.fn();
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+      const element = createElement(tag);
+      if (tag === 'a') {
+        anchor = element as HTMLAnchorElement;
+        anchor.click = click;
+      }
+      return element;
     });
-
-    document.body.appendChild = vi.fn();
-    document.body.removeChild = vi.fn();
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it('uses the invoice verification network for the label and explorer link', () => {
-    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'PUBLIC');
-    const testnetPdf = generateInvoicePDF(paidInvoice);
-    expect(testnetPdf).toContain(
-      '<tr><td>Network</td><td style="font-size: 11px;">TESTNET</td></tr>',
-    );
-    expect(testnetPdf).toContain('/explorer/testnet/tx/');
-    expect(testnetPdf).not.toContain('/explorer/public/tx/');
+  it('downloads the server-rendered proof for the owning seller', async () => {
+    await openInvoicePDF(paidInvoice as any, { sellerPublicKey: SELLER });
 
-    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'TESTNET');
-    const publicPdf = generateInvoicePDF({ ...paidInvoice, network: 'PUBLIC' });
-    expect(publicPdf).toContain(
-      '<tr><td>Network</td><td style="font-size: 11px;">PUBLIC</td></tr>',
-    );
-    expect(publicPdf).toContain('/explorer/public/tx/');
-    expect(publicPdf).not.toContain('/explorer/testnet/tx/');
+    expect(invoiceApi.downloadProofPdf).toHaveBeenCalledWith('test-invoice-123', {
+      sellerPublicKey: SELLER,
+      includeCustomerEmail: undefined,
+    });
+    expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(anchor.href).toBe('blob:proof');
+    expect(document.body.contains(anchor)).toBe(false);
+
+    vi.runAllTimers();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:proof');
   });
 
-  it('does not guess a network from the hash when the invoice omits it', () => {
-    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'PUBLIC');
-    const { network: _network, ...invoiceWithoutNetwork } = paidInvoice;
-    const pdf = generateInvoicePDF(invoiceWithoutNetwork);
+  it('keeps the proof filename convention', async () => {
+    await openInvoicePDF({ ...paidInvoice, invoiceNumber: 'INV-99' } as any, { sellerPublicKey: SELLER });
+    expect(anchor.download).toBe('invoice-proof-INV-99-2024-01-02.pdf');
 
-    expect(pdf).toContain('<tr><td>Network</td><td style="font-size: 11px;">Unknown</td></tr>');
-    expect(pdf).not.toContain('/explorer/testnet/tx/');
-    expect(pdf).not.toContain('/explorer/public/tx/');
+    await openInvoicePDF(paidInvoice as any, { sellerPublicKey: SELLER });
+    expect(anchor.download).toBe('invoice-proof-test-invoice-123-2024-01-02.pdf');
   });
 
-  it('should only allow PDF generation for paid invoices', async () => {
-    await expect(openInvoicePDF(unpaidInvoice as any)).rejects.toThrow(
-      'PDF proof is only available for paid invoices'
-    );
+  it('passes the customer email opt-in through', async () => {
+    await openInvoicePDF(paidInvoice as any, { sellerPublicKey: SELLER, includeCustomerEmail: true });
+    expect(invoiceApi.downloadProofPdf).toHaveBeenCalledWith('test-invoice-123', {
+      sellerPublicKey: SELLER,
+      includeCustomerEmail: true,
+    });
   });
 
-  it('should generate PDF with filename including invoice number and UTC paid date', async () => {
-    await openInvoicePDF({ ...paidInvoice, invoiceNumber: 'INV-99' } as any);
+  it('is available for refunded invoices, not for unpaid ones', async () => {
+    await openInvoicePDF({ ...paidInvoice, status: 'REFUNDED' } as any, { sellerPublicKey: SELLER });
+    expect(invoiceApi.downloadProofPdf).toHaveBeenCalledTimes(1);
 
-    expect(mockSet).toHaveBeenCalledWith(
-      expect.objectContaining({
-        filename: 'invoice-proof-INV-99-2024-01-02.pdf',
-      })
-    );
+    await expect(
+      openInvoicePDF({ ...paidInvoice, status: 'PENDING' } as any, { sellerPublicKey: SELLER }),
+    ).rejects.toThrow('PDF proof is only available for paid invoices');
+    expect(hasProofPdf({ status: 'EXPIRED' })).toBe(false);
   });
 
-  it('should fall back to invoice id in filename when number is missing', async () => {
-    await openInvoicePDF(paidInvoice as any);
-
-    expect(mockSet).toHaveBeenCalledWith(
-      expect.objectContaining({
-        filename: `invoice-proof-${paidInvoice.id}-2024-01-02.pdf`,
-      })
-    );
+  it('refuses anyone but the owning seller without calling the API', async () => {
+    await expect(openInvoicePDF(paidInvoice as any)).rejects.toThrow('Only the invoice owner');
+    await expect(openInvoicePDF(paidInvoice as any, { sellerPublicKey: 'GOTHER' })).rejects.toThrow();
+    expect(invoiceApi.downloadProofPdf).not.toHaveBeenCalled();
   });
 
-  it('should include all required fields in PDF content', () => {
-    const pdfContent = generateInvoicePDF(paidInvoice as any);
+  it('propagates API failures and saves nothing', async () => {
+    vi.mocked(invoiceApi.downloadProofPdf).mockRejectedValue({ response: { status: 503 } });
+    await expect(openInvoicePDF(paidInvoice as any, { sellerPublicKey: SELLER })).rejects.toEqual({
+      response: { status: 503 },
+    });
+    expect(click).not.toHaveBeenCalled();
+  });
+});
 
-    // Check that all required fields are present
-    expect(pdfContent).toContain(paidInvoice.amount.toString());
-    expect(pdfContent).toContain(paidInvoice.assetCode);
-    expect(pdfContent).toContain(paidInvoice.memo);
-    expect(pdfContent).toContain(paidInvoice.paymentTxHash);
-    expect(pdfContent).toContain(paidInvoice.sellerPublicKey);
-    expect(pdfContent).toContain(paidInvoice.payerPublicKey);
+describe('createPayerProofLink', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('asks the server for a signed link as the owning seller', async () => {
+    vi.mocked(invoiceApi.createProofLink).mockResolvedValue({
+      success: true,
+      data: { token: 't', path: '/api/invoices/test-invoice-123/proof.pdf?token=t', expiresAt: '2024-01-09T00:00:00.000Z' },
+    });
+    const link = await createPayerProofLink(paidInvoice, SELLER);
+    expect(invoiceApi.createProofLink).toHaveBeenCalledWith('test-invoice-123', { sellerPublicKey: SELLER });
+    expect(link).toEqual({
+      url: 'https://api.example/api/invoices/test-invoice-123/proof.pdf?token=t',
+      expiresAt: '2024-01-09T00:00:00.000Z',
+    });
   });
 
-  it('should render the optional client name escaped in the proof', () => {
-    const pdfContent = generateInvoicePDF({
-      ...paidInvoice,
-      customerName: '<script>alert("x")</script>',
-    } as any);
-
-    expect(pdfContent).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+  it('prefers the absolute URL the server returns', async () => {
+    vi.mocked(invoiceApi.createProofLink).mockResolvedValue({
+      success: true,
+      data: { token: 't', path: '/p', url: 'https://public.example/p', expiresAt: 'x' },
+    });
+    expect((await createPayerProofLink(paidInvoice, SELLER)).url).toBe('https://public.example/p');
   });
 
-  it('should include Stellar Expert link for paid invoices', () => {
-    const pdfContent = generateInvoicePDF(paidInvoice as any);
-
-    // Should contain Stellar Expert link
-    expect(pdfContent).toContain('stellar.expert');
-    expect(pdfContent).toContain('blockchain-info');
-    expect(pdfContent).toContain('Payment Verified');
+  it('is for the owning seller and paid invoices only', async () => {
+    await expect(createPayerProofLink(paidInvoice, 'GOTHER')).rejects.toThrow();
+    await expect(createPayerProofLink({ ...paidInvoice, status: 'PENDING' }, SELLER)).rejects.toThrow();
+    expect(invoiceApi.createProofLink).not.toHaveBeenCalled();
   });
+});
 
-  it('should include asset issuer when present and asset is non-native', () => {
-    const pdfContent = generateInvoicePDF(paidInvoiceWithIssuer as any);
-
-    expect(pdfContent).toContain('USDC');
-    expect(pdfContent).toContain(paidInvoiceWithIssuer.assetIssuer);
-    expect(pdfContent).toContain('Asset Issuer');
+describe('proofDownloadErrorMessage', () => {
+  it('explains the API status', () => {
+    expect(proofDownloadErrorMessage({ response: { status: 503 } })).toMatch(/Try again/);
+    expect(proofDownloadErrorMessage({ response: { status: 410 } })).toMatch(/expired/);
+    expect(proofDownloadErrorMessage({ response: { status: 409 } })).toMatch(/no on-chain payment/);
+    expect(proofDownloadErrorMessage(new Error('network'))).toBe('Could not download the payment proof.');
   });
+});
 
-  it('should not include asset issuer for native XLM', () => {
-    const pdfContent = generateInvoicePDF(paidInvoice as any);
-
-    expect(pdfContent).toContain('XLM');
-    expect(pdfContent).not.toContain('Asset Issuer');
-  });
-
-  it('should handle missing payer name and email gracefully', () => {
-    const invoiceWithoutPayerInfo = {
-      ...paidInvoice,
-      payerName: undefined,
-      payerEmail: undefined,
-    };
-
-    const pdfContent = generateInvoicePDF(invoiceWithoutPayerInfo as any);
-
-    // Should not render undefined
-    expect(pdfContent).not.toContain('undefined');
-    // Should still have payer address
-    expect(pdfContent).toContain(paidInvoice.payerPublicKey);
-  });
-
-  it('should wrap long addresses within page boundaries', () => {
-    const pdfContent = generateInvoicePDF(paidInvoice as any);
-
-    // Check that word-break: break-all is applied to long addresses
-    expect(pdfContent).toContain('word-break: break-all');
-  });
-
-  it('should not trigger popup (use direct download)', async () => {
-    await openInvoicePDF(paidInvoice as any);
-
-    // html2pdf's save method should be called (downloads directly)
-    expect(mockSave).toHaveBeenCalled();
-  });
-
-  it('should create temporary container off-screen during PDF generation', async () => {
-    await openInvoicePDF(paidInvoice as any);
-
-    expect(document.createElement).toHaveBeenCalledWith('div');
-    expect(document.body.appendChild).toHaveBeenCalled();
-    expect(document.body.removeChild).toHaveBeenCalled();
-  });
-
-  it('should cleanup temporary container even if PDF generation fails', async () => {
-    mockSave.mockRejectedValueOnce(new Error('PDF generation failed'));
-
-    await expect(openInvoicePDF(paidInvoice as any)).rejects.toThrow();
-    
-    expect(document.body.removeChild).toHaveBeenCalled();
+describe('proofPdfCustomerEmail (Issue #1146)', () => {
+  it('returns a usable email and drops blank or literal null values', () => {
+    expect(proofPdfCustomerEmail(' client@example.com ')).toBe('client@example.com');
+    expect(proofPdfCustomerEmail('')).toBe('');
+    expect(proofPdfCustomerEmail('null')).toBe('');
+    expect(proofPdfCustomerEmail('undefined')).toBe('');
+    expect(proofPdfCustomerEmail(null)).toBe('');
   });
 });

@@ -1,18 +1,16 @@
-[workspace]
-
 [package]
 name = "currency-decimals-registry"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Admin-managed currency decimals registry for Soroban"
-license = "MIT"
-publish = false
+license.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-soroban-sdk = "25.0.0"
+soroban-sdk = { workspace = true }
 
 [dev-dependencies]
-soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+soroban-sdk = { workspace = true, features = ["testutils"] }

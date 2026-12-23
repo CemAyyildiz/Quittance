@@ -46,7 +46,9 @@ export interface StartServerOptions {
   installProcessHandlers?: boolean;
   /** Called with the exit code at the end of shutdown. Default process.exit. */
   exit?: (code: number) => void;
-  /** Extra closers run during shutdown (e.g. SSE streams). */
+  /** Closers run before the HTTP server drains (e.g. SSE streams, which never end on their own). */
+  preDrainHooks?: ShutdownHook[];
+  /** Extra closers run during shutdown, after the drain. */
   shutdownHooks?: ShutdownHook[];
   /** Called once listening (used for the startup banner). */
   onListening?: (port: number) => void;
@@ -84,6 +86,7 @@ export function startServer(app: Application, options: StartServerOptions): Runn
   const deadlineMs = options.drainDeadlineMs ?? shutdownDeadlineFromEnv();
   const exit = options.exit ?? ((code: number) => process.exit(code));
   const hooks = options.shutdownHooks ?? [];
+  const preDrainHooks = options.preDrainHooks ?? [];
   const installHandlers = options.installProcessHandlers ?? true;
 
   // Runner is created up front (leadership resolved lazily below) so the
@@ -125,6 +128,14 @@ export function startServer(app: Application, options: StartServerOptions): Runn
 
       const started = Date.now();
       const remaining = () => Math.max(0, deadlineMs - (Date.now() - started));
+
+      for (const hook of preDrainHooks) {
+        try {
+          await hook();
+        } catch (error) {
+          logger.warn('Shutdown hook failed', errorFields(error));
+        }
+      }
 
       // Stop accepting connections; close() resolves once in-flight requests
       // are done. Idle keep-alive sockets would otherwise hold it open until

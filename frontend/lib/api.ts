@@ -44,6 +44,20 @@ export async function importInvoiceBackup(
   return data(api.post('/invoices/import', invoices, { params: { sellerPublicKey } }));
 }
 
+/**
+ * Server-sent event stream URLs (see useInvoiceEvents). Null under the mock
+ * API, which has no streams: the hook then falls back to slow polling.
+ */
+export function invoiceEventsUrl(invoiceId: string): string | null {
+  if (USE_MOCK_API || !invoiceId) return null;
+  return `${API_URL}/invoices/${encodeURIComponent(invoiceId)}/events`;
+}
+
+export function sellerEventsUrl(sellerPublicKey: string | null | undefined): string | null {
+  if (USE_MOCK_API || !sellerPublicKey) return null;
+  return `${API_URL}/events?sellerPublicKey=${encodeURIComponent(sellerPublicKey)}`;
+}
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -51,6 +65,14 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/** Absolute URL for an API path such as `/api/invoices/x/proof.pdf?token=...`. */
+export function apiAbsoluteUrl(path: string): string {
+  const base = /^https?:\/\//i.test(API_URL)
+    ? API_URL
+    : `${typeof window !== 'undefined' ? window.location.origin : 'http://localhost'}${API_URL}`;
+  return new URL(path, base).toString();
+}
 
 const realInvoiceApi: InvoiceApi = {
   create: (body, options) =>
@@ -81,6 +103,25 @@ const realInvoiceApi: InvoiceApi = {
   getProofDigest: (id, sellerPublicKey) =>
     data(api.get(invoicePath(id, '/proof-digest'), { params: { sellerPublicKey } })),
 
+  /**
+   * The server-rendered proof PDF (paid or refunded invoices): the owning
+   * seller passes their key, anyone else a signed token from createProofLink.
+   */
+  downloadProofPdf: async (id, access) => {
+    const params =
+      'token' in access
+        ? { token: access.token }
+        : {
+            sellerPublicKey: access.sellerPublicKey,
+            ...(access.includeCustomerEmail ? { includeCustomerEmail: 'true' } : {}),
+          };
+    const response = await api.get(invoicePath(id, '/proof.pdf'), { params, responseType: 'blob' });
+    return response.data as Blob;
+  },
+
+  /** A signed, expiring link to the proof PDF. */
+  createProofLink: (id, body = {}) => data(api.post(invoicePath(id, '/proof-link'), body)),
+
   prepareAnchorProof: (id, digest, sellerPublicKey) =>
     data(api.post(invoicePath(id, '/anchor/prepare'), { digest, sellerPublicKey } satisfies Api.PrepareAnchorBody)),
 
@@ -93,6 +134,13 @@ const realInvoiceApi: InvoiceApi = {
 
   markUncollectible: (id, sellerPublicKey) =>
     data(api.post(invoicePath(id, '/uncollectible'), { sellerPublicKey } satisfies Api.MarkUncollectibleBody)),
+
+  /**
+   * Queue an email for this invoice (202 with the message id). Fails with
+   * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
+   * fall back to a mailto: link.
+   */
+  sendEmail: (id, body) => data(api.post(invoicePath(id, '/send'), body)),
 
   extendExpiry: (id, body) => data(api.post(invoicePath(id, '/extend-expiry'), body)),
 

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { importInvoiceBackup, invoiceApi } from '@/lib/api';
+import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import WalletConnect from '@/components/WalletConnect';
@@ -26,6 +27,7 @@ import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { getInvoiceReminder } from '@/lib/mailtoProof';
 
 const PAGE_SIZE = 50;
+const STATUS_FILTERS = ['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'];
 
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();
@@ -36,7 +38,31 @@ export default function DashboardPage() {
   const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
   const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [filter, setFilter] = useState<string>('all');
+  const filterKey = connected && publicKey ? `quittance:dashboard:status:${publicKey}` : null;
+  const [selection, setSelection] = useState<{ key: string | null; status: string }>({
+    key: null, status: 'all',
+  });
+  const filter = selection.key === filterKey ? selection.status : 'all';
+
+  useEffect(() => {
+    let status = 'all';
+    try {
+      const value = filterKey && localStorage.getItem(filterKey);
+      if (value && STATUS_FILTERS.includes(value)) status = value;
+    } catch {
+      // Storage may be unavailable in private browsing.
+    }
+    setSelection({ key: filterKey, status });
+  }, [filterKey]);
+
+  function setFilter(status: string) {
+    setSelection({ key: filterKey, status });
+    try {
+      if (filterKey) localStorage.setItem(filterKey, status);
+    } catch {
+      // Keep filtering in memory when storage is disabled.
+    }
+  }
   const [assetCode, setAssetCode] = useState('');
   const [createdFrom, setCreatedFrom] = useState('');
   const [createdTo, setCreatedTo] = useState('');
@@ -66,7 +92,7 @@ export default function DashboardPage() {
     const sellerPublicKey = publicKey;
     const requestId = ++loadRequestId.current;
     try {
-      // Keep the invoice cards mounted during the three-second refresh so a
+      // Keep the invoice cards mounted during a live refresh so a
       // confirmation dialog is not torn down before the seller can answer it.
       if (!silent) {
         setLoading(true);
@@ -140,13 +166,35 @@ export default function DashboardPage() {
     loadPage(undefined);
   }, [connected, publicKey, filter, loadPage]);
 
-  useEffect(() => {
-    if (!connected || !publicKey) return;
-    const intervalId = setInterval(() => {
-      void loadPage(cursorStack[pageIndex], true);
-    }, 3000);
-    return () => clearInterval(intervalId);
-  }, [connected, publicKey, cursorStack, pageIndex, loadPage]);
+  // Live updates for every invoice of this seller. A change reloads the page
+  // being viewed (and the stats) once, coalescing bursts such as an expiry
+  // sweep; slow polling is used only while the stream cannot be opened.
+  const currentCursor = useRef<string | undefined>(undefined);
+  currentCursor.current = cursorStack[pageIndex];
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current) return;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      void loadPage(currentCursor.current, true);
+    }, 250);
+  }, [loadPage]);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    },
+    [loadPage],
+  );
+
+  useInvoiceEvents({
+    url: sellerEventsUrl(publicKey),
+    enabled: connected && Boolean(publicKey),
+    // Also on (re)connect: anything that changed while disconnected is caught.
+    onSnapshot: scheduleRefresh,
+    onEvent: scheduleRefresh,
+    poll: () => loadPage(currentCursor.current, true),
+  });
 
   // Filter and search the invoices on the current page
   useEffect(() => {
@@ -524,7 +572,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2 flex-wrap">
-              {['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'].map((status) => (
+              {STATUS_FILTERS.map((status) => (
                 <button
                   key={status}
                   onClick={() => setFilter(status)}

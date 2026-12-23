@@ -38,10 +38,22 @@ const { getContractViolations, getExercisedResponses, routeKey } = await import(
 const { serializeOpenApiDocument } = await import('../src/openapi/build-document');
 
 /**
- * Routes allowed to exist without a definition. Empty on purpose: /metrics
- * (#1278) and the live/ready probes (#1279) now have definitions too.
+ * Routes allowed to exist without a definition. /metrics (#1278) and the
+ * live/ready probes (#1279) have definitions. The routes below landed beside
+ * this work and still need one: server-sent event streams (#1259), the binary
+ * proof PDF and its signed link (#1262), and the email unsubscribe and
+ * preference routes (#1261).
  */
-const PENDING_DEFINITION_ALLOWLIST = new Set<string>([]);
+const PENDING_DEFINITION_ALLOWLIST = new Set<string>([
+  'GET /api/invoices/:id/events',
+  'GET /api/events',
+  'GET /api/invoices/:id/proof.pdf',
+  'POST /api/invoices/:id/proof-link',
+  'GET /api/email/unsubscribe',
+  'POST /api/email/unsubscribe',
+  'GET /api/email/preferences',
+  'PUT /api/email/preferences',
+]);
 
 /** Mount prefix of a router layer, from Express 4's generated regexp. */
 function mountPath(layer: any): string {

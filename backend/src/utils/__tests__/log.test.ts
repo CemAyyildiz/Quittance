@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { Keypair } from '@stellar/stellar-sdk';
 import logger, { errorFields, redact, runWithLogContext, serializeError } from '../log';
 
 const callLog = (level: 'info' | 'warn' | 'error', ...args: Parameters<typeof logger.info>): string => {
@@ -137,7 +138,7 @@ describe('log secret sanitization', () => {
   });
 });
 describe('log redaction of nested values and value shapes', () => {
-  const SEED = 'SBZVMB74Z76QZ3ZOY7UTDFYKMEGKW5XFJEB6PFKBF4UYSSWHG4EDH7PY';
+  const SEED = Keypair.random().secret();
 
   it('redacts sensitive value shapes wherever they appear', () => {
     const parsed = JSON.parse(

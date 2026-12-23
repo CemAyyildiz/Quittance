@@ -525,12 +525,25 @@ export const sendInvoice = defineRoute({
   method: 'post',
   path: '/api/invoices/:id/send',
   operationId: 'sendInvoice',
-  summary: 'Email the invoice to its customer (SMTP)',
+  summary: 'Queue an invoice email to its customer (owner only)',
+  description:
+    'Queues the email in the outbox and answers 202 without waiting on SMTP. Repeating the request returns the same message unless `resend` is true.',
   tags: TAGS,
   params: invoiceIdParams,
   responses: {
-    200: { description: 'Sent.', schema: z.object({ success: z.literal(true), message: z.string() }) },
-    ...errors(400, 404, 500),
+    202: {
+      description: 'Queued.',
+      schema: z.object({
+        success: z.literal(true),
+        data: z.object({
+          messageId: z.string(),
+          template: z.string(),
+          status: z.string(),
+          duplicate: z.boolean(),
+        }),
+      }),
+    },
+    ...errors(400, 404, 409, 429, 500, 503),
   },
 });
 

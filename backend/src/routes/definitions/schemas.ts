@@ -186,6 +186,7 @@ const ERROR_DESCRIPTIONS: Record<number, string> = {
   409: 'Conflict with the current state.',
   429: 'Rate limit exceeded.',
   500: 'Unexpected server error.',
+  503: 'Service unavailable.',
 };
 
 /** Error responses for the given statuses, all using the shared envelope. */

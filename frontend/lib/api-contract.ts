@@ -43,6 +43,13 @@ export interface InvoiceApi {
   markUncollectible(id: string, sellerPublicKey: string): Promise<Api.MarkUncollectibleResponse>;
   extendExpiry(id: string, data: Api.ExtendInvoiceExpiryBody): Promise<Api.ExtendInvoiceExpiryResponse>;
   refund(id: string, data: Api.RefundInvoiceBody): Promise<Api.RefundInvoiceResponse>;
+  /** Server-rendered proof PDF: the owning seller's key, or a signed payer token. */
+  downloadProofPdf(
+    id: string,
+    access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
+  ): Promise<Blob>;
+  createProofLink(id: string, data?: { sellerPublicKey?: string; ttlSeconds?: number }): Promise<ProofLinkResponse>;
+  sendEmail(id: string, data: SendInvoiceEmailBody): Promise<SendInvoiceEmailResponse>;
   verify(
     id: string,
     txHash: string,
@@ -66,3 +73,19 @@ export interface StellarApi {
 export type HealthCheck = () => Promise<Partial<Api.GetHealthResponse>>;
 
 export type ImportInvoiceBackupResponse = Api.ImportInvoicesResponse;
+
+export interface ProofLinkResponse {
+  success: true;
+  data: { token: string; path: string; url?: string; expiresAt: string };
+}
+
+export interface SendInvoiceEmailBody {
+  sellerPublicKey: string;
+  template?: 'invoice_issued' | 'payment_reminder' | 'receipt';
+  resend?: boolean;
+}
+
+export interface SendInvoiceEmailResponse {
+  success: true;
+  data: { messageId: string; template: string; status: string; duplicate: boolean };
+}

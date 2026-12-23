@@ -94,10 +94,17 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
   });
 });
 
-/** Per-job status and storage latency; empty jobs when no runner started. */
+/**
+ * Per-job status and storage latency; empty jobs when no runner started.
+ * This route is public, so raw database and job error text stays in the logs
+ * and is never part of the response.
+ */
 async function jobAndStorageFields() {
-  const storage = await checkStorage();
-  const jobs = runtime.runner?.getStatus() ?? [];
+  const { error: _storageError, ...storage } = await checkStorage();
+  const jobs = (runtime.runner?.getStatus() ?? []).map((job) => ({
+    ...job,
+    lastError: job.lastError ? 'Last run failed; see the server logs' : null,
+  }));
   return {
     shuttingDown: runtime.shuttingDown,
     storage,
