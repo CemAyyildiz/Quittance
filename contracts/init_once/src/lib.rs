@@ -38,43 +38,32 @@ impl InitOnce {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::Env;
+    use soroban_sdk::{testutils::Address as _, Env};
 
     #[test]
     fn test_first_init_succeeds() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, InitOnce);
-        let client = InitOnceClient::new(&env, &contract_id);
-
         let admin = Address::generate(&env);
-        client.__constructor(&admin);
+        let contract_id = env.register(InitOnce, (&admin,));
+        let client = InitOnceClient::new(&env, &contract_id);
 
         assert!(client.is_initialized());
         assert_eq!(client.admin(), admin);
     }
 
     #[test]
-    #[should_panic(expected = "already initialized")]
-    fn test_double_init_fails() {
+    fn test_constructor_is_scoped_to_each_deployment() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, InitOnce);
-        let client = InitOnceClient::new(&env, &contract_id);
-
-        let admin = Address::generate(&env);
-        client.__constructor(&admin);
-        client.__constructor(&admin);
-    }
-
-    #[test]
-    #[should_panic(expected = "already initialized")]
-    fn test_double_init_fails_with_different_admin() {
-        let env = Env::default();
-        let contract_id = env.register_contract(None, InitOnce);
-        let client = InitOnceClient::new(&env, &contract_id);
-
         let admin_a = Address::generate(&env);
         let admin_b = Address::generate(&env);
-        client.__constructor(&admin_a);
-        client.__constructor(&admin_b);
+        let contract_a = env.register(InitOnce, (&admin_a,));
+        let contract_b = env.register(InitOnce, (&admin_b,));
+        let client_a = InitOnceClient::new(&env, &contract_a);
+        let client_b = InitOnceClient::new(&env, &contract_b);
+
+        assert!(client_a.is_initialized());
+        assert!(client_b.is_initialized());
+        assert_eq!(client_a.admin(), admin_a);
+        assert_eq!(client_b.admin(), admin_b);
     }
 }

@@ -1,0 +1,90 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import DashboardPage from '../dashboard/page';
+import { invoiceApi } from '@/lib/api';
+import { useWalletStore } from '@/lib/store';
+
+const SELLER = 'GSELLER';
+const OTHER_SELLER = 'GOTHER';
+
+const invoices = [
+  { id: 'rent', memo: 'Rent for April', sellerPublicKey: SELLER },
+  { id: 'consulting', memo: 'Consulting', sellerPublicKey: SELLER },
+  { id: 'foreign-rent', memo: 'Rent for May', sellerPublicKey: OTHER_SELLER },
+].map((invoice) => ({ ...invoice, status: 'PENDING', amount: 1, assetCode: 'XLM' }));
+
+vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
+  invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
+}));
+vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/components/InvoiceCard', () => ({
+  default: ({ invoice }: { invoice: { id: string } }) => <div>{invoice.id}</div>,
+}));
+vi.mock('@/components/WalletConnect', () => ({ default: () => null }));
+vi.mock('@/components/UserProfile', () => ({ default: () => null }));
+vi.mock('@/components/TransactionHistory', () => ({ default: () => null }));
+vi.mock('@/components/NetworkBadge', () => ({ default: () => null }));
+vi.mock('@/components/InvoiceBackupExport', () => ({ default: () => null }));
+
+afterEach(cleanup);
+
+describe('dashboard search', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useWalletStore).mockReturnValue({ connected: true, publicKey: SELLER } as never);
+    vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
+    vi.mocked(invoiceApi.getAll).mockImplementation(
+      async (params) =>
+        ({
+          // Include the other seller to check that the dashboard also scopes displayed rows.
+          data: invoices.filter(
+            (invoice) =>
+              !params?.search || invoice.memo.toLowerCase().includes(params.search.toLowerCase()),
+          ),
+          pagination: {},
+        }) as never,
+    );
+  });
+
+  it('searches at two characters for the connected seller and restores the list when cleared', async () => {
+    render(<DashboardPage />);
+    expect(await screen.findByText('rent')).toBeInTheDocument();
+    expect(screen.getByText('consulting')).toBeInTheDocument();
+    expect(screen.queryByText('foreign-rent')).not.toBeInTheDocument();
+
+    const search = screen.getByRole('textbox', { name: 'Search invoices' });
+    fireEvent.change(search, { target: { value: 'r' } });
+    expect(screen.getByText('Type at least 2 characters to search.')).toBeInTheDocument();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(invoiceApi.getAll).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(invoiceApi.getAll).mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ sellerPublicKey: SELLER, search: undefined }),
+    );
+
+    fireEvent.change(search, { target: { value: 're' } });
+    await waitFor(() =>
+      expect(vi.mocked(invoiceApi.getAll).mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ sellerPublicKey: SELLER, search: 're' }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText('consulting')).not.toBeInTheDocument());
+    expect(screen.getByText('rent')).toBeInTheDocument();
+    expect(screen.queryByText('foreign-rent')).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '' } });
+    await waitFor(() =>
+      expect(vi.mocked(invoiceApi.getAll).mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ sellerPublicKey: SELLER, search: undefined }),
+      ),
+    );
+    expect(await screen.findByText('consulting')).toBeInTheDocument();
+    expect(screen.getByText('rent')).toBeInTheDocument();
+    expect(screen.queryByText('foreign-rent')).not.toBeInTheDocument();
+  });
+});

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { importInvoiceBackup, invoiceApi } from '@/lib/api';
+import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import WalletConnect from '@/components/WalletConnect';
@@ -26,6 +27,7 @@ import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { getInvoiceReminder } from '@/lib/mailtoProof';
 
 const PAGE_SIZE = 50;
+const STATUS_FILTERS = ['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'];
 
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();
@@ -34,8 +36,33 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
+  const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [filter, setFilter] = useState<string>('all');
+  const filterKey = connected && publicKey ? `quittance:dashboard:status:${publicKey}` : null;
+  const [selection, setSelection] = useState<{ key: string | null; status: string }>({
+    key: null, status: 'all',
+  });
+  const filter = selection.key === filterKey ? selection.status : 'all';
+
+  useEffect(() => {
+    let status = 'all';
+    try {
+      const value = filterKey && localStorage.getItem(filterKey);
+      if (value && STATUS_FILTERS.includes(value)) status = value;
+    } catch {
+      // Storage may be unavailable in private browsing.
+    }
+    setSelection({ key: filterKey, status });
+  }, [filterKey]);
+
+  function setFilter(status: string) {
+    setSelection({ key: filterKey, status });
+    try {
+      if (filterKey) localStorage.setItem(filterKey, status);
+    } catch {
+      // Keep filtering in memory when storage is disabled.
+    }
+  }
   const [assetCode, setAssetCode] = useState('');
   const [createdFrom, setCreatedFrom] = useState('');
   const [createdTo, setCreatedTo] = useState('');
@@ -56,12 +83,20 @@ export default function DashboardPage() {
     setPaymentOrigin(window.location.origin);
   }, []);
 
-  const loadPage = useCallback(async (cursor?: string) => {
+  useEffect(() => {
+    setIncludeCustomerEmailInCsv(false);
+  }, [publicKey]);
+
+  const loadPage = useCallback(async (cursor?: string, silent = false) => {
     if (!publicKey) return;
     const sellerPublicKey = publicKey;
     const requestId = ++loadRequestId.current;
     try {
-      setLoading(true);
+      // Keep the invoice cards mounted during a live refresh so a
+      // confirmation dialog is not torn down before the seller can answer it.
+      if (!silent) {
+        setLoading(true);
+      }
       setLoadError(false);
       const [invoicesResult, statsResult] = await Promise.all([
         invoiceApi.getAll({
@@ -131,13 +166,35 @@ export default function DashboardPage() {
     loadPage(undefined);
   }, [connected, publicKey, filter, loadPage]);
 
-  useEffect(() => {
-    if (!connected || !publicKey) return;
-    const intervalId = setInterval(() => {
-      void loadPage(cursorStack[pageIndex]);
-    }, 3000);
-    return () => clearInterval(intervalId);
-  }, [connected, publicKey, cursorStack, pageIndex, loadPage]);
+  // Live updates for every invoice of this seller. A change reloads the page
+  // being viewed (and the stats) once, coalescing bursts such as an expiry
+  // sweep; slow polling is used only while the stream cannot be opened.
+  const currentCursor = useRef<string | undefined>(undefined);
+  currentCursor.current = cursorStack[pageIndex];
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current) return;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      void loadPage(currentCursor.current, true);
+    }, 250);
+  }, [loadPage]);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    },
+    [loadPage],
+  );
+
+  useInvoiceEvents({
+    url: sellerEventsUrl(publicKey),
+    enabled: connected && Boolean(publicKey),
+    // Also on (re)connect: anything that changed while disconnected is caught.
+    onSnapshot: scheduleRefresh,
+    onEvent: scheduleRefresh,
+    poll: () => loadPage(currentCursor.current, true),
+  });
 
   // Filter and search the invoices on the current page
   useEffect(() => {
@@ -203,17 +260,19 @@ export default function DashboardPage() {
   const handleExportCSV = async (type: 'paid' | 'all') => {
     if (!publicKey || exporting !== null) return;
 
+    const includeCustomerEmail = includeCustomerEmailInCsv;
     setExporting(type);
     try {
       const status = type === 'paid' ? 'PAID' : undefined;
       const exported = await loadInvoicesForExport(status);
+      const downloadOptions = { sellerPublicKey: publicKey, includeCustomerEmail };
 
       if (type === 'paid') {
         const paid = exported.filter((invoice) => invoice.status === 'PAID');
-        downloadPaidInvoiceCSV(paid, publicKey);
+        downloadPaidInvoiceCSV(paid, downloadOptions);
         toast.success(`Exported ${paid.length} paid invoices to CSV`);
       } else {
-        downloadAllInvoicesCSV(exported, publicKey);
+        downloadAllInvoicesCSV(exported, downloadOptions);
         toast.success(`Exported ${exported.length} invoices to CSV`);
       }
     } catch (error) {
@@ -221,6 +280,7 @@ export default function DashboardPage() {
       toast.error('Failed to export invoices');
     } finally {
       setExporting(null);
+      setIncludeCustomerEmailInCsv(false);
     }
   };
 
@@ -453,6 +513,15 @@ export default function DashboardPage() {
                   </p>
                 )}
               </div>
+              <label className="flex items-center gap-2 text-sm whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={includeCustomerEmailInCsv}
+                  onChange={(event) => setIncludeCustomerEmailInCsv(event.target.checked)}
+                  disabled={exporting !== null}
+                />
+                Include customer emails in this CSV
+              </label>
               <button
                 type="button"
                 onClick={() => void handleExportCSV('paid')}
@@ -503,7 +572,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2 flex-wrap">
-              {['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'].map((status) => (
+              {STATUS_FILTERS.map((status) => (
                 <button
                   key={status}
                   onClick={() => setFilter(status)}
@@ -532,22 +601,22 @@ export default function DashboardPage() {
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created from
+                Created from (UTC)
                 <input
                   type="date"
                   value={createdFrom}
                   onChange={(event) => setCreatedFrom(event.target.value)}
-                  aria-label="Created from"
+                  aria-label="Created from (UTC)"
                   className="input mt-1 w-full"
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created to
+                Created to (UTC)
                 <input
                   type="date"
                   value={createdTo}
                   onChange={(event) => setCreatedTo(event.target.value)}
-                  aria-label="Created to"
+                  aria-label="Created to (UTC)"
                   className="input mt-1 w-full"
                 />
               </label>
@@ -664,7 +733,10 @@ export default function DashboardPage() {
                             )}
                           </div>
                         )}
-                        <InvoiceCard invoice={invoice} />
+                        <InvoiceCard
+                          invoice={invoice}
+                          onUpdated={() => loadPage(cursorStack[pageIndex])}
+                        />
                       </div>
                     );
                   })}

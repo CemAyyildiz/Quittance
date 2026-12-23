@@ -3,6 +3,7 @@ import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
   memoByteLengthSchema,
@@ -45,6 +46,7 @@ import {
 import {
   checkTransactionTimeBounds,
   feeBumpWrapsOnlyPayment,
+  invoicePaymentOperation,
   isFeeBumpTransaction,
   isNestedFeeBump,
   isSelfPayment,
@@ -61,13 +63,21 @@ import {
   getAnchorContractId,
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
+import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
-import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
+import { isSmtpConfigured } from './utils/smtp';
+import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { createSellerAuthRouter } from './routes/seller-auth';
 import { loadAuthConfig } from './services/auth.service';
+import invoiceEvents from './events/invoice-event-bus';
+import { createInvoiceEventRouter } from './events/invoice-event-stream';
+import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
+import { pool } from './config/database';
 import {
   IDEMPOTENCY_KEY_HEADER,
+  IdempotencyConflictError,
+  buildIdempotencyFingerprint,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
@@ -79,6 +89,18 @@ const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 const app: Application = express();
 const PORT = process.env.PORT || 3001;
+
+// Behind a reverse proxy (deploy/vps/nginx-quittance-api.conf), set
+// TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
+// rather than the proxy's. Per-client limits (rate limits, event-stream
+// connection caps) are keyed on it.
+if (process.env.TRUST_PROXY) {
+  const raw = process.env.TRUST_PROXY;
+  app.set(
+    'trust proxy',
+    raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
+  );
+}
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
 const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
 
@@ -122,6 +144,28 @@ app.get('/', (req: Request, res: Response) => {
     smtp: isSmtpConfigured(),
   });
 });
+
+// Server-sent invoice events (issue #1259): GET /api/invoices/:id/events
+// (public DTO fields only) and GET /api/events (one seller's invoices).
+const { router: invoiceEventRouter, hub: invoiceEventHub } = createInvoiceEventRouter<Invoice>({
+  bus: invoiceEvents,
+  getInvoice: (id) => invoiceService.getInvoiceById(id),
+  expireIfDue: (invoice) => invoiceService.expireIfDue(invoice),
+  toPublicDTO: (invoice) => toInvoiceDTO(invoice),
+  toSellerDTO: (invoice) => toInvoiceDTO(invoice, { includePrivateContacts: true }),
+  getSellerSnapshot: async (seller) => ({
+    stats: (await invoiceService.getInvoiceStats(seller))[0] ?? {},
+  }),
+  // The MVP has no seller session yet: seller routes identify the seller by
+  // public key, and this stream follows the same model. Replace this one
+  // function when a real session (#1214 follow-ups) exists.
+  authenticateSeller: (req) => {
+    const parsed = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
+    return parsed.success ? parsed.data : null;
+  },
+});
+app.use('/api', invoiceEventRouter);
+export { invoiceEventHub };
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
@@ -185,11 +229,18 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     let invoice: any;
     let replayed = false;
     if (parsedKey.key) {
+      const fingerprint = buildIdempotencyFingerprint({
+        amount: validatedData.amount,
+        assetCode: validatedData.assetCode,
+        assetIssuer: validatedData.assetIssuer,
+      });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
         parsedKey.key,
         (invoiceId) => invoiceService.getInvoiceById(invoiceId),
         () => invoiceService.createInvoice(validatedData),
+        undefined,
+        fingerprint,
       ));
     } else {
       invoice = await invoiceService.createInvoice(validatedData);
@@ -199,15 +250,26 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
       res.set('Idempotent-Replayed', 'true');
     }
 
+    logger.info('Invoice created', {
+      requestId: req.requestId,
+      invoiceId: invoice.id,
+    });
+
     res.status(201).json({
       success: true,
       data: await buildCreateInvoiceResponse(invoice),
     });
   } catch (error: any) {
-    console.error('Create invoice error:', error);
-    res.status(error instanceof MemoError ? error.status : 400).json({
+    logger.error('Create invoice error', {
+      requestId: req.requestId,
+      invoiceId: null,
+      ...errorFields(error),
+    });
+    const isHttpError =
+      error instanceof MemoError || error instanceof IdempotencyConflictError;
+    res.status(isHttpError ? error.status : 400).json({
       success: false,
-      ...(error instanceof MemoError ? { code: error.code } : {}),
+      ...(isHttpError ? { code: error.code } : {}),
       error: error.message || 'Failed to create invoice',
     });
   }
@@ -327,8 +389,7 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
 // Get stats (scoped to seller)
 app.get('/api/invoices/stats', async (req: Request, res: Response) => {
   try {
-    await runExpirySweep(invoiceService);
-
+    // Stats count a past-due PENDING invoice as expired by themselves.
     const { sellerPublicKey } = req.query;
 
     if (!sellerPublicKey) {
@@ -357,8 +418,6 @@ app.get('/api/invoices/stats', async (req: Request, res: Response) => {
 // not treated as invoice IDs.
 app.get('/api/invoices/export', async (req: Request, res: Response) => {
   try {
-    await runExpirySweep(invoiceService);
-
     const sellerPublicKey = req.query.sellerPublicKey;
     if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
       return res.status(400).json({
@@ -415,16 +474,16 @@ app.get('/api/invoices/csv', handleInvoiceCsvExport);
 // Get invoice by ID
 app.get('/api/invoices/:id', async (req: Request, res: Response) => {
   try {
-    // Swept on read as well as on the timer, so a lookup one second after
-    // expiry cannot report a stale PENDING while waiting for the next sweep.
-    await runExpirySweep(invoiceService);
-
+    // Only this invoice is expired on read (if it is past due), so a lookup
+    // one second after expiry cannot report a stale PENDING while waiting
+    // for the timer; the expiry is also published to its event stream.
     const { id } = req.params;
-    const invoice = await invoiceService.getInvoiceById(id);
+    const invoice = await invoiceService.expireIfDue(await invoiceService.getInvoiceById(id));
 
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -434,9 +493,16 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
       typeof sellerPublicKey === 'string' &&
       sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
 
+    // The email delivery summary is seller-only, like the contact fields.
+    const emailDelivery = isSeller
+      ? (await getEmailOutbox().summaries([invoice.id]).catch(() => new Map())).get(invoice.id)
+      : undefined;
     res.json({
       success: true,
-      data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+      data: {
+        ...toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        ...(emailDelivery ? { emailDelivery } : {}),
+      },
     });
   } catch (error: any) {
     console.error('Get invoice error:', error);
@@ -450,8 +516,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
 // Get all invoices (scoped by sellerPublicKey when provided)
 app.get('/api/invoices', async (req: Request, res: Response) => {
   try {
-    await runExpirySweep(invoiceService);
-
+    // getInvoicesBySeller expires the seller's past-due invoices itself.
     const {
       status,
       assetCode,
@@ -504,12 +569,18 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
         throw new Error('Date filters must be valid date strings');
       }
 
-      const date = new Date(value);
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      // Timestamps need an explicit timezone; otherwise Date uses the server's.
+      if (!dateOnly && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+        throw new Error('Date filters must be valid date strings');
+      }
+
+      const date = new Date(dateOnly ? `${value}T00:00:00.000Z` : value);
       if (Number.isNaN(date.getTime())) {
         throw new Error('Date filters must be valid date strings');
       }
 
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      if (dateOnly) {
         if (date.toISOString().slice(0, 10) !== value) {
           throw new Error('Date filters must be valid date strings');
         }
@@ -572,11 +643,16 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
       searchQuery || undefined
     );
 
+    // Seller-scoped list: each invoice carries its email delivery summary.
+    const deliveries = await getEmailOutbox()
+      .summaries(result.invoices.map((invoice) => invoice.id))
+      .catch(() => new Map());
     res.json({
       success: true,
-      data: result.invoices.map((invoice) =>
-        toInvoiceDTO(invoice, { includePrivateContacts: true }),
-      ),
+      data: result.invoices.map((invoice) => ({
+        ...toInvoiceDTO(invoice, { includePrivateContacts: true }),
+        emailDelivery: deliveries.get(invoice.id),
+      })),
       pagination: {
         limit: result.limit,
         nextCursor: result.nextCursor,
@@ -820,6 +896,9 @@ app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) =>
   }
 });
 
+// Server-rendered proof PDF and signed payer links (issue #1262).
+registerProofPdfRoutes(app, { getInvoice: (id) => invoiceService.getInvoiceById(id) });
+
 // Validate a proposed digest BEFORE the wallet is asked to sign anything.
 // The frontend calls this with the digest it intends to submit on chain.
 app.post('/api/invoices/:id/anchor/prepare', async (req: Request, res: Response) => {
@@ -961,6 +1040,7 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -1102,56 +1182,135 @@ app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) 
 
 // Send invoice via email (SMTP). Email is delivery only, not a login.
 app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
+  // Queues the email (issue #1261): the response never waits on SMTP. 202
+  // carries the message id; repeating the request returns the same message.
   try {
     const { id } = req.params;
+    const { sellerPublicKey, template, resend } = req.body ?? {};
     const invoice = await invoiceService.getInvoiceById(id);
 
-    if (!invoice) {
+    // Owning seller only; anyone else learns nothing about the invoice.
+    if (!invoice || typeof sellerPublicKey !== 'string' || sellerPublicKey !== invoice.sellerPublicKey) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
 
-    if (!invoice.customerEmail) {
+    if (
+      template !== undefined &&
+      (typeof template !== 'string' ||
+        !(['invoice_issued', 'payment_reminder', 'receipt'] as string[]).includes(template))
+    ) {
       return res.status(400).json({
         success: false,
-        error: 'Customer email is required',
+        code: 'INVALID_TEMPLATE',
+        error: 'template must be invoice_issued, payment_reminder or receipt',
       });
     }
 
-    if (!isSmtpConfigured()) {
-      return res.status(400).json({
-        success: false,
-        error: 'SMTP is not configured on the server',
-      });
-    }
+    const { message, duplicate } = await getEmailOutbox().enqueueManual(invoice, {
+      template: template as EmailTemplate | undefined,
+      resend: resend === true,
+    });
 
-    const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
-    const emailContent = generateInvoiceEmail(
-      invoice.id,
-      invoice.amount,
-      invoice.assetCode,
-      invoice.memo,
-      paymentUrl,
-      invoice.customerName
-    );
-    emailContent.to = invoice.customerEmail;
-
-    await sendEmail(emailContent);
-
-    res.json({
+    res.status(202).json({
       success: true,
-      message: 'Invoice sent successfully',
+      data: {
+        messageId: message.id,
+        template: message.template,
+        status: message.status,
+        duplicate,
+      },
     });
   } catch (error: any) {
+    if (error instanceof EmailOutboxError) {
+      return res.status(error.status).json({ success: false, code: error.code, error: error.message });
+    }
     console.error('Send invoice error:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Failed to send invoice',
+      error: 'Failed to queue invoice email',
     });
   }
 });
+
+// One-click unsubscribe from the link in every email (no session needed;
+// the link is signed for one seller and one address). GET for browsers,
+// POST for mail clients (RFC 8058 List-Unsubscribe-Post).
+async function handleUnsubscribe(req: Request, res: Response) {
+  const token = req.query.token ?? req.body?.token;
+  const page = (title: string, body: string) =>
+    `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${title}</title></head>` +
+    `<body style="font-family:Arial,sans-serif;max-width:480px;margin:40px auto;color:#333">` +
+    `<h1 style="font-size:20px">${title}</h1><p>${body}</p></body></html>`;
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const claim = await getEmailOutbox().unsubscribe(token);
+    if (!claim) {
+      return res
+        .status(400)
+        .type('html')
+        .send(page('Link not valid', 'This unsubscribe link is invalid or incomplete.'));
+    }
+    return res
+      .status(200)
+      .type('html')
+      .send(page('Unsubscribed', 'You will no longer receive emails from this seller through Quittance.'));
+  } catch (error) {
+    console.error('Unsubscribe failed:', error);
+    return res.status(500).type('html').send(page('Something went wrong', 'Please try the link again later.'));
+  }
+}
+app.get('/api/email/unsubscribe', handleUnsubscribe);
+app.post('/api/email/unsubscribe', handleUnsubscribe);
+
+// Seller email preferences: receipt to the customer and notice to the seller
+// when an invoice is paid. Seller-identified like the other seller routes.
+app.get('/api/email/preferences', async (req: Request, res: Response) => {
+  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
+  }
+  try {
+    const preferences = await getEmailOutbox().getPreferences(seller.data);
+    res.json({ success: true, data: { ...preferences, smtpConfigured: getEmailOutbox().isConfigured() } });
+  } catch (error) {
+    console.error('Get email preferences failed:', error);
+    res.status(500).json({ success: false, error: 'Failed to load email preferences' });
+  }
+});
+
+app.put('/api/email/preferences', async (req: Request, res: Response) => {
+  const { sellerPublicKey, receiptOnPaid, notifySellerOnPaid } = req.body ?? {};
+  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
+  }
+  if (
+    (receiptOnPaid !== undefined && typeof receiptOnPaid !== 'boolean') ||
+    (notifySellerOnPaid !== undefined && typeof notifySellerOnPaid !== 'boolean')
+  ) {
+    return res.status(400).json({ success: false, code: 'INVALID_PREFERENCES', error: 'Preferences must be booleans' });
+  }
+  try {
+    const preferences = await getEmailOutbox().setPreferences(seller.data, {
+      ...(receiptOnPaid !== undefined ? { receiptOnPaid } : {}),
+      ...(notifySellerOnPaid !== undefined ? { notifySellerOnPaid } : {}),
+    });
+    res.json({ success: true, data: preferences });
+  } catch (error) {
+    console.error('Set email preferences failed:', error);
+    res.status(500).json({ success: false, error: 'Failed to save email preferences' });
+  }
+});
+
+// The outbox worker sends queued email in the background (not under test,
+// where suites drive it with runOnce()).
+if (process.env.NODE_ENV !== 'test') {
+  getEmailOutbox().start();
+}
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
 app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) => {
@@ -1345,7 +1504,7 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       });
     }
 
-    const paymentOp = txDetails.operations.find((op: any) => op.type === 'payment');
+    const paymentOp = invoicePaymentOperation(txDetails.operations);
 
     if (!paymentOp) {
       return res.status(400).json({
@@ -1357,7 +1516,9 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
 
     // A payment must carry a ledger sequence; otherwise we would store
     // Number(undefined) and mark the invoice paid without a real anchor.
-    const ledgerSequence = Number(transaction?.ledger_sequence);
+    const ledgerSequence = Number(
+      transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+    );
     if (!Number.isFinite(ledgerSequence) || ledgerSequence <= 0) {
       return res.status(400).json({
         success: false,
@@ -1433,7 +1594,8 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
     const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
     if (
       compareDecimals(paymentOp.amount, '0') <= 0 ||
-      compareDecimals(paymentOp.amount, remainingAmount) > 0
+      compareDecimals(paymentOp.amount, remainingAmount) > 0 ||
+      (paymentOp.type === 'path_payment_strict_receive' && !isDecimalEqual(paymentOp.amount, remainingAmount))
     ) {
       return res.status(400).json({
         success: false,
@@ -1490,7 +1652,11 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       message: isPaid ? 'Payment verified on Stellar' : 'Partial payment recorded on Stellar',
     });
   } catch (error: any) {
-    console.error('Verify payment error:', error);
+    logger.error('Verify payment error', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
     res.status(500).json({
       success: false,
       code: VerifyErrorCode.VERIFY_FAILED,
@@ -1535,7 +1701,9 @@ app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
     const refundSource = paymentOp.source_account ?? paymentOp.from;
     const opIsNative = paymentOp.asset_type === 'native';
     const opAsset = opIsNative ? 'XLM' : paymentOp.asset_code;
-    const ledger = Number(transaction?.ledger_sequence);
+    const ledger = Number(
+      transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+    );
     const valid =
       transaction.memo === invoice.memo &&
       refundSource === invoice.sellerPublicKey &&
@@ -1653,7 +1821,6 @@ function csvEscapeBackend(value: unknown): string {
 
 async function handleInvoiceCsvExport(req: Request, res: Response) {
   try {
-    await runExpirySweep(invoiceService);
     const { sellerPublicKey, status } = req.query;
     if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
       return res.status(400).json({ success: false, error: 'sellerPublicKey query parameter is required' });
@@ -1734,7 +1901,11 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if ((err as Error & { status?: number }).status === 400) {
     return res.status(400).json({ success: false, error: 'Malformed request body' });
   }
-  console.error('Unhandled error:', err);
+  logger.error('Unhandled error', {
+    requestId: req.requestId,
+    invoiceId: typeof req.params?.id === 'string' ? req.params.id : null,
+    ...errorFields(err),
+  });
   res.status(500).json({
     success: false,
     error: err.message || 'Internal server error',
@@ -1757,7 +1928,19 @@ if (process.env.NODE_ENV !== 'test') {
   startExpirySweep(invoiceService);
   startMvpPaymentMonitor(invoiceService, stellarService);
 
-  app.listen(PORT, () => {
+  // With Postgres, several API instances may serve one database: fan events
+  // out between them so a stream on one instance sees changes made on another.
+  const stopFanout = process.env.DATABASE_URL
+    ? startPgInvoiceEventFanout({
+        bus: invoiceEvents,
+        connectionString: process.env.DATABASE_URL,
+        ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+        notify: (sql, params) => pool.query(sql, params),
+        loadInvoice: (id) => invoiceService.getInvoiceById(id),
+      })
+    : async () => undefined;
+
+  const server = app.listen(PORT, () => {
     console.log('\n🚀 Quittance Backend (MVP Mode)');
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     console.log(`✅ Server running on port ${PORT}`);
@@ -1768,6 +1951,22 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`🌐 Frontend: ${FRONTEND_URL}`);
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
   });
+
+  // Event streams never end on their own, so server.close() would wait on
+  // them forever: end them first (browsers reconnect, to another instance if
+  // there is one), then stop accepting requests.
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, closing event streams and server`);
+    invoiceEventHub.closeAll();
+    void stopFanout();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 export default app;

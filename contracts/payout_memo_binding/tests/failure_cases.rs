@@ -4,7 +4,7 @@
 //! error variant is triggered correctly and the detection order is respected.
 
 use payout_memo_binding::{matches_required_memo, memo_binding_satisfied, MemoBindingError};
-use soroban_sdk::{Env, Symbol, symbol_short};
+use soroban_sdk::{symbol_short, Env, Symbol};
 
 #[test]
 fn memo_required_but_none_provided() {
@@ -73,7 +73,11 @@ fn all_error_variants_have_non_empty_messages() {
         MemoBindingError::MemoMismatch,
         MemoBindingError::InternalError,
     ] {
-        assert!(!err.message().is_empty(), "Error {:?} message is empty", err);
+        assert!(
+            !err.message().is_empty(),
+            "Error {:?} message is empty",
+            err
+        );
     }
 }
 
@@ -127,8 +131,14 @@ fn detection_order_documented_and_stable() {
 
     // 3. Ok(()) for all other cases
     assert_eq!(matches_required_memo(&env, None, None), Ok(()));
-    assert_eq!(matches_required_memo(&env, None, Some(wrong.clone())), Ok(()));
-    assert_eq!(matches_required_memo(&env, Some(expected.clone()), Some(expected)), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, None, Some(wrong.clone())),
+        Ok(())
+    );
+    assert_eq!(
+        matches_required_memo(&env, Some(expected.clone()), Some(expected)),
+        Ok(())
+    );
 }
 
 #[test]
@@ -144,6 +154,12 @@ fn memo_binding_error_trait_implementations() {
     assert_eq!(err2, err3);
 
     // PartialEq
-    assert_eq!(MemoBindingError::MemoMismatch, MemoBindingError::MemoMismatch);
-    assert_ne!(MemoBindingError::MemoMismatch, MemoBindingError::MissingRequiredMemo);
+    assert_eq!(
+        MemoBindingError::MemoMismatch,
+        MemoBindingError::MemoMismatch
+    );
+    assert_ne!(
+        MemoBindingError::MemoMismatch,
+        MemoBindingError::MissingRequiredMemo
+    );
 }

@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Keypair, StrKey, Transaction, TransactionBuilder, WebAuth } from '@stellar/stellar-sdk';
 
 const CHALLENGE_SECONDS = 120;
@@ -13,21 +13,26 @@ export interface AuthConfig {
   lifetime: number;
 }
 
+// Test runs get a signer and token secret generated once per process, so no
+// key is ever shared between processes or written into the repository.
+let testCredentials: { signer: Keypair; secret: string } | undefined;
+function processTestCredentials() {
+  testCredentials ??= { signer: Keypair.random(), secret: randomBytes(32).toString('hex') };
+  return testCredentials;
+}
+
 export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthConfig | undefined {
   const {
-    NODE_ENV, AUTH_SIGNING_SECRET, AUTH_TOKEN_SECRET, AUTH_HOME_DOMAIN,
+    NODE_ENV, VITEST, AUTH_ALLOW_TEST_CONFIG, AUTH_SIGNING_SECRET, AUTH_TOKEN_SECRET, AUTH_HOME_DOMAIN,
     AUTH_TOKEN_LIFETIME_SECONDS = '900',
   } = env;
 
   if (!AUTH_SIGNING_SECRET && !AUTH_TOKEN_SECRET && !AUTH_HOME_DOMAIN) {
-    if (NODE_ENV === 'test') {
-      return {
-        signer: Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)),
-        secret: 'local-test-only-session-secret-not-for-deployment',
-        domain: 'quittance.test',
-        network,
-        lifetime: 900,
-      };
+    // Only the test runner (or an explicit opt-in) gets throwaway credentials;
+    // NODE_ENV=test alone never does.
+    if (NODE_ENV !== 'production' && (VITEST === 'true' || AUTH_ALLOW_TEST_CONFIG === '1')) {
+      const { signer, secret } = processTestCredentials();
+      return { signer, secret, domain: 'quittance.test', network, lifetime: 900 };
     }
     if (NODE_ENV !== 'production') return undefined;
   }

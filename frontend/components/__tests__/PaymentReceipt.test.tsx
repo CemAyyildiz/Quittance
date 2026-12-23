@@ -5,10 +5,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentReceipt from '../PaymentReceipt';
 import { copyToClipboard } from '@/lib/utils';
+import { openInvoicePDF } from '@/lib/export';
 
 vi.mock('@/lib/utils', async () => {
   const actual = await vi.importActual<typeof import('@/lib/utils')>('@/lib/utils');
   return { ...actual, copyToClipboard: vi.fn() };
+});
+
+vi.mock('@/lib/export', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/export')>('@/lib/export');
+  return { ...actual, openInvoicePDF: vi.fn(), shareInvoiceByEmail: vi.fn() };
 });
 
 const baseInvoice = {
@@ -189,5 +195,47 @@ describe('PaymentReceipt', () => {
       <PaymentReceipt invoice={{ ...baseInvoice, status: 'PENDING' }} />,
     );
     expect(html).not.toContain('Download Proof');
+  });
+
+  it('lets the seller opt in to include the customer email on that PDF download', () => {
+    vi.mocked(openInvoicePDF).mockClear();
+    render(
+      <PaymentReceipt
+        invoice={{ ...baseInvoice, customerEmail: 'client@example.com' }}
+        userWallet={baseInvoice.sellerPublicKey}
+      />,
+    );
+
+    const optIn = screen.getByRole('checkbox', {
+      name: 'Include customer email in this PDF',
+    });
+    expect(optIn).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download Proof' }));
+    expect(openInvoicePDF).toHaveBeenCalledWith(
+      expect.objectContaining({ customerEmail: 'client@example.com' }),
+      expect.objectContaining({ includeCustomerEmail: false }),
+    );
+
+    fireEvent.click(optIn);
+    fireEvent.click(screen.getByRole('button', { name: 'Download Proof' }));
+    expect(openInvoicePDF).toHaveBeenLastCalledWith(
+      expect.objectContaining({ customerEmail: 'client@example.com' }),
+      expect.objectContaining({ includeCustomerEmail: true }),
+    );
+  });
+
+  it('does not offer the customer email opt-in on a public pay-page receipt', () => {
+    const html = renderToStaticMarkup(
+      <PaymentReceipt
+        invoice={{ ...baseInvoice, customerEmail: 'client@example.com' }}
+        showPrivateContacts={false}
+        showProofActions={false}
+      />,
+    );
+
+    expect(html).not.toContain('Include customer email in this PDF');
+    expect(html).not.toContain('Download Proof');
+    expect(html).not.toContain('client@example.com');
   });
 });

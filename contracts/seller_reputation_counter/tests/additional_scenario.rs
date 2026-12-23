@@ -3,7 +3,9 @@
 //! These tests cover specific scenarios relevant to seller reputation tracking
 //! on Stellar, such as marketplace workflows, dispute resolution, and analytics.
 
-use seller_reputation_counter::{record_success, record_dispute, total_invoices, success_rate, ReputationScore};
+use seller_reputation_counter::{
+    record_dispute, record_success, success_rate, total_invoices, ReputationScore,
+};
 
 #[test]
 fn marketplace_seller_onboarding() {
@@ -82,16 +84,26 @@ fn reputation_based_sorting() {
     let mut sellers: Vec<ReputationScore> = vec![(0, 0), (0, 0), (0, 0)];
 
     // Seller A: 90% success (9/10)
-    for _ in 0..9 { sellers[0] = record_success(sellers[0]).unwrap(); }
+    for _ in 0..9 {
+        sellers[0] = record_success(sellers[0]).unwrap();
+    }
     sellers[0] = record_dispute(sellers[0]).unwrap();
 
     // Seller B: 80% success (8/10)
-    for _ in 0..8 { sellers[1] = record_success(sellers[1]).unwrap(); }
-    for _ in 0..2 { sellers[1] = record_dispute(sellers[1]).unwrap(); }
+    for _ in 0..8 {
+        sellers[1] = record_success(sellers[1]).unwrap();
+    }
+    for _ in 0..2 {
+        sellers[1] = record_dispute(sellers[1]).unwrap();
+    }
 
     // Seller C: 50% success (5/10)
-    for _ in 0..5 { sellers[2] = record_success(sellers[2]).unwrap(); }
-    for _ in 0..5 { sellers[2] = record_dispute(sellers[2]).unwrap(); }
+    for _ in 0..5 {
+        sellers[2] = record_success(sellers[2]).unwrap();
+    }
+    for _ in 0..5 {
+        sellers[2] = record_dispute(sellers[2]).unwrap();
+    }
 
     // Sort by success rate (descending)
     let mut rates: Vec<(u32, u32)> = Vec::new();

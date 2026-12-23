@@ -18,8 +18,12 @@ impl ConversionHintError {
     /// Return a stable English message describing the error.
     pub fn message(&self) -> &'static str {
         match self {
-            ConversionHintError::InvalidRate => "Conversion rate must be positive (greater than zero).",
-            ConversionHintError::InvalidCurrency => "Currency symbol is invalid (empty or too long).",
+            ConversionHintError::InvalidRate => {
+                "Conversion rate must be positive (greater than zero)."
+            }
+            ConversionHintError::InvalidCurrency => {
+                "Currency symbol is invalid (empty or too long)."
+            }
         }
     }
 }

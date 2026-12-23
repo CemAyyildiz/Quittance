@@ -6,8 +6,8 @@ Tags are Soroban symbols, so they are already limited to 32 characters from
 the symbol alphabet. A repeated tag is ignored. A fifth tag is ignored. Each
 invoice has its own list, kept in insertion order.
 
-This crate is standalone. It is not a member of the contracts workspace and it
-is not called by the Quittance frontend or backend.
+This crate is part of the shared `contracts/` workspace and is not called by
+the Quittance frontend or backend.
 
 ## Public API
 

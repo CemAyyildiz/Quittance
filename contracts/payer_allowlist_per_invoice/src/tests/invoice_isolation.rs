@@ -116,9 +116,10 @@ fn many_invoices_with_different_allowlists() {
     let bob = address(&env);
 
     // Create multiple invoices with different allowlists
-    let invoice_names = ["INV_0", "INV_1", "INV_2", "INV_3", "INV_4", 
-                         "INV_5", "INV_6", "INV_7", "INV_8", "INV_9"];
-    
+    let invoice_names = [
+        "INV_0", "INV_1", "INV_2", "INV_3", "INV_4", "INV_5", "INV_6", "INV_7", "INV_8", "INV_9",
+    ];
+
     for (i, name) in invoice_names.iter().enumerate() {
         let invoice = invoice_id(&env, name);
 

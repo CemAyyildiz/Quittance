@@ -7,7 +7,7 @@ import {
   issueSellerToken, loadAuthConfig, verifySellerToken, type AuthConfig,
 } from '../src/services/auth.service';
 
-const config = loadAuthConfig({ NODE_ENV: 'test' }, Networks.TESTNET) as AuthConfig;
+const config = loadAuthConfig({ VITEST: 'true' }, Networks.TESTNET) as AuthConfig;
 const client = Keypair.random();
 
 async function challenge() {
@@ -52,7 +52,7 @@ describe('seller wallet authentication', () => {
     const tx = await challenge();
     tx.sign(client);
     const xdr = tx.toXDR();
-    await request(app).post('/api/auth/token').send({ transaction: `!\${xdr.slice(1)}` }).expect(401);
+    await request(app).post('/api/auth/token').send({ transaction: `!${xdr.slice(1)}` }).expect(401);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Number(tx.timeBounds?.maxTime) * 1000);
     await request(app).post('/api/auth/token').send({ transaction: xdr }).expect(401);
@@ -85,5 +85,11 @@ describe('seller session tokens', () => {
   it('fails production startup configuration when secrets are absent', () => {
     expect(() => loadAuthConfig({ NODE_ENV: 'production' }, Networks.TESTNET))
       .toThrow('AUTH_SIGNING_SECRET');
+    expect(() => loadAuthConfig({ NODE_ENV: 'production', VITEST: 'true' }, Networks.TESTNET))
+      .toThrow('AUTH_SIGNING_SECRET');
+  });
+
+  it('never hands out test credentials for NODE_ENV=test alone', () => {
+    expect(loadAuthConfig({ NODE_ENV: 'test' }, Networks.TESTNET)).toBeUndefined();
   });
 });

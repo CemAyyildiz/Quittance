@@ -181,6 +181,23 @@ export const mockInvoiceApi = {
     return { success: true, data: { invoiceId: _id, digest: '', contractId: null } };
   },
 
+  // Proof PDFs are rendered by the API server; the mock cannot produce one.
+  downloadProofPdf: async (
+    _id: string,
+    _access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
+  ): Promise<Blob> => {
+    await delay(200);
+    throw new Error('Proof PDFs are rendered by the API server; they are not available in mock mode');
+  },
+
+  createProofLink: async (
+    _id: string,
+    _data: { sellerPublicKey?: string; ttlSeconds?: number } = {},
+  ): Promise<{ success: true; data: { token: string; path: string; url?: string; expiresAt: string } }> => {
+    await delay(200);
+    throw new Error('Proof PDFs are rendered by the API server; they are not available in mock mode');
+  },
+
   prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
     await delay(200);
     return { success: true, data: { invoiceId: id, digest, contractId: null } };
@@ -281,6 +298,18 @@ export const mockInvoiceApi = {
       success: true,
       data: { invoice: duplicate, paymentUrl, stellarPaymentUri },
     };
+  },
+
+  // The mock has no mail server: behave like a server without SMTP so the UI
+  // uses its mailto: fallback.
+  sendEmail: async (
+    _id: string,
+    _data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ): Promise<{ success: true; data: { messageId: string; template: string; status: string; duplicate: boolean } }> => {
+    await delay(200);
+    throw Object.assign(new Error('Email is not configured on this server'), {
+      response: { status: 503, data: { success: false, code: 'SMTP_NOT_CONFIGURED' } },
+    });
   },
 
   markUncollectible: async (id: string, sellerPublicKey: string) => {

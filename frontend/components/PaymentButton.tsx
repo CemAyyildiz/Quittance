@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   sendPayment,
   checkWalletConnection,
@@ -10,6 +10,7 @@ import {
   getNetworkMismatch,
   getUserPublicKey,
   getAccountBalance,
+  getPaymentPathQuotes,
   requestFriendbotFunding,
   isTestnetNetwork,
   isValidPublicKey,
@@ -22,6 +23,8 @@ import { invoiceApi } from '@/lib/api';
 import { getAssetByCode } from '@/lib/assets';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
+import { amountToStroops } from '@/lib/formatStroops';
+import { assetId, DEFAULT_SLIPPAGE_BPS, isQuoteStale, MAX_SLIPPAGE_BPS, pathSendMax, RequotePathPayment, type PathQuote } from '@/lib/pathPayment';
 
 interface PaymentButtonProps {
   destination: string;
@@ -32,6 +35,7 @@ interface PaymentButtonProps {
   invoiceId?: string;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
+  walletAddress?: string | null;
   payerName?: string;
   payerEmail?: string;
   /**
@@ -53,6 +57,7 @@ export default function PaymentButton({
   assetIssuer,
   invoiceId,
   expiresAt,
+  walletAddress,
   payerName,
   payerEmail,
   disabled = false,
@@ -71,6 +76,13 @@ export default function PaymentButton({
   const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
   const [networkMismatch, setNetworkMismatch] = useState(false);
   const configuredNetwork = getConfiguredNetwork();
+  const [quotes, setQuotes] = useState<PathQuote[]>([]);
+  const [selectedAsset, setSelectedAsset] = useState('');
+  const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
+  const [quoteStatus, setQuoteStatus] = useState('');
+  const [refreshCount, setRefreshCount] = useState(0);
+  const quoteRequest = useRef<AbortController | undefined>();
+  const activeQuote = quotes.find(quote => assetId(quote.source) === selectedAsset);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,6 +105,39 @@ export default function PaymentButton({
 
   const issuer = assetIssuer || getAssetByCode(assetCode)?.issuer;
   const timeBounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
+  const canQuote = !!walletAddress && !networkMismatch && !settled && !loading && !verifying &&
+    (!timeBounds || timeBounds.ok) && (assetCode === 'XLM' || !!issuer);
+
+  useEffect(() => {
+    setQuotes([]);
+    setSelectedAsset('');
+    setQuoteStatus('');
+  }, [walletAddress, assetCode, issuer, amount]);
+
+  useEffect(() => {
+    if (!canQuote || !walletAddress) return;
+    const request = async () => {
+      quoteRequest.current?.abort();
+      const controller = new AbortController();
+      quoteRequest.current = controller;
+      try {
+        const next = await getPaymentPathQuotes(walletAddress, assetCode, issuer, amount, controller.signal);
+        if (!controller.signal.aborted) {
+          setQuotes(next);
+          setQuoteStatus(next.length ? '' : 'No alternative payment quotes are currently available.');
+        }
+      } catch {
+        if (!controller.signal.aborted) setQuoteStatus('Could not refresh payment quotes.');
+      }
+    };
+    const debounce = window.setTimeout(() => void request(), 300);
+    const interval = window.setInterval(() => void request(), 15_000);
+    return () => {
+      window.clearTimeout(debounce);
+      window.clearInterval(interval);
+      quoteRequest.current?.abort();
+    };
+  }, [canQuote, walletAddress, assetCode, issuer, amount, selectedAsset, refreshCount]);
 
   /**
    * A fresh testnet account with no XLM cannot pay the network fee; that is a
@@ -161,27 +206,29 @@ export default function PaymentButton({
         return;
       }
 
+      let quote = activeQuote;
+      if (selectedAsset && !quote) throw new RequotePathPayment('The selected asset no longer has a quote. Refresh quotes.');
+      if (quote && isQuoteStale(quote)) {
+        const refreshed = await getPaymentPathQuotes(quote.payer, assetCode, issuer, amount, AbortSignal.timeout(8_000));
+        const freshQuote = refreshed.find(candidate => assetId(candidate.source) === selectedAsset);
+        setQuotes(refreshed);
+        if (!freshQuote || BigInt(amountToStroops(freshQuote.sourceAmount)!) > BigInt(amountToStroops(quote.sourceAmount)!)) {
+          throw new RequotePathPayment('The quote changed. Review it before trying again.');
+        }
+        quote = freshQuote;
+      }
+
       toast.loading('Confirm in wallet...', { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
-      const txHash =
-        maxTime !== undefined && feeBumpEnabled
-          ? await sendPayment(
-              destination,
-              amount,
-              memo,
-              assetCode,
-              issuer,
-              maxTime,
-              { feeSource: feeSourceAccount },
-            )
-          : await sendPayment(
-              destination,
-              amount,
-              memo,
-              assetCode,
-              issuer,
-              feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime,
-            );
+      const txHash = quote
+        ? await sendPayment(destination, amount, memo, assetCode, issuer, {
+            maxTime, feeSource: feeBumpEnabled ? feeSourceAccount : undefined,
+            pathPayment: { quote, slippageBps },
+          })
+        : maxTime !== undefined && feeBumpEnabled
+          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, { feeSource: feeSourceAccount })
+          : await sendPayment(destination, amount, memo, assetCode, issuer,
+              feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime);
 
       if (invoiceId) {
         toast.loading('Verifying payment...', { id: PAY_TOAST_ID });
@@ -218,6 +265,12 @@ export default function PaymentButton({
 
       onSuccess?.(txHash);
     } catch (error: any) {
+      if (error instanceof RequotePathPayment) {
+        setQuoteStatus(error.message);
+        setRefreshCount(count => count + 1);
+        toast.warning(error.message, { id: PAY_TOAST_ID });
+        return;
+      }
       if (onError) {
         onError(error);
       } else {
@@ -263,15 +316,45 @@ export default function PaymentButton({
           Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
         </div>
       )}
-      {assetCode !== 'XLM' && issuer && (
+      {assetCode !== 'XLM' && issuer && !activeQuote && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
           <p className="text-sm text-amber-800 font-semibold mb-1">
-            Paying with {assetCode} (testnet)
+            Paying with {assetCode}{isTestnetNetwork() ? ' (testnet)' : ''}
           </p>
           <p className="text-xs text-amber-700 break-all">
             Your Freighter wallet needs a {assetCode} trustline to issuer {issuer} and at
             least {amount} {assetCode}. Without it the payment cannot go through.
           </p>
+        </div>
+      )}
+      {(quotes.length > 0 || selectedAsset) && (
+        <div className="mb-4 space-y-3 rounded-lg border border-gray-200 p-4">
+          <label className="block text-sm font-medium">Pay with
+            <select className="input mt-1 w-full" value={selectedAsset} disabled={loading}
+              onChange={event => setSelectedAsset(event.target.value)}>
+              <option value="">Invoice asset · {assetCode}</option>
+              {!activeQuote && selectedAsset && <option value={selectedAsset}>Selected quote unavailable</option>}
+              {quotes.map(quote => <option key={assetId(quote.source)} value={assetId(quote.source)}>
+                {assetId(quote.source)}
+              </option>)}
+            </select>
+          </label>
+          {activeQuote && <>
+            <p>Estimated spend <b>{activeQuote.sourceAmount} {activeQuote.source.getCode()}</b></p>
+            <p>Rate {Number(activeQuote.sourceAmount) / Number(amount)} {activeQuote.source.getCode()} per {assetCode}</p>
+            <p>Path {[activeQuote.source, ...activeQuote.path, activeQuote.destination].map(asset => asset.getCode()).join(' → ')}</p>
+            <p>Seller receives exactly <b>{amount} {assetCode}</b>.</p>
+            <label className="block text-sm">
+              Max slippage in basis points (0–{MAX_SLIPPAGE_BPS})
+              <input type="number" className="input mt-1" min={0} max={MAX_SLIPPAGE_BPS} step={1} value={slippageBps} disabled={loading}
+                onChange={event => setSlippageBps(Math.min(MAX_SLIPPAGE_BPS, Math.max(0, Math.trunc(Number(event.target.value) || 0))))} />
+            </label>
+            <p>Maximum spend {pathSendMax(activeQuote.sourceAmount, slippageBps)} {activeQuote.source.getCode()}</p>
+          </>}
+          <button type="button" className="text-sm underline" onClick={() => setRefreshCount(count => count + 1)} disabled={loading}>
+            Refresh quote
+          </button>
+          {quoteStatus && <p role="status" className="text-sm">{quoteStatus}</p>}
         </div>
       )}
       {timeBounds && !timeBounds.ok && (
@@ -354,6 +437,7 @@ export default function PaymentButton({
           verifying ||
           settled ||
           disabled ||
+          networkMismatch ||
           (timeBounds !== undefined && !timeBounds.ok)
         }
         aria-busy={loading}

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
@@ -13,16 +13,18 @@ import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
 import PaymentStatus from '@/components/PaymentStatus';
 import AssetLogo from '@/components/AssetLogo';
+import CopyButton from '@/components/CopyButton';
 import AmountDisplay from '@/components/AmountDisplay';
 import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
+import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
+import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
-import { streamInvoicePayments } from '@/lib/payment-monitor';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -56,27 +58,36 @@ export default function PaymentPage() {
   const params = useParams();
   const id = params.id as string;
 
+  const [copyFailedFor, setCopyFailedFor] = useState<string | null>(null);
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
+  const loadSeq = useRef(0);
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
   const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
-  const [polling, setPolling] = useState(true);
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
-  const [streamActive, setStreamActive] = useState(false);
-  const [streamError, setStreamError] = useState(false);
-  const [tabVisible, setTabVisible] = useState(true);
   const verifiedRef = useRef(false);
+  const invoiceStatusRef = useRef<string | null>(null);
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [txHash, setTxHash] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
+  // A pending invoice whose countdown has reached zero is expired on this page
+  // even if the server sweep has not flipped status yet. Paid invoices never
+  // receive an expiry timestamp, so they do not show this state.
+  const countdownExpired =
+    invoice?.status === 'PENDING' &&
+    Boolean(invoice.expiresAt) &&
+    timeRemaining === 'Expired';
   // Only payments that matched this invoice are recorded on it, and each one
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments: any[] = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
-  const remainingAmount = invoice?.remainingAmount ?? invoice?.amount?.toString();
+  const remainingAmount = invoice?.remainingAmount ?? (typeof invoice?.amount === 'number'
+    ? invoice.amount.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 7 })
+    : invoice?.amount);
   // What the payer still owes while the invoice is open. A fully unpaid
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
@@ -86,18 +97,46 @@ export default function PaymentPage() {
       : remainingAmount;
 
   useEffect(() => {
+    loadSeq.current += 1;
+    setInvoice(null);
+    setPaymentInfo(null);
+    setLoadError(null);
+    setLoading(true);
     void loadInvoice();
     void loadPaymentInfo();
   }, [id]);
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setTabVisible(document.visibilityState === 'visible');
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () =>
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, []);
+    invoiceStatusRef.current = invoice?.status ?? null;
+  }, [invoice?.status]);
+
+  // A pushed or polled copy of this invoice. The server settles payments
+  // itself (its Horizon monitor or a verify), so the page only listens.
+  const applyLiveInvoice = (next: any) => {
+    if (!next || next.id !== id) return;
+    if (
+      invoiceStatusRef.current === 'PENDING' &&
+      next.status === 'PAID' &&
+      !verifiedRef.current
+    ) {
+      toast.success('Payment confirmed!');
+    }
+    invoiceStatusRef.current = next.status;
+    setInvoice(next);
+  };
+
+  // Live updates while the invoice can still change for the payer. Falls
+  // back to slow polling only when the event stream cannot be opened.
+  const { status: liveStatus } = useInvoiceEvents({
+    url: invoiceEventsUrl(id),
+    enabled: invoice?.status === 'PENDING',
+    onSnapshot: (snapshot) => applyLiveInvoice(snapshot?.invoice),
+    onEvent: (event) => applyLiveInvoice(event.invoice),
+    poll: async () => {
+      const result = await invoiceApi.getById(id);
+      applyLiveInvoice(result.data);
+    },
+  });
 
   useEffect(() => {
     if (!invoice || invoice.assetCode === 'XLM' || !invoice.assetIssuer) {
@@ -120,107 +159,48 @@ export default function PaymentPage() {
     };
   }, [invoice?.assetCode, invoice?.assetIssuer]);
 
-  useEffect(() => {
-    if (!invoice || invoice.status !== 'PENDING' || !tabVisible) {
-      setStreamActive(false);
-      return;
-    }
-
-    let active = true;
-    setStreamError(false);
-    const closeStream = streamInvoicePayments(
-      invoice.sellerPublicKey,
-      invoice.memo,
-      (txHash) => {
-        void invoiceApi
-          .verify(id, txHash)
-          .then((result) => {
-            if (!active) return;
-            setInvoice(result.data);
-            setPolling(false);
-            toast.success('Payment confirmed!');
-          })
-          .catch((error) => {
-            console.error('Streamed payment verification failed:', error);
-          });
-      },
-      (error) => {
-        if (!active) return;
-        console.error('Payment stream error:', error);
-        setStreamActive(false);
-        setPolling(true);
-        setStreamError(true);
-        toast.error('Live payment connection dropped', {
-          description: 'Checking for payment periodically.',
-        });
-      }
-    );
-    setStreamActive(true);
-
-    return () => {
-      active = false;
-      closeStream();
-    };
-  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible]);
-
-  // Auto-refresh for pending invoices
-  useEffect(() => {
-    if (
-      !invoice ||
-      invoice.status !== 'PENDING' ||
-      !polling ||
-      streamActive ||
-      !tabVisible
-    ) {
-      return;
-    }
-
-    const intervalId = setInterval(async () => {
-      try {
-        const result = await invoiceApi.getById(id);
-        if (result.data.status !== 'PENDING') {
-          setInvoice(result.data);
-          setPolling(false);
-          if (result.data.status === 'PAID' && !verifiedRef.current) {
-            toast.success('Payment confirmed!');
-          }
-        }
-      } catch (error) {
-        console.error('Polling error:', error);
-      }
-    }, 3000); // Check every 3 seconds
-
-    return () => clearInterval(intervalId);
-  }, [invoice, id, polling, streamActive, tabVisible]);
-
   const loadInvoice = async () => {
+    const seq = loadSeq.current;
     try {
       const invoiceResult = await invoiceApi.getById(id);
+      if (seq !== loadSeq.current) return;
       setInvoice(invoiceResult.data);
+      setLoadError(null);
     } catch (error: any) {
-      toast.error('Failed to load invoice');
+      if (seq !== loadSeq.current) return;
+      setInvoice(null);
+      // Only a missing invoice is "not found". A dropped request stays a
+      // network failure so the payer is not told the link is invalid.
+      if (error?.response?.status === 404) {
+        setLoadError('not_found');
+      } else {
+        setLoadError('network');
+        toast.error('Failed to load invoice');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
   const loadPaymentInfo = async () => {
+    const seq = loadSeq.current;
     setPaymentInfoLoading(true);
     setPaymentInfoError(null);
     try {
       const paymentResult = await invoiceApi.getPaymentInfo(id);
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(paymentResult.data);
     } catch (error: any) {
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(null);
       setPaymentInfoError('Payment QR is unavailable right now.');
     } finally {
-      setPaymentInfoLoading(false);
+      if (seq === loadSeq.current) setPaymentInfoLoading(false);
     }
   };
 
   const handlePaymentSuccess = async (txHash: string) => {
     verifiedRef.current = true;
-    setPolling(true);
     setTimeout(async () => {
       await loadInvoice();
       await loadPaymentInfo();
@@ -251,7 +231,6 @@ export default function PaymentPage() {
     try {
       await invoiceApi.verify(id, candidate);
       verifiedRef.current = true;
-      setPolling(false);
       setTxHash('');
       toast.success('Payment verified');
       await Promise.all([loadInvoice(), loadPaymentInfo()]);
@@ -269,10 +248,14 @@ export default function PaymentPage() {
     }
   };
 
-  const handleDownloadPDF = () => {
-    if (invoice) {
-      openInvoicePDF(invoice as any);
-      toast.success('Opening payment proof');
+  const handleDownloadPDF = async () => {
+    if (!invoice) return;
+    try {
+      // The seller downloads directly; a payer through a signed link.
+      await openInvoicePDF(invoice as any, { sellerPublicKey: userWallet });
+      toast.success('Payment proof downloaded');
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
     }
   };
 
@@ -303,7 +286,33 @@ export default function PaymentPage() {
     );
   }
 
-  if (!invoice) {
+  if (loadError === 'network') {
+    return (
+      <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
+        <div className="orb orb-1"></div>
+        <div className="orb orb-2"></div>
+        <div className="orb orb-3"></div>
+        <div className="card text-center max-w-md relative z-10" role="alert">
+          <h2 className="text-2xl font-bold text-red-600 mb-2">Could not load invoice</h2>
+          <p className="text-gray-700">A network error stopped this payment page from loading. Try again.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              void loadInvoice();
+              void loadPaymentInfo();
+            }}
+            className="btn btn-primary mt-4"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!invoice || loadError === 'not_found') {
     return (
       <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
         <div className="orb orb-1"></div>
@@ -311,7 +320,7 @@ export default function PaymentPage() {
         <div className="orb orb-3"></div>
         <div className="card text-center max-w-md relative z-10">
           <h2 className="text-2xl font-bold text-red-600 mb-2">Invoice Not Found</h2>
-          <p className="text-gray-700">The invoice you're looking for doesn't exist.</p>
+          <p className="text-gray-700">The invoice you&apos;re looking for doesn&apos;t exist.</p>
         </div>
       </div>
     );
@@ -422,9 +431,29 @@ export default function PaymentPage() {
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <p className="text-sm text-blue-600 font-semibold">Pay to</p>
                 {invoice.sellerName && <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>}
-                <p className="font-mono text-sm text-blue-800" title={invoice.sellerPublicKey}>
-                  {invoice.sellerPublicKey.slice(0, 8)}…{invoice.sellerPublicKey.slice(-8)}
-                </p>
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <p
+                    data-testid="seller-address-short"
+                    className="font-mono text-sm text-blue-800"
+                    title={invoice.sellerPublicKey}
+                  >
+                    {shortenAddress(invoice.sellerPublicKey, { prefixLength: 8, suffixLength: 8 })}
+                  </p>
+                  <CopyButton
+                    text={invoice.sellerPublicKey}
+                    label="Copy"
+                    ariaLabel="Copy seller address"
+                    onCopy={(success) => setCopyFailedFor(success ? null : invoice.sellerPublicKey)}
+                    data-testid="copy-seller-address"
+                    className="text-xs px-2 py-1"
+                  />
+                </div>
+                {copyFailedFor && copyFailedFor === invoice.sellerPublicKey && (
+                  <p role="alert" className="mt-2 text-sm text-blue-900">
+                    Copy failed. Select the full seller address manually:
+                    <span className="block select-all break-all font-mono">{invoice.sellerPublicKey}</span>
+                  </p>
+                )}
               </div>
 
               <div className="border-b pb-4">
@@ -476,7 +505,7 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.status === 'PENDING' && (
+              {invoice.status === 'PENDING' && !countdownExpired && (
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                   <p className="text-sm text-blue-800 font-semibold mb-1">Expires In</p>
                   <p className="text-blue-700 font-semibold text-lg">
@@ -484,9 +513,15 @@ export default function PaymentPage() {
                   </p>
                 </div>
               )}
-              {streamError && (
+              {countdownExpired && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4" role="status">
+                  <p className="text-sm text-red-800 font-semibold mb-1">Invoice expired</p>
+                  <p className="text-red-700">This invoice has expired.</p>
+                </div>
+              )}
+              {invoice.status === 'PENDING' && liveStatus === 'fallback' && (
                 <p className="text-sm text-amber-700" role="status">
-                  Live payment connection dropped. Checking for payment
+                  Live updates are unavailable. Checking for payment
                   periodically.
                 </p>
               )}
@@ -567,7 +602,7 @@ export default function PaymentPage() {
               <PaymentStatus status="REFUNDED" txHash={invoice.refundTxHash} />
             )}
 
-            {invoice.status === 'PENDING' && (
+            {invoice.status === 'PENDING' && !countdownExpired && (
               <div className="bg-gray-50 p-4 rounded-lg space-y-3 border">
                 <h3 className="font-semibold text-gray-900 mb-1">Pay manually from any wallet</h3>
                 <p className="text-xs text-gray-600 mb-4">
@@ -599,13 +634,15 @@ export default function PaymentPage() {
                       {payableAmount}
                       <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
-                    <button
-                      onClick={() => copyInfo(payableAmount, 'Amount')}
+                    <CopyButton
+                      text={String(payableAmount)}
+                      ariaLabel="Copy amount"
+                      iconOnly
                       className="p-2 hover:bg-gray-200 rounded transition"
-                      aria-label="Copy amount"
-                    >
-                      <Copy className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                      onCopy={(ok) => {
+                        if (!ok) toast.error('Could not copy amount');
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -719,8 +756,8 @@ export default function PaymentPage() {
               />
             )}
 
-            {invoice.status === 'EXPIRED' && (
-              <div className="card text-center py-8">
+            {(invoice.status === 'EXPIRED' || countdownExpired) && (
+              <div className="card text-center py-8" role="status">
                 <div className="inline-flex items-center justify-center w-20 h-20 bg-red-100 rounded-full mb-4">
                   <svg className="w-12 h-12 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -745,7 +782,7 @@ export default function PaymentPage() {
 
             {invoice.status === 'PENDING' && !invoice.paymentTxHash && (
               <>
-                {Number(receivedAmount) > 0 && (
+                {!countdownExpired && Number(receivedAmount) > 0 && (
                   <div className="card" aria-live="polite">
                     <h3 className="text-lg font-semibold mb-3">Partial payment progress</h3>
                     <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -760,6 +797,8 @@ export default function PaymentPage() {
                     </dl>
                   </div>
                 )}
+                {!countdownExpired && (
+                <>
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-3">Matched payments</h3>
                   {matchedPayments.length > 0 ? (
@@ -854,6 +893,8 @@ export default function PaymentPage() {
                     </p>
                   )}
                 </div>
+                </>
+                )}
 
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">Pay with Wallet</h3>
@@ -872,14 +913,15 @@ export default function PaymentPage() {
                   </div>
 
                   <PaymentButton
-                    destination={invoice.sellerPublicKey}
+                    destination={invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
                     amount={payableAmount}
                     memo={invoice.memo}
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
-                    disabled={verifying}
+                    disabled={verifying || countdownExpired}
                     onSuccess={handlePaymentSuccess}
                     onError={handlePaymentError}
                   />

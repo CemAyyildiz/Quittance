@@ -4,8 +4,8 @@ A standalone Soroban contract that enforces a caller-supplied minimum ledger
 gap between retry attempts for each payment reference. The first attempt is
 accepted immediately; later attempts are recorded only after the gap elapses.
 
-The primitive is intentionally isolated from Quittance's payment flow and is
-not a member of the repository's root contract workspace.
+The primitive is intentionally isolated from Quittance's payment flow, but is
+a member of the shared `contracts/` workspace.
 
 ## Public API
 
