@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { importInvoiceBackup, invoiceApi } from '@/lib/api';
+import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import WalletConnect from '@/components/WalletConnect';
@@ -66,7 +67,7 @@ export default function DashboardPage() {
     const sellerPublicKey = publicKey;
     const requestId = ++loadRequestId.current;
     try {
-      // Keep the invoice cards mounted during the three-second refresh so a
+      // Keep the invoice cards mounted during a live refresh so a
       // confirmation dialog is not torn down before the seller can answer it.
       if (!silent) {
         setLoading(true);
@@ -140,13 +141,35 @@ export default function DashboardPage() {
     loadPage(undefined);
   }, [connected, publicKey, filter, loadPage]);
 
-  useEffect(() => {
-    if (!connected || !publicKey) return;
-    const intervalId = setInterval(() => {
-      void loadPage(cursorStack[pageIndex], true);
-    }, 3000);
-    return () => clearInterval(intervalId);
-  }, [connected, publicKey, cursorStack, pageIndex, loadPage]);
+  // Live updates for every invoice of this seller. A change reloads the page
+  // being viewed (and the stats) once, coalescing bursts such as an expiry
+  // sweep; slow polling is used only while the stream cannot be opened.
+  const currentCursor = useRef<string | undefined>(undefined);
+  currentCursor.current = cursorStack[pageIndex];
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current) return;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      void loadPage(currentCursor.current, true);
+    }, 250);
+  }, [loadPage]);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    },
+    [loadPage],
+  );
+
+  useInvoiceEvents({
+    url: sellerEventsUrl(publicKey),
+    enabled: connected && Boolean(publicKey),
+    // Also on (re)connect: anything that changed while disconnected is caught.
+    onSnapshot: scheduleRefresh,
+    onEvent: scheduleRefresh,
+    poll: () => loadPage(currentCursor.current, true),
+  });
 
   // Filter and search the invoices on the current page
   useEffect(() => {

@@ -9,6 +9,8 @@ const FIRST_WALLET = 'GFIRSTWALLET';
 const SECOND_WALLET = 'GSECONDWALLET';
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),

@@ -6,7 +6,7 @@ import {
   validateMemoByteLength,
 } from '../utils/memo';
 import { CreateInvoiceInput } from '../utils/validation';
-import { assertCanExtendExpiry } from '../utils/invoice-expiry';
+import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
@@ -268,11 +268,15 @@ class InvoiceMemoryService {
       : DEFAULT_PAGE_LIMIT;
 
     const storage = await getStorage();
-    let invoices = await storage.getAllInvoices(status ? { status } : undefined);
+    // Load without the status filter: a pending invoice that has just passed
+    // its expiry is expired here first, so it is listed under EXPIRED and not
+    // under PENDING, without sweeping every seller's invoices on each read.
+    let invoices = await storage.getAllInvoices();
 
     invoices = invoices.filter(
       (invoice) => invoice.sellerPublicKey === sellerPublicKey
     );
+    invoices = await Promise.all(invoices.map((invoice) => this.expireIfDue(invoice)));
     if (status) {
       invoices = invoices.filter((invoice) => invoice.status === status);
     }
@@ -561,6 +565,21 @@ class InvoiceMemoryService {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
     return updated;
+  }
+
+  /**
+   * Expire this one invoice if it is still pending and past due, publishing
+   * the `expired` event, and return its current state. Cheap when nothing is
+   * due: no write happens.
+   */
+  async expireIfDue<T extends { id: string; status: string; expiresAt: Date | string } | null | undefined>(
+    invoice: T,
+  ): Promise<T> {
+    if (!invoice || invoice.status !== 'PENDING' || !isInvoiceExpired(invoice)) {
+      return invoice;
+    }
+    const storage = await getStorage();
+    return ((await storage.expireInvoice(invoice.id)) ?? invoice) as T;
   }
 
   /**
