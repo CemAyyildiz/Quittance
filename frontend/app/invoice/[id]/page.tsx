@@ -14,7 +14,7 @@ import StatusHistory, { type StatusHistoryRow } from '@/components/StatusHistory
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
-import { openInvoicePDF } from '@/lib/export';
+import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
 import { useCountdown } from '@/lib/useCountdown';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
@@ -104,12 +104,26 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  const handleDownloadProof = () => {
+  const handleDownloadProof = async () => {
     if (!isSeller) return;
-    void Promise.resolve(openInvoicePDF(invoice)).catch((error) => {
-      toast.error(error instanceof Error ? error.message : 'Could not open the payment proof');
-    });
-    toast.success('Opening payment proof');
+    try {
+      await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
+      toast.success('Payment proof downloaded');
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
+  };
+
+  const handleCopyProofLink = async () => {
+    if (!isSeller) return;
+    try {
+      const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
+      if (await copyToClipboard(url)) {
+        toast.success(`Proof link copied (valid until ${formatUtc(expiresAt)})`);
+      }
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
   };
 
   const handleRefund = async () => {
@@ -394,6 +408,19 @@ export default function InvoiceDetailPage() {
                   >
                     <Download className="w-5 h-5" aria-hidden="true" />
                     Download Proof
+                  </button>
+                )}
+
+                {invoice.status === 'PAID' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={handleCopyProofLink}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                    aria-label="Copy proof link for the payer"
+                    title="A signed link to the proof PDF, valid for 7 days"
+                  >
+                    <Copy className="w-5 h-5" aria-hidden="true" />
+                    Copy proof link for the payer
                   </button>
                 )}
 
