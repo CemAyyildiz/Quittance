@@ -6,12 +6,12 @@
 mod common;
 
 use settlement_batch_id::{BatchError, MAX_BATCH_SIZE};
-use soroban_sdk::{symbol_short, vec, Symbol, Vec};
+use soroban_sdk::{vec, Symbol, Vec};
 
 #[test]
 fn a_single_invoice_batch_is_allowed() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1")];
+    let invoices = vec![&env, soroban_sdk::String::from_str(&env, "INV1")];
 
     let batch_id = client.start_batch(&invoices, &1);
 
@@ -23,9 +23,9 @@ fn a_batch_filled_exactly_to_its_cap_is_allowed() {
     let (env, client) = common::setup();
     let invoices = vec![
         &env,
-        symbol_short!("INV1"),
-        symbol_short!("INV2"),
-        symbol_short!("INV3"),
+        soroban_sdk::String::from_str(&env, "INV1"),
+        soroban_sdk::String::from_str(&env, "INV2"),
+        soroban_sdk::String::from_str(&env, "INV3"),
     ];
 
     let batch_id = client.start_batch(&invoices, &3);
@@ -38,7 +38,7 @@ fn the_largest_supported_batch_is_allowed() {
     let (env, client) = common::setup();
     let mut invoices = Vec::new(&env);
     for index in 0..MAX_BATCH_SIZE {
-        invoices.push_back(Symbol::new(&env, &format!("INV{index}")));
+        invoices.push_back(soroban_sdk::String::from_str(&env, &format!("INV{index}")));
     }
 
     let batch_id = client.start_batch(&invoices, &MAX_BATCH_SIZE);
@@ -49,7 +49,7 @@ fn the_largest_supported_batch_is_allowed() {
 #[test]
 fn a_max_size_above_the_supported_limit_is_rejected() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1")];
+    let invoices = vec![&env, soroban_sdk::String::from_str(&env, "INV1")];
 
     assert_eq!(
         client.try_start_batch(&invoices, &(MAX_BATCH_SIZE + 1)),
@@ -69,5 +69,5 @@ fn an_unknown_batch_reports_no_invoices() {
 
     assert_eq!(client.batch_size(&unknown), 0);
     assert_eq!(client.batch_invoices(&unknown).len(), 0);
-    assert!(!client.is_in_batch(&unknown, &symbol_short!("INV1")));
+    assert!(!client.is_in_batch(&unknown, &soroban_sdk::String::from_str(&env, "INV1")));
 }

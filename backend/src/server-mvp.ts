@@ -1,6 +1,7 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import cors from 'cors';
+import { createHash, timingSafeEqual } from 'crypto';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import logger, { errorFields } from './utils/log';
@@ -66,7 +67,8 @@ import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
 import { SorobanRpcClient } from './services/soroban-rpc-client';
-import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
+import { isSmtpConfigured } from './utils/smtp';
+import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { STELLAR_NETWORK } from './config/stellar';
 import {
   IDEMPOTENCY_KEY_HEADER,
@@ -453,9 +455,16 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
       typeof sellerPublicKey === 'string' &&
       sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
 
+    // The email delivery summary is seller-only, like the contact fields.
+    const emailDelivery = isSeller
+      ? (await getEmailOutbox().summaries([invoice.id]).catch(() => new Map())).get(invoice.id)
+      : undefined;
     res.json({
       success: true,
-      data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+      data: {
+        ...toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        ...(emailDelivery ? { emailDelivery } : {}),
+      },
     });
   } catch (error: any) {
     console.error('Get invoice error:', error);
@@ -597,11 +606,16 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
       searchQuery || undefined
     );
 
+    // Seller-scoped list: each invoice carries its email delivery summary.
+    const deliveries = await getEmailOutbox()
+      .summaries(result.invoices.map((invoice) => invoice.id))
+      .catch(() => new Map());
     res.json({
       success: true,
-      data: result.invoices.map((invoice) =>
-        toInvoiceDTO(invoice, { includePrivateContacts: true }),
-      ),
+      data: result.invoices.map((invoice) => ({
+        ...toInvoiceDTO(invoice, { includePrivateContacts: true }),
+        emailDelivery: deliveries.get(invoice.id),
+      })),
       pagination: {
         limit: result.limit,
         nextCursor: result.nextCursor,
@@ -1000,24 +1014,49 @@ app.get('/api/recurring/subscriptions', async (req: Request, res: Response) => {
 });
 
 // Pull recurring charge events from Soroban RPC and index them into invoices.
+// Operator-only: the caller must present RECURRING_SYNC_TOKEN, and events are
+// read only from the configured RECURRING_CONTRACT_ID. The seller and payer of
+// each charge come from that contract's own event, which the seller authorized
+// on-chain when proposing the subscription.
+const MAX_RECURRING_SYNC_LIMIT = 200;
+function hasRecurringSyncToken(req: Request): boolean {
+  const expected = process.env.RECURRING_SYNC_TOKEN?.trim();
+  if (!expected) return false;
+  const given = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  const a = createHash('sha256').update(expected).digest();
+  const b = createHash('sha256').update(given).digest();
+  return given.length > 0 && timingSafeEqual(a, b);
+}
+
 app.post('/api/recurring/sync', async (req: Request, res: Response) => {
   try {
-    const { contractId, startLedger, limit } = req.body ?? {};
-    if (typeof contractId !== 'string' || !contractId) {
-      return res.status(400).json({ success: false, error: 'contractId is required' });
+    if (!hasRecurringSyncToken(req)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized' });
     }
+    const contractId = process.env.RECURRING_CONTRACT_ID?.trim();
+    if (!contractId) {
+      return res.status(503).json({ success: false, error: 'RECURRING_CONTRACT_ID is not configured' });
+    }
+    const { startLedger, limit } = req.body ?? {};
     if (!Number.isInteger(startLedger) || startLedger < 1) {
       return res.status(400).json({ success: false, error: 'startLedger must be a positive integer' });
     }
+    const pageLimit = limit === undefined ? 100 : limit;
+    if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > MAX_RECURRING_SYNC_LIMIT) {
+      return res.status(400).json({
+        success: false,
+        error: `limit must be an integer from 1 to ${MAX_RECURRING_SYNC_LIMIT}`,
+      });
+    }
     const rpc = new SorobanRpcClient();
     const service = new RecurringIndexingService(rpc);
-    const result = await service.syncFromRpc({ contractId, startLedger, limit });
+    const result = await service.syncFromRpc({ contractId, startLedger, limit: pageLimit });
     return res.json({ success: true, data: result });
   } catch (error: any) {
     console.error('Sync recurring charges error:', error);
     return res.status(500).json({
       success: false,
-      error: error.message || 'Failed to sync recurring charges',
+      error: 'Failed to sync recurring charges',
     });
   }
 });
@@ -1173,56 +1212,135 @@ app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) 
 
 // Send invoice via email (SMTP). Email is delivery only, not a login.
 app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
+  // Queues the email (issue #1261): the response never waits on SMTP. 202
+  // carries the message id; repeating the request returns the same message.
   try {
     const { id } = req.params;
+    const { sellerPublicKey, template, resend } = req.body ?? {};
     const invoice = await invoiceService.getInvoiceById(id);
 
-    if (!invoice) {
+    // Owning seller only; anyone else learns nothing about the invoice.
+    if (!invoice || typeof sellerPublicKey !== 'string' || sellerPublicKey !== invoice.sellerPublicKey) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
 
-    if (!invoice.customerEmail) {
+    if (
+      template !== undefined &&
+      (typeof template !== 'string' ||
+        !(['invoice_issued', 'payment_reminder', 'receipt'] as string[]).includes(template))
+    ) {
       return res.status(400).json({
         success: false,
-        error: 'Customer email is required',
+        code: 'INVALID_TEMPLATE',
+        error: 'template must be invoice_issued, payment_reminder or receipt',
       });
     }
 
-    if (!isSmtpConfigured()) {
-      return res.status(400).json({
-        success: false,
-        error: 'SMTP is not configured on the server',
-      });
-    }
+    const { message, duplicate } = await getEmailOutbox().enqueueManual(invoice, {
+      template: template as EmailTemplate | undefined,
+      resend: resend === true,
+    });
 
-    const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
-    const emailContent = generateInvoiceEmail(
-      invoice.id,
-      invoice.amount,
-      invoice.assetCode,
-      invoice.memo,
-      paymentUrl,
-      invoice.customerName
-    );
-    emailContent.to = invoice.customerEmail;
-
-    await sendEmail(emailContent);
-
-    res.json({
+    res.status(202).json({
       success: true,
-      message: 'Invoice sent successfully',
+      data: {
+        messageId: message.id,
+        template: message.template,
+        status: message.status,
+        duplicate,
+      },
     });
   } catch (error: any) {
+    if (error instanceof EmailOutboxError) {
+      return res.status(error.status).json({ success: false, code: error.code, error: error.message });
+    }
     console.error('Send invoice error:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Failed to send invoice',
+      error: 'Failed to queue invoice email',
     });
   }
 });
+
+// One-click unsubscribe from the link in every email (no session needed;
+// the link is signed for one seller and one address). GET for browsers,
+// POST for mail clients (RFC 8058 List-Unsubscribe-Post).
+async function handleUnsubscribe(req: Request, res: Response) {
+  const token = req.query.token ?? req.body?.token;
+  const page = (title: string, body: string) =>
+    `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${title}</title></head>` +
+    `<body style="font-family:Arial,sans-serif;max-width:480px;margin:40px auto;color:#333">` +
+    `<h1 style="font-size:20px">${title}</h1><p>${body}</p></body></html>`;
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const claim = await getEmailOutbox().unsubscribe(token);
+    if (!claim) {
+      return res
+        .status(400)
+        .type('html')
+        .send(page('Link not valid', 'This unsubscribe link is invalid or incomplete.'));
+    }
+    return res
+      .status(200)
+      .type('html')
+      .send(page('Unsubscribed', 'You will no longer receive emails from this seller through Quittance.'));
+  } catch (error) {
+    console.error('Unsubscribe failed:', error);
+    return res.status(500).type('html').send(page('Something went wrong', 'Please try the link again later.'));
+  }
+}
+app.get('/api/email/unsubscribe', handleUnsubscribe);
+app.post('/api/email/unsubscribe', handleUnsubscribe);
+
+// Seller email preferences: receipt to the customer and notice to the seller
+// when an invoice is paid. Seller-identified like the other seller routes.
+app.get('/api/email/preferences', async (req: Request, res: Response) => {
+  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
+  }
+  try {
+    const preferences = await getEmailOutbox().getPreferences(seller.data);
+    res.json({ success: true, data: { ...preferences, smtpConfigured: getEmailOutbox().isConfigured() } });
+  } catch (error) {
+    console.error('Get email preferences failed:', error);
+    res.status(500).json({ success: false, error: 'Failed to load email preferences' });
+  }
+});
+
+app.put('/api/email/preferences', async (req: Request, res: Response) => {
+  const { sellerPublicKey, receiptOnPaid, notifySellerOnPaid } = req.body ?? {};
+  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
+  }
+  if (
+    (receiptOnPaid !== undefined && typeof receiptOnPaid !== 'boolean') ||
+    (notifySellerOnPaid !== undefined && typeof notifySellerOnPaid !== 'boolean')
+  ) {
+    return res.status(400).json({ success: false, code: 'INVALID_PREFERENCES', error: 'Preferences must be booleans' });
+  }
+  try {
+    const preferences = await getEmailOutbox().setPreferences(seller.data, {
+      ...(receiptOnPaid !== undefined ? { receiptOnPaid } : {}),
+      ...(notifySellerOnPaid !== undefined ? { notifySellerOnPaid } : {}),
+    });
+    res.json({ success: true, data: preferences });
+  } catch (error) {
+    console.error('Set email preferences failed:', error);
+    res.status(500).json({ success: false, error: 'Failed to save email preferences' });
+  }
+});
+
+// The outbox worker sends queued email in the background (not under test,
+// where suites drive it with runOnce()).
+if (process.env.NODE_ENV !== 'test') {
+  getEmailOutbox().start();
+}
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
 app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) => {
@@ -1428,7 +1546,9 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
 
     // A payment must carry a ledger sequence; otherwise we would store
     // Number(undefined) and mark the invoice paid without a real anchor.
-    const ledgerSequence = Number(transaction?.ledger_sequence);
+    const ledgerSequence = Number(
+      transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+    );
     if (!Number.isFinite(ledgerSequence) || ledgerSequence <= 0) {
       return res.status(400).json({
         success: false,
@@ -1611,7 +1731,9 @@ app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
     const refundSource = paymentOp.source_account ?? paymentOp.from;
     const opIsNative = paymentOp.asset_type === 'native';
     const opAsset = opIsNative ? 'XLM' : paymentOp.asset_code;
-    const ledger = Number(transaction?.ledger_sequence);
+    const ledger = Number(
+      transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+    );
     const valid =
       transaction.memo === invoice.memo &&
       refundSource === invoice.sellerPublicKey &&

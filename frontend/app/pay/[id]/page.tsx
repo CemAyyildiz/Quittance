@@ -76,6 +76,13 @@ export default function PaymentPage() {
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
+  // A pending invoice whose countdown has reached zero is expired on this page
+  // even if the server sweep has not flipped status yet. Paid invoices never
+  // receive an expiry timestamp, so they do not show this state.
+  const countdownExpired =
+    invoice?.status === 'PENDING' &&
+    Boolean(invoice.expiresAt) &&
+    timeRemaining === 'Expired';
   // Only payments that matched this invoice are recorded on it, and each one
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments: any[] = invoice?.payments ?? [];
@@ -130,7 +137,7 @@ export default function PaymentPage() {
   }, [invoice?.assetCode, invoice?.assetIssuer]);
 
   useEffect(() => {
-    if (!invoice || invoice.status !== 'PENDING' || !tabVisible) {
+    if (!invoice || invoice.status !== 'PENDING' || countdownExpired || !tabVisible) {
       setStreamActive(false);
       return;
     }
@@ -170,7 +177,7 @@ export default function PaymentPage() {
       active = false;
       closeStream();
     };
-  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible]);
+  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible, countdownExpired]);
 
   // Auto-refresh for pending invoices
   useEffect(() => {
@@ -539,12 +546,18 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.status === 'PENDING' && (
+              {invoice.status === 'PENDING' && !countdownExpired && (
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                   <p className="text-sm text-blue-800 font-semibold mb-1">Expires In</p>
                   <p className="text-blue-700 font-semibold text-lg">
                     {timeRemaining}
                   </p>
+                </div>
+              )}
+              {countdownExpired && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4" role="status">
+                  <p className="text-sm text-red-800 font-semibold mb-1">Invoice expired</p>
+                  <p className="text-red-700">This invoice has expired.</p>
                 </div>
               )}
               {streamError && (
@@ -630,7 +643,7 @@ export default function PaymentPage() {
               <PaymentStatus status="REFUNDED" txHash={invoice.refundTxHash} />
             )}
 
-            {invoice.status === 'PENDING' && (
+            {invoice.status === 'PENDING' && !countdownExpired && (
               <div className="bg-gray-50 p-4 rounded-lg space-y-3 border">
                 <h3 className="font-semibold text-gray-900 mb-1">Pay manually from any wallet</h3>
                 <p className="text-xs text-gray-600 mb-4">
@@ -782,8 +795,8 @@ export default function PaymentPage() {
               />
             )}
 
-            {invoice.status === 'EXPIRED' && (
-              <div className="card text-center py-8">
+            {(invoice.status === 'EXPIRED' || countdownExpired) && (
+              <div className="card text-center py-8" role="status">
                 <div className="inline-flex items-center justify-center w-20 h-20 bg-red-100 rounded-full mb-4">
                   <svg className="w-12 h-12 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -808,7 +821,7 @@ export default function PaymentPage() {
 
             {invoice.status === 'PENDING' && !invoice.paymentTxHash && (
               <>
-                {Number(receivedAmount) > 0 && (
+                {!countdownExpired && Number(receivedAmount) > 0 && (
                   <div className="card" aria-live="polite">
                     <h3 className="text-lg font-semibold mb-3">Partial payment progress</h3>
                     <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -823,6 +836,8 @@ export default function PaymentPage() {
                     </dl>
                   </div>
                 )}
+                {!countdownExpired && (
+                <>
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-3">Matched payments</h3>
                   {matchedPayments.length > 0 ? (
@@ -917,6 +932,8 @@ export default function PaymentPage() {
                     </p>
                   )}
                 </div>
+                </>
+                )}
 
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">Pay with Wallet</h3>
@@ -943,7 +960,7 @@ export default function PaymentPage() {
                     invoiceId={invoice.id}
                     walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
-                    disabled={verifying}
+                    disabled={verifying || countdownExpired}
                     onSuccess={handlePaymentSuccess}
                     onError={handlePaymentError}
                   />

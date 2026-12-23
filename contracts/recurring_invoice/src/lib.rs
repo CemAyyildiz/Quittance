@@ -60,6 +60,9 @@ impl RecurringInvoice {
         if catch_up_limit == 0 {
             return Err(ContractError::InvalidCatchUpLimit);
         }
+        if first_due < env.ledger().timestamp() {
+            return Err(ContractError::InvalidFirstDue);
+        }
 
         let id = storage::next_id(&env);
         let sub = Subscription {
@@ -73,6 +76,7 @@ impl RecurringInvoice {
             max_charges,
             catch_up_limit,
             charges_made: 0,
+            next_period: 0,
             status: SubscriptionStatus::Pending,
         };
         storage::set(&env, &sub);
@@ -122,10 +126,12 @@ impl RecurringInvoice {
     ///
     /// Callable by anyone. The schedule is computed with
     /// [`recurring_schedule::next_due`]. A period is charged at most once and
-    /// never more than `max_charges`. If the token pull fails (for example an
-    /// expired allowance or low balance), state is unchanged, a
-    /// `charge_failed` event is published, and `Ok(false)` is returned.
-    /// Returns `Ok(true)` when a period was charged.
+    /// never more than `max_charges`. Only the latest `catch_up_limit` due
+    /// periods can be collected: older missed periods are skipped for good.
+    /// If the token pull fails (for example an expired allowance or low
+    /// balance), state is unchanged, a `charge_failed` event is published,
+    /// and `Ok(false)` is returned. Returns `Ok(true)` when a period was
+    /// charged.
     pub fn charge(env: Env, id: u64) -> Result<bool, ContractError> {
         let mut sub = storage::get(&env, id).ok_or(ContractError::NotFound)?;
         if sub.status != SubscriptionStatus::Active {
@@ -143,22 +149,21 @@ impl RecurringInvoice {
         if next <= sub.first_due {
             return Err(ContractError::NothingDue);
         }
-        let elapsed = (next - sub.first_due) / sub.interval_secs;
-        if elapsed <= u64::from(sub.charges_made) {
+        // Number of periods whose due time is at or before now.
+        let due = (next - sub.first_due) / sub.interval_secs;
+        // Periods older than the catch-up window are forfeited.
+        let window_start = due.saturating_sub(u64::from(sub.catch_up_limit));
+        let period = u64::from(sub.next_period).max(window_start);
+        if period >= due {
             return Err(ContractError::NothingDue);
         }
+        let Ok(period) = u32::try_from(period) else {
+            return Err(ContractError::ScheduleOverflow);
+        };
+        let Some(next_period) = period.checked_add(1) else {
+            return Err(ContractError::ScheduleOverflow);
+        };
 
-        // Charge exactly one period per call. The catch-up limit bounds how
-        // many missed periods one call may pull; with one period per call the
-        // pull is 1, which is always <= a validated limit >= 1.
-        let periods_to_charge = 1u32
-            .min(sub.catch_up_limit)
-            .min(sub.max_charges - sub.charges_made);
-        if periods_to_charge == 0 {
-            return Err(ContractError::MaxChargesReached);
-        }
-
-        let period = sub.charges_made;
         let token = token::Client::new(&env, &sub.token);
         let contract_id = env.current_contract_address();
         let pulled = matches!(
@@ -168,21 +173,34 @@ impl RecurringInvoice {
 
         if !pulled {
             // State is untouched; report the failure without trapping.
+            let reason = if token.allowance(&sub.payer, &contract_id) < sub.amount {
+                ContractError::AllowanceTooLow
+            } else if token.balance(&sub.payer) < sub.amount {
+                ContractError::InsufficientBalance
+            } else {
+                ContractError::TransferFailed
+            };
             env.events().publish(
                 (Symbol::new(&env, "charge_failed"), id),
-                (
-                    period,
-                    sub.charges_made,
-                    ContractError::AllowanceTooLow as u32,
-                ),
+                (period, sub.charges_made, reason as u32),
             );
             return Ok(false);
         }
 
+        sub.next_period = next_period;
         sub.charges_made += 1;
         storage::set(&env, &sub);
-        env.events()
-            .publish((CHARGE, id), (period, sub.amount, sub.charges_made));
+        env.events().publish(
+            (CHARGE, id),
+            (
+                period,
+                sub.amount,
+                sub.charges_made,
+                sub.seller,
+                sub.payer,
+                sub.token,
+            ),
+        );
         Ok(true)
     }
 
@@ -208,5 +226,12 @@ impl RecurringInvoice {
     /// Read a subscription by id.
     pub fn get_subscription(env: Env, id: u64) -> Option<Subscription> {
         storage::get(&env, id)
+    }
+
+    /// Extend the storage TTL of a subscription and of the contract instance.
+    /// Callable by anyone.
+    pub fn extend_ttl(env: Env, id: u64) -> Result<(), ContractError> {
+        storage::get(&env, id).ok_or(ContractError::NotFound)?;
+        Ok(())
     }
 }

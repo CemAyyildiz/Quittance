@@ -40,24 +40,45 @@ fn double_charge_in_same_ledger_is_rejected() {
 }
 
 #[test]
-fn catch_up_charges_one_period_per_call() {
+fn catch_up_limit_bounds_missed_periods() {
     let s = setup();
-    let id = propose_and_accept(&s, 5, 2);
+    let id = propose_and_accept(&s, 10, 2);
 
-    // Five periods have elapsed after a long outage.
+    // Six periods are due after a long outage; only the latest two can be
+    // collected, one per call, and the older ones are skipped.
     s.env.ledger().set_timestamp(START + INTERVAL * 5);
-    for expected in 1..=5u32 {
-        assert!(s.client.charge(&id));
-        let sub = s.client.get_subscription(&id).unwrap();
-        assert_eq!(sub.charges_made, expected);
-    }
-    // Max charges reached after five periods.
-    assert_eq!(
-        s.client.try_charge(&id),
-        Err(Ok(ContractError::MaxChargesReached))
-    );
+    assert!(s.client.charge(&id));
+    assert!(s.client.charge(&id));
+    assert_eq!(s.client.try_charge(&id), Err(Ok(ContractError::NothingDue)));
+
+    let sub = s.client.get_subscription(&id).unwrap();
+    assert_eq!(sub.charges_made, 2);
+    assert_eq!(sub.next_period, 6);
     let token = TokenClient::new(&s.env, &s.token_id);
-    assert_eq!(token.balance(&s.seller), AMOUNT * 5);
+    assert_eq!(token.balance(&s.seller), AMOUNT * 2);
+
+    // The next period is chargeable once it is due.
+    s.env.ledger().set_timestamp(START + INTERVAL * 6);
+    assert!(s.client.charge(&id));
+    assert_eq!(token.balance(&s.seller), AMOUNT * 3);
+}
+
+#[test]
+fn backdated_first_due_is_rejected() {
+    let s = setup();
+    assert_eq!(
+        s.client.try_propose(
+            &s.seller,
+            &s.payer,
+            &s.token_id,
+            &AMOUNT,
+            &INTERVAL,
+            &(START - INTERVAL),
+            &3,
+            &1,
+        ),
+        Err(Ok(ContractError::InvalidFirstDue))
+    );
 }
 
 #[test]

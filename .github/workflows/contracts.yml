@@ -1,9 +1,5 @@
 name: contracts
 
-# Path-filtered so PRs that only change the app frontend or backend
-# cannot fail this workflow. Runs when anything under contracts/ (or
-# this file itself) is modified on main or on a pull request targeting
-# main. workflow_dispatch allows an explicit manual trigger.
 on:
   push:
     branches: [main]
@@ -21,21 +17,78 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: cargo test -p quittance-contracts-example
+  quality:
+    name: format and clippy
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain (stable)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.91.0
+          components: rustfmt, clippy
+
       - name: Cache cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: contracts
 
-      - name: cargo test -p quittance-contracts-example
+      - name: Check formatting
         working-directory: contracts
-        run: cargo test -p quittance-contracts-example
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        working-directory: contracts
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.91.0
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts
+
+      - name: Run workspace test shard
+        working-directory: contracts
+        run: python3 scripts/test-shard.py --shard ${{ matrix.shard }} --shards 4
+
+  wasm:
+    name: build and size-check wasm contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain and wasm target
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.91.0
+          targets: wasm32v1-none
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts
+
+      - name: Build and enforce wasm size budget
+        working-directory: contracts
+        run: make wasm

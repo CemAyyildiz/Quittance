@@ -1,3 +1,4 @@
+import { StrKey } from '@stellar/stellar-sdk';
 import { getStorage } from '../storage/storage-factory';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 import {
@@ -128,12 +129,15 @@ export class RecurringIndexingService {
     const amountStroops = BigInt(String(tuple[1] ?? '0'));
     const amount = Number(amountStroops) / 10_000_000;
 
-    // The event carries no addresses, so the caller supplies a resolver for
-    // seller/payer. Without one this parser returns zeroed addresses that the
-    // indexer rejects.
+    // The contract publishes (period, amount, charges_made, seller, payer, token).
     const sellerPublicKey = String(tuple[3] ?? '');
     const payerPublicKey = String(tuple[4] ?? '');
-    if (!sellerPublicKey || !payerPublicKey) return null;
+    if (
+      !StrKey.isValidEd25519PublicKey(sellerPublicKey) ||
+      !StrKey.isValidEd25519PublicKey(payerPublicKey)
+    ) {
+      return null;
+    }
 
     return {
       subscriptionId,
@@ -167,6 +171,8 @@ export class RecurringIndexingService {
 
     const events: ChargeEvent[] = [];
     for (const raw of response.events) {
+      // Only events emitted by the configured contract are trusted.
+      if (raw.contractId !== params.contractId) continue;
       const parsed = this.parseChargeEvent(raw);
       if (!parsed) continue;
       if (!parsed.sellerPublicKey || !parsed.payerPublicKey) {

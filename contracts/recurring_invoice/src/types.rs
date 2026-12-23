@@ -35,6 +35,8 @@ pub struct Subscription {
     pub catch_up_limit: u32,
     /// Number of successful charges made so far.
     pub charges_made: u32,
+    /// Index of the next period that may be charged.
+    pub next_period: u32,
     pub status: SubscriptionStatus,
 }
 
@@ -64,6 +66,9 @@ pub enum ContractError {
     MaxChargesReached = 11,
     ScheduleOverflow = 12,
     PayerMismatch = 13,
+    InvalidFirstDue = 14,
+    InsufficientBalance = 15,
+    TransferFailed = 16,
 }
 
 impl ContractError {
@@ -83,6 +88,9 @@ impl ContractError {
             ContractError::MaxChargesReached => "Maximum number of charges reached.",
             ContractError::ScheduleOverflow => "Schedule timestamp overflow.",
             ContractError::PayerMismatch => "Payer does not match the subscription.",
+            ContractError::InvalidFirstDue => "First due time must not be in the past.",
+            ContractError::InsufficientBalance => "Payer balance is below the period amount.",
+            ContractError::TransferFailed => "Token transfer failed.",
         }
     }
 }
