@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
@@ -77,6 +77,15 @@ function mockInvoice(invoice: typeof partialInvoice) {
 describe('PaymentPage remaining amount', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('copies the precise unpaid decimal without grouping, units or memo', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    mockInvoice({ ...partialInvoice, amount: '1239.0000001', remainingAmount: '1234.0000001' });
+    render(<PaymentPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy amount' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('1234.0000001'));
   });
 
   it('shows only the unpaid remainder on a partially paid invoice', async () => {

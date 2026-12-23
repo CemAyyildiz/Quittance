@@ -85,7 +85,9 @@ export default function PaymentPage() {
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments: any[] = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
-  const remainingAmount = invoice?.remainingAmount ?? invoice?.amount?.toString();
+  const remainingAmount = invoice?.remainingAmount ?? (typeof invoice?.amount === 'number'
+    ? invoice.amount.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 7 })
+    : invoice?.amount);
   // What the payer still owes while the invoice is open. A fully unpaid
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
@@ -628,13 +630,15 @@ export default function PaymentPage() {
                       {payableAmount}
                       <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
-                    <button
-                      onClick={() => copyInfo(payableAmount, 'Amount')}
+                    <CopyButton
+                      text={String(payableAmount)}
+                      ariaLabel="Copy amount"
+                      iconOnly
                       className="p-2 hover:bg-gray-200 rounded transition"
-                      aria-label="Copy amount"
-                    >
-                      <Copy className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                      onCopy={(ok) => {
+                        if (!ok) toast.error('Could not copy amount');
+                      }}
+                    />
                   </div>
                 </div>
 
