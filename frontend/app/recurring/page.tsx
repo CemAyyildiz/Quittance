@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { recurringApi } from '@/lib/api';
 import { useWalletStore } from '@/lib/store';
 import WalletConnect from '@/components/WalletConnect';
+import { t } from '@/lib/i18n/format';
 
 interface RecurringCharge {
   invoiceId: string;
@@ -60,42 +61,39 @@ export default function RecurringPage() {
       <header className="border-b border-gray-200 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <Link href="/dashboard" className="font-display text-xl text-[var(--ink)]">
-            Quittance
+            {t('ui.quittance.4488b8')}
           </Link>
           <Link href="/dashboard" className="text-sm text-gray-600 hover:text-gray-900">
-            Back to dashboard
+            {t('recurring.back')}
           </Link>
         </div>
       </header>
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">Recurring subscriptions</h1>
-        <p className="text-gray-600 mb-6">
-          Subscriptions are created on the recurring invoice contract. Each successful charge
-          appears here as a paid invoice with its proof.
-        </p>
+        <h1 className="text-2xl font-bold text-gray-900 mb-2">{t('recurring.title')}</h1>
+        <p className="text-gray-600 mb-6">{t('recurring.intro')}</p>
 
         {!connected || !publicKey ? (
           <div className="card text-center py-12">
-            <p className="text-gray-600 mb-4">Connect your wallet to view your subscriptions.</p>
+            <p className="text-gray-600 mb-4">{t('recurring.connect')}</p>
             <div className="flex justify-center">
               <WalletConnect />
             </div>
           </div>
         ) : loading ? (
           <div className="card py-10 text-center text-gray-600" role="status">
-            Loading subscriptions...
+            {t('recurring.loading')}
           </div>
         ) : error ? (
           <div className="card py-10 text-center text-red-600" role="alert">
-            Could not load subscriptions.
+            {t('recurring.loadFailed')}
             <button type="button" onClick={() => void load()} className="btn btn-primary ml-3">
-              Try again
+              {t('common.retry')}
             </button>
           </div>
         ) : subscriptions.length === 0 ? (
           <div className="card py-10 text-center text-gray-600">
-            No recurring subscriptions with charges yet.
+            {t('recurring.empty')}
           </div>
         ) : (
           <div className="space-y-6">
@@ -103,23 +101,21 @@ export default function RecurringPage() {
               <section key={subscription.subscriptionId} className="card">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <h2 className="text-lg font-semibold text-gray-900">
-                    Subscription #{subscription.subscriptionId}
+                    {t('recurring.subscription', { id: subscription.subscriptionId })}
                   </h2>
                   <span className="text-sm text-gray-600">
-                    {subscription.chargeCount} charge
-                    {subscription.chargeCount === 1 ? '' : 's'} ·{' '}
-                    {subscription.totalCharged} total
+                    {t('recurring.summary', { count: subscription.chargeCount, total: subscription.totalCharged })}
                   </span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-sm">
                     <thead>
                       <tr className="text-left text-gray-500 border-b border-gray-200">
-                        <th className="py-2 pr-4">Period</th>
-                        <th className="py-2 pr-4">Amount</th>
-                        <th className="py-2 pr-4">Asset</th>
-                        <th className="py-2 pr-4">Invoice</th>
-                        <th className="py-2 pr-4">Transaction proof</th>
+                        <th className="py-2 pr-4">{t('recurring.col.period')}</th>
+                        <th className="py-2 pr-4">{t('recurring.col.amount')}</th>
+                        <th className="py-2 pr-4">{t('recurring.col.asset')}</th>
+                        <th className="py-2 pr-4">{t('recurring.col.invoice')}</th>
+                        <th className="py-2 pr-4">{t('recurring.col.proof')}</th>
                       </tr>
                     </thead>
                     <tbody>

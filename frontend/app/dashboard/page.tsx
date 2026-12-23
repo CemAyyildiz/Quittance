@@ -376,7 +376,7 @@ export default function DashboardPage() {
               href="/recurring"
               className="btn btn-outline hidden sm:inline-flex items-center gap-2"
             >
-              Recurring
+              {t('recurring.nav')}
             </Link>
             <Link
               href="/"
