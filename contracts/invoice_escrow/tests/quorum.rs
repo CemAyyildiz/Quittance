@@ -65,6 +65,7 @@ fn release_fails_with_one_of_two_confirmations_and_succeeds_with_two() {
     );
 
     let release_action = ActionDescriptor {
+        escrow: escrow.address.clone(),
         invoice_key: invoice_key.clone(),
         action: ActionKind::Release,
         amount,
@@ -122,6 +123,7 @@ fn refund_requires_refund_confirmations_not_release_confirmations() {
 
     // Release confirmations do not authorize a refund.
     let release_action = ActionDescriptor {
+        escrow: escrow.address.clone(),
         invoice_key: invoice_key.clone(),
         action: ActionKind::Release,
         amount,
@@ -134,6 +136,7 @@ fn refund_requires_refund_confirmations_not_release_confirmations() {
     );
 
     let refund_action = ActionDescriptor {
+        escrow: escrow.address.clone(),
         invoice_key: invoice_key.clone(),
         action: ActionKind::Refund,
         amount,
@@ -151,30 +154,44 @@ fn refund_requires_refund_confirmations_not_release_confirmations() {
 }
 
 #[test]
-fn quorum_action_reference_is_bound_to_invoice_amount_and_kind() {
+fn quorum_action_reference_is_bound_to_escrow_invoice_amount_and_kind() {
     let env = Env::default();
+    let escrow = deploy(&env);
+    let other_escrow = deploy(&env);
     let invoice_key = key(&env, 3);
     let release = ActionDescriptor {
+        escrow: escrow.address.clone(),
         invoice_key: invoice_key.clone(),
         action: ActionKind::Release,
         amount: 100,
     };
     let refund = ActionDescriptor {
+        escrow: escrow.address.clone(),
         invoice_key: invoice_key.clone(),
         action: ActionKind::Refund,
         amount: 100,
     };
     let different_amount = ActionDescriptor {
+        escrow: escrow.address.clone(),
         invoice_key: invoice_key.clone(),
         action: ActionKind::Release,
         amount: 101,
     };
 
+    let different_escrow = ActionDescriptor {
+        escrow: other_escrow.address.clone(),
+        invoice_key: invoice_key.clone(),
+        action: ActionKind::Release,
+        amount: 100,
+    };
+
     let r1 = confirmation_quorum::action_reference(&env, &release);
     let r2 = confirmation_quorum::action_reference(&env, &refund);
     let r3 = confirmation_quorum::action_reference(&env, &different_amount);
+    let r4 = confirmation_quorum::action_reference(&env, &different_escrow);
 
     assert_ne!(r1, r2);
     assert_ne!(r1, r3);
+    assert_ne!(r1, r4);
     let _ = BytesN::<32>::from_array(&env, &[0u8; 32]);
 }

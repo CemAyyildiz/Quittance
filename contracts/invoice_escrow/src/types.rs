@@ -85,6 +85,8 @@ pub enum EscrowError {
     Unauthorized = 14,
     /// Checked arithmetic overflowed.
     Overflow = 15,
+    /// The escrow already has the maximum number of distinct payers.
+    TooManyContributors = 16,
 }
 
 /// Emitted when an escrow is created.

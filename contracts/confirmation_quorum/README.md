@@ -16,10 +16,11 @@ an optional dependency by `invoice_escrow`.
 - **Observer (M)** - an address in the configured observer set. Only an
   observer can confirm an action, and only for itself: the confirming observer
   authorizes the call, so nobody can confirm on its behalf.
-- **Action descriptor** - an `ActionDescriptor` of invoice key, action kind
-  (`Release` or `Refund`) and amount. The descriptor is hashed into a reference
-  with domain `Quittance/ConfirmationAction/v1`, so every action keeps its own
-  quorum.
+- **Action descriptor** - an `ActionDescriptor` of escrow contract address,
+  invoice key, action kind (`Release` or `Refund`) and amount. The descriptor
+  is hashed into a reference with domain `Quittance/ConfirmationAction/v1`, so
+  every action keeps its own quorum and a confirmation given for one escrow
+  contract does not count for another.
 - **Quorum (N)** - the number of distinct observers that must have confirmed
   the action. The comparison is inclusive: exactly `N` confirmations already
   form a quorum.

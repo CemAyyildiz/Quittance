@@ -7,11 +7,10 @@ import { Contract, TransactionBuilder, BASE_FEE, nativeToScVal } from '@stellar/
 import { signTransaction } from '@stellar/freighter-api';
 
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE, server } from './stellar';
-import { configuredInvoiceKey } from './invoiceKey';
 
 export function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
-    throw new Error('Anchor value must be 32 bytes of hex');
+    throw new Error('Anchor digest must be 32 bytes of hex');
   }
   const bytes = new Uint8Array(32);
   for (let i = 0; i < bytes.length; i += 1) {
@@ -20,15 +19,11 @@ export function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-/**
- * Build the raw (unsigned) XDR for
- * `anchor(invoice_id: String, invoice_key: BytesN<32>, digest: Bytes)`.
- */
+/** Build the raw (unsigned) XDR for `anchor(invoice_id: String, digest: Bytes)`. */
 export function buildAnchorTransactionXdr(
   account: any,
   contractId: string,
   invoiceId: string,
-  invoiceKeyHex: string,
   digestHex: string,
 ): string {
   const contract = new Contract(contractId);
@@ -40,7 +35,6 @@ export function buildAnchorTransactionXdr(
       contract.call(
         'anchor',
         nativeToScVal(invoiceId, { type: 'string' }),
-        nativeToScVal(hexToBytes(invoiceKeyHex), { type: 'bytes' }),
         nativeToScVal(hexToBytes(digestHex), { type: 'bytes' }),
       ),
     )
@@ -54,13 +48,12 @@ export async function submitAnchorTransaction(
   contractId: string,
   invoiceId: string,
   digestHex: string,
-  invoiceKeyHex: string = configuredInvoiceKey(invoiceId),
 ): Promise<string> {
   const publicKey = await getUserPublicKey();
   if (!publicKey) throw new Error('Connect your wallet first');
 
   const account = await loadAccount(publicKey);
-  const xdr = buildAnchorTransactionXdr(account, contractId, invoiceId, invoiceKeyHex, digestHex);
+  const xdr = buildAnchorTransactionXdr(account, contractId, invoiceId, digestHex);
   const signedXdr = await signTransaction(xdr, {
     networkPassphrase: NETWORK_PASSPHRASE,
   });

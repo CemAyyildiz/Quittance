@@ -5,7 +5,7 @@
 //! action descriptor. The observer set and threshold are stored on chain and
 //! can be changed by the administrator with events and TTL extension.
 //!
-//! Confirmations are bound to an [`ActionDescriptor`] (invoice key, action
+//! Confirmations are bound to an [`ActionDescriptor`] (escrow, invoice key, action
 //! kind and amount), carry the ledger at which they were given, expire after a
 //! configurable validity period, and can be revoked by their observer.
 

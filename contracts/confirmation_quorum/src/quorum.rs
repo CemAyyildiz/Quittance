@@ -1,4 +1,4 @@
-use soroban_sdk::{Bytes, BytesN, Env};
+use soroban_sdk::{xdr::ToXdr, Bytes, BytesN, Env};
 
 use crate::types::{ActionDescriptor, ActionKind};
 
@@ -29,6 +29,7 @@ pub fn remaining(confirmations: u32, threshold: u32) -> u32 {
 ///
 /// ```text
 /// u32_be(len(DOMAIN)) || DOMAIN ||
+/// u32_be(len(escrow)) || escrow (ScAddress XDR) ||
 /// invoice_key (32 bytes) ||
 /// action code (1 byte) ||
 /// amount (i128, 16 bytes big-endian)
@@ -40,6 +41,9 @@ pub fn action_reference(env: &Env, action: &ActionDescriptor) -> BytesN<32> {
         &(ACTION_DOMAIN.len() as u32).to_be_bytes(),
     ));
     preimage.append(&Bytes::from_slice(env, ACTION_DOMAIN));
+    let escrow = action.escrow.clone().to_xdr(env);
+    preimage.append(&Bytes::from_slice(env, &escrow.len().to_be_bytes()));
+    preimage.append(&escrow);
     preimage.append(&Bytes::from_slice(env, &action.invoice_key.to_array()));
     let code: u8 = match action.action {
         ActionKind::Release => ActionKind::Release.code(),

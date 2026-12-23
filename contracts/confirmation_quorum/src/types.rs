@@ -34,12 +34,14 @@ impl ActionKind {
 
 /// Descriptor of the action a confirmation is bound to.
 ///
-/// The contract hashes the invoice key, action kind and amount into a 32-byte
-/// reference. A confirmation for one descriptor cannot be reused for another
-/// action or a different amount or invoice.
+/// The contract hashes the escrow address, invoice key, action kind and amount
+/// into a 32-byte reference. A confirmation for one descriptor cannot be reused
+/// for another escrow contract, action, amount or invoice.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActionDescriptor {
+    /// Escrow contract that will execute the action.
+    pub escrow: Address,
     /// Fixed-width 32-byte key of the invoice.
     pub invoice_key: BytesN<32>,
     /// The action kind (Release or Refund).

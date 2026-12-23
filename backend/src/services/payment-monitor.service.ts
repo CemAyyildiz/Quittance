@@ -2,6 +2,9 @@ import stellarService, { PaymentRecord } from './stellar.service';
 import invoiceService from './invoice.service';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { pool } from '../config/database';
+import logger from '../utils/log';
+
+const log = logger.child({ component: 'payment-monitor' });
 
 class PaymentMonitorService {
   private closeHandler: (() => void) | null = null;
@@ -12,11 +15,11 @@ class PaymentMonitorService {
    */
   start() {
     if (this.isRunning) {
-      console.log('⚠️ Payment monitor is already running');
+      log.warn('Payment monitor is already running');
       return;
     }
 
-    console.log('🚀 Starting payment monitor...');
+    log.info('Starting payment monitor');
     this.isRunning = true;
 
     // Start streaming payments
@@ -29,7 +32,7 @@ class PaymentMonitorService {
     // Start periodic check for expired invoices
     this.startExpirationCheck();
 
-    console.log('✅ Payment monitor started successfully');
+    log.info('Payment monitor started');
   }
 
   /**
@@ -37,11 +40,11 @@ class PaymentMonitorService {
    */
   stop() {
     if (!this.isRunning) {
-      console.log('⚠️ Payment monitor is not running');
+      log.warn('Payment monitor is not running');
       return;
     }
 
-    console.log('🛑 Stopping payment monitor...');
+    log.info('Stopping payment monitor');
     
     if (this.closeHandler) {
       this.closeHandler();
@@ -49,7 +52,7 @@ class PaymentMonitorService {
     }
 
     this.isRunning = false;
-    console.log('✅ Payment monitor stopped');
+    log.info('Payment monitor stopped');
   }
 
   /**
@@ -57,11 +60,11 @@ class PaymentMonitorService {
    */
   private async handlePayment(payment: PaymentRecord) {
     try {
-      console.log('🔍 Processing payment:', payment.txHash);
+      log.debug('Processing payment', { txHash: payment.txHash });
 
       // Check if payment has a memo
       if (!payment.memo) {
-        console.log('⚠️ Payment without memo, skipping:', payment.txHash);
+        log.info('Payment without memo, skipping', { txHash: payment.txHash });
         return;
       }
 
@@ -69,19 +72,19 @@ class PaymentMonitorService {
       const invoice = await invoiceService.getInvoiceByMemo(payment.memo);
 
       if (!invoice) {
-        console.log('⚠️ No invoice found for memo:', payment.memo);
+        log.info('No invoice found for memo', { memo: payment.memo });
         return;
       }
 
       // Check if invoice is already paid
       if (invoice.status === 'PAID') {
-        console.log('⚠️ Invoice already paid:', invoice.id);
+        log.info('Invoice already paid', { invoiceId: invoice.id });
         return;
       }
 
       // Check if invoice is expired
       if (invoice.status === 'EXPIRED') {
-        console.log('⚠️ Invoice is expired:', invoice.id);
+        log.info('Invoice is expired', { invoiceId: invoice.id });
         return;
       }
 
@@ -90,7 +93,7 @@ class PaymentMonitorService {
       const receivedAmount = parseFloat(payment.amount).toFixed(7);
 
       if (expectedAmount !== receivedAmount) {
-        console.log('⚠️ Amount mismatch:', {
+        log.warn('Amount mismatch', {
           expected: expectedAmount,
           received: receivedAmount,
           invoiceId: invoice.id,
@@ -109,7 +112,7 @@ class PaymentMonitorService {
 
       // Verify asset
       if (payment.assetCode !== invoice.assetCode) {
-        console.log('⚠️ Asset mismatch:', {
+        log.warn('Asset mismatch', {
           expected: invoice.assetCode,
           received: payment.assetCode,
           invoiceId: invoice.id,
@@ -123,7 +126,7 @@ class PaymentMonitorService {
       // Mark invoice as paid
       await invoiceService.markAsPaid(invoice.id, payment.txHash, payment.from);
 
-      console.log('✅ Payment processed successfully:', {
+      log.info('Payment processed', {
         invoiceId: invoice.id,
         txHash: payment.txHash,
         amount: payment.amount,
@@ -133,7 +136,7 @@ class PaymentMonitorService {
       // await this.sendPaymentNotification(invoice, payment);
 
     } catch (error: any) {
-      console.error('❌ Error processing payment:', error);
+      log.error('Error processing payment', { err: error });
     }
   }
 
@@ -162,19 +165,19 @@ class PaymentMonitorService {
     ];
 
     await pool.query(query, values);
-    console.log('💾 Transaction saved to database');
+    log.debug('Transaction saved to database');
   }
 
   /**
    * Handle stream errors
    */
   private handleError(error: Error) {
-    console.error('❌ Payment stream error:', error);
+    log.error('Payment stream error', { err: error });
     
     // Attempt to restart after delay
     setTimeout(() => {
       if (this.isRunning) {
-        console.log('🔄 Attempting to restart payment stream...');
+        log.info('Attempting to restart payment stream');
         this.stop();
         this.start();
       }
@@ -189,7 +192,7 @@ class PaymentMonitorService {
       try {
         await invoiceService.markExpiredInvoices();
       } catch (error) {
-        console.error('Error checking expired invoices:', error);
+        log.error('Error checking expired invoices', { err: error });
       }
     }, 60000); // Check every minute
   }
@@ -198,7 +201,7 @@ class PaymentMonitorService {
    * Manual sync - fetch recent payments and process them
    */
   async manualSync(limit: number = 50) {
-    console.log('🔄 Starting manual payment sync...');
+    log.info('Starting manual payment sync');
 
     try {
       const payments = await stellarService.getRecentPayments(SELLER_PUBLIC_KEY, limit);
@@ -207,9 +210,9 @@ class PaymentMonitorService {
         await this.handlePayment(payment);
       }
 
-      console.log(`✅ Manual sync completed, processed ${payments.length} payments`);
+      log.info('Manual sync completed', { processed: payments.length });
     } catch (error) {
-      console.error('❌ Manual sync error:', error);
+      log.error('Manual sync error', { err: error });
       throw error;
     }
   }

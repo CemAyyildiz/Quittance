@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import logger from './log';
 
 /**
  * Generate QR code for payment URL
@@ -17,7 +18,7 @@ export const generatePaymentQR = async (paymentUrl: string): Promise<string> => 
     });
     return qrDataUrl;
   } catch (error) {
-    console.error('QR code generation error:', error);
+    logger.error('QR code generation error', { err: error });
     throw new Error('Failed to generate QR code');
   }
 };

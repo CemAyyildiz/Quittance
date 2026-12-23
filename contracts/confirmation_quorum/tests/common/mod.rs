@@ -14,8 +14,16 @@ pub fn key(env: &Env, seed: u8) -> BytesN<32> {
     BytesN::from_array(env, &[seed; 32])
 }
 
+/// Fixed escrow contract address used by the descriptors in these tests.
+pub const ESCROW_STRKEY: &str = "CADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP5KR";
+
+pub fn escrow(env: &Env) -> Address {
+    Address::from_str(env, ESCROW_STRKEY)
+}
+
 pub fn action(env: &Env, seed: u8, kind: ActionKind, amount: i128) -> ActionDescriptor {
     ActionDescriptor {
+        escrow: escrow(env),
         invoice_key: key(env, seed),
         action: kind,
         amount,

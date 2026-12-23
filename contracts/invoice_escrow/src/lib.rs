@@ -7,19 +7,25 @@
 #![no_std]
 #![deny(unsafe_code)]
 
+mod quorum;
 mod state;
 mod types;
 
+pub use crate::quorum::{ActionDescriptor, ActionKind};
 pub use crate::state::extend_invoice_ttl;
 pub use crate::types::{
     CancelledEvent, DataKey, EscrowCreatedEvent, EscrowError, EscrowRecord, EscrowState,
     FundedEvent, QuorumUpdatedEvent, ReclaimedEvent, RefundedEvent, ReleasedEvent,
 };
 
-use confirmation_quorum::{ActionDescriptor, ActionKind, ConfirmationQuorumClient};
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
 
+use crate::quorum::QuorumClient;
 use crate::types::EscrowState as State;
+
+/// Most distinct payers one escrow accepts, so a refund stays within the
+/// per-transaction resource limits.
+pub const MAX_CONTRIBUTORS: u32 = 32;
 
 /// Invoice escrow contract.
 #[contract]
@@ -114,6 +120,9 @@ impl InvoiceEscrow {
         let existing = state::contribution(&env, &invoice_key, &payer);
         let new_contribution = existing.checked_add(amount).ok_or(EscrowError::Overflow)?;
         if existing == 0 && !invoice.contributors.contains(&payer) {
+            if invoice.contributors.len() >= MAX_CONTRIBUTORS {
+                return Err(EscrowError::TooManyContributors);
+            }
             invoice.contributors.push_back(payer.clone());
         }
 
@@ -152,11 +161,12 @@ impl InvoiceEscrow {
 
         if let Some(quorum) = &invoice.quorum {
             let descriptor = ActionDescriptor {
+                escrow: env.current_contract_address(),
                 invoice_key: invoice_key.clone(),
                 action: ActionKind::Release,
                 amount: invoice.amount,
             };
-            let client = ConfirmationQuorumClient::new(&env, quorum);
+            let client = QuorumClient::new(&env, quorum);
             if !client.is_confirmed(&descriptor) {
                 return Err(EscrowError::QuorumNotConfirmed);
             }
@@ -195,11 +205,12 @@ impl InvoiceEscrow {
 
         if let Some(quorum) = &invoice.quorum {
             let descriptor = ActionDescriptor {
+                escrow: env.current_contract_address(),
                 invoice_key: invoice_key.clone(),
                 action: ActionKind::Refund,
                 amount: invoice.amount,
             };
-            let client = ConfirmationQuorumClient::new(&env, quorum);
+            let client = QuorumClient::new(&env, quorum);
             if !client.is_confirmed(&descriptor) {
                 return Err(EscrowError::QuorumNotConfirmed);
             }
@@ -295,7 +306,8 @@ impl InvoiceEscrow {
         Ok(())
     }
 
-    /// Change the optional quorum contract while the escrow is still open.
+    /// Change the optional quorum contract while the escrow is open and no
+    /// payer has funded it yet.
     pub fn set_quorum(
         env: Env,
         invoice_key: BytesN<32>,
@@ -303,7 +315,7 @@ impl InvoiceEscrow {
     ) -> Result<(), EscrowError> {
         let mut invoice = state::invoice(&env, &invoice_key).ok_or(EscrowError::NotFound)?;
         invoice.seller.require_auth();
-        if invoice.state != State::Open {
+        if invoice.state != State::Open || invoice.funded != 0 {
             return Err(EscrowError::InvalidState);
         }
         invoice.quorum = quorum.clone();
@@ -326,12 +338,12 @@ impl InvoiceEscrow {
         state::contribution(&env, &invoice_key, &payer)
     }
 
-    /// Extend the TTL of the escrow invoice entry.
+    /// Extend the TTL of the escrow record and of every contribution entry.
     pub fn extend_ttl(env: Env, invoice_key: BytesN<32>) -> Result<(), EscrowError> {
-        if state::extend_invoice_ttl(&env, &invoice_key) {
-            Ok(())
-        } else {
-            Err(EscrowError::NotFound)
+        let invoice = state::invoice(&env, &invoice_key).ok_or(EscrowError::NotFound)?;
+        for payer in invoice.contributors.iter() {
+            state::extend_contribution_ttl(&env, &invoice_key, &payer);
         }
+        Ok(())
     }
 }

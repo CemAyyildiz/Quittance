@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
+import { getPublicConfig } from '@/lib/config';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
@@ -21,7 +22,7 @@ import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
+import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
@@ -248,10 +249,14 @@ export default function PaymentPage() {
     }
   };
 
-  const handleDownloadPDF = () => {
-    if (invoice) {
-      openInvoicePDF(invoice as any);
-      toast.success('Opening payment proof');
+  const handleDownloadPDF = async () => {
+    if (!invoice) return;
+    try {
+      // The seller downloads directly; a payer through a signed link.
+      await openInvoicePDF(invoice as any, { sellerPublicKey: userWallet });
+      toast.success('Payment proof downloaded');
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
     }
   };
 
@@ -336,7 +341,7 @@ export default function PaymentPage() {
   const sellerWalletConnected = userWallet === invoice.sellerPublicKey;
 
   const horizonUrl =
-    process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET'
+    getPublicConfig().network === 'TESTNET'
       ? 'https://stellar.expert/explorer/testnet'
       : 'https://stellar.expert/explorer/public';
 

@@ -78,7 +78,7 @@ Two consequences follow:
 | `BatchError::MaxSizeTooLarge` | `3` | Maximum batch size exceeds the supported limit. |
 | `BatchError::BatchTooLarge` | `4` | Batch contains more invoices than its maximum size. |
 | `BatchError::DuplicateInvoice` | `5` | The same invoice id cannot appear twice in one batch. |
-| `BatchError::InvalidInvoiceId` | `6` | Invoice ids must be 1–32 ASCII letters, digits, or underscores. |
+| `BatchError::InvalidInvoiceId` | `6` | Kept for the string-id layout; no longer returned, because invoices are fixed-width 32-byte keys. |
 
 Each variant carries a stable `#[repr(u32)]` discriminant, and `message()` returns a stable
 English description for off-chain tooling.

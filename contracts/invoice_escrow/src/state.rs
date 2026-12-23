@@ -54,6 +54,16 @@ pub fn set_contribution(env: &Env, invoice_key: &BytesN<32>, payer: &Address, am
         .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
+/// Extend the TTL of one contribution entry, if it exists.
+pub fn extend_contribution_ttl(env: &Env, invoice_key: &BytesN<32>, payer: &Address) {
+    let key = DataKey::Contribution(invoice_key.clone(), payer.clone());
+    if env.storage().persistent().has(&key) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
+}
+
 /// Extend the TTL of the escrow invoice entry.
 pub fn extend_invoice_ttl(env: &Env, invoice_key: &BytesN<32>) -> bool {
     let key = DataKey::Invoice(invoice_key.clone());
