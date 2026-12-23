@@ -2,6 +2,8 @@
 import { generateInvoiceMemo } from '../utils/memo';
 import { CreateInvoiceInput } from '../utils/validation';
 import memoryStorage from '../storage/memory-storage';
+import { AppError } from '../utils/api-errors';
+import { VerifyErrorCode } from '../utils/verify-errors';
 
 class InvoiceMemoryService {
   /**
@@ -10,7 +12,9 @@ class InvoiceMemoryService {
   async createInvoice(input: CreateInvoiceInput): Promise<any> {
     // The seller public key now comes from the caller (the frontend).
     if (!input.sellerPublicKey) {
-      throw new Error('Seller public key is required');
+      throw new AppError('VALIDATION_ERROR', {
+        sellerPublicKey: ['Public key is required'],
+      });
     }
 
     const memo = generateInvoiceMemo();
@@ -54,7 +58,7 @@ class InvoiceMemoryService {
     const invoice = memoryStorage.markAsPaid(invoiceId, txHash, payerPublicKey);
 
     if (!invoice) {
-      throw new Error('Invoice not found');
+      throw new AppError(VerifyErrorCode.INVOICE_NOT_FOUND);
     }
 
     console.log('✅ Invoice marked as paid:', invoiceId);
@@ -86,7 +90,7 @@ class InvoiceMemoryService {
     const invoice = memoryStorage.getInvoiceById(invoiceId);
 
     if (!invoice || invoice.status !== 'PENDING') {
-      throw new Error('Invoice not found or already processed');
+      throw new AppError('INVOICE_NOT_CANCELLABLE');
     }
 
     return memoryStorage.updateInvoice(invoiceId, { status: 'CANCELLED' });

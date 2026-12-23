@@ -14,10 +14,52 @@ const api = axios.create({
   },
 });
 
+/**
+ * Normalized API error read from the stable server envelope
+ * `{ success: false, code, error, requestId, details? }`.
+ *
+ * Callers should branch on `code`, never on the message text.
+ */
+export interface ApiErrorInfo {
+  code: string | null;
+  message: string;
+  requestId: string | null;
+  status: number | null;
+  details?: unknown;
+}
+
+export function parseApiError(error: unknown): ApiErrorInfo {
+  const response = (error as { response?: { data?: any; status?: number } } | null)?.response;
+  const data = response?.data;
+  const code = typeof data?.code === 'string' ? data.code : null;
+
+  if (typeof data?.error === 'string') {
+    return {
+      code,
+      message: data.error,
+      requestId: typeof data.requestId === 'string' ? data.requestId : null,
+      status: typeof response?.status === 'number' ? response.status : null,
+      details: data.details,
+    };
+  }
+
+  return {
+    code,
+    message: 'Request failed',
+    requestId: null,
+    status: typeof response?.status === 'number' ? response.status : null,
+  };
+}
+
+export function apiErrorCode(error: unknown): string | null {
+  return parseApiError(error).code;
+}
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    console.error('API Error:', error.response?.data || error.message);
+    const info = parseApiError(error);
+    console.error('API Error:', info.code ?? info.message);
     return Promise.reject(error);
   }
 );

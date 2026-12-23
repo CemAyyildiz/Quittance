@@ -25,6 +25,7 @@ paths:
       summary: API root
       description: Returns service identity and version metadata.
       operationId: getRoot
+      x-error-codes: [INTERNAL_ERROR]
       tags:
         - System
       responses:
@@ -42,6 +43,7 @@ paths:
         Liveness probe for the MVP server. Returns current status,
         timestamp, and operational mode.
       operationId: healthCheck
+      x-error-codes: [INTERNAL_ERROR]
       tags:
         - System
       responses:
@@ -61,6 +63,7 @@ paths:
         endpoint is purely informational and does not perform database
         health checks.
       operationId: healthCheckDetail
+      x-error-codes: [INTERNAL_ERROR]
       tags:
         - System
       responses:
@@ -79,6 +82,7 @@ paths:
         Returns a payment URL, QR code, and Stellar QR code for
         the payer. The seller must provide their Stellar public key.
       operationId: createInvoice
+      x-error-codes: [VALIDATION_ERROR, MALFORMED_JSON, INTERNAL_ERROR]
       tags:
         - Invoices
       requestBody:
@@ -107,6 +111,7 @@ paths:
         Supports optional status filtering, pagination via limit
         and offset. The sellerPublicKey query parameter is required.
       operationId: listInvoices
+      x-error-codes: [SELLER_PUBLIC_KEY_REQUIRED, VALIDATION_ERROR, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -167,6 +172,7 @@ paths:
         including counts by status and total amounts.
         The sellerPublicKey query parameter is required.
       operationId: getInvoiceStats
+      x-error-codes: [SELLER_PUBLIC_KEY_REQUIRED, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -197,6 +203,7 @@ paths:
       summary: Get an invoice by ID
       description: Fetches a single invoice by its unique identifier.
       operationId: getInvoiceById
+      x-error-codes: [INVOICE_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -228,6 +235,7 @@ paths:
         Returns the payment URL, QR code data URLs, and full invoice
         details for the given invoice. Useful for the pay page.
       operationId: getPaymentInfo
+      x-error-codes: [INVOICE_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -260,6 +268,7 @@ paths:
         PENDING status can be cancelled. PAID invoices cannot
         be cancelled.
       operationId: cancelInvoice
+      x-error-codes: [INVOICE_NOT_CANCELLABLE, INVOICE_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -298,6 +307,7 @@ paths:
         Checks memo, amount, asset, and destination match the invoice.
         On success the invoice status moves to PAID.
       operationId: verifyPayment
+      x-error-codes: [MALFORMED_JSON, TX_HASH_REQUIRED, INVOICE_NOT_FOUND, INVOICE_ALREADY_PAID, INVOICE_NOT_PENDING, INVOICE_EXPIRED, NO_PAYMENT_OPERATION, MEMO_MISMATCH, DESTINATION_MISMATCH, AMOUNT_MISMATCH, ASSET_MISMATCH, VERIFY_FAILED, IDEMPOTENCY_CONFLICT, INTERNAL_ERROR]
       tags:
         - Verification
       parameters:
@@ -342,6 +352,7 @@ paths:
         Only available when ALLOW_SIMULATE=true is set. Returns a
         mock transaction hash and marks the invoice as PAID.
       operationId: simulatePayment
+      x-error-codes: [ENDPOINT_NOT_FOUND, INVOICE_NOT_FOUND, INVOICE_ALREADY_PAID, INVOICE_NOT_PENDING, INTERNAL_ERROR]
       tags:
         - Verification
       parameters:
@@ -380,6 +391,7 @@ paths:
         sequence number, and subentry count. Used for UI
         development and testing.
       operationId: getStellarAccount
+      x-error-codes: [ENDPOINT_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Stellar
       parameters:
@@ -412,14 +424,57 @@ components:
 
     ErrorResponse:
       type: object
+      description: |
+        Stable error envelope returned by every API route. Internal error
+        messages are never echoed; 5xx responses carry a generic message and
+        the requestId for correlation.
+      required:
+        - success
+        - code
+        - error
+        - requestId
       properties:
         success:
           type: boolean
           example: false
+        code:
+          type: string
+          description: Stable machine-readable error code
+          enum:
+            - VALIDATION_ERROR
+            - MALFORMED_JSON
+            - SELLER_PUBLIC_KEY_REQUIRED
+            - TX_HASH_REQUIRED
+            - INVOICE_NOT_FOUND
+            - NO_PAYMENT_OPERATION
+            - MEMO_MISMATCH
+            - AMOUNT_MISMATCH
+            - DESTINATION_MISMATCH
+            - ASSET_MISMATCH
+            - INVOICE_ALREADY_PAID
+            - INVOICE_NOT_PENDING
+            - INVOICE_EXPIRED
+            - VERIFY_FAILED
+            - INVOICE_NOT_CANCELLABLE
+            - IDEMPOTENCY_CONFLICT
+            - ENDPOINT_NOT_FOUND
+            - INTERNAL_ERROR
+          example: INVOICE_NOT_FOUND
         error:
           type: string
-          description: Human-readable error message
+          description: Client-safe human-readable error message
           example: Invoice not found
+        requestId:
+          type: string
+          description: Correlation id, also returned in the x-request-id header
+          example: V1StGXR8_Z5jdHi6B-myT
+        details:
+          description: Optional field-level details (for example Zod validation paths)
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
 
     # ------------------------------------------------------------------
     # System
