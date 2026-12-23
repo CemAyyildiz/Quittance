@@ -1,8 +1,6 @@
 //! Failure cases: wrong admin and missing authorization.
 
-use invoice_grace_fee_waiver::{
-    Error, InvoiceGraceFeeWaiver, InvoiceGraceFeeWaiverClient,
-};
+use invoice_grace_fee_waiver::{Error, InvoiceGraceFeeWaiver, InvoiceGraceFeeWaiverClient};
 use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env};
 
 #[test]

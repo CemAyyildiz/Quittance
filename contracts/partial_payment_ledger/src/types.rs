@@ -32,7 +32,8 @@ impl PaymentProgress {
 
     /// Apply one payment. Overpayment leaves this value unchanged.
     pub fn record(&mut self, new_payment: i128) -> Result<bool, PaymentError> {
-        let (paid, settled) = crate::logic::record_payment(self.total, self.paid_so_far, new_payment)?;
+        let (paid, settled) =
+            crate::logic::record_payment(self.total, self.paid_so_far, new_payment)?;
         self.paid_so_far = paid;
         Ok(settled)
     }

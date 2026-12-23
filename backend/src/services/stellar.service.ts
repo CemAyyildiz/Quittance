@@ -378,6 +378,8 @@ class StellarService {
             memo: transaction.memo || undefined,
             memoType: transaction.memo_type || undefined,
             ledger: Number(
+              (transaction as unknown as { ledger_sequence?: unknown; ledger_attr?: unknown }).ledger_sequence ??
+              (transaction as unknown as { ledger_attr?: unknown }).ledger_attr ??
               (record as unknown as { ledger_attr?: unknown }).ledger_attr ??
               (record as unknown as { ledger?: unknown }).ledger ??
               0

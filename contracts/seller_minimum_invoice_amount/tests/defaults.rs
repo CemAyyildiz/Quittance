@@ -1,6 +1,4 @@
-use seller_minimum_invoice_amount::{
-    SellerMinimumInvoiceAmount, SellerMinimumInvoiceAmountClient,
-};
+use seller_minimum_invoice_amount::{SellerMinimumInvoiceAmount, SellerMinimumInvoiceAmountClient};
 use soroban_sdk::{testutils::Address as _, Address, Env};
 
 #[test]

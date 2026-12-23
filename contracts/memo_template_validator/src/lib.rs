@@ -17,4 +17,4 @@
 
 mod template;
 
-pub use crate::template::{INVOICE_MEMO_PREFIX, is_valid_memo};
+pub use crate::template::{is_valid_memo, INVOICE_MEMO_PREFIX};

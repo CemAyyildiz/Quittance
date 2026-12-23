@@ -4,7 +4,7 @@
 //! batch id is derived from the batch contents, so the same set of invoices
 //! always maps to the same batch id.
 
-use soroban_sdk::{contracterror, contracttype, Symbol};
+use soroban_sdk::{contracterror, contracttype, String, Symbol};
 
 /// Storage keys for the contract's instance state.
 #[contracttype]
@@ -21,7 +21,7 @@ pub enum DataKey {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Batch {
     /// The invoice ids grouped under this batch.
-    pub invoices: soroban_sdk::Vec<Symbol>,
+    pub invoices: soroban_sdk::Vec<String>,
     /// The maximum number of invoices this batch may hold.
     pub max_size: u32,
 }
@@ -45,6 +45,8 @@ pub enum BatchError {
     BatchTooLarge = 4,
     /// The same invoice id appeared twice in one batch.
     DuplicateInvoice = 5,
+    /// An invoice id must be 1–32 ASCII letters, digits, or underscores.
+    InvalidInvoiceId = 6,
 }
 
 impl BatchError {
@@ -56,6 +58,9 @@ impl BatchError {
             BatchError::MaxSizeTooLarge => "Maximum batch size exceeds the supported limit.",
             BatchError::BatchTooLarge => "Batch contains more invoices than its maximum size.",
             BatchError::DuplicateInvoice => "The same invoice id cannot appear twice in one batch.",
+            BatchError::InvalidInvoiceId => {
+                "Invoice ids must be 1-32 ASCII letters, digits, or underscores."
+            }
         }
     }
 }
