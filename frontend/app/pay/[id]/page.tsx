@@ -1,22 +1,58 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi } from '@/lib/api';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
+import PaymentMemo from '@/components/PaymentMemo';
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
+import PaymentStatus from '@/components/PaymentStatus';
 import AssetLogo from '@/components/AssetLogo';
+import CopyButton from '@/components/CopyButton';
+import AmountDisplay from '@/components/AmountDisplay';
+import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
+import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
+import { loadAssetIssuerDomain } from '@/lib/stellarToml';
+import { streamInvoicePayments } from '@/lib/payment-monitor';
+
+const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
+
+const VERIFY_FIELD_BY_CODE: Record<string, string> = {
+  MEMO_MISMATCH: 'memo',
+  AMOUNT_MISMATCH: 'amount',
+  DESTINATION_MISMATCH: 'destination',
+  ASSET_MISMATCH: 'asset',
+};
+
+function describeVerifyFailure(error: any): string {
+  const data = error?.response?.data;
+  const field = typeof data?.code === 'string' ? VERIFY_FIELD_BY_CODE[data.code] : undefined;
+
+  if (field) {
+    return `Verification failed: the ${field} does not match this invoice.`;
+  }
+
+  if (data?.code === 'INVOICE_EXPIRED') {
+    return 'This invoice has expired, so the payment cannot be verified.';
+  }
+
+  if (typeof data?.error === 'string' && data.error.trim()) {
+    return data.error;
+  }
+
+  return 'Could not verify this transaction. Check the hash and try again.';
+}
 
 export default function PaymentPage() {
   const params = useParams();
@@ -24,22 +60,134 @@ export default function PaymentPage() {
 
   const [invoice, setInvoice] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
+  const loadSeq = useRef(0);
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
   const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
   const [polling, setPolling] = useState(true);
+  const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
+  const [streamActive, setStreamActive] = useState(false);
+  const [streamError, setStreamError] = useState(false);
+  const [tabVisible, setTabVisible] = useState(true);
   const verifiedRef = useRef(false);
   const [userWallet, setUserWallet] = useState<string | null>(null);
+  const [txHash, setTxHash] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
+  // A pending invoice whose countdown has reached zero is expired on this page
+  // even if the server sweep has not flipped status yet. Paid invoices never
+  // receive an expiry timestamp, so they do not show this state.
+  const countdownExpired =
+    invoice?.status === 'PENDING' &&
+    Boolean(invoice.expiresAt) &&
+    timeRemaining === 'Expired';
+  // Only payments that matched this invoice are recorded on it, and each one
+  // is identified by its full 64-character Stellar transaction hash.
+  const matchedPayments: any[] = invoice?.payments ?? [];
+  const receivedAmount = invoice?.receivedAmount ?? '0';
+  const remainingAmount = invoice?.remainingAmount ?? invoice?.amount?.toString();
+  // What the payer still owes while the invoice is open. A fully unpaid
+  // invoice has received nothing, so this is the full amount; a remainder can
+  // never be negative, even if the API ever reported inconsistent totals.
+  const payableAmount =
+    invoice?.status === 'PENDING' && Number(remainingAmount) < 0
+      ? '0'
+      : remainingAmount;
 
   useEffect(() => {
+    loadSeq.current += 1;
+    setInvoice(null);
+    setPaymentInfo(null);
+    setLoadError(null);
+    setLoading(true);
     void loadInvoice();
     void loadPaymentInfo();
   }, [id]);
 
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setTabVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  useEffect(() => {
+    if (!invoice || invoice.assetCode === 'XLM' || !invoice.assetIssuer) {
+      setIssuerDomain(null);
+      return;
+    }
+
+    let active = true;
+    void loadAssetIssuerDomain(invoice.assetCode, invoice.assetIssuer)
+      .then((domain) => {
+        if (active) setIssuerDomain(domain);
+      })
+      .catch((error) => {
+        console.warn('Could not load asset issuer domain:', error);
+        if (active) setIssuerDomain(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [invoice?.assetCode, invoice?.assetIssuer]);
+
+  useEffect(() => {
+    if (!invoice || invoice.status !== 'PENDING' || countdownExpired || !tabVisible) {
+      setStreamActive(false);
+      return;
+    }
+
+    let active = true;
+    setStreamError(false);
+    const closeStream = streamInvoicePayments(
+      invoice.sellerPublicKey,
+      invoice.memo,
+      (txHash) => {
+        void invoiceApi
+          .verify(id, txHash)
+          .then((result) => {
+            if (!active) return;
+            setInvoice(result.data);
+            setPolling(false);
+            toast.success('Payment confirmed!');
+          })
+          .catch((error) => {
+            console.error('Streamed payment verification failed:', error);
+          });
+      },
+      (error) => {
+        if (!active) return;
+        console.error('Payment stream error:', error);
+        setStreamActive(false);
+        setPolling(true);
+        setStreamError(true);
+        toast.error('Live payment connection dropped', {
+          description: 'Checking for payment periodically.',
+        });
+      }
+    );
+    setStreamActive(true);
+
+    return () => {
+      active = false;
+      closeStream();
+    };
+  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible, countdownExpired]);
+
   // Auto-refresh for pending invoices
   useEffect(() => {
-    if (!invoice || invoice.status !== 'PENDING' || !polling) {
+    if (
+      !invoice ||
+      invoice.status !== 'PENDING' ||
+      !polling ||
+      streamActive ||
+      !tabVisible
+    ) {
       return;
     }
 
@@ -59,30 +207,45 @@ export default function PaymentPage() {
     }, 3000); // Check every 3 seconds
 
     return () => clearInterval(intervalId);
-  }, [invoice, id, polling]);
+  }, [invoice, id, polling, streamActive, tabVisible]);
 
   const loadInvoice = async () => {
+    const seq = loadSeq.current;
     try {
       const invoiceResult = await invoiceApi.getById(id);
+      if (seq !== loadSeq.current) return;
       setInvoice(invoiceResult.data);
+      setLoadError(null);
     } catch (error: any) {
-      toast.error('Failed to load invoice');
+      if (seq !== loadSeq.current) return;
+      setInvoice(null);
+      // Only a missing invoice is "not found". A dropped request stays a
+      // network failure so the payer is not told the link is invalid.
+      if (error?.response?.status === 404) {
+        setLoadError('not_found');
+      } else {
+        setLoadError('network');
+        toast.error('Failed to load invoice');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
   const loadPaymentInfo = async () => {
+    const seq = loadSeq.current;
     setPaymentInfoLoading(true);
     setPaymentInfoError(null);
     try {
       const paymentResult = await invoiceApi.getPaymentInfo(id);
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(paymentResult.data);
     } catch (error: any) {
+      if (seq !== loadSeq.current) return;
       setPaymentInfo(null);
       setPaymentInfoError('Payment QR is unavailable right now.');
     } finally {
-      setPaymentInfoLoading(false);
+      if (seq === loadSeq.current) setPaymentInfoLoading(false);
     }
   };
 
@@ -101,6 +264,33 @@ export default function PaymentPage() {
       code ?? (error as { message?: unknown })?.message,
     );
     toast.error('Payment failed', { description: resolved.message });
+  };
+
+  const handleVerifyHash = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const candidate = txHash.trim();
+    setVerifyError(null);
+
+    // Reject the obvious cases in the browser too; the API performs the same
+    // check before it calls Horizon.
+    if (!TX_HASH_PATTERN.test(candidate)) {
+      setVerifyError('Enter a 64-character hexadecimal Stellar transaction hash.');
+      return;
+    }
+
+    setVerifying(true);
+    try {
+      await invoiceApi.verify(id, candidate);
+      verifiedRef.current = true;
+      setPolling(false);
+      setTxHash('');
+      toast.success('Payment verified');
+      await Promise.all([loadInvoice(), loadPaymentInfo()]);
+    } catch (error: any) {
+      setVerifyError(describeVerifyFailure(error));
+    } finally {
+      setVerifying(false);
+    }
   };
 
   const copyInfo = async (text: string, label: string) => {
@@ -144,7 +334,33 @@ export default function PaymentPage() {
     );
   }
 
-  if (!invoice) {
+  if (loadError === 'network') {
+    return (
+      <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
+        <div className="orb orb-1"></div>
+        <div className="orb orb-2"></div>
+        <div className="orb orb-3"></div>
+        <div className="card text-center max-w-md relative z-10" role="alert">
+          <h2 className="text-2xl font-bold text-red-600 mb-2">Could not load invoice</h2>
+          <p className="text-gray-700">A network error stopped this payment page from loading. Try again.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              void loadInvoice();
+              void loadPaymentInfo();
+            }}
+            className="btn btn-primary mt-4"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!invoice || loadError === 'not_found') {
     return (
       <div className="min-h-screen bg-logo-pattern relative flex items-center justify-center">
         <div className="orb orb-1"></div>
@@ -157,6 +373,19 @@ export default function PaymentPage() {
       </div>
     );
   }
+
+  // The SEP-7 URI is the wallet handoff for this invoice: build it once from the
+  // invoice (issuer only matters for credit assets) and prefer the API's value.
+  const stellarPaymentUri =
+    paymentInfo?.stellarPaymentUri ??
+    buildStellarPaymentUri(
+      invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+      payableAmount,
+      invoice.assetCode,
+      invoice.memo,
+      invoice.assetIssuer
+    );
+  const sellerWalletConnected = userWallet === invoice.sellerPublicKey;
 
   const horizonUrl =
     process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET'
@@ -208,12 +437,27 @@ export default function PaymentPage() {
                     <AssetLogo code={invoice.assetCode} size={50} showName={false} priority={true} />
                   </div>
                   <div>
-                    <p className="text-4xl sm:text-6xl font-bold bg-gradient-to-r from-cyan-600 to-blue-600 bg-clip-text text-transparent break-all">
-                      {formatAmount(invoice.amount, 7)}
-                    </p>
-                    <p className="text-xl font-bold text-cyan-600 mt-2">
-                      {invoice.assetCode}
-                    </p>
+                    <AmountDisplay
+                      amount={payableAmount}
+                      assetCode={invoice.assetCode}
+                      decimals={7}
+                      size="xl"
+                      showAssetKind
+                    />
+                    <StroopAmount
+                      amount={payableAmount}
+                      className="block text-sm font-medium text-gray-600 mt-1 break-all"
+                    />
+                    {Number(receivedAmount) > 0 && (
+                      <p className="mt-2 text-sm text-gray-600">
+                        {invoice.amount} {invoice.assetCode} total · {receivedAmount} {invoice.assetCode} already paid
+                      </p>
+                    )}
+                    {issuerDomain && (
+                      <p className="mt-2 text-sm font-medium text-gray-600">
+                        {issuerDomain}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -225,15 +469,33 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.sellerName && (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-center">
-                  <p className="text-sm text-blue-600 font-semibold">Pay to</p>
-                  <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>
-                  {invoice.sellerEmail && (
-                    <p className="text-sm text-blue-600">{invoice.sellerEmail}</p>
-                  )}
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                <p className="text-sm text-gray-600 mb-1">Invoice Number</p>
+                <p className="font-mono text-sm text-gray-900 break-all">
+                  {invoice.invoiceNumber?.trim() || invoice.id}
+                </p>
+              </div>
+
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <p className="text-sm text-blue-600 font-semibold">Pay to</p>
+                {invoice.sellerName && <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>}
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <p
+                    data-testid="seller-address-short"
+                    className="font-mono text-sm text-blue-800"
+                    title={invoice.sellerPublicKey}
+                  >
+                    {shortenAddress(invoice.sellerPublicKey, { prefixLength: 8, suffixLength: 8 })}
+                  </p>
+                  <CopyButton
+                    text={invoice.sellerPublicKey}
+                    label="Copy"
+                    ariaLabel="Copy seller address"
+                    data-testid="copy-seller-address"
+                    className="text-xs px-2 py-1"
+                  />
                 </div>
-              )}
+              </div>
 
               <div className="border-b pb-4">
                 <p className="text-sm text-gray-600 mb-1">Status</p>
@@ -250,22 +512,59 @@ export default function PaymentPage() {
                       <span className="text-green-700 font-semibold">Paid</span>
                     </>
                   )}
+                  {invoice.status === 'REFUNDED' && (
+                    <>
+                      <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                      <span className="text-blue-700 font-semibold">Refunded</span>
+                    </>
+                  )}
                   {invoice.status === 'EXPIRED' && (
                     <>
                       <div className="w-2 h-2 bg-red-500 rounded-full"></div>
                       <span className="text-red-700 font-semibold">Expired</span>
                     </>
                   )}
+                  {invoice.status === 'CANCELLED' && (
+                    <>
+                      <div className="w-2 h-2 bg-gray-500 rounded-full"></div>
+                      <span className="text-gray-700 font-semibold">Voided</span>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {invoice.status === 'PENDING' && (
+              {invoice.status === 'PENDING' &&
+                userWallet &&
+                userWallet === invoice.sellerPublicKey && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4" role="alert">
+                  <p className="text-sm font-semibold text-amber-900 mb-1">
+                    Seller wallet connected
+                  </p>
+                  <p className="text-sm text-amber-800">
+                    The seller cannot settle their own invoice. Share this payment link with your client.
+                  </p>
+                </div>
+              )}
+
+              {invoice.status === 'PENDING' && !countdownExpired && (
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                   <p className="text-sm text-blue-800 font-semibold mb-1">Expires In</p>
                   <p className="text-blue-700 font-semibold text-lg">
                     {timeRemaining}
                   </p>
                 </div>
+              )}
+              {countdownExpired && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4" role="status">
+                  <p className="text-sm text-red-800 font-semibold mb-1">Invoice expired</p>
+                  <p className="text-red-700">This invoice has expired.</p>
+                </div>
+              )}
+              {streamError && (
+                <p className="text-sm text-amber-700" role="status">
+                  Live payment connection dropped. Checking for payment
+                  periodically.
+                </p>
               )}
 
               {invoice.status === 'PAID' && (
@@ -276,9 +575,48 @@ export default function PaymentPage() {
                   </p>
                 </div>
               )}
+              {invoice.status === 'REFUNDED' && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                  <p className="text-sm text-blue-800 font-semibold mb-1">Payment Refunded</p>
+                  <p className="text-blue-700">The seller returned the full payment on Stellar{invoice.refundedAt ? ` on ${formatDate(invoice.refundedAt)}` : ''}.</p>
+                </div>
+              )}
+
+              {invoice.status === 'PAID' && invoice.proofDigest && (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+                  <div>
+                    <p className="text-sm text-slate-600 font-semibold mb-1">Proof Digest</p>
+                    <code className="block text-xs font-mono text-slate-900 break-all bg-white border rounded p-2">
+                      {invoice.proofDigest}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyInfo(invoice.proofDigest, 'Proof digest')}
+                      className="mt-2 text-xs text-cyan-700 hover:underline"
+                    >
+                      Copy digest
+                    </button>
+                  </div>
+                  {invoice.proofCanonical && (
+                    <div>
+                      <p className="text-sm text-slate-600 font-semibold mb-1">Canonical String</p>
+                      <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap break-all bg-white border rounded p-2">
+                        {invoice.proofCanonical}
+                      </pre>
+                      <button
+                        type="button"
+                        onClick={() => copyInfo(invoice.proofCanonical, 'Canonical string')}
+                        className="mt-2 text-xs text-cyan-700 hover:underline"
+                      >
+                        Copy canonical string
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {invoice.status === 'PAID' && (
+            {invoice.status === 'PAID' && sellerWalletConnected && (
               <div className="border-t pt-5 flex gap-2">
                 <button
                   onClick={handleDownloadPDF}
@@ -301,50 +639,44 @@ export default function PaymentPage() {
               </div>
             )}
 
-            {invoice.status === 'PENDING' && (
+            {invoice.status === 'REFUNDED' && (
+              <PaymentStatus status="REFUNDED" txHash={invoice.refundTxHash} />
+            )}
+
+            {invoice.status === 'PENDING' && !countdownExpired && (
               <div className="bg-gray-50 p-4 rounded-lg space-y-3 border">
-                <h3 className="font-semibold text-gray-900 mb-3">Payment Information</h3>
-                
+                <h3 className="font-semibold text-gray-900 mb-1">Pay manually from any wallet</h3>
+                <p className="text-xs text-gray-600 mb-4">
+                  Send the exact amount to the destination below and include the memo as a text memo (MEMO_TEXT). Then paste the transaction hash to confirm payment.
+                </p>
+
                 <div>
-                  <p className="text-xs text-gray-600 mb-1">Destination Address</p>
+                  <p className="text-xs text-gray-600 mb-1">Destination</p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 text-xs bg-white p-2 rounded border truncate">
-                      {invoice.sellerPublicKey}
+                      {invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
                     </code>
                     <button
-                      onClick={() => copyInfo(invoice.sellerPublicKey, 'Address')}
+                      onClick={() => copyInfo(invoice.sellerMuxedAddress ?? invoice.sellerPublicKey, 'Address')}
                       className="p-2 hover:bg-gray-200 rounded transition"
-                      aria-label="Copy address"
+                      aria-label="Copy destination"
                     >
                       <Copy className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-xs text-gray-600 mb-1">Memo (Required)</p>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 text-xs bg-white p-2 rounded border font-semibold">
-                      {invoice.memo}
-                    </code>
-                    <button
-                      onClick={() => copyInfo(invoice.memo, 'Memo')}
-                      className="p-2 hover:bg-gray-200 rounded transition"
-                      aria-label="Copy memo"
-                    >
-                      <Copy className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+                <PaymentMemo memo={invoice.memo} />
 
                 <div>
-                  <p className="text-xs text-gray-600 mb-1">Exact Amount</p>
+                  <p className="text-xs text-gray-600 mb-1">Amount</p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 text-xs bg-white p-2 rounded border font-semibold">
-                      {invoice.amount} {invoice.assetCode}
+                      {payableAmount}
+                      <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
                     <button
-                      onClick={() => copyInfo(invoice.amount.toString(), 'Amount')}
+                      onClick={() => copyInfo(payableAmount, 'Amount')}
                       className="p-2 hover:bg-gray-200 rounded transition"
                       aria-label="Copy amount"
                     >
@@ -352,17 +684,119 @@ export default function PaymentPage() {
                     </button>
                   </div>
                 </div>
+
+                {invoice.status === 'PAID' && (
+                  <div className="border-t pt-4 mt-4">
+                    <p className="text-xs text-gray-600 mb-1">Payment Details</p>
+                    <div className="grid grid-cols-3 gap-2 text-sm">
+                      <div>
+                        <p className="text-gray-500">Payer</p>
+                        <p className="font-medium">{invoice.payerPublicKey || 'N/A'}</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500">Ledger</p>
+                        <p className="font-medium">{invoice.ledger || 'N/A'}</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500">Paid At</p>
+                        <p className="font-medium">{invoice.paidAt ? formatDate(invoice.paidAt) : 'N/A'}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <p className="text-xs text-gray-600 mb-1">Asset code</p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-xs bg-white p-2 rounded border font-semibold">
+                      {invoice.assetCode}
+                    </code>
+                    <button
+                      onClick={() => copyInfo(invoice.assetCode, 'Asset code')}
+                      className="p-2 hover:bg-gray-200 rounded transition"
+                      aria-label="Copy asset code"
+                    >
+                      <Copy className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {invoice.assetCode !== 'XLM' && invoice.assetIssuer && (
+                  <div>
+                    <p className="text-xs text-gray-600 mb-1">Asset issuer</p>
+                    <div className="flex items-center gap-2">
+                      <code
+                        className="flex-1 text-xs bg-white p-2 rounded border truncate"
+                        title={invoice.assetIssuer}
+                      >
+                        {invoice.assetIssuer}
+                      </code>
+                      <button
+                        onClick={() => copyInfo(invoice.assetIssuer, 'Asset issuer')}
+                        className="p-2 hover:bg-gray-200 rounded transition"
+                        aria-label="Copy asset issuer"
+                      >
+                        <Copy className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <form onSubmit={handleVerifyHash} className="mt-5 pt-4 border-t border-gray-200 space-y-3">
+                  <div>
+                    <label htmlFor="transaction-hash" className="label">
+                      Transaction hash
+                    </label>
+                    <input
+                      id="transaction-hash"
+                      type="text"
+                      value={txHash}
+                      onChange={(event) => {
+                        setTxHash(event.target.value);
+                        if (verifyError) setVerifyError(null);
+                      }}
+                      placeholder="Paste the 64-character transaction hash"
+                      className="input font-mono text-xs"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={verifyError ? true : undefined}
+                      aria-describedby={verifyError ? 'transaction-hash-error' : undefined}
+                    />
+                  </div>
+
+                  {verifyError && (
+                    <p
+                      id="transaction-hash-error"
+                      role="alert"
+                      className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
+                    >
+                      {verifyError}
+                    </p>
+                  )}
+
+                  <button type="submit" disabled={verifying} className="btn btn-primary w-full">
+                    {verifying && (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    )}
+                    {verifying ? 'Verifying…' : 'Verify payment'}
+                  </button>
+                </form>
               </div>
             )}
           </div>
 
           <div className="space-y-6">
             {invoice.status === 'PAID' && (
-              <PaymentReceipt invoice={invoice} />
+              <PaymentReceipt
+                invoice={invoice}
+                userWallet={userWallet}
+                showPrivateContacts={sellerWalletConnected}
+                showProofActions={sellerWalletConnected}
+              />
             )}
 
-            {invoice.status === 'EXPIRED' && (
-              <div className="card text-center py-8">
+            {(invoice.status === 'EXPIRED' || countdownExpired) && (
+              <div className="card text-center py-8" role="status">
                 <div className="inline-flex items-center justify-center w-20 h-20 bg-red-100 rounded-full mb-4">
                   <svg className="w-12 h-12 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -373,8 +807,63 @@ export default function PaymentPage() {
               </div>
             )}
 
+            {invoice.status === 'CANCELLED' && (
+              <div className="card text-center py-8" role="status" data-testid="voided-invoice-notice">
+                <h3 className="text-2xl font-bold text-gray-800 mb-2">
+                  Invoice Voided
+                </h3>
+                <p className="text-gray-600">
+                  The seller voided this invoice, so it cannot be paid. Do not send a
+                  payment for it. Contact the seller if you still owe them.
+                </p>
+              </div>
+            )}
+
             {invoice.status === 'PENDING' && !invoice.paymentTxHash && (
               <>
+                {!countdownExpired && Number(receivedAmount) > 0 && (
+                  <div className="card" aria-live="polite">
+                    <h3 className="text-lg font-semibold mb-3">Partial payment progress</h3>
+                    <dl className="grid grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <dt className="text-gray-500">Received</dt>
+                        <dd className="font-semibold">{formatAmount(receivedAmount)} {invoice.assetCode}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-gray-500">Remaining</dt>
+                        <dd className="font-semibold">{formatAmount(remainingAmount)} {invoice.assetCode}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                )}
+                {!countdownExpired && (
+                <>
+                <div className="card">
+                  <h3 className="text-lg font-semibold mb-3">Matched payments</h3>
+                  {matchedPayments.length > 0 ? (
+                    <>
+                      <p className="text-sm text-gray-600 mb-3">
+                        These transactions already count towards this invoice.
+                      </p>
+                      <ul
+                        className="space-y-2"
+                        aria-label="Matched payment transaction hashes"
+                      >
+                        {matchedPayments.map((payment: any) => (
+                          <li key={payment.txHash}>
+                            <code className="block text-xs font-mono bg-gray-50 border border-gray-200 rounded p-2 break-all">
+                              {payment.txHash}
+                            </code>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <p className="text-sm text-gray-600">
+                      No payments have matched this invoice yet.
+                    </p>
+                  )}
+                </div>
                 <div className="card">
                   <h3 className="text-lg font-semibold text-center mb-4">Scan QR Code</h3>
                   {paymentInfoLoading ? (
@@ -402,20 +891,49 @@ export default function PaymentPage() {
                   ) : (
                     <PaymentQrCodes
                       paymentUrl={paymentInfo.paymentUrl}
-                      stellarPaymentUri={
-                        paymentInfo.stellarPaymentUri ??
-                        buildStellarPaymentUri(
-                          invoice.sellerPublicKey,
-                          invoice.amount.toString(),
-                          invoice.assetCode,
-                          invoice.memo,
-                          invoice.assetIssuer
-                        )
-                      }
+                      stellarPaymentUri={stellarPaymentUri}
                       size={220}
                     />
                   )}
                 </div>
+
+                <div className="card">
+                  <h3 className="text-lg font-semibold text-center mb-2">
+                    SEP-7 payment URI
+                  </h3>
+                  <p className="text-sm text-gray-600 text-center mb-4">
+                    Open this invoice in a wallet that supports SEP-0007.
+                  </p>
+                  <p className="text-xs text-gray-600 text-center mb-4">
+                    Pay before {formatDate(invoice.expiresAt)}. When paying manually, set the
+                    transaction max time to that deadline; later or unbounded payments are
+                    rejected.
+                  </p>
+                  <code className="block text-xs font-mono text-gray-700 break-all bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4">
+                    {stellarPaymentUri}
+                  </code>
+                  <a
+                    href={stellarPaymentUri}
+                    className="btn btn-primary w-full inline-flex items-center justify-center gap-2"
+                    aria-label="Open SEP-7 payment URI in a Stellar wallet"
+                  >
+                    <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                    Open in Stellar wallet
+                  </a>
+                  {paymentInfo?.paymentUrl && (
+                    <p className="text-xs text-gray-500 text-center mt-4">
+                      No wallet handler?{' '}
+                      <a
+                        href={paymentInfo.paymentUrl}
+                        className="text-cyan-700 underline font-medium"
+                      >
+                        Use the web payment link
+                      </a>
+                    </p>
+                  )}
+                </div>
+                </>
+                )}
 
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">Pay with Wallet</h3>
@@ -434,12 +952,15 @@ export default function PaymentPage() {
                   </div>
 
                   <PaymentButton
-                    destination={invoice.sellerPublicKey}
-                    amount={invoice.amount.toString()}
+                    destination={invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
+                    amount={payableAmount}
                     memo={invoice.memo}
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    walletAddress={userWallet}
+                    expiresAt={invoice.expiresAt}
+                    disabled={verifying || countdownExpired}
                     onSuccess={handlePaymentSuccess}
                     onError={handlePaymentError}
                   />

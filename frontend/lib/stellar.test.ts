@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock freighter-api — it targets a browser extension and is not
 // available in the Vitest Node environment.  The mock only needs to
@@ -9,6 +9,7 @@ vi.mock('@stellar/freighter-api', () => ({
   signTransaction: vi.fn(),
   isAllowed: vi.fn(),
   setAllowed: vi.fn(),
+  getNetworkDetails: vi.fn(),
 }));
 
 import {
@@ -17,6 +18,12 @@ import {
   checkWalletConnection,
   requestWalletAccess,
   getUserPublicKey,
+  buildPaymentTransaction,
+  buildPathPaymentTransaction,
+  buildFeeBumpPaymentTransaction,
+  getWalletNetwork,
+  getConfiguredNetwork,
+  getNetworkMismatch,
 } from './stellar';
 
 import {
@@ -24,7 +31,9 @@ import {
   getPublicKey,
   isAllowed,
   setAllowed,
+  getNetworkDetails,
 } from '@stellar/freighter-api';
+import * as StellarSdk from '@stellar/stellar-sdk';
 
 // A well-known, valid Stellar Ed25519 public key (56 chars, starts with G,
 // base32-encoded payload).  This is the same key used in publicKeyValidate.test.ts
@@ -39,9 +48,7 @@ describe('isValidPublicKey (Stellar SDK wrapper)', () => {
   });
 
   it('returns true for a second valid key', () => {
-    expect(
-      isValidPublicKey('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V'),
-    ).toBe(true);
+    expect(isValidPublicKey('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V')).toBe(true);
   });
 
   // ── invalid: short / long / malformed ────────────────────────────
@@ -80,7 +87,6 @@ describe('isValidPublicKey (Stellar SDK wrapper)', () => {
   });
 });
 
-
 describe('formatStellarAmount', () => {
   it('strips trailing zeros from a whole-number amount', () => {
     expect(formatStellarAmount('100.0000000')).toBe('100');
@@ -111,6 +117,38 @@ describe('formatStellarAmount', () => {
   });
 });
 
+describe('Freighter network checks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('recognizes the exact Testnet passphrase', async () => {
+    (getNetworkDetails as any).mockResolvedValue({
+      networkPassphrase: StellarSdk.Networks.TESTNET,
+    });
+    await expect(getWalletNetwork()).resolves.toBe('TESTNET');
+  });
+
+  it('recognizes the exact Public passphrase', async () => {
+    (getNetworkDetails as any).mockResolvedValue({
+      networkPassphrase: StellarSdk.Networks.PUBLIC,
+    });
+    await expect(getWalletNetwork()).resolves.toBe('PUBLIC');
+  });
+
+  it('does not infer a match from an unknown passphrase', async () => {
+    (getNetworkDetails as any).mockResolvedValue({
+      networkPassphrase: 'FUTURENET',
+    });
+    await expect(getWalletNetwork()).resolves.toBe('UNKNOWN');
+  });
+
+  it('detects mismatch and clears it for the expected network', () => {
+    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'TESTNET');
+    expect(getNetworkMismatch('PUBLIC', getConfiguredNetwork())).toBe(true);
+    expect(getNetworkMismatch('TESTNET', getConfiguredNetwork())).toBe(false);
+  });
+});
 
 describe('checkWalletConnection', () => {
   beforeEach(() => {
@@ -131,7 +169,6 @@ describe('checkWalletConnection', () => {
     expect(isConnected).toHaveBeenCalledTimes(1);
   });
 });
-
 
 describe('requestWalletAccess', () => {
   beforeEach(() => {
@@ -164,7 +201,6 @@ describe('requestWalletAccess', () => {
   });
 });
 
-
 describe('getUserPublicKey', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -184,4 +220,146 @@ describe('getUserPublicKey', () => {
     expect(result).toBeNull();
     expect(getPublicKey).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('buildPaymentTransaction', () => {
+  const payer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+  const destination = 'GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V';
+  const usdcIssuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+  const makeAccount = (balances: any[]) =>
+    ({
+      accountId: () => payer,
+      sequenceNumber: () => '100',
+      incrementSequenceNumber: () => {},
+      balances,
+    }) as unknown as StellarSdk.Horizon.AccountResponse;
+
+  it('adds changeTrust before payment when the exact trustline is missing', () => {
+    const tx = buildPaymentTransaction(
+      makeAccount([]),
+      destination,
+      '10',
+      'memo-482',
+      'USDC',
+      usdcIssuer,
+    );
+
+    expect(tx.operations).toHaveLength(2);
+    expect(tx.operations[0]).toMatchObject({ type: 'changeTrust' });
+    expect(tx.operations[1]).toMatchObject({
+      type: 'payment',
+      destination,
+      amount: '10.0000000',
+    });
+    expect(tx.memo.value).toBe('memo-482');
+  });
+
+  it('does not count a same-code trustline for a different issuer', () => {
+    const tx = buildPaymentTransaction(
+      makeAccount([
+        {
+          asset_type: 'credit_alphanum4',
+          asset_code: 'USDC',
+          asset_issuer: 'GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V',
+        },
+      ]),
+      destination,
+      '10',
+      'memo-482',
+      'USDC',
+      usdcIssuer,
+    );
+
+    expect(tx.operations).toHaveLength(2);
+    expect(tx.operations[0].type).toBe('changeTrust');
+  });
+
+  it('adds only payment when the exact trustline exists', () => {
+    const tx = buildPaymentTransaction(
+      makeAccount([
+        {
+          asset_type: 'credit_alphanum4',
+          asset_code: 'USDC',
+          asset_issuer: usdcIssuer,
+          balance: '50',
+        },
+      ]),
+      destination,
+      '10',
+      'memo-482',
+      'USDC',
+      usdcIssuer,
+    );
+
+    expect(tx.operations).toHaveLength(1);
+    expect(tx.operations[0]).toMatchObject({
+      type: 'payment',
+      destination,
+      amount: '10.0000000',
+    });
+  });
+
+  it('never adds changeTrust for native XLM', () => {
+    const tx = buildPaymentTransaction(makeAccount([]), destination, '5', 'native-memo', 'XLM');
+
+    expect(tx.operations).toHaveLength(1);
+    expect(tx.operations[0].type).toBe('payment');
+  });
+
+  it('builds a fee bump whose fee source is separate from the inner payer', () => {
+    const inner = buildPaymentTransaction(makeAccount([]), destination, '5', 'fee-memo', 'XLM');
+    const feeBump = buildFeeBumpPaymentTransaction(inner, destination);
+
+    expect(feeBump.feeSource).toBe(destination);
+    expect(feeBump.innerTransaction.source).toBe(payer);
+    expect(String(feeBump.innerTransaction.memo.value)).toBe('fee-memo');
+    expect(feeBump.innerTransaction.operations).toHaveLength(1);
+    expect(feeBump.innerTransaction.operations[0].type).toBe('payment');
+  });
+
+  it('allows the inner source and fee source to be the same account', () => {
+    const inner = buildPaymentTransaction(makeAccount([]), destination, '5', 'same-account', 'XLM');
+    const feeBump = buildFeeBumpPaymentTransaction(inner, payer);
+
+    expect(feeBump.feeSource).toBe(payer);
+    expect(feeBump.innerTransaction.source).toBe(payer);
+  });
+});
+
+describe('buildPaymentTransaction time bounds', () => {
+  const makeAccount = () =>
+    new StellarSdk.Account(VALID_KEY, '1') as unknown as StellarSdk.Horizon.AccountResponse;
+
+  it('sets maxTime to the given invoice expiry in unix seconds', () => {
+    const maxTime = Math.floor(Date.now() / 1000) + 3600;
+    const tx = buildPaymentTransaction(makeAccount(), VALID_KEY, '1', 'memo', 'XLM', undefined, maxTime);
+    expect(tx.timeBounds).toEqual({ minTime: '0', maxTime: String(maxTime) });
+  });
+
+  it('keeps the short default window when no expiry is given', () => {
+    const tx = buildPaymentTransaction(makeAccount(), VALID_KEY, '1', 'memo');
+    const max = Number(tx.timeBounds?.maxTime);
+    expect(max).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    expect(max).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 181);
+  });
+});
+
+
+it('builds one strict-receive operation with exact delivery, bounded spend and invoice expiry', () => {
+  const payer = StellarSdk.Keypair.random().publicKey();
+  const account = new StellarSdk.Account(payer, '10') as unknown as StellarSdk.Horizon.AccountResponse;
+  const destination = new StellarSdk.Asset('USDC', VALID_KEY);
+  const maxTime = Math.floor(Date.now() / 1000) + 40;
+  const tx = buildPathPaymentTransaction(account, VALID_KEY, '5', 'invoice', {
+    payer, source: StellarSdk.Asset.native(), destination, sourceAmount: '6',
+    destinationAmount: '5', path: [], quotedAt: Date.now(), available: 100_000_000n,
+  }, 50, maxTime);
+  expect(tx.operations).toHaveLength(1);
+  expect(tx.operations[0]).toMatchObject({
+    type: 'pathPaymentStrictReceive', destination: VALID_KEY, destAmount: '5.0000000',
+    sendMax: '6.0300000',
+  });
+  expect(tx.memo.value?.toString()).toBe('invoice');
+  expect(tx.timeBounds?.maxTime).toBe(String(maxTime));
 });

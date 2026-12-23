@@ -1,10 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import {
-  API_ERROR_REGISTRY,
   ApiErrorCode,
   AppError,
   buildErrorBody,
+  isApiErrorCode,
+  registryEntry,
 } from '../utils/api-errors';
 import { formatZodError } from '../utils/zod-error-format';
 import { error as logError, errorFields } from '../utils/log';
@@ -23,7 +24,7 @@ export function sendError(
     return;
   }
   const requestId = req.requestId ?? '';
-  res.status(API_ERROR_REGISTRY[code].status).json(buildErrorBody(code, requestId, details));
+  res.status(registryEntry(code).status).json(buildErrorBody(code, requestId, details));
 }
 
 /** Resolves any thrown value to an API code and optional details. */
@@ -33,7 +34,7 @@ export function classifyError(error: unknown): {
   logOriginal: boolean;
 } {
   if (error instanceof AppError) {
-    const status = API_ERROR_REGISTRY[error.code].status;
+    const status = registryEntry(error.code).status;
     return { code: error.code, details: error.details, logOriginal: status >= 500 };
   }
 
@@ -47,6 +48,16 @@ export function classifyError(error: unknown): {
 
   if (isMalformedJsonError(error)) {
     return { code: 'MALFORMED_JSON', logOriginal: false };
+  }
+
+  // Domain errors (memo, anchor, email outbox, idempotency, service helpers)
+  // carry a registry code directly. They need no per-route translation.
+  if (error !== null && typeof error === 'object') {
+    const candidate = error as { code?: unknown; details?: unknown };
+    if (isApiErrorCode(candidate.code)) {
+      const status = registryEntry(candidate.code).status;
+      return { code: candidate.code, details: candidate.details, logOriginal: status >= 500 };
+    }
   }
 
   return { code: 'INTERNAL_ERROR', logOriginal: true };

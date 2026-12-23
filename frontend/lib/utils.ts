@@ -18,6 +18,13 @@ export function formatAmount(amount: number | string, decimals: number = 2): str
   });
 }
 
+export function formatDecimalAmount(amount: number | string, maxDecimals = 7): string {
+  const value = typeof amount === 'string' ? amount.replace(',', '.') : String(amount);
+  const [whole, fraction = ''] = value.split('.');
+  const trimmedFraction = fraction.slice(0, maxDecimals).replace(/0+$/, '');
+  return `${Number(whole).toLocaleString('en-US')}${trimmedFraction ? `.${trimmedFraction}` : ''}`;
+}
+
 /**
  * Format Stellar address (shorten)
  */
@@ -89,6 +96,8 @@ export function getStatusColor(status: string): string {
   switch (status.toLowerCase()) {
     case 'paid':
       return 'text-green-600 bg-green-50';
+    case 'refunded':
+      return 'text-blue-600 bg-blue-50';
     case 'pending':
       return 'text-yellow-600 bg-yellow-50';
     case 'expired':
@@ -98,6 +107,18 @@ export function getStatusColor(status: string): string {
     default:
       return 'text-gray-600 bg-gray-50';
   }
+}
+
+/**
+ * Stellar text memos are limited to 28 bytes, not 28 characters.
+ */
+export const MAX_MEMO_BYTES = 28;
+
+/**
+ * Byte length of a string when encoded as UTF-8
+ */
+export function getUtf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
 }
 
 /**

@@ -161,7 +161,7 @@ describe('authorize middleware', () => {
   });
 
   for (const route of sellerOwnerRoutes) {
-    it(`${route.method} ${route.path}: 401 without session, 404 for foreign seller, 2xx for owner`, async () => {
+    it(`${route.method} ${route.path}: 401 without session, 404 for foreign seller`, async () => {
       const invoice = seedInvoice(SELLER_A);
       const concretePath = route.path.replace(':id', invoice.id);
 
@@ -172,12 +172,38 @@ describe('authorize middleware', () => {
       const foreign = await call(route.method, concretePath, { seller: SELLER_B });
       expect(foreign.status).toBe(404);
       expect(foreign.body.code).toBe('INVOICE_NOT_FOUND');
-
-      const owner = await call(route.method, concretePath, { seller: SELLER_A });
-      expect(owner.status).toBeGreaterThanOrEqual(200);
-      expect(owner.status).toBeLessThan(300);
     });
   }
+
+  it('lets the owning seller reach seller-owner routes', async () => {
+    const historyInvoice = seedInvoice(SELLER_A);
+    const history = await call('GET', `/api/invoices/${historyInvoice.id}/history`, {
+      seller: SELLER_A,
+    });
+    expect(history.status).toBe(200);
+
+    const cancelInvoice = seedInvoice(SELLER_A);
+    const cancel = await call('POST', `/api/invoices/${cancelInvoice.id}/cancel`, {
+      seller: SELLER_A,
+      body: {},
+    });
+    expect(cancel.status).toBe(200);
+
+    const uncollectibleInvoice = seedInvoice(SELLER_A);
+    const uncollectible = await call(
+      'POST',
+      `/api/invoices/${uncollectibleInvoice.id}/uncollectible`,
+      { seller: SELLER_A, body: {} },
+    );
+    expect(uncollectible.status).toBe(200);
+
+    const duplicateInvoice = seedInvoice(SELLER_A);
+    const duplicate = await call('POST', `/api/invoices/${duplicateInvoice.id}/duplicate`, {
+      seller: SELLER_A,
+      body: {},
+    });
+    expect(duplicate.status).toBe(201);
+  });
 
   it('answers 404 for a missing invoice with a session', async () => {
     const response = await call('POST', '/api/invoices/does-not-exist/cancel', {

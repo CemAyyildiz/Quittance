@@ -1,23 +1,56 @@
 'use client';
 
-import { formatAmount, formatDate } from '@/lib/utils';
+import { useEffect, useState } from 'react';
+import { getPathPaymentSpend } from '@/lib/stellar';
+import { formatAmount } from '@/lib/utils';
+import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 import { Check, Download, ExternalLink, FileText, Mail } from 'lucide-react';
 import AssetLogo from './AssetLogo';
 import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { toast } from 'sonner';
+import CopyButton from './CopyButton';
 
 interface PaymentReceiptProps {
   invoice: any;
+  showPrivateContacts?: boolean;
+  showProofActions?: boolean;
+  userWallet?: string | null;
 }
 
-export default function PaymentReceipt({ invoice }: PaymentReceiptProps) {
+export default function PaymentReceipt({
+  invoice,
+  showPrivateContacts = true,
+  showProofActions = true,
+  userWallet,
+}: PaymentReceiptProps) {
+  const paymentHash = invoice.paymentTxHash;
+  const [spend, setSpend] = useState<Awaited<ReturnType<typeof getPathPaymentSpend>>>(null);
+  useEffect(() => {
+    setSpend(null);
+    if (invoice.status !== 'PAID' || typeof paymentHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(paymentHash)) return;
+    const controller = new AbortController();
+    void getPathPaymentSpend(paymentHash, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSpend(result);
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [invoice.status, paymentHash]);
+  if (invoice.status !== 'PAID' || typeof paymentHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(paymentHash)) {
+    return null;
+  }
+
+  const isSellerWallet =
+    typeof userWallet === 'string' &&
+    userWallet.toLowerCase() === String(invoice.sellerPublicKey ?? '').toLowerCase();
+
   const handleDownloadPDF = () => {
+    if (!isSellerWallet) return;
     openInvoicePDF(invoice as any);
     toast.success('Opening payment proof');
   };
 
   const handleEmailProof = () => {
+    if (!isSellerWallet || !showPrivateContacts) return;
     if (!invoice.customerEmail) {
       toast.error('No client email on this invoice');
       return;
@@ -26,6 +59,7 @@ export default function PaymentReceipt({ invoice }: PaymentReceiptProps) {
   };
 
   const handleDownload = () => {
+    if (!isSellerWallet) return;
     const receiptText = `
 ═══════════════════════════════════════
           PAYMENT RECEIPT
@@ -33,16 +67,17 @@ export default function PaymentReceipt({ invoice }: PaymentReceiptProps) {
 
 Invoice ID: ${invoice.id}
 Status: ${invoice.status}
-Payment Date: ${formatDate(invoice.paidAt)}
+Payment Date (UTC): ${formatUtc(invoice.paidAt)}
 
 ───────────────────────────────────────
 PAYMENT DETAILS
 ───────────────────────────────────────
 
-Amount Paid: ${formatAmount(invoice.amount, 7)} ${invoice.assetCode}
+Amount Received: ${formatAmount(invoice.amount, 7)} ${invoice.assetCode}
+${spend ? `Payer spent: ${spend.amount} ${spend.code}` : ''}
 ${invoice.description ? `Description: ${invoice.description}` : ''}
 ${invoice.customerName ? `Customer: ${invoice.customerName}` : ''}
-${invoice.customerEmail ? `Email: ${invoice.customerEmail}` : ''}
+${showPrivateContacts && invoice.customerEmail ? `Email: ${invoice.customerEmail}` : ''}
 
 ───────────────────────────────────────
 TRANSACTION DETAILS
@@ -102,6 +137,10 @@ Stellar Blockchain Payment System
           </div>
         </div>
 
+        {spend && <p className="text-sm break-all">Payer spent <b>{spend.amount} {spend.code}</b>
+          {spend.issuer && <span className="block text-gray-600">Issuer {spend.issuer}</span>}
+        </p>}
+
         {invoice.description && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
             <p className="text-xs text-gray-600 mb-1">Payment For</p>
@@ -116,8 +155,8 @@ Stellar Blockchain Payment System
           </div>
 
           <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">Payment Date</p>
-            <p className="text-sm text-gray-900">{formatDate(invoice.paidAt)}</p>
+            <p className="text-xs text-gray-600 mb-1">Payment Date (UTC)</p>
+            <p className="text-sm text-gray-900">{formatUtc(invoice.paidAt)}</p>
           </div>
         </div>
 
@@ -125,13 +164,13 @@ Stellar Blockchain Payment System
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-center">
             <p className="text-sm text-blue-600 font-semibold">Paid to</p>
             <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>
-            {invoice.sellerEmail && (
+            {showPrivateContacts && invoice.sellerEmail && (
               <p className="text-sm text-blue-600">{invoice.sellerEmail}</p>
             )}
           </div>
         )}
 
-        {(invoice.payerName || invoice.payerEmail) && (
+        {showPrivateContacts && (invoice.payerName || invoice.payerEmail) && (
           <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
             <p className="text-sm text-green-600 font-semibold">Paid by</p>
             {invoice.payerName && (
@@ -149,8 +188,16 @@ Stellar Blockchain Payment System
         
         <div className="space-y-3">
           <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">Transaction Hash</p>
-            <p className="text-xs font-mono text-gray-900 break-all">{invoice.paymentTxHash}</p>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <p className="text-xs text-gray-600">Transaction Hash</p>
+              <CopyButton
+                text={paymentHash}
+                label="Copy hash"
+                copiedLabel="Hash copied"
+                className="text-cyan-700 print:hidden"
+              />
+            </div>
+            <p className="text-xs font-mono text-gray-900 break-all select-all">{paymentHash}</p>
           </div>
 
           {invoice.payerPublicKey && (
@@ -173,17 +220,29 @@ Stellar Blockchain Payment System
       </div>
 
       <div className="border-t pt-6 space-y-3 print:hidden">
-        <button
-          onClick={handleDownloadPDF}
-          className="btn btn-primary w-full flex items-center justify-center gap-2"
-        >
-          <FileText aria-hidden="true" className="w-5 h-5" />
-          Download Proof
-        </button>
+        {showProofActions && invoice.status === 'PAID' && (
+          <button
+            onClick={handleDownloadPDF}
+            disabled={!isSellerWallet}
+            className="btn btn-primary w-full flex items-center justify-center gap-2"
+          >
+            <FileText aria-hidden="true" className="w-5 h-5" />
+            Download Proof
+          </button>
+        )}
 
-        {invoice.customerEmail && (
+        {!isSellerWallet && (
+          <p role="status" className="text-sm text-gray-600">
+            {userWallet
+              ? 'This proof belongs to another wallet. Connect the seller wallet with Freighter to download it.'
+              : 'Connect the seller wallet with Freighter to download the proof. Install Freighter if it is not available.'}
+          </p>
+        )}
+
+        {showPrivateContacts && showProofActions && invoice.status === 'PAID' && invoice.customerEmail && (
           <button
             onClick={handleEmailProof}
+            disabled={!isSellerWallet}
             className="btn btn-secondary w-full flex items-center justify-center gap-2"
           >
             <Mail aria-hidden="true" className="w-5 h-5" />
@@ -201,13 +260,16 @@ Stellar Blockchain Payment System
           View on Stellar Explorer
         </a>
 
-        <button
-          onClick={handleDownload}
-          className="btn btn-outline w-full flex items-center justify-center gap-2 text-sm"
-        >
-          <Download aria-hidden="true" className="w-4 h-4" />
-          Download TXT receipt
-        </button>
+        {showProofActions && (
+          <button
+            onClick={handleDownload}
+            disabled={!isSellerWallet}
+            className="btn btn-outline w-full flex items-center justify-center gap-2 text-sm"
+          >
+            <Download aria-hidden="true" className="w-4 h-4" />
+            Download TXT receipt
+          </button>
+        )}
       </div>
 
       <div className="text-center mt-6 pt-6 border-t">

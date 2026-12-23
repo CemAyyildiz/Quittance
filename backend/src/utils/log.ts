@@ -9,15 +9,22 @@ const SECRET_VALUE_PATTERN = /([a-z][a-z0-9+.-]*:\/\/[^:\s]+:)[^@\s]+@/gi;
 export const stripSensitiveText = (value: string): string =>
   value.replace(SECRET_VALUE_PATTERN, '$1[REDACTED]@').replace(EMAIL_PATTERN, '[EMAIL]');
 
+const redactEmails = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value;
+  return value.replace(EMAIL_PATTERN, '[REDACTED]');
+};
+
 const sanitise = (ctx: LogContext): LogContext => {
   const sanitised: LogContext = {};
   for (const [key, value] of Object.entries(ctx)) {
+    // Drop email fields entirely so a missing email does not change log shape.
+    if (/email/i.test(key)) continue;
     if (/secret|password|token|key|auth/i.test(key)) {
       sanitised[key] = '[REDACTED]';
     } else if (typeof value === 'string') {
       sanitised[key] = stripSensitiveText(value);
     } else {
-      sanitised[key] = value;
+      sanitised[key] = redactEmails(value);
     }
   }
   return sanitised;

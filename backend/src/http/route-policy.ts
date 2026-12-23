@@ -12,7 +12,7 @@ export type RoutePolicy = 'public' | 'payer' | 'seller-owner' | 'seller-any' | '
 
 export interface RouteDefinition {
   readonly id: string;
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'POST' | 'PUT';
   readonly path: string;
   readonly policy: RoutePolicy;
   readonly budget: number;
@@ -23,12 +23,30 @@ export const ROUTE_POLICIES: readonly RouteDefinition[] = Object.freeze([
   { id: 'healthCheck', method: 'GET', path: '/api/health', policy: 'public', budget: 120 },
   { id: 'healthCheckDetail', method: 'GET', path: '/api/health/detail', policy: 'public', budget: 120 },
   { id: 'createInvoice', method: 'POST', path: '/api/invoices', policy: 'seller-any', budget: 60 },
-  { id: 'listInvoices', method: 'GET', path: '/api/invoices', policy: 'seller-any', budget: 60 },
+  { id: 'importInvoices', method: 'POST', path: '/api/invoices/import', policy: 'seller-any', budget: 10 },
   { id: 'getInvoiceStats', method: 'GET', path: '/api/invoices/stats', policy: 'seller-any', budget: 60 },
+  { id: 'exportInvoices', method: 'GET', path: '/api/invoices/export', policy: 'seller-any', budget: 10 },
+  { id: 'exportInvoicesCsv', method: 'GET', path: '/api/invoices/export.csv', policy: 'seller-any', budget: 10 },
+  { id: 'listInvoicesCsv', method: 'GET', path: '/api/invoices/csv', policy: 'seller-any', budget: 10 },
   { id: 'getInvoiceById', method: 'GET', path: '/api/invoices/:id', policy: 'public', budget: 120 },
+  { id: 'listInvoices', method: 'GET', path: '/api/invoices', policy: 'seller-any', budget: 60 },
+  { id: 'getInvoiceHistory', method: 'GET', path: '/api/invoices/:id/history', policy: 'seller-owner', budget: 60 },
+  { id: 'recordPartialPayment', method: 'POST', path: '/api/invoices/:id/partial-payment', policy: 'seller-owner', budget: 60 },
+  { id: 'getProofDigest', method: 'GET', path: '/api/invoices/:id/proof-digest', policy: 'seller-owner', budget: 60 },
+  { id: 'prepareAnchorProof', method: 'POST', path: '/api/invoices/:id/anchor/prepare', policy: 'seller-owner', budget: 30 },
+  { id: 'anchorProof', method: 'POST', path: '/api/invoices/:id/anchor', policy: 'seller-owner', budget: 30 },
   { id: 'getPaymentInfo', method: 'GET', path: '/api/invoices/:id/payment-info', policy: 'payer', budget: 120 },
+  { id: 'duplicateInvoice', method: 'POST', path: '/api/invoices/:id/duplicate', policy: 'seller-owner', budget: 30 },
   { id: 'cancelInvoice', method: 'POST', path: '/api/invoices/:id/cancel', policy: 'seller-owner', budget: 30 },
+  { id: 'markUncollectible', method: 'POST', path: '/api/invoices/:id/uncollectible', policy: 'seller-owner', budget: 30 },
+  { id: 'sendInvoiceEmail', method: 'POST', path: '/api/invoices/:id/send', policy: 'seller-owner', budget: 20 },
+  { id: 'unsubscribeEmailGet', method: 'GET', path: '/api/email/unsubscribe', policy: 'public', budget: 60 },
+  { id: 'unsubscribeEmailPost', method: 'POST', path: '/api/email/unsubscribe', policy: 'public', budget: 60 },
+  { id: 'getEmailPreferences', method: 'GET', path: '/api/email/preferences', policy: 'seller-any', budget: 60 },
+  { id: 'updateEmailPreferences', method: 'PUT', path: '/api/email/preferences', policy: 'seller-any', budget: 60 },
+  { id: 'extendInvoiceExpiry', method: 'POST', path: '/api/invoices/:id/extend-expiry', policy: 'seller-owner', budget: 30 },
   { id: 'verifyPayment', method: 'POST', path: '/api/invoices/:id/verify', policy: 'payer', budget: 60 },
+  { id: 'refundInvoice', method: 'POST', path: '/api/invoices/:id/refund', policy: 'seller-owner', budget: 30 },
   { id: 'simulatePayment', method: 'POST', path: '/api/invoices/:id/simulate-payment', policy: 'dev-only', budget: 10 },
   { id: 'getStellarAccount', method: 'GET', path: '/api/stellar/account', policy: 'dev-only', budget: 10 },
 ]);

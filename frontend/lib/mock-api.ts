@@ -7,6 +7,7 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 type MockInvoice = {
   id: string;
   amount: number;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
   description: string;
@@ -20,6 +21,8 @@ type MockInvoice = {
   expiresAt: string;
   paymentTxHash?: string;
   payerPublicKey?: string;
+  refundTxHash?: string;
+  refundedAt?: string;
 };
 
 // Mock invoice data
@@ -83,7 +86,7 @@ const mockInvoices: MockInvoice[] = [
 ];
 
 export const mockInvoiceApi = {
-  create: async (data: any) => {
+  create: async (data: any, _options?: { idempotencyKey?: string }) => {
     await delay(1000); // Simulate network delay
     
     const newInvoice = {
@@ -143,15 +146,49 @@ export const mockInvoiceApi = {
       filtered = filtered.filter(inv => inv.status === params.status);
     }
 
+    const limit = params?.limit || 50;
+    const cursorIndex = params?.cursor
+      ? filtered.findIndex(inv => inv.id === params.cursor)
+      : -1;
+    const start = cursorIndex >= 0 ? cursorIndex + 1 : 0;
+    const page = filtered.slice(start, start + limit);
+
     return {
       success: true,
-      data: filtered,
+      data: page,
       pagination: {
-        limit: params?.limit || 50,
-        offset: params?.offset || 0,
+        limit,
+        nextCursor:
+          start + page.length < filtered.length ? page[page.length - 1]?.id : undefined,
         total: filtered.length,
       },
     };
+  },
+
+  getHistory: async (id: string, _sellerPublicKey?: string) => {
+    await delay(200);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    return {
+      success: true,
+      data: invoice
+        ? [{ status: 'CREATED', at: invoice.createdAt }]
+        : [],
+    };
+  },
+
+  getProofDigest: async (_id: string, _sellerPublicKey: string) => {
+    await delay(200);
+    return { success: true, data: { invoiceId: _id, digest: '', contractId: null } };
+  },
+
+  prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
+    await delay(200);
+    return { success: true, data: { invoiceId: id, digest, contractId: null } };
+  },
+
+  anchorProof: async (_id: string, _payload: any) => {
+    await delay(200);
+    return { success: true, data: {} };
   },
 
   getPaymentInfo: async (id: string) => {
@@ -184,18 +221,104 @@ export const mockInvoiceApi = {
     };
   },
 
-  cancel: async (id: string) => {
+  cancel: async (id: string, sellerPublicKey: string) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
-    
-    if (invoice) {
-      invoice.status = 'CANCELLED';
+
+    if (!invoice || invoice.sellerPublicKey !== sellerPublicKey) {
+      throw new Error('Only the owning seller can void this invoice');
     }
+
+    if (invoice.status === 'CANCELLED') {
+      return { success: true, data: invoice };
+    }
+    if (invoice.status !== 'PENDING') {
+      throw new Error('Only a pending invoice can be voided');
+    }
+
+    invoice.status = 'CANCELLED';
 
     return {
       success: true,
       data: invoice,
     };
+  },
+
+  duplicate: async (
+    id: string,
+    data: { sellerPublicKey: string; copyCustomerEmail?: boolean },
+  ) => {
+    await delay(500);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice || invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Only the owning seller can duplicate this invoice');
+    }
+
+    const duplicate: MockInvoice = {
+      ...invoice,
+      id: Math.random().toString(36).slice(2, 11),
+      status: 'PENDING',
+      memo: `INV-${Date.now().toString(36).toUpperCase()}`,
+      customerEmail: data.copyCustomerEmail ? invoice.customerEmail : undefined,
+      createdAt: new Date().toISOString(),
+      paidAt: undefined,
+      paymentTxHash: undefined,
+      payerPublicKey: undefined,
+      refundTxHash: undefined,
+      refundedAt: undefined,
+    };
+    mockInvoices.unshift(duplicate);
+
+    const paymentUrl = `${window.location.origin}/pay/${duplicate.id}`;
+    const stellarPaymentUri = buildStellarPaymentUri(
+      duplicate.sellerPublicKey,
+      duplicate.amount.toString(),
+      duplicate.assetCode,
+      duplicate.memo,
+      duplicate.assetIssuer,
+    );
+    return {
+      success: true,
+      data: { invoice: duplicate, paymentUrl, stellarPaymentUri },
+    };
+  },
+
+  // The mock has no mail server: behave like a server without SMTP so the UI
+  // uses its mailto: fallback.
+  sendEmail: async (
+    _id: string,
+    _data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ): Promise<{ success: true; data: { messageId: string; template: string; status: string; duplicate: boolean } }> => {
+    await delay(200);
+    throw Object.assign(new Error('Email is not configured on this server'), {
+      response: { status: 503, data: { success: false, code: 'SMTP_NOT_CONFIGURED' } },
+    });
+  },
+
+  markUncollectible: async (id: string, sellerPublicKey: string) => {
+    await delay(500);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice || invoice.sellerPublicKey !== sellerPublicKey) {
+      throw new Error('Only the owning seller can mark this invoice uncollectible');
+    }
+    if (invoice.status !== 'PENDING' && invoice.status !== 'UNCOLLECTIBLE') {
+      throw new Error('Only a pending invoice can be marked uncollectible');
+    }
+
+    invoice.status = 'UNCOLLECTIBLE';
+    return { success: true, data: invoice };
+  },
+
+  refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
+    await delay(500);
+    const invoice = mockInvoices.find(inv => inv.id === id);
+    if (!invoice || invoice.status !== 'PAID' || invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Invoice cannot be refunded');
+    }
+    invoice.status = 'REFUNDED';
+    invoice.refundTxHash = data.refundTxHash;
+    invoice.refundedAt = new Date().toISOString();
+    return { success: true, data: invoice };
   },
 
   verify: async (id: string, txHash: string) => {

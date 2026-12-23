@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { invoiceApi } from '@/lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { importInvoiceBackup, invoiceApi } from '@/lib/api';
 import InvoiceCard from '@/components/InvoiceCard';
+import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
@@ -17,10 +18,14 @@ import {
   FileText,
   Download,
   RefreshCw,
+  BellRing,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { downloadInvoiceCSV } from '@/lib/export';
+import { downloadAllInvoicesCSV, downloadPaidInvoiceCSV } from '@/lib/export';
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
+import { getInvoiceReminder } from '@/lib/mailtoProof';
+
+const PAGE_SIZE = 50;
 
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();
@@ -28,73 +33,273 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
+  const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [filter, setFilter] = useState<string>('all');
+  const [assetCode, setAssetCode] = useState('');
+  const [createdFrom, setCreatedFrom] = useState('');
+  const [createdTo, setCreatedTo] = useState('');
+  const [searchInput, setSearchInput] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [filteredInvoices, setFilteredInvoices] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<'invoices' | 'transactions'>('invoices');
+  const loadRequestId = useRef(0);
+  const importInput = useRef<HTMLInputElement>(null);
+  const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
+  const [paymentOrigin, setPaymentOrigin] = useState('');
+  // The wallet whose invoices the dashboard is currently allowed to show.
+  // In-flight responses for a previous Freighter account are dropped.
+  const activeSeller = useRef<string | null>(publicKey ?? null);
 
-  const loadData = useCallback(async () => {
+  useEffect(() => {
+    setPaymentOrigin(window.location.origin);
+  }, []);
+
+  useEffect(() => {
+    setIncludeCustomerEmailInCsv(false);
+  }, [publicKey]);
+
+  const loadPage = useCallback(async (cursor?: string, silent = false) => {
     if (!publicKey) return;
+    const sellerPublicKey = publicKey;
+    const requestId = ++loadRequestId.current;
     try {
-      setLoading(true);
+      // Keep the invoice cards mounted during the three-second refresh so a
+      // confirmation dialog is not torn down before the seller can answer it.
+      if (!silent) {
+        setLoading(true);
+      }
       setLoadError(false);
       const [invoicesResult, statsResult] = await Promise.all([
         invoiceApi.getAll({
           status: filter === 'all' ? undefined : filter.toUpperCase(),
-          limit: 50,
+          assetCode: assetCode || undefined,
+          createdFrom: createdFrom || undefined,
+          createdTo: createdTo || undefined,
+          limit: PAGE_SIZE,
           sellerPublicKey: publicKey,
+          cursor,
+          search: searchQuery || undefined,
         }),
         invoiceApi.getStats(publicKey),
       ]);
-      setInvoices(invoicesResult.data);
-      setStats(statsResult.data[0] || {});
+      if (
+        requestId === loadRequestId.current &&
+        sellerPublicKey === activeSeller.current
+      ) {
+        setInvoices(
+          invoicesResult.data.filter(
+            (invoice: any) => invoice?.sellerPublicKey === sellerPublicKey,
+          ),
+        );
+        setStats(statsResult.data[0] || {});
+        setNextCursor(invoicesResult.pagination?.nextCursor);
+      }
     } catch (error) {
-      setLoadError(true);
-      toast.error('Failed to load data');
+      if (
+        requestId === loadRequestId.current &&
+        sellerPublicKey === activeSeller.current
+      ) {
+        setLoadError(true);
+        toast.error('Failed to load data');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) {
+        setLoading(false);
+      }
     }
-  }, [filter, publicKey]);
+  }, [assetCode, createdFrom, createdTo, filter, publicKey, searchQuery]);
 
   useEffect(() => {
+    activeSeller.current = publicKey;
+
     if (!connected || !publicKey) {
+      loadRequestId.current += 1;
       setInvoices([]);
       setStats(null);
       setLoading(false);
       setLoadError(false);
+      setCursorStack([undefined]);
+      setPageIndex(0);
+      setNextCursor(undefined);
       return;
     }
-    loadData();
-  }, [connected, publicKey, loadData]);
+    // Switching Freighter accounts must not leave the previous wallet's
+    // invoices on screen: drop them and any in-flight response, then reload.
+    loadRequestId.current += 1;
+    setInvoices([]);
+    setStats(null);
+    setLoading(true);
+    setLoadError(false);
+    // A new seller, status filter or search always starts from the first page.
+    setCursorStack([undefined]);
+    setPageIndex(0);
+    setNextCursor(undefined);
+    loadPage(undefined);
+  }, [connected, publicKey, filter, loadPage]);
 
-  // Filter and search invoices
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      setFilteredInvoices(invoices);
-      return;
-    }
+    if (!connected || !publicKey) return;
+    const intervalId = setInterval(() => {
+      void loadPage(cursorStack[pageIndex], true);
+    }, 3000);
+    return () => clearInterval(intervalId);
+  }, [connected, publicKey, cursorStack, pageIndex, loadPage]);
 
-    const query = searchQuery.toLowerCase();
-    const filtered = invoices.filter((invoice) => {
-      return (
-        invoice.id.toLowerCase().includes(query) ||
-        invoice.memo.toLowerCase().includes(query) ||
-        invoice.description?.toLowerCase().includes(query) ||
-        invoice.customerName?.toLowerCase().includes(query) ||
-        invoice.customerEmail?.toLowerCase().includes(query) ||
-        invoice.amount.toString().includes(query)
-      );
+  // Filter and search the invoices on the current page
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    const timer = setTimeout(() => {
+      setSearchQuery(trimmed.length >= 2 ? trimmed : '');
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const handleNextPage = () => {
+    if (!nextCursor) return;
+    const nextIndex = pageIndex + 1;
+    setCursorStack((prev) => {
+      const stack = [...prev];
+      stack[nextIndex] = nextCursor;
+      return stack;
     });
-    setFilteredInvoices(filtered);
-  }, [searchQuery, invoices]);
+    setPageIndex(nextIndex);
+    loadPage(nextCursor);
+  };
 
-  const handleExportCSV = () => {
-    if (filteredInvoices.length === 0) {
-      toast.error('No invoices to export');
-      return;
+  const handlePreviousPage = () => {
+    if (pageIndex === 0) return;
+    const previousIndex = pageIndex - 1;
+    setPageIndex(previousIndex);
+    loadPage(cursorStack[previousIndex]);
+  };
+
+  const loadInvoicesForExport = async (status?: string) => {
+    if (!publicKey) return [];
+
+    const exported: any[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+
+    do {
+      const result = await invoiceApi.getAll({
+        status,
+        limit: PAGE_SIZE,
+        sellerPublicKey: publicKey,
+        cursor,
+      });
+
+      if (!Array.isArray(result.data)) {
+        throw new Error('Invoice export returned an invalid page');
+      }
+
+      exported.push(
+        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === publicKey),
+      );
+
+      cursor = result.pagination?.nextCursor;
+      if (cursor && seenCursors.has(cursor)) {
+        throw new Error('Invoice export pagination did not advance');
+      }
+      if (cursor) seenCursors.add(cursor);
+    } while (cursor);
+
+    return exported;
+  };
+
+  const handleExportCSV = async (type: 'paid' | 'all') => {
+    if (!publicKey || exporting !== null) return;
+
+    const includeCustomerEmail = includeCustomerEmailInCsv;
+    setExporting(type);
+    try {
+      const status = type === 'paid' ? 'PAID' : undefined;
+      const exported = await loadInvoicesForExport(status);
+      const downloadOptions = { sellerPublicKey: publicKey, includeCustomerEmail };
+
+      if (type === 'paid') {
+        const paid = exported.filter((invoice) => invoice.status === 'PAID');
+        downloadPaidInvoiceCSV(paid, downloadOptions);
+        toast.success(`Exported ${paid.length} paid invoices to CSV`);
+      } else {
+        downloadAllInvoicesCSV(exported, downloadOptions);
+        toast.success(`Exported ${exported.length} invoices to CSV`);
+      }
+    } catch (error) {
+      console.error('Invoice CSV export failed:', error);
+      toast.error('Failed to export invoices');
+    } finally {
+      setExporting(null);
+      setIncludeCustomerEmailInCsv(false);
     }
-    downloadInvoiceCSV(filteredInvoices as any);
-    toast.success(`Exported ${filteredInvoices.length} invoices to CSV`);
+  };
+
+  // Search and status filtering happen on the server, so the page's rows are
+  // already the filtered set.
+  const filteredInvoices = invoices;
+
+  const hasActiveFilters =
+    filter !== 'all' ||
+    assetCode !== '' ||
+    createdFrom !== '' ||
+    createdTo !== '' ||
+    searchQuery.trim() !== '';
+
+  const clearFilters = () => {
+    setFilter('all');
+    setAssetCode('');
+    setCreatedFrom('');
+    setCreatedTo('');
+    setSearchInput('');
+    setSearchQuery('');
+  };
+
+  const handleExportJSON = async () => {
+    if (!publicKey) return;
+    setExporting('json');
+    try {
+      const backup: any[] = [];
+      let cursor: string | undefined;
+      do {
+        const result = await invoiceApi.getAll({ sellerPublicKey: publicKey, limit: 100, cursor });
+        backup.push(...result.data);
+        cursor = result.pagination?.nextCursor;
+      } while (cursor);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `quittance-invoices-${publicKey.slice(0, 8)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast.success(`Backed up ${backup.length} invoices`);
+    } catch {
+      toast.error('Failed to export invoice backup');
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleImportJSON = async (file?: File) => {
+    if (!file || !publicKey) return;
+    setImporting(true);
+    try {
+      const backup = JSON.parse(await file.text());
+      const result = await importInvoiceBackup(publicKey, backup);
+      const skipped = result.data.skippedIds.length;
+      toast.success(`Imported ${result.data.imported} invoices; skipped ${skipped} existing IDs`);
+      setCursorStack([undefined]);
+      setPageIndex(0);
+      await loadPage(undefined);
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Invalid invoice backup');
+    } finally {
+      if (importInput.current) importInput.current.value = '';
+      setImporting(false);
+    }
   };
 
   return (
@@ -240,30 +445,86 @@ export default function DashboardPage() {
           </div>
             )}
 
+            <InvoiceBackupExport key={publicKey} sellerPublicKey={publicKey!} />
+
             <div className="flex gap-3 mb-4">
               <div className="card flex-1 mb-0">
+                <label htmlFor="invoice-search" className="label">Search invoices</label>
                 <input
+                  id="invoice-search"
                   type="text"
                   placeholder="Search invoices..."
                   aria-label="Search invoices"
                   className="input w-full"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
                 />
+                {searchInput.trim().length === 1 && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Type at least 2 characters to search.
+                  </p>
+                )}
               </div>
+              <label className="flex items-center gap-2 text-sm whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={includeCustomerEmailInCsv}
+                  onChange={(event) => setIncludeCustomerEmailInCsv(event.target.checked)}
+                  disabled={exporting !== null}
+                />
+                Include customer emails in this CSV
+              </label>
               <button
-                onClick={handleExportCSV}
+                type="button"
+                onClick={() => void handleExportCSV('paid')}
+                disabled={exporting !== null}
                 className="btn btn-primary flex items-center gap-2 whitespace-nowrap"
-                title="Export displayed invoices"
-                aria-label="Export CSV"
+                title="Export paid invoices"
+                aria-label="Export paid CSV"
               >
                 <Download className="w-5 h-5" aria-hidden="true" />
-                <span className="hidden sm:inline">Export CSV</span>
+                <span className="hidden sm:inline">{exporting === 'paid' ? 'Exporting…' : 'Export Paid CSV'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExportCSV('all')}
+                disabled={exporting !== null}
+                className="btn btn-outline flex items-center gap-2 whitespace-nowrap"
+                title="Export all invoices"
+                aria-label="Export all CSV"
+              >
+                <Download className="w-5 h-5" aria-hidden="true" />
+                <span className="hidden sm:inline">{exporting === 'all' ? 'Exporting…' : 'Export All CSV'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJSON}
+                disabled={exporting !== null}
+                className="btn btn-primary whitespace-nowrap"
+              >
+                {exporting === 'json' ? 'Exporting...' : 'Back up JSON'}
+              </button>
+              <input
+                ref={importInput}
+                type="file"
+                accept=".json,application/json"
+                aria-label="Import invoice JSON backup"
+                disabled={importing}
+                onChange={(event) => handleImportJSON(event.target.files?.[0])}
+                className="sr-only"
+              />
+              <button
+                type="button"
+                onClick={() => importInput.current?.click()}
+                disabled={importing}
+                className="btn btn-primary whitespace-nowrap"
+              >
+                {importing ? 'Importing...' : 'Import JSON'}
               </button>
             </div>
 
             <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2 flex-wrap">
-              {['all', 'pending', 'paid', 'expired'].map((status) => (
+              {['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'].map((status) => (
                 <button
                   key={status}
                   onClick={() => setFilter(status)}
@@ -277,6 +538,49 @@ export default function DashboardPage() {
                   {status === 'all' ? 'All' : invoiceStatusLabel(status)}
                 </button>
               ))}
+            </div>
+
+            <div className="card mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
+              <label className="text-sm font-medium text-gray-700">
+                Asset code
+                <input
+                  type="text"
+                  value={assetCode}
+                  onChange={(event) => setAssetCode(event.target.value.trim().toUpperCase())}
+                  placeholder="Any asset"
+                  aria-label="Filter by asset code"
+                  className="input mt-1 w-full"
+                />
+              </label>
+              <label className="text-sm font-medium text-gray-700">
+                Created from (UTC)
+                <input
+                  type="date"
+                  value={createdFrom}
+                  onChange={(event) => setCreatedFrom(event.target.value)}
+                  aria-label="Created from (UTC)"
+                  className="input mt-1 w-full"
+                />
+              </label>
+              <label className="text-sm font-medium text-gray-700">
+                Created to (UTC)
+                <input
+                  type="date"
+                  value={createdTo}
+                  onChange={(event) => setCreatedTo(event.target.value)}
+                  aria-label="Created to (UTC)"
+                  className="input mt-1 w-full"
+                />
+              </label>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="btn btn-outline self-end"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
 
             {loading ? (
@@ -320,25 +624,25 @@ export default function DashboardPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={loadData}
+                  onClick={() => loadPage(cursorStack[pageIndex])}
                   className="btn btn-primary inline-flex items-center gap-2"
                 >
                   <RefreshCw className="w-5 h-5" aria-hidden="true" />
                   Try again
                 </button>
               </div>
-            ) : filteredInvoices.length === 0 ? (
+            ) : invoices.length === 0 ? (
               <div className="card text-center py-12">
                 <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
                 <h3 className="text-xl font-semibold text-gray-700 mb-2">
-                  {searchQuery ? 'No matching invoices' : 'No invoices yet'}
+                  {hasActiveFilters ? 'No matching invoices' : 'No invoices yet'}
                 </h3>
                 <p className="text-gray-600 mb-6">
-                  {searchQuery
-                    ? 'Try a different search term.'
+                  {hasActiveFilters
+                    ? 'Try adjusting or clearing your filters.'
                     : 'Create your first invoice to start tracking payments.'}
                 </p>
-                {!searchQuery && (
+                {!hasActiveFilters && (
                   <Link href="/" className="btn btn-primary inline-flex items-center gap-2">
                     <Plus className="w-5 h-5" aria-hidden="true" />
                     Create invoice
@@ -349,16 +653,72 @@ export default function DashboardPage() {
               <>
                 {searchQuery && (
                   <div className="mb-4 text-sm text-gray-600">
-                    Found {filteredInvoices.length} invoice{filteredInvoices.length !== 1 ? 's' : ''}
+                    Found {invoices.length} invoice{invoices.length !== 1 ? 's' : ''} for “{searchQuery}”
                   </div>
                 )}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredInvoices.map((invoice) => (
-                    <InvoiceCard key={invoice.id} invoice={invoice} />
-                  ))}
+                  {invoices.map((invoice) => {
+                    const reminder = getInvoiceReminder(
+                      invoice,
+                      paymentOrigin ? `${paymentOrigin}/pay/${invoice.id}` : '',
+                    );
+
+                    return (
+                      <div key={invoice.id} className="space-y-2">
+                        {reminder.dueSoon && (
+                          <div
+                            className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                            role="status"
+                          >
+                            <span className="inline-flex items-center gap-2 font-medium">
+                              <BellRing className="h-4 w-4" aria-hidden="true" />
+                              Expires within 24 hours
+                            </span>
+                            {reminder.mailto && (
+                              <a
+                                href={reminder.mailto}
+                                className="font-semibold underline underline-offset-2"
+                                aria-label={`Remind ${invoice.customerEmail} about invoice ${invoice.id}`}
+                              >
+                                Remind
+                              </a>
+                            )}
+                          </div>
+                        )}
+                        <InvoiceCard
+                          invoice={invoice}
+                          onUpdated={() => loadPage(cursorStack[pageIndex])}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             )}
+
+            <div className="flex items-center justify-between gap-3 mt-6">
+              <button
+                type="button"
+                onClick={handlePreviousPage}
+                disabled={pageIndex === 0 || loading}
+                className="btn inline-flex items-center gap-2"
+                aria-label="Previous page"
+              >
+                Previous
+              </button>
+              <span className="text-sm text-gray-600" aria-live="polite">
+                Page {pageIndex + 1}
+              </span>
+              <button
+                type="button"
+                onClick={handleNextPage}
+                disabled={!nextCursor || loading}
+                className="btn btn-primary inline-flex items-center gap-2"
+                aria-label="Next page"
+              >
+                Next
+              </button>
+            </div>
           </>
         )}
           </>

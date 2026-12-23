@@ -69,13 +69,18 @@ export function authorize(policy: RoutePolicy): RequestHandler {
   };
 }
 
-type Handler = (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
+type Handler = (req: Request, res: Response, next: NextFunction) => unknown;
 
 /**
  * Registers a route from the policy table. Refuses any id that has no policy,
  * and never registers `dev-only` routes in production.
  */
-export function registerRoute(app: Application, routeId: string, handler: Handler): void {
+export function registerRoute(
+  app: Application,
+  routeId: string,
+  handler: Handler,
+  middlewares: RequestHandler[] = [],
+): void {
   const definition = findRoutePolicy(routeId);
   if (!definition) {
     throw new Error(`Route "${routeId}" is not declared in route-policy.ts`);
@@ -87,9 +92,11 @@ export function registerRoute(app: Application, routeId: string, handler: Handle
     req.routeId = definition.id;
     await handler(req, res, next);
   });
-  app[definition.method === 'GET' ? 'get' : 'post'](
+  const method = definition.method.toLowerCase() as 'get' | 'post' | 'put';
+  app[method](
     definition.path,
     authorize(definition.policy),
+    ...middlewares,
     wrapped,
   );
 }

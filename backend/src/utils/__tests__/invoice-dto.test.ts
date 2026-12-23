@@ -6,6 +6,7 @@ function makeInvoice(overrides: Partial<Parameters<typeof toInvoiceDTO>[0]> = {}
     id: 'inv-001',
     sellerPublicKey: 'GD5Q...ABCD',
     amount: 100,
+    lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
     assetCode: 'XLM',
     assetIssuer: undefined,
     memo: 'memo-abc-123',
@@ -23,26 +24,42 @@ function makeInvoice(overrides: Partial<Parameters<typeof toInvoiceDTO>[0]> = {}
 }
 
 describe('toInvoiceDTO', () => {
+  it('includes a muxed destination only for muxed invoices', () => {
+    const muxed = toInvoiceDTO(makeInvoice({ sellerMuxedAddress: 'MSELLER' }));
+    expect(muxed.sellerMuxedAddress).toBe('MSELLER');
+    expect(toInvoiceDTO(makeInvoice())).not.toHaveProperty('sellerMuxedAddress');
+  });
+
   it('maps all fields from a memory invoice to the DTO shape', () => {
     const invoice = makeInvoice();
     const result = toInvoiceDTO(invoice);
 
     expect(result).toEqual({
       id: 'inv-001',
+      network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
+      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
       assetCode: 'XLM',
       assetIssuer: undefined,
       memo: 'memo-abc-123',
       description: 'Test invoice',
       customerName: 'Alice',
-      customerEmail: 'alice@example.com',
       status: 'PENDING',
       paymentTxHash: undefined,
       payerPublicKey: undefined,
+      ledger: undefined,
       createdAt: '2026-07-28T10:00:00.000Z',
       paidAt: undefined,
+      refundTxHash: undefined,
+      refundedAt: undefined,
+      refundLedger: undefined,
       expiresAt: '2026-08-04T10:00:00.000Z',
+      originalExpiresAt: '2026-08-04T10:00:00.000Z',
+      expiryExtended: false,
+      payments: [],
+      receivedAmount: '0',
+      remainingAmount: '100',
     });
   });
 
@@ -106,20 +123,30 @@ describe('toInvoiceDTO', () => {
 
     expect(result).toEqual({
       id: 'inv-001',
+      network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
+      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
       assetCode: 'XLM',
       assetIssuer: undefined,
       memo: 'memo-abc-123',
       description: 'Test invoice',
       customerName: 'Alice',
-      customerEmail: 'alice@example.com',
       status: 'EXPIRED',
       paymentTxHash: undefined,
       payerPublicKey: undefined,
+      ledger: undefined,
       createdAt: '2026-07-28T10:00:00.000Z',
       paidAt: undefined,
+      refundTxHash: undefined,
+      refundedAt: undefined,
+      refundLedger: undefined,
       expiresAt: '2026-07-25T10:00:00.000Z',
+      originalExpiresAt: '2026-07-25T10:00:00.000Z',
+      expiryExtended: false,
+      payments: [],
+      receivedAmount: '0',
+      remainingAmount: '100',
     });
   });
 
@@ -131,21 +158,45 @@ describe('toInvoiceDTO', () => {
 
     expect(result).toEqual({
       id: 'inv-001',
+      network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
+      lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
       assetCode: 'XLM',
       assetIssuer: undefined,
       memo: 'memo-abc-123',
       description: 'Test invoice',
       customerName: 'Alice',
-      customerEmail: 'alice@example.com',
       status: 'CANCELLED',
       paymentTxHash: undefined,
       payerPublicKey: undefined,
+      ledger: undefined,
       createdAt: '2026-07-28T10:00:00.000Z',
       paidAt: undefined,
+      refundTxHash: undefined,
+      refundedAt: undefined,
+      refundLedger: undefined,
       expiresAt: '2026-07-20T10:00:00.000Z',
+      originalExpiresAt: '2026-07-20T10:00:00.000Z',
+      expiryExtended: false,
+      payments: [],
+      receivedAmount: '0',
+      remainingAmount: '100',
     });
+  });
+
+  it('exposes original and extended expiry after a seller extension', () => {
+    const result = toInvoiceDTO(
+      makeInvoice({
+        expiresAt: new Date('2026-08-20T10:00:00Z'),
+        originalExpiresAt: new Date('2026-08-04T10:00:00Z'),
+        expiryExtended: true,
+      }),
+    );
+
+    expect(result.originalExpiresAt).toBe('2026-08-04T10:00:00.000Z');
+    expect(result.expiresAt).toBe('2026-08-20T10:00:00.000Z');
+    expect(result.expiryExtended).toBe(true);
   });
 
   it('locks the DTO field list to the current invoice-scoped keys', () => {
@@ -156,21 +207,33 @@ describe('toInvoiceDTO', () => {
       'assetCode',
       'assetIssuer',
       'createdAt',
-      'customerEmail',
       'customerName',
       'description',
       'expiresAt',
+      'expiryExtended',
       'id',
+      'ledger',
+      'lineItems',
       'memo',
+      'network',
+      'originalExpiresAt',
       'paidAt',
       'payerPublicKey',
       'paymentTxHash',
+      'payments',
+      'receivedAmount',
+      'refundLedger',
+      'refundTxHash',
+      'refundedAt',
+      'remainingAmount',
       'sellerPublicKey',
       'status',
     ]);
+    expect(result).not.toHaveProperty('proofDigest');
+    expect(result).not.toHaveProperty('proofCanonical');
   });
 
-  it('does not copy sellerName or sellerEmail while keeping customer fields', () => {
+  it('omits private contact emails from the public invoice view', () => {
     const invoice = {
       ...makeInvoice(),
       sellerName: 'Seller Co',
@@ -180,11 +243,40 @@ describe('toInvoiceDTO', () => {
     const result = toInvoiceDTO(invoice);
 
     const ownKeys = Object.keys(result);
-    expect(ownKeys).not.toContain('sellerName');
+    expect(result.sellerName).toBe('Seller Co');
     expect(ownKeys).not.toContain('sellerEmail');
+    expect(ownKeys).not.toContain('customerEmail');
+  });
 
-    expect(result.customerName).toBe('Alice');
+  it('includes private contact emails only in the seller view', () => {
+    const result = toInvoiceDTO({
+      ...makeInvoice(),
+      sellerEmail: 'seller@example.com',
+    }, { includePrivateContacts: true });
+
+    expect(result.sellerEmail).toBe('seller@example.com');
     expect(result.customerEmail).toBe('alice@example.com');
+  });
+
+  it('reports the verification network for the same payment hash on either network', () => {
+    const invoice = makeInvoice({
+      status: 'PAID',
+      paymentTxHash: 'a'.repeat(64),
+      payerPublicKey: 'GPAYER',
+    });
+    const testnet = toInvoiceDTO(invoice, { network: 'TESTNET' });
+    const publicNetwork = toInvoiceDTO(invoice, { network: 'PUBLIC' });
+
+    expect(testnet.network).toBe('TESTNET');
+    expect(publicNetwork.network).toBe('PUBLIC');
+    expect(testnet.proofCanonical?.split('\n')[0]).toBe(testnet.network);
+    expect(publicNetwork.proofCanonical?.split('\n')[0]).toBe(publicNetwork.network);
+  });
+
+  it('normalizes supported invoice number fields', () => {
+    expect(toInvoiceDTO(makeInvoice({ invoiceNumber: 'INV-42' })).invoiceNumber).toBe('INV-42');
+    expect(toInvoiceDTO(makeInvoice({ invoice_number: 'INV-43' })).invoiceNumber).toBe('INV-43');
+    expect(toInvoiceDTO(makeInvoice({ invoiceNumber: '   ' })).invoiceNumber).toBeUndefined();
   });
 
   it('only exposes invoice-scoped wallet keys, no unrelated wallet fields', () => {

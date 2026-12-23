@@ -6,7 +6,7 @@ info:
     Invoice-and-proof backend for the Quittance payment proof platform.
     Runs in-memory with Horizon-backed on-chain verification.
 
-    **Base URL:** `http://localhost:3001`
+    *Base URL:** `http://localhost:3001`
     **Mode:** MVP (in-memory storage, no database)
   version: 1.0.0
   contact:
@@ -204,6 +204,64 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/invoices/import:
+    post:
+      summary: Import invoice backup rows for the session seller
+      operationId: importInvoices
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, VALIDATION_ERROR, INVALID_BACKUP, BACKUP_SELLER_MISMATCH, BACKUP_DUPLICATE_ID, BACKUP_MEMO_IN_USE, BACKUP_TX_HASH_IN_USE, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      responses:
+        "200":
+          description: Imported rows and skipped existing ids
+        "400":
+          description: Invalid backup or conflicting row
+        "401":
+          description: Authentication required
+
+  /api/invoices/export:
+    get:
+      summary: Export all session-seller invoices as a JSON backup
+      operationId: exportInvoices
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, VALIDATION_ERROR, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      responses:
+        "200":
+          description: JSON backup array
+        "401":
+          description: Authentication required
+
+  /api/invoices/export.csv:
+    get:
+      summary: Export session-seller invoices as CSV
+      operationId: exportInvoicesCsv
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, VALIDATION_ERROR, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      responses:
+        "200":
+          description: CSV export
+        "401":
+          description: Authentication required
+
+  /api/invoices/csv:
+    get:
+      summary: Export session-seller invoices as CSV (alias)
+      operationId: listInvoicesCsv
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, VALIDATION_ERROR, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      responses:
+        "200":
+          description: CSV export
+        "401":
+          description: Authentication required
+
   /api/invoices/{id}:
     get:
       summary: Get an invoice by ID
@@ -234,6 +292,206 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /api/invoices/{id}/history:
+    get:
+      summary: Get the invoice status history (owning seller)
+      operationId: getInvoiceHistory
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Status history rows
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/partial-payment:
+    post:
+      summary: Record a confirmed partial payment (owning seller)
+      operationId: recordPartialPayment
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVOICE_NOT_PENDING, VALIDATION_ERROR, TX_HASH_ALREADY_USED, NO_PAYMENT_OPERATION, MEMO_MISMATCH, AMOUNT_MISMATCH, DESTINATION_MISMATCH, ASSET_MISMATCH, SELF_PAYMENT, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Partial payment recorded
+        "400":
+          description: Invalid or non-partial payment
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/proof-digest:
+    get:
+      summary: Get the canonical proof digest (owning seller)
+      operationId: getProofDigest
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVOICE_NOT_PAID, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Canonical digest
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/anchor/prepare:
+    post:
+      summary: Validate a proposed anchor digest (owning seller)
+      operationId: prepareAnchorProof
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVOICE_NOT_PAID, ALREADY_ANCHORED, DIGEST_MISMATCH, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Digest accepted
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/anchor:
+    post:
+      summary: Record a confirmed on-chain anchor hash (owning seller)
+      operationId: anchorProof
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVALID_TX_HASH, ANCHOR_CONTRACT_NOT_CONFIGURED, ANCHOR_TX_NOT_FOUND, ANCHOR_TX_MISMATCH, ALREADY_ANCHORED, DIGEST_MISMATCH, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Anchor recorded
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/duplicate:
+    post:
+      summary: Duplicate an invoice as a new pending invoice (owning seller)
+      operationId: duplicateInvoice
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVALID_COPY_CUSTOMER_EMAIL, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Duplicated invoice
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/uncollectible:
+    post:
+      summary: Mark a pending invoice uncollectible (owning seller)
+      operationId: markUncollectible
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, NOT_PENDING, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Invoice marked uncollectible
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/extend-expiry:
+    post:
+      summary: Extend invoice expiry once (owning seller)
+      operationId: extendInvoiceExpiry
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVALID_EXPIRY, NOT_EXTENDABLE, ALREADY_EXTENDED, NEW_EXPIRY_NOT_AFTER_OLD, EXTENSION_BEYOND_MAX, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Expiry extended
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
+
+  /api/invoices/{id}/refund:
+    post:
+      summary: Record a confirmed on-chain refund (owning seller)
+      operationId: refundInvoice
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, REFUND_FIELDS_REQUIRED, ALREADY_REFUNDED, INVOICE_NOT_PAID, TX_HASH_ALREADY_USED, NO_PAYMENT_OPERATION, REFUND_MISMATCH, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Refund recorded
+        "401":
+          description: Authentication required
+        "404":
+          description: Invoice not found or not owned by the session seller
 
   /api/invoices/{id}/payment-info:
     get:
@@ -272,9 +530,9 @@ paths:
     post:
       summary: Cancel an invoice
       description: |
-        Marks a PENDING invoice as CANCELLED. Only invoices in
-        PENDING status can be cancelled. PAID invoices cannot
-        be cancelled.
+        The owning seller may void a PENDING invoice. Repeating the request
+        after it has already been voided is idempotent. PAID or expired
+        invoices cannot be voided.
       operationId: cancelInvoice
       security: [{ sellerSession: [] }]
       x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVOICE_NOT_CANCELLABLE, INTERNAL_ERROR]
@@ -288,6 +546,18 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - sellerPublicKey
+              properties:
+                sellerPublicKey:
+                  type: string
+                  description: Public key of the invoice's owning seller
       responses:
         "200":
           description: Invoice cancelled
@@ -303,6 +573,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Invoice not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is not the owning seller
           content:
             application/json:
               schema:
@@ -394,6 +670,167 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/invoices/{id}/send:
+    post:
+      summary: Queue an email for an invoice (owning seller)
+      description: |
+        Queues the email in the outbox; the request never waits on SMTP. The
+        template defaults to `receipt` for a paid invoice and `invoice_issued`
+        otherwise (which also schedules a `payment_reminder` before expiry).
+        A repeated identical request returns the same message with
+        `duplicate: true`; `resend: true` deliberately sends again. Per-invoice
+        and per-seller limits apply.
+      operationId: sendInvoiceEmail
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVALID_TEMPLATE, SMTP_NOT_CONFIGURED, CUSTOMER_EMAIL_REQUIRED, SELLER_EMAIL_REQUIRED, TEMPLATE_NOT_APPLICABLE, RECIPIENT_SUPPRESSED, EMAIL_RATE_LIMITED, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sellerPublicKey]
+              properties:
+                sellerPublicKey:
+                  type: string
+                template:
+                  type: string
+                  enum: [invoice_issued, payment_reminder, receipt]
+                resend:
+                  type: boolean
+      responses:
+        "202":
+          description: Queued (or the identical message already exists)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      messageId:
+                        type: string
+                      template:
+                        type: string
+                      status:
+                        type: string
+                        enum: [queued, sending, sent]
+                      duplicate:
+                        type: boolean
+        "400":
+          description: CUSTOMER_EMAIL_REQUIRED or INVALID_TEMPLATE
+        "404":
+          description: Invoice not found or not owned by sellerPublicKey
+        "409":
+          description: TEMPLATE_NOT_APPLICABLE or RECIPIENT_SUPPRESSED
+        "429":
+          description: EMAIL_RATE_LIMITED
+        "503":
+          description: SMTP_NOT_CONFIGURED
+
+  /api/email/unsubscribe:
+    get:
+      summary: Unsubscribe from a seller's emails (signed link, no session)
+      description: |
+        Adds the address in the signed token to that seller's suppression list
+        and cancels queued mail to it. Returns a small HTML page. `POST` with
+        the same query string supports RFC 8058 one-click unsubscribe.
+      operationId: unsubscribeEmailGet
+      security: []
+      x-error-codes: [INTERNAL_ERROR]
+      tags:
+        - Email
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Unsubscribed
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          description: Invalid or tampered token
+    post:
+      summary: One-click unsubscribe (RFC 8058)
+      operationId: unsubscribeEmailPost
+      security: []
+      x-error-codes: [INTERNAL_ERROR]
+      tags:
+        - Email
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Unsubscribed
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          description: Invalid or tampered token
+
+  /api/email/preferences:
+    get:
+      summary: Seller email preferences
+      operationId: getEmailPreferences
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INTERNAL_ERROR]
+      tags:
+        - Email
+      parameters:
+        - name: sellerPublicKey
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "`receiptOnPaid` (default false), `notifySellerOnPaid` (default true), `smtpConfigured`"
+    put:
+      summary: Update seller email preferences
+      operationId: updateEmailPreferences
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVALID_PREFERENCES, INTERNAL_ERROR]
+      tags:
+        - Email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sellerPublicKey]
+              properties:
+                sellerPublicKey:
+                  type: string
+                receiptOnPaid:
+                  type: boolean
+                notifySellerOnPaid:
+                  type: boolean
+      responses:
+        "200":
+          description: Saved preferences
+
   /api/stellar/account:
     get:
       summary: Get Stellar account mock data
@@ -462,19 +899,72 @@ components:
             - VALIDATION_ERROR
             - MALFORMED_JSON
             - SELLER_PUBLIC_KEY_REQUIRED
+            - SELLER_REQUIRED
+            - INVALID_IDEMPOTENCY_KEY
+            - INVALID_COPY_CUSTOMER_EMAIL
+            - INVALID_EXPIRY
+            - INVALID_FILTER
+            - INVALID_STATUS_FILTER
+            - INVALID_ASSET_FILTER
+            - INVALID_DATE_FILTER
+            - INVALID_DATE_RANGE
+            - INVALID_CURSOR
+            - INVALID_SEARCH
+            - INVALID_BACKUP
+            - BACKUP_SELLER_MISMATCH
+            - BACKUP_DUPLICATE_ID
+            - BACKUP_MEMO_IN_USE
+            - BACKUP_TX_HASH_IN_USE
             - TX_HASH_REQUIRED
+            - INVALID_TX_HASH
             - INVOICE_NOT_FOUND
+            - TX_NOT_FOUND
+            - TX_FAILED
             - NO_PAYMENT_OPERATION
+            - MISSING_LEDGER_SEQUENCE
+            - NETWORK_MISMATCH
+            - INVALID_FEE_BUMP
+            - TX_HASH_ALREADY_USED
             - MEMO_MISMATCH
             - AMOUNT_MISMATCH
             - DESTINATION_MISMATCH
             - ASSET_MISMATCH
+            - SELF_PAYMENT
             - INVOICE_ALREADY_PAID
             - INVOICE_NOT_PENDING
             - INVOICE_EXPIRED
+            - TX_TIME_BOUNDS_INVALID
             - VERIFY_FAILED
             - INVOICE_NOT_CANCELLABLE
+            - NOT_VOIDABLE
+            - NOT_OWNER
+            - NOT_PENDING
+            - INVOICE_NOT_PAID
+            - NOT_EXTENDABLE
+            - ALREADY_EXTENDED
+            - NEW_EXPIRY_NOT_AFTER_OLD
+            - EXTENSION_BEYOND_MAX
+            - ALREADY_REFUNDED
+            - REFUND_FIELDS_REQUIRED
+            - REFUND_MISMATCH
+            - ALREADY_ANCHORED
+            - DIGEST_MISMATCH
+            - ANCHOR_CONTRACT_NOT_CONFIGURED
+            - ANCHOR_TX_NOT_FOUND
+            - ANCHOR_TX_MISMATCH
+            - MEMO_IN_USE
+            - MEMO_GENERATION_FAILED
             - IDEMPOTENCY_CONFLICT
+            - IDEMPOTENCY_KEY_REUSED
+            - SMTP_NOT_CONFIGURED
+            - CUSTOMER_EMAIL_REQUIRED
+            - SELLER_EMAIL_REQUIRED
+            - TEMPLATE_NOT_APPLICABLE
+            - RECIPIENT_SUPPRESSED
+            - EMAIL_RATE_LIMITED
+            - INVALID_TEMPLATE
+            - INVALID_PREFERENCES
+            - RATE_LIMITED
             - UNAUTHORIZED
             - ENDPOINT_NOT_FOUND
             - INTERNAL_ERROR

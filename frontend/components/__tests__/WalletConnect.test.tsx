@@ -11,6 +11,10 @@ vi.mock('@/lib/stellar', () => ({
   requestWalletAccess: vi.fn().mockRejectedValue(new Error('Freighter not available')),
   getUserPublicKey: vi.fn().mockResolvedValue(null),
   getAccountBalance: vi.fn().mockResolvedValue([]),
+  getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  getConfiguredNetwork: () => 'TESTNET',
+  getNetworkMismatch: (wallet: string, configured: string) =>
+    wallet !== 'UNKNOWN' && wallet !== configured,
 }));
 
 vi.mock('@/lib/store', () => ({
@@ -29,6 +33,8 @@ vi.mock('@/lib/payment-monitor', () => ({
     isMonitoring: vi.fn().mockReturnValue(false),
     startMonitoring: vi.fn(),
     stopMonitoring: vi.fn(),
+    getState: vi.fn().mockReturnValue('idle'),
+    onStateChange: vi.fn(() => () => undefined),
   },
 }));
 
@@ -199,6 +205,15 @@ describe('WalletConnect connected-state button names', () => {
     const monitoring = screen.getByRole('button', { name: MONITORING_ON });
     expect(monitoring).toBeInTheDocument();
     expect(monitoring).toHaveAttribute('aria-label', MONITORING_ON);
+  });
+
+  it('reports an already-connected wallet to its caller', async () => {
+    const onConnect = vi.fn();
+    render(<WalletConnect onConnect={onConnect} />);
+
+    await waitFor(() => {
+      expect(onConnect).toHaveBeenCalledWith(PUBLIC_KEY);
+    });
   });
 
   it('renames the monitoring button to Start monitoring once monitoring is paused', async () => {

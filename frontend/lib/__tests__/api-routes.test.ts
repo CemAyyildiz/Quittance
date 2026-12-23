@@ -27,7 +27,7 @@ describe('frontend API routes match the generated table', () => {
   it('every generated route has a method, path and policy', () => {
     for (const id of routeIds) {
       const route = routesJson.routes[id];
-      expect(['GET', 'POST']).toContain(route.method);
+      expect(['GET', 'POST', 'PUT']).toContain(route.method);
       expect(route.path.startsWith('/')).toBe(true);
       expect(['public', 'payer', 'seller-owner', 'seller-any', 'dev-only']).toContain(
         route.policy,

@@ -1,5 +1,63 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
-import { server, NETWORK_PASSPHRASE, getSellerKeypair } from '../config/stellar';
+import { server, NETWORK_PASSPHRASE, getSellerKeypair, STELLAR_HORIZON_URL } from '../config/stellar';
+import { VerifyErrorCode } from '../utils/verify-errors';
+
+/** Result of checking a seller account before creating an invoice. */
+export type SellerAssetReadiness =
+  | { ok: true }
+  | { ok: false; reason: 'no-trustline'; warning: string };
+
+/** The seller account has never been funded (Horizon 404). */
+export class UnfundedAccountError extends Error {
+  constructor(public readonly publicKey: string) {
+    super(`Seller account ${publicKey} is not funded on the Stellar network`);
+    this.name = 'UnfundedAccountError';
+  }
+}
+
+/** Horizon could not be reached; nothing should be created. */
+export class HorizonUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super('Horizon is unavailable; cannot check the seller account');
+    this.name = 'HorizonUnavailableError';
+    this.cause = cause;
+  }
+}
+
+/**
+ * Decide whether a set of Horizon balances includes an exact (code, issuer)
+ * trustline. Kept pure so the wrong-issuer and missing-line cases are directly
+ * testable without a network round trip.
+ */
+export function sellerAssetReadinessFromBalances(
+  balances: Array<Record<string, any>>,
+  assetCode: string,
+  assetIssuer?: string,
+): SellerAssetReadiness {
+  if (assetCode === 'XLM') {
+    return { ok: true }; // native XLM only needs an existing account
+  }
+
+  const hasTrustline = balances.some(
+    (balance) =>
+      balance.asset_type !== 'native' &&
+      balance.asset_code === assetCode &&
+      balance.asset_issuer === assetIssuer,
+  );
+
+  if (hasTrustline) {
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    reason: 'no-trustline',
+    warning:
+      `The seller account has no trustline for ${assetCode}` +
+      (assetIssuer ? ` issued by ${assetIssuer}` : '') +
+      `. Add this asset in Freighter before sharing an ${assetCode} invoice.`,
+  };
+}
 
 export interface PaymentRecord {
   id: string;
@@ -15,7 +73,59 @@ export interface PaymentRecord {
   createdAt: string;
 }
 
+/** Result of a short Horizon reachability probe used by /health/detail. */
+export interface HorizonHealthResult {
+  reachable: boolean;
+  latestLedger?: number;
+}
+
+/** Default probe timeout — slow Horizon must become 503, not a hung request. */
+const HORIZON_HEALTH_TIMEOUT_MS = 3000;
+
 class StellarService {
+  /**
+   * Probe Horizon with a short timeout via the root endpoint.
+   * Returns the latest ledger sequence on success; never throws.
+   */
+  async checkHorizonHealth(
+    timeoutMs: number = HORIZON_HEALTH_TIMEOUT_MS
+  ): Promise<HorizonHealthResult> {
+    const baseUrl = STELLAR_HORIZON_URL.replace(/\/$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(`${baseUrl}/`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        return { reachable: false };
+      }
+
+      const body = (await response.json()) as {
+        history_latest_ledger?: number;
+        core_latest_ledger?: number;
+      };
+
+      const latestLedger = Number(
+        body.history_latest_ledger ?? body.core_latest_ledger
+      );
+
+      if (!Number.isFinite(latestLedger) || latestLedger <= 0) {
+        return { reachable: false };
+      }
+
+      return { reachable: true, latestLedger };
+    } catch {
+      return { reachable: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * Load account details from Stellar network
    */
@@ -27,6 +137,43 @@ class StellarService {
       throw new Error(`Account not found or network error: ${error.message}`);
     }
   }
+
+  /**
+   * Check the seller account on Horizon before an invoice is created.
+   *
+   * - Native XLM only requires the account to exist (and be funded).
+   * - A credit asset requires a trustline for the exact (code, issuer) pair;
+   *   a same-code/different-issuer line does not count.
+   * - An unfunded account is a hard error, not a warning.
+   * - A Horizon outage is surfaced as `HorizonUnavailableError` (HTTP 503).
+   */
+  async checkSellerAccountForAsset(
+    publicKey: string,
+    assetCode: string,
+    assetIssuer?: string,
+  ): Promise<SellerAssetReadiness> {
+    let account: StellarSdk.Horizon.AccountResponse;
+    try {
+      account = await server.loadAccount(publicKey);
+    } catch (error: any) {
+      const status = error?.response?.status ?? error?.status;
+      const notFound =
+        status === 404 || /not\s*found|not_found/i.test(String(error?.message ?? ''));
+      if (notFound) {
+        throw new UnfundedAccountError(publicKey);
+      }
+      throw new HorizonUnavailableError(error);
+    }
+
+    return sellerAssetReadinessFromBalances(
+      account.balances as Array<Record<string, any>>,
+      assetCode,
+      assetIssuer,
+    );
+  }
+
+  // Alias used by callers that prefer the shorter name.
+  checkSellerAssetReadiness = this.checkSellerAccountForAsset;
 
   /**
    * Get account balance
@@ -81,7 +228,7 @@ class StellarService {
       };
     } catch (error: any) {
       console.error('Error fetching transaction:', error);
-      throw new Error(`Transaction not found: ${error.message}`);
+      throw error;
     }
   }
 
@@ -165,7 +312,11 @@ class StellarService {
             assetIssuer: record.asset_issuer,
             memo: transaction.memo || undefined,
             memoType: transaction.memo_type || undefined,
-            ledger: Number((record as any).ledger_attr ?? 0),
+            ledger: Number(
+              (record as unknown as { ledger_attr?: unknown }).ledger_attr ??
+              (record as unknown as { ledger?: unknown }).ledger ??
+              0
+            ),
             createdAt: record.created_at,
           });
         }

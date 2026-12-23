@@ -108,32 +108,56 @@ api.interceptors.response.use(
   }
 );
 
+export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
+  const response = await api.post(routePath('importInvoices'), invoices, {
+    params: { sellerPublicKey },
+  });
+  return response.data as { success: true; data: { imported: number; skippedIds: string[] } };
+}
+
 export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
   create: async (data: {
     amount: number;
+    lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
     assetCode?: string;
     assetIssuer?: string;
     description?: string;
+    memo?: string;
     customerName?: string;
     customerEmail?: string;
     expiresInDays?: number;
+    expiresAt?: string;
     sellerPublicKey?: string;
     sellerName?: string;
     sellerEmail?: string;
-  }) => {
-    const response = await api.post(routePath('createInvoice'), data);
+    acknowledgeNoTrustline?: boolean;
+  }, options?: { idempotencyKey?: string }) => {
+    // A key per submit attempt lets the backend return the original invoice
+    // if the same submit reaches it twice.
+    const response = await api.post(routePath('createInvoice'), data, {
+      headers: options?.idempotencyKey
+        ? { 'Idempotency-Key': options.idempotencyKey }
+        : undefined,
+    });
     return response.data;
   },
 
-  getById: async (id: string) => {
-    const response = await api.get(routePath('getInvoiceById', { id }));
+  getById: async (id: string, sellerPublicKey?: string) => {
+    const response = await api.get(routePath('getInvoiceById', { id }), {
+      params: sellerPublicKey ? { sellerPublicKey } : undefined,
+    });
     return response.data;
   },
 
   getAll: async (params?: {
     status?: string;
+    assetCode?: string;
+    createdFrom?: string;
+    createdTo?: string;
     limit?: number;
     offset?: number;
+    cursor?: string;
+    search?: string;
     sellerPublicKey?: string;
   }) => {
     const response = await api.get(routePath('listInvoices'), { params });
@@ -145,8 +169,78 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     return response.data;
   },
 
-  cancel: async (id: string) => {
-    const response = await api.post(routePath('cancelInvoice', { id }));
+  // Seller-only append-only status trail (the payer page never calls this).
+  getHistory: async (id: string, sellerPublicKey?: string) => {
+    const response = await api.get(routePath('getInvoiceHistory', { id }), {
+      params: sellerPublicKey ? { sellerPublicKey } : undefined,
+    });
+    return response.data;
+  },
+
+  // Canonical digest for the receipt the seller writes on chain.
+  getProofDigest: async (id: string, sellerPublicKey: string) => {
+    const response = await api.get(routePath('getProofDigest', { id }), {
+      params: { sellerPublicKey },
+    });
+    return response.data;
+  },
+
+  prepareAnchorProof: async (id: string, digest: string, sellerPublicKey: string) => {
+    const response = await api.post(routePath('prepareAnchorProof', { id }), {
+      digest,
+      sellerPublicKey,
+    });
+    return response.data;
+  },
+
+  anchorProof: async (
+    id: string,
+    payload: { digest: string; txHash: string; sellerPublicKey: string },
+  ) => {
+    const response = await api.post(routePath('anchorProof', { id }), payload);
+    return response.data;
+  },
+
+  cancel: async (id: string, sellerPublicKey: string) => {
+    const response = await api.post(routePath('cancelInvoice', { id }), {
+      sellerPublicKey,
+    });
+    return response.data;
+  },
+
+  duplicate: async (id: string, data: { sellerPublicKey: string; copyCustomerEmail?: boolean }) => {
+    const response = await api.post(routePath('duplicateInvoice', { id }), data);
+    return response.data;
+  },
+
+  markUncollectible: async (id: string, sellerPublicKey: string) => {
+    const response = await api.post(routePath('markUncollectible', { id }), { sellerPublicKey });
+    return response.data;
+  },
+
+  /**
+   * Queue an email for this invoice (202 with the message id). Fails with
+   * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
+   * fall back to a mailto: link.
+   */
+  sendEmail: async (
+    id: string,
+    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ) => {
+    const response = await api.post(routePath('sendInvoiceEmail', { id }), data);
+    return response.data as {
+      success: true;
+      data: { messageId: string; template: string; status: string; duplicate: boolean };
+    };
+  },
+
+  extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {
+    const response = await api.post(routePath('extendInvoiceExpiry', { id }), data);
+    return response.data;
+  },
+
+  refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
+    const response = await api.post(routePath('refundInvoice', { id }), data);
     return response.data;
   },
 
