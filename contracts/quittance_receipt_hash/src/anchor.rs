@@ -33,7 +33,9 @@
 //!   each call more expensive as the contract was used and would eventually
 //!   hit the entry size limit. Each persistent entry has its own TTL, which is
 //!   extended to [`TTL_EXTEND_TO`] on write and again on every successful
-//!   read once it has dropped below [`TTL_THRESHOLD`].
+//!   read once it has dropped below [`TTL_THRESHOLD`]. The (now small, fixed
+//!   size) contract instance is bumped on the same calls so the contract
+//!   itself stays live while it is used.
 //!
 //! Each `(seller, invoice_id)` pair can be anchored once. The stored value
 //! never changes after the first successful write: reads only ever bump the
@@ -189,6 +191,7 @@ impl QuittanceAnchor {
         // A freshly created persistent entry starts at the network's minimum
         // TTL; extend it right away so the anchor outlives that minimum.
         storage.extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -206,9 +209,20 @@ impl QuittanceAnchor {
             // Reading keeps a record in use alive; a record nobody reads
             // eventually archives (see module docs).
             storage.extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+            bump_instance(&env);
         }
         record
     }
+}
+
+/// Keep the contract instance (and its code) alive while the contract is in
+/// use. The instance no longer holds any anchors, so this bump is a fixed,
+/// small cost; without it the instance would archive after the network's
+/// minimum TTL and every call would fail until it was restored.
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 #[cfg(test)]
