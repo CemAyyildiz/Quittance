@@ -121,6 +121,7 @@ class InvoiceMemoryService {
       customerName: input.customerName,
       customerEmail: input.customerEmail,
       expiresAt,
+      ...(input.payees && input.payees.length > 0 ? { payees: input.payees } : {}),
     });
 
     console.log('✅ Invoice created:', invoice.id);

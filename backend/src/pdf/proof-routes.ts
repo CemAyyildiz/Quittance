@@ -16,7 +16,7 @@ import type { Application, Request, Response } from 'express';
 
 import type { Invoice } from '../storage/memory-storage';
 import { createProofToken, verifyProofToken } from './proof-link';
-import { proofAvailability, ProofUnavailableError } from './proof-model';
+import { PROOF_UNAVAILABLE_MESSAGES, proofAvailability, ProofUnavailableError, type ProofUnavailableReason } from './proof-model';
 import { getProofPdfService } from './proof-pdf.service';
 import { RenderFailedError, RenderSaturatedError, RenderTimeoutError } from './proof-render-pool';
 import { ProofTooLargeError } from './proof-renderer';
@@ -35,15 +35,12 @@ function isTrue(value: unknown): boolean {
   return value === 'true' || value === '1';
 }
 
-function unavailable(res: Response, reason: string) {
+function unavailable(res: Response, reason: ProofUnavailableReason) {
   return res.status(409).json({
     success: false,
     code: 'PROOF_NOT_AVAILABLE',
     reason,
-    error:
-      reason === 'NOT_PAID'
-        ? 'A proof exists only for a paid or refunded invoice'
-        : 'This invoice has no on-chain payment to prove',
+    error: PROOF_UNAVAILABLE_MESSAGES[reason],
   });
 }
 

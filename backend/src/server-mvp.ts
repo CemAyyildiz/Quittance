@@ -199,13 +199,23 @@ async function buildCreateInvoiceResponse(invoice: any) {
     invoice.assetIssuer
   );
 
-  return {
+  const response: any = {
     invoice: toInvoiceDTO(invoice, { includePrivateContacts: true }),
     paymentUrl,
     qrCode: qrCodeDataUrl,
     stellarQrCode,
     stellarPaymentUri,
   };
+
+  // Include payee split info if this is an escrow invoice
+  if (invoice.payees && invoice.payees.length > 0) {
+    response.payees = invoice.payees.map((p: any) => ({
+      address: p.address,
+      bps: p.bps,
+    }));
+  }
+
+  return response;
 }
 
 // Create invoice (per-seller rate limit on by default).
@@ -230,6 +240,7 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
         amount: validatedData.amount,
         assetCode: validatedData.assetCode,
         assetIssuer: validatedData.assetIssuer,
+        payees: validatedData.payees,
       });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
