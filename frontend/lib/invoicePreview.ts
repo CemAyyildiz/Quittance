@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getServerApiUrl } from './config';
 
 /**
  * Link-preview metadata for a payment link.
@@ -22,7 +23,6 @@ export interface InvoicePreviewSource {
 
 const MISSING_TITLE = 'Invoice not found | Quittance';
 const MISSING_DESCRIPTION = 'This payment link does not match an invoice.';
-const DEFAULT_API_URL = 'http://localhost:3001/api';
 const PREVIEW_TIMEOUT_MS = 3000;
 
 function cleanText(value: unknown): string {
@@ -108,7 +108,7 @@ export function buildInvoicePreviewMetadata(
 }
 
 function apiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/+$/, '');
+  return getServerApiUrl();
 }
 
 /**

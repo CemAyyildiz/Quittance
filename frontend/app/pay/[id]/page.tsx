@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi } from '@/lib/api';
+import { getPublicConfig } from '@/lib/config';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
@@ -381,7 +382,7 @@ export default function PaymentPage() {
   const sellerWalletConnected = userWallet === invoice.sellerPublicKey;
 
   const horizonUrl =
-    process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET'
+    getPublicConfig().network === 'TESTNET'
       ? 'https://stellar.expert/explorer/testnet'
       : 'https://stellar.expert/explorer/public';
 
