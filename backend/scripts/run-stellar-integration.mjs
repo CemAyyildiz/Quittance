@@ -68,6 +68,9 @@ async function printContainerLogs() {
 
 let testExitCode = 1;
 let timedOut = false;
+// Keep the event loop alive while awaiting Horizon: the fetch timeouts are
+// unref'd, so without this Node can exit with an unsettled top-level await.
+const keepAlive = setInterval(() => {}, 1000);
 try {
   if (managedContainer) {
     const start = await run('docker', [
@@ -121,6 +124,7 @@ try {
   console.error(error.message);
   testExitCode = 1;
 } finally {
+  clearInterval(keepAlive);
   if (managedContainer) {
     if (testExitCode !== 0) await printContainerLogs();
     await run('docker', ['rm', '--force', containerName], { capture: true });

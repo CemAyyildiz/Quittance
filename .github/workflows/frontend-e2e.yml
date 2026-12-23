@@ -8,6 +8,9 @@ on:
       - '.github/workflows/frontend-e2e.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   frontend:
     runs-on: ubuntu-latest
