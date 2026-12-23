@@ -2,7 +2,10 @@
 //!
 //! These tests cover the successful validation scenarios.
 
-use conversion_hint_store::{validate_currency, validate_rate, validate_hint_entry, is_non_authoritative, hint_key, disclaimer_key};
+use conversion_hint_store::{
+    disclaimer_key, hint_key, is_non_authoritative, validate_currency, validate_hint_entry,
+    validate_rate,
+};
 
 #[test]
 fn validate_currency_accepts_valid_codes() {
@@ -29,7 +32,7 @@ fn validate_currency_case_sensitive() {
 #[test]
 fn validate_rate_accepts_positive() {
     assert!(validate_rate(1).is_ok());
-    assert!(validate_rate(10000000).is_ok());  // 1.0 in e7
+    assert!(validate_rate(10000000).is_ok()); // 1.0 in e7
     assert!(validate_rate(105000000).is_ok()); // 10.5 in e7
     assert!(validate_rate(i128::MAX).is_ok());
 }

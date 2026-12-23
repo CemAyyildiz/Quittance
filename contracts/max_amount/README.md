@@ -86,14 +86,14 @@ From the `contracts/max_amount/` directory:
 
 ```sh
 cargo test
-cargo build --target wasm32-unknown-unknown --release
+cargo build --target wasm32v1-none --release
 ```
 
 The workspace-level equivalent from `contracts/`:
 
 ```sh
 cargo test -p quittance-max-amount
-cargo build  --target wasm32-unknown-unknown --release --package quittance-max-amount
+cargo build  --target wasm32v1-none --release --package quittance-max-amount
 ```
 
 Tests cover, at minimum, payment amounts **below**, **equal to**, and

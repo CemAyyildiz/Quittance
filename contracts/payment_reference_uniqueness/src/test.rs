@@ -1,6 +1,8 @@
 //! Unit tests for the uniqueness registry.
 
-use crate::{is_valid_reference, Error, PaymentReferenceUniqueness, PaymentReferenceUniquenessClient};
+use crate::{
+    is_valid_reference, Error, PaymentReferenceUniqueness, PaymentReferenceUniquenessClient,
+};
 use soroban_sdk::{Env, Symbol};
 
 fn setup() -> (Env, PaymentReferenceUniquenessClient<'static>) {

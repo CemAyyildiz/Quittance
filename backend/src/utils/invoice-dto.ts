@@ -9,6 +9,7 @@ export interface StatusHistoryEntryDTO {
   status: StatusEventStatus;
   at: string;
   txHash?: string;
+  detail?: string;
 }
 
 export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
@@ -16,6 +17,7 @@ export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
     status: event.status,
     at: event.at.toISOString(),
     ...(event.txHash ? { txHash: event.txHash } : {}),
+    ...(event.detail ? { detail: event.detail } : {}),
   };
 }
 

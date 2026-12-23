@@ -14,6 +14,20 @@ const api = axios.create({
   },
 });
 
+/**
+ * Server-sent event stream URLs (see useInvoiceEvents). Null under the mock
+ * API, which has no streams: the hook then falls back to slow polling.
+ */
+export function invoiceEventsUrl(invoiceId: string): string | null {
+  if (USE_MOCK_API || !invoiceId) return null;
+  return `${API_URL}/invoices/${encodeURIComponent(invoiceId)}/events`;
+}
+
+export function sellerEventsUrl(sellerPublicKey: string | null | undefined): string | null {
+  if (USE_MOCK_API || !sellerPublicKey) return null;
+  return `${API_URL}/events?sellerPublicKey=${encodeURIComponent(sellerPublicKey)}`;
+}
+
 export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
   const response = await api.post('/invoices/import', invoices, { params: { sellerPublicKey } });
   return response.data as { success: true; data: { imported: number; skippedIds: string[] } };
@@ -124,6 +138,22 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
   markUncollectible: async (id: string, sellerPublicKey: string) => {
     const response = await api.post(`/invoices/${id}/uncollectible`, { sellerPublicKey });
     return response.data;
+  },
+
+  /**
+   * Queue an email for this invoice (202 with the message id). Fails with
+   * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
+   * fall back to a mailto: link.
+   */
+  sendEmail: async (
+    id: string,
+    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ) => {
+    const response = await api.post(`/invoices/${id}/send`, data);
+    return response.data as {
+      success: true;
+      data: { messageId: string; template: string; status: string; duplicate: boolean };
+    };
   },
 
   extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {

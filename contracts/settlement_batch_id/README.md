@@ -50,6 +50,7 @@ assert_eq!(client.batch_size(&batch_id), 2);
 2. **Bounded** — the batch may not hold more invoices than `max_size`.
 3. **No duplicates** — an invoice id appears at most once in a batch.
 4. **Bounded cap** — `max_size` is at least 1 and at most `MAX_BATCH_SIZE` (10).
+5. **Valid identifiers** — invoice ids contain 1–32 ASCII letters, digits, or underscores.
 
 ## Batch ids
 
@@ -77,6 +78,7 @@ Two consequences follow:
 | `BatchError::MaxSizeTooLarge` | `3` | Maximum batch size exceeds the supported limit. |
 | `BatchError::BatchTooLarge` | `4` | Batch contains more invoices than its maximum size. |
 | `BatchError::DuplicateInvoice` | `5` | The same invoice id cannot appear twice in one batch. |
+| `BatchError::InvalidInvoiceId` | `6` | Invoice ids must be 1–32 ASCII letters, digits, or underscores. |
 
 Each variant carries a stable `#[repr(u32)]` discriminant, and `message()` returns a stable
 English description for off-chain tooling.
@@ -101,9 +103,8 @@ cargo test --manifest-path contracts/settlement_batch_id/Cargo.toml
 cargo clippy --manifest-path contracts/settlement_batch_id/Cargo.toml --all-targets -- -D warnings
 ```
 
-The crate declares its own `[workspace]`, so it is deliberately **not** listed in
-`contracts/Cargo.toml`'s workspace `members`. Building it therefore never disturbs the other
-contracts in the repo.
+The crate is listed in `contracts/Cargo.toml` and participates in the shared
+workspace checks.
 
 ## License
 

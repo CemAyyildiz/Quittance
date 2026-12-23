@@ -13,6 +13,7 @@ fn the_error_discriminants_are_stable() {
     assert_eq!(BatchError::MaxSizeTooLarge as u32, 3);
     assert_eq!(BatchError::BatchTooLarge as u32, 4);
     assert_eq!(BatchError::DuplicateInvoice as u32, 5);
+    assert_eq!(BatchError::InvalidInvoiceId as u32, 6);
 }
 
 #[test]
@@ -36,6 +37,10 @@ fn the_error_messages_are_stable() {
     assert_eq!(
         BatchError::DuplicateInvoice.message(),
         "The same invoice id cannot appear twice in one batch."
+    );
+    assert_eq!(
+        BatchError::InvalidInvoiceId.message(),
+        "Invoice ids must be 1-32 ASCII letters, digits, or underscores."
     );
 }
 
@@ -86,6 +91,17 @@ fn a_duplicated_invoice_is_rejected() {
     assert_eq!(
         client.try_start_batch(&invoices, &5),
         Err(Ok(BatchError::DuplicateInvoice))
+    );
+}
+
+#[test]
+fn an_invoice_id_with_invalid_characters_is_rejected() {
+    let (env, client) = common::setup();
+    let invoices = vec![&env, soroban_sdk::String::from_str(&env, "INV|1")];
+
+    assert_eq!(
+        client.try_start_batch(&invoices, &5),
+        Err(Ok(BatchError::InvalidInvoiceId))
     );
 }
 

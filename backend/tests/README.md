@@ -1,4 +1,4 @@
-#Backend tests
+# Backend tests
 
 Smoke tests live alongside `src/` and run with **Vitest** (`npm test` is
 wired to `vitest run` in `backend/package.json`; Vitest is already a
@@ -13,6 +13,35 @@ cd backend
 npm install   # one-time, installs dev dependencies including Vitest
 npm test
 ```
+
+`npm test` deliberately excludes the Docker-backed suite under
+`tests/integration/`. The integration command starts a local Stellar
+Quickstart in standalone mode, waits for Horizon to report a closed ledger,
+sets the local Horizon URL and network passphrase, then tears the container
+down after the suite:
+
+```bash
+cd backend
+npm run test:integration
+```
+
+Requirements for integration tests:
+
+- Docker Engine with permission to start containers.
+- Node.js >= 18 and the backend dependencies installed.
+- Ports `8000/tcp` available for Horizon and friendbot.
+- The default Quickstart image is pinned by digest for repeatable test
+  environments. Override it with `STELLAR_QUICKSTART_IMAGE` if needed.
+
+The harness has a three-minute Horizon startup budget and a twelve-minute
+suite timeout. Override those limits for local diagnosis with
+`STELLAR_STARTUP_TIMEOUT_MS` and `STELLAR_INTEGRATION_TIMEOUT_MS`.
+`STELLAR_HORIZON_PORT` changes the managed container's host port. To use an
+already-running local Quickstart, set `STELLAR_QUICKSTART_EXTERNAL=true` and
+provide `STELLAR_HORIZON_URL` (and optionally `STELLAR_FRIENDBOT_URL`).
+The local mode passphrase defaults to
+`Standalone Network ; February 2017`; the backend also supports an explicit
+`STELLAR_NETWORK_PASSPHRASE` for custom private networks.
 
 Run a single file:
 
@@ -109,6 +138,35 @@ Additional tests under `src/`:
   for successful and failing handlers.
 - `routes/__tests__/health-detail.test.ts` — checks the health detail HTTP
   response shape, network environment handling, and exposed environment value.
+- `utils/__tests__/shared-vectors.test.ts` — checks amount boundaries, memo
+  byte limits and canonical receipt digests against `testdata/shared-vectors.json`.
+- `utils/__tests__/amount-properties.test.ts` — uses reproducible
+  fast-check properties for amount round-tripping, comparison, addition and
+  subtraction.
 
 Storage is a process-wide singleton; `clear()` is invoked in `beforeEach` to
 isolate each test.
+
+## Stellar integration coverage
+
+`integration/stellar-invoice-flow.test.ts` sends signed transactions to a real
+local Horizon instance and verifies the API response and in-memory invoice
+state. It covers native and credit-asset payments, two-part settlement,
+fee-bump transactions, muxed seller addresses, memo/asset/issuer/self-payment
+rejections, post-expiry payment rejection, transaction-hash replay protection,
+monitor-driven detection without calling the verify route, and refunds.
+Each test funds fresh random accounts through the local friendbot; it never
+uses the public testnet or replaces Horizon responses with mocks.
+
+The suite compares captured transaction/operation response shapes with
+`tests/fixtures/stellar-horizon-recordings.json` on every integration run.
+To intentionally refresh the raw Horizon responses and their shape baseline:
+
+```bash
+STELLAR_RECORD_HORIZON_FIXTURES=true npm run test:integration
+```
+
+The fee-bump and muxed-destination unit tests reuse the corresponding captured
+Horizon records through `tests/stellar-horizon-fixtures.ts`; protocol field
+drift therefore fails in the integration shape check and is exercised by the
+default mocked suite as well.
