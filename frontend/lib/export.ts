@@ -518,6 +518,19 @@ export function downloadInvoiceCSV(
 }
 
 /**
+ * Return a customer email that is safe to show. Missing, blank, or the
+ * literal strings "null"/"undefined" become empty.
+ */
+export function proofPdfCustomerEmail(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const email = value.trim();
+  if (!email) return '';
+  const lowered = email.toLowerCase();
+  if (lowered === 'null' || lowered === 'undefined') return '';
+  return email;
+}
+
+/**
  * Build a filesystem-safe proof PDF filename from invoice number (or id) and UTC paid date.
  * Never includes customer email or a full public key.
  */

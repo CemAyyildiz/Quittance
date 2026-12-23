@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
@@ -17,6 +17,7 @@ import { formatUtc } from '@/lib/formatUtc';
 import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
 import { useCountdown } from '@/lib/useCountdown';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -46,13 +47,22 @@ export default function InvoiceDetailPage() {
     void loadInvoice(userWallet ?? undefined);
   }, [id, userWallet]);
 
-  useEffect(() => {
-    if (!invoice || invoice.status !== 'PENDING') return;
-    const intervalId = setInterval(() => {
+  // Live updates while pending. The stream carries only public fields, and
+  // the seller's copy has private ones, so a change triggers one refetch
+  // rather than replacing the invoice with the pushed copy.
+  useInvoiceEvents({
+    url: invoiceEventsUrl(id),
+    enabled: invoice?.status === 'PENDING',
+    onSnapshot: (snapshot) => {
+      if (snapshot?.invoice?.status && snapshot.invoice.status !== invoice?.status) {
+        void loadInvoice(userWallet ?? undefined);
+      }
+    },
+    onEvent: () => {
       void loadInvoice(userWallet ?? undefined);
-    }, 3000);
-    return () => clearInterval(intervalId);
-  }, [id, invoice?.status, userWallet]);
+    },
+    poll: () => loadInvoice(userWallet ?? undefined),
+  });
 
   const loadInvoice = async (sellerPublicKey?: string) => {
     try {

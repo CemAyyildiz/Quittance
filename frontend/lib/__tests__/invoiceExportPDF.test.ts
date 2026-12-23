@@ -19,6 +19,7 @@ import {
   hasProofPdf,
   openInvoicePDF,
   proofDownloadErrorMessage,
+  proofPdfCustomerEmail,
 } from '../export';
 
 const SELLER = 'GTEST1XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
@@ -162,5 +163,15 @@ describe('proofDownloadErrorMessage', () => {
     expect(proofDownloadErrorMessage({ response: { status: 410 } })).toMatch(/expired/);
     expect(proofDownloadErrorMessage({ response: { status: 409 } })).toMatch(/no on-chain payment/);
     expect(proofDownloadErrorMessage(new Error('network'))).toBe('Could not download the payment proof.');
+  });
+});
+
+describe('proofPdfCustomerEmail (Issue #1146)', () => {
+  it('returns a usable email and drops blank or literal null values', () => {
+    expect(proofPdfCustomerEmail(' client@example.com ')).toBe('client@example.com');
+    expect(proofPdfCustomerEmail('')).toBe('');
+    expect(proofPdfCustomerEmail('null')).toBe('');
+    expect(proofPdfCustomerEmail('undefined')).toBe('');
+    expect(proofPdfCustomerEmail(null)).toBe('');
   });
 });

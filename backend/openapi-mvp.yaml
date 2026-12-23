@@ -221,6 +221,86 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/invoices/{id}/events:
+    get:
+      summary: Stream changes to one invoice (server-sent events)
+      description: |
+        Public `text/event-stream` of one invoice's changes, carrying the same
+        fields as `GET /api/invoices/{id}` gives a payer. Frames:
+        `retry` (reconnect hint), `snapshot` (current invoice, on a fresh
+        connect), `invoice` (one change: `{type, invoiceId, at, invoice}` where
+        `type` is created, payment_recorded, paid, refunded, expired, voided,
+        uncollectible, extended or anchored), `reset` (resume impossible; a
+        snapshot follows) and `heartbeat` (no id). Resume by sending the last
+        event id in `Last-Event-ID` (or `?lastEventId=`).
+      operationId: streamInvoiceEvents
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Invoice not found (answered before the stream opens)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many open streams from this client
+        "503":
+          description: Too many open streams, or the server is shutting down
+
+  /api/events:
+    get:
+      summary: Stream changes to all of a seller's invoices (server-sent events)
+      description: |
+        Same framing as `/api/invoices/{id}/events`, for every invoice of the
+        seller, including private contact fields. The snapshot carries the
+        seller's stats. The MVP identifies the seller by `sellerPublicKey`,
+        like the other seller routes.
+      operationId: streamSellerEvents
+      tags:
+        - Invoices
+      parameters:
+        - name: sellerPublicKey
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: No valid seller
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/invoices/{id}/payment-info:
     get:
       summary: Get payment info for an invoice
