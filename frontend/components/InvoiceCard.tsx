@@ -67,7 +67,9 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
   };
 
   const handleDownloadPDF = () => {
-    openInvoicePDF({ ...invoice, sellerPublicKey: invoice.sellerPublicKey ?? '' });
+    void Promise.resolve(openInvoicePDF({ ...invoice, sellerPublicKey: invoice.sellerPublicKey ?? '' })).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Could not open the payment proof');
+    });
     toast.success('Opening payment proof');
   };
 

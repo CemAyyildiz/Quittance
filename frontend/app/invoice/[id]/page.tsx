@@ -96,7 +96,9 @@ export default function InvoiceDetailPage() {
 
   const handleDownloadProof = () => {
     if (!isSeller) return;
-    openInvoicePDF(invoice);
+    void Promise.resolve(openInvoicePDF(invoice)).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Could not open the payment proof');
+    });
     toast.success('Opening payment proof');
   };
 

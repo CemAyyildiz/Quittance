@@ -45,7 +45,9 @@ export default function PaymentReceipt({
 
   const handleDownloadPDF = () => {
     if (!isSellerWallet) return;
-    openInvoicePDF(invoice as any);
+    void Promise.resolve(openInvoicePDF(invoice as any)).catch((error) => {
+      toast.error(error instanceof Error ? error.message : 'Could not open the payment proof');
+    });
     toast.success('Opening payment proof');
   };
 
