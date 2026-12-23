@@ -373,6 +373,36 @@ export interface GetRootOperation {
   };
 }
 
+export type GetIssuerDomainQuery = {
+  /** Asset code (1-12 letters or digits). */
+  code?: string;
+  /** Issuer account (G...). */
+  issuer?: string;
+};
+/** GET /api/assets/issuer-domain: Look up an asset issuer's verified home domain (stellar.toml) */
+export type GetIssuerDomainResponse = {
+  success: true;
+  data: {
+    domain: string | null;
+  };
+};
+export interface GetIssuerDomainOperation {
+  method: "get";
+  path: "/api/assets/issuer-domain";
+  query: GetIssuerDomainQuery;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        domain: string | null;
+      };
+    };
+    400: ErrorEnvelope;
+    429: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
 /** GET /api/health: Liveness check */
 export type GetHealthResponse = HealthStatus;
 export interface GetHealthOperation {
@@ -1157,6 +1187,7 @@ export interface GetMetricsOperation {
 /** Every operation by operationId. */
 export interface Operations {
   getRoot: GetRootOperation;
+  getIssuerDomain: GetIssuerDomainOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;
   getHealthLive: GetHealthLiveOperation;
