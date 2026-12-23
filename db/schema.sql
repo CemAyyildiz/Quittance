@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
+  payees JSONB,
   metadata JSONB
 );
 

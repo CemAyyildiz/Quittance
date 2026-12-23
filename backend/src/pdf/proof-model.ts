@@ -58,7 +58,13 @@ export interface ProofModelOptions {
   includeCustomerEmail?: boolean;
 }
 
-export type ProofUnavailableReason = 'NOT_PAID' | 'NO_ONCHAIN_PAYMENT';
+export type ProofUnavailableReason = 'NOT_PAID' | 'NO_ONCHAIN_PAYMENT' | 'MISSING_ASSET_ISSUER';
+
+export const PROOF_UNAVAILABLE_MESSAGES: Record<ProofUnavailableReason, string> = {
+  NOT_PAID: 'A proof exists only for a paid or refunded invoice',
+  NO_ONCHAIN_PAYMENT: 'This invoice has no on-chain payment to prove',
+  MISSING_ASSET_ISSUER: 'A credit asset payment proof needs the asset issuer',
+};
 
 export class ProofUnavailableError extends Error {
   constructor(public readonly reason: ProofUnavailableReason, message: string) {
@@ -115,20 +121,24 @@ function clean(value: string | undefined | null): string | undefined {
 }
 
 /** True when the invoice has a proof: paid (or refunded) by a real on-chain payment. */
-export function proofAvailability(invoice: Pick<Invoice, 'status' | 'paymentTxHash'>): ProofUnavailableReason | null {
+export function proofAvailability(
+  invoice: Pick<Invoice, 'status' | 'paymentTxHash'> & Partial<Pick<Invoice, 'assetCode' | 'assetIssuer'>>,
+): ProofUnavailableReason | null {
   if (invoice.status !== 'PAID' && invoice.status !== 'REFUNDED') return 'NOT_PAID';
   // A simulated payment stores a MOCK_TX_* hash: no transaction, no proof.
   if (!invoice.paymentTxHash || !TX_HASH.test(invoice.paymentTxHash.toLowerCase())) return 'NO_ONCHAIN_PAYMENT';
+  // A credit asset is identified by code AND issuer: without the issuer the
+  // proof would be ambiguous between assets that share a code (#1149).
+  const assetCode = (invoice.assetCode || 'XLM').trim().toUpperCase();
+  const issuer = invoice.assetIssuer?.trim() ?? '';
+  if (assetCode !== 'XLM' && (!issuer || /^(null|undefined)$/i.test(issuer))) return 'MISSING_ASSET_ISSUER';
   return null;
 }
 
 export function buildProofModel(invoice: Invoice, options: ProofModelOptions): ProofModel {
   const unavailable = proofAvailability(invoice);
-  if (unavailable === 'NOT_PAID') {
-    throw new ProofUnavailableError(unavailable, 'A proof exists only for a paid or refunded invoice');
-  }
-  if (unavailable === 'NO_ONCHAIN_PAYMENT') {
-    throw new ProofUnavailableError(unavailable, 'This invoice has no on-chain payment to prove');
+  if (unavailable) {
+    throw new ProofUnavailableError(unavailable, PROOF_UNAVAILABLE_MESSAGES[unavailable]);
   }
 
   const network = options.network;
@@ -175,7 +185,7 @@ export function buildProofModel(invoice: Invoice, options: ProofModelOptions): P
   };
 
   if (invoiceNumber) model.invoiceNumber = invoiceNumber;
-  if (invoice.assetCode !== 'XLM' && invoice.assetIssuer) model.assetIssuer = invoice.assetIssuer;
+  if (invoice.assetCode !== 'XLM' && invoice.assetIssuer) model.assetIssuer = invoice.assetIssuer.trim();
   if (invoice.sellerMuxedAddress) model.destinationMuxed = invoice.sellerMuxedAddress;
   const ledger = invoice.paymentLedger ?? invoice.ledger;
   if (typeof ledger === 'number') model.ledger = ledger;

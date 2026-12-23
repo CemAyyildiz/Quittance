@@ -289,6 +289,18 @@ describe('authorization and availability', () => {
     const link = await request(app).post(`/api/invoices/${simulated.id}/proof-link`).send({ sellerPublicKey: SELLER });
     expect(link.status).toBe(409);
   });
+
+  it('has no proof for a credit asset payment without an issuer (#1149)', async () => {
+    const missing = await paidInvoice({ assetCode: 'USDC', assetIssuer: undefined });
+    const res = await request(app).get(`/api/invoices/${missing.id}/proof.pdf`).query({ sellerPublicKey: SELLER });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'PROOF_NOT_AVAILABLE', reason: 'MISSING_ASSET_ISSUER' });
+
+    const blank = await paidInvoice({ assetCode: 'USDC', assetIssuer: '  ' });
+    const link = await request(app).post(`/api/invoices/${blank.id}/proof-link`).send({ sellerPublicKey: SELLER });
+    expect(link.status).toBe(409);
+    expect(link.body.reason).toBe('MISSING_ASSET_ISSUER');
+  });
 });
 
 describe('signed payer links', () => {
