@@ -48,6 +48,8 @@ export interface InvoiceStore {
     | { invoices: any[]; total: number };
   getStats(sellerPublicKey: string): Promise<any> | any;
   markExpiredInvoices(): Promise<number> | number;
+  /** Expire one invoice if it is still pending and past due; returns it either way. */
+  expireInvoice(id: string): Promise<any> | any;
   /**
    * Append one lifecycle event. Optional: a backend without an append-only
    * history table simply does not implement it.

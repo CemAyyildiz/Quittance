@@ -33,10 +33,10 @@ fn the_error_messages_are_stable() {
 
 #[test]
 fn changing_the_currency_of_a_locked_invoice_is_rejected() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
-    let eur = symbol_short!("EUR");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     client.lock_currency(&invoice, &usd);
 
@@ -48,10 +48,10 @@ fn changing_the_currency_of_a_locked_invoice_is_rejected() {
 
 #[test]
 fn a_rejected_currency_change_preserves_the_original_lock() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
-    let eur = symbol_short!("EUR");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     client.lock_currency(&invoice, &usd);
     let _ = client.try_lock_currency(&invoice, &eur);
@@ -63,10 +63,10 @@ fn a_rejected_currency_change_preserves_the_original_lock() {
 
 #[test]
 fn an_invalid_asset_code_is_rejected() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
     // `_` is a legal `Symbol` character but not a legal asset-code character.
-    let invalid = symbol_short!("US_D");
+    let invalid = soroban_sdk::String::from_str(&env, "US_D");
 
     assert_eq!(
         client.try_lock_currency(&invoice, &invalid),
@@ -78,9 +78,9 @@ fn an_invalid_asset_code_is_rejected() {
 
 #[test]
 fn a_rejected_lock_leaves_the_invoice_unlocked() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let invalid = symbol_short!("US_D");
+    let invalid = soroban_sdk::String::from_str(&env, "US_D");
 
     let _ = client.try_lock_currency(&invoice, &invalid);
 
@@ -90,9 +90,9 @@ fn a_rejected_lock_leaves_the_invoice_unlocked() {
 
 #[test]
 fn requiring_a_currency_on_an_unlocked_invoice_fails() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
 
     assert_eq!(
         client.try_require_currency(&invoice, &usd),
@@ -102,10 +102,10 @@ fn requiring_a_currency_on_an_unlocked_invoice_fails() {
 
 #[test]
 fn requiring_a_different_currency_fails_with_a_mismatch() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
-    let eur = symbol_short!("EUR");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     client.lock_currency(&invoice, &usd);
 

@@ -5,5 +5,9 @@ export function parseAmount(input: string): string | undefined {
   const normalized = trimmed.replace(',', '.');
   if (!/^\d+(?:\.\d+)?$/.test(normalized)) return undefined;
   if (normalized.split('.')[1]?.length > 7) return undefined;
-  return Number.isFinite(Number(normalized)) ? normalized : undefined;
+  if (!Number.isFinite(Number(normalized))) return undefined;
+
+  const [whole, fraction = ''] = normalized.split('.');
+  const stroops = BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, '0'));
+  return stroops <= 9_223_372_036_854_775_807n ? normalized : undefined;
 }

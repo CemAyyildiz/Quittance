@@ -1,12 +1,10 @@
-[workspace]
-
 [package]
 name        = "settlement-batch-id"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Standalone Soroban contract: groups invoice ids into settlement batches with a maximum batch size."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 readme      = "README.md"
 
 [lib]
@@ -15,7 +13,7 @@ path       = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-soroban-sdk = "25.0.0"
+soroban-sdk = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
-soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+soroban-sdk = { workspace = true, features = ["testutils"] }
