@@ -44,6 +44,8 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+  /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
+  payees?: Array<{ address: string; bps: number }>;
 }
 
 export type StatusEventStatus =
@@ -117,6 +119,7 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
     this.invoices.set(invoice.id, invoice);

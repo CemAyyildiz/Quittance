@@ -39,6 +39,7 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
         CREATE TABLE IF NOT EXISTS invoice_status_history (
           event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
           invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
@@ -97,8 +98,8 @@ export class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        status, created_at, expires_at, original_expires_at, expiry_extended, payees
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       RETURNING *`,
       [
         id,
@@ -117,6 +118,7 @@ export class PostgresStorage {
         expiresAt,
         originalExpiresAt,
         data.expiryExtended ?? false,
+        data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
       ]
     );
 
@@ -490,6 +492,7 @@ export class PostgresStorage {
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],
       receivedAmount: String(row.received_amount ?? '0'),
+      ...(Array.isArray(row.payees) && row.payees.length > 0 ? { payees: row.payees } : {}),
     };
   }
 }
