@@ -269,7 +269,6 @@ export const en = {
   "ui.no.status.changes.yet.6678b8": "No status changes yet.",
   "ui.nothing.shareable.to.copy.2e8b46": "Nothing shareable to copy",
   "ui.open.in.stellar.wallet.9a1924": "Open in Stellar wallet",
-  "ui.open.sep.7.payment.uri.in.a.stellar.wallet.35c8d9": "Open SEP-7 payment URI in a Stellar wallet",
   "ui.open.this.invoice.in.a.wallet.that.supports.sep.27ed69": "Open this invoice in a wallet that supports SEP-0007.",
   "ui.opening.email.1b1bf6": "Opening email",
   "ui.opening.email.to.send.feedback.dbc77c": "Opening email to send feedback",

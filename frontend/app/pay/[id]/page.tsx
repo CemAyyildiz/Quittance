@@ -477,10 +477,10 @@ export default function PaymentPage() {
         <div className="pt-20">
         <div className="text-center mb-10 sm:mb-12">
           <div className="inline-block mb-4 px-6 py-2 bg-gradient-to-r from-cyan-400/20 to-blue-500/20 backdrop-blur-md rounded-full border border-white/30">
-            <span className="text-white text-sm font-semibold tracking-wide">{t('pay.securePayment')}</span>
+            <span className="text-[var(--ink)] text-sm font-semibold tracking-wide">{t('pay.securePayment')}</span>
           </div>
-          <h1 className="text-3xl sm:text-5xl font-bold text-white mb-2 sm:mb-3">{t('pay.title')}</h1>
-          <p className="text-xl text-white/90">{t('pay.subtitle')}</p>
+          <h1 className="text-3xl sm:text-5xl font-bold text-[var(--ink)] mb-2 sm:mb-3">{t('pay.title')}</h1>
+          <p className="text-xl text-gray-700">{t('pay.subtitle')}</p>
         </div>
 
         <PayFlowStage flow={effectiveFlow} explorerBaseUrl={horizonUrl} onRetryVerify={retryVerification} />
@@ -980,7 +980,6 @@ export default function PaymentPage() {
                   <a
                     href={stellarPaymentUri}
                     className="btn btn-primary w-full inline-flex items-center justify-center gap-2"
-                    aria-label={t('ui.open.sep.7.payment.uri.in.a.stellar.wallet.35c8d9')}
                   >
                     <ExternalLink className="w-4 h-4" aria-hidden="true" />
                     {t('ui.open.in.stellar.wallet.9a1924')}
