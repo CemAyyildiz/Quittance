@@ -1,4 +1,5 @@
 import { format } from 'date-fns';
+import { QRCodeSVG } from 'qrcode.react';
 import type { Transaction } from '@/components/TransactionHistory';
 import { csvRow } from '@/lib/csvEscape';
 import { mailtoProof } from '@/lib/mailtoProof';
@@ -580,7 +581,70 @@ export function downloadInvoiceCSV(
 /** Opt-in options for a single proof PDF download. Email stays off unless requested. */
 export type InvoicePdfOptions = {
   includeCustomerEmail?: boolean;
+  /** Optional base URL override for the verification link embedded in the PDF. */
+  verifyBaseUrl?: string;
 };
+
+/** Build the public verification URL for an invoice receipt. */
+export function getInvoiceVerifyUrl(invoiceId: string, baseUrlOverride?: string): string {
+  const configuredOrigin =
+    baseUrlOverride?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    (typeof window !== 'undefined' &&
+    window.location?.origin &&
+    window.location.origin !== 'null'
+      ? window.location.origin
+      : undefined) ||
+    'http://localhost:3000';
+  const base = configuredOrigin.replace(/\/+$/, '');
+  return `${base}/verify/${encodeURIComponent(invoiceId)}`;
+}
+
+/**
+ * Render an inline SVG QR code string for the given URL without pulling in
+ * `react-dom/server` (QRCodeSVG is a pure function returning an SVG element).
+ */
+export function renderQrCodeSvgMarkup(value: string, size = 112): string {
+  const element = QRCodeSVG({
+    value,
+    size,
+    level: 'M',
+    includeMargin: true,
+    bgColor: '#ffffff',
+    fgColor: '#0f1419',
+  });
+  const svgProps = (element?.props ?? {}) as {
+    width?: number | string;
+    height?: number | string;
+    viewBox?: string;
+    children?: unknown;
+  };
+  const rawChildren = Array.isArray(svgProps.children)
+    ? svgProps.children
+    : svgProps.children
+      ? [svgProps.children]
+      : [];
+  const paths = rawChildren
+    .filter(
+      (child): child is { type: string; props: Record<string, unknown> } =>
+        Boolean(child && typeof child === 'object' && (child as { type?: unknown }).type === 'path'),
+    )
+    .map((child) => {
+      const fill = escapePrintHtml(child.props.fill ?? '#000000');
+      const d = escapePrintHtml(child.props.d ?? '');
+      const shapeRendering = child.props.shapeRendering
+        ? ` shape-rendering="${escapePrintHtml(child.props.shapeRendering)}"`
+        : '';
+      return `<path fill="${fill}" d="${d}"${shapeRendering} />`;
+    })
+    .join('');
+
+  const width = escapePrintHtml(svgProps.width ?? size);
+  const height = escapePrintHtml(svgProps.height ?? size);
+  const viewBox = escapePrintHtml(svgProps.viewBox ?? `0 0 ${size} ${size}`);
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox}" role="img" aria-label="Verification QR code">${paths}</svg>`;
+}
 
 /**
  * Return a customer email that is safe to print. Missing, blank, or the
@@ -608,6 +672,8 @@ export function generateInvoicePDF(invoice: Invoice, options?: InvoicePdfOptions
   const explorerLink = isPaid && network
     ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network === 'TESTNET' ? 'Testnet' : 'Mainnet')
     : undefined;
+  const verifyUrl = isPaid && invoice.id ? getInvoiceVerifyUrl(invoice.id, options?.verifyBaseUrl) : undefined;
+  const verifyQrSvg = verifyUrl ? renderQrCodeSvgMarkup(verifyUrl, 112) : undefined;
 
   return `
 <!DOCTYPE html>
@@ -788,6 +854,37 @@ export function generateInvoicePDF(invoice: Invoice, options?: InvoicePdfOptions
       word-break: break-all;
       font-size: 10px;
     }
+    .verify-box {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      border-radius: 6px;
+      padding: 14px;
+      margin-bottom: 15px;
+    }
+    .verify-qr {
+      flex: 0 0 auto;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 4px;
+      padding: 4px;
+      line-height: 0;
+    }
+    .verify-copy p {
+      font-size: 11px;
+      color: #115e59;
+      line-height: 1.5;
+      margin-bottom: 4px;
+    }
+    .verify-copy a {
+      color: #0f766e;
+      text-decoration: underline;
+      word-break: break-all;
+      font-family: monospace;
+      font-size: 10px;
+    }
     @media print {
       .no-print { display: none; }
     }
@@ -864,6 +961,8 @@ export function generateInvoicePDF(invoice: Invoice, options?: InvoicePdfOptions
   </table>
 
   ${isPaid && explorerLink ? `<div class="blockchain-info"><p><strong>✓ Payment Verified on Stellar Blockchain</strong></p><p>View transaction on Stellar Expert:</p><p><a href="${explorerLink}" style="color: #0284c7; text-decoration: none; word-break: break-all; font-size: 10px;">${explorerLink}</a></p></div>` : ''}
+
+  ${verifyUrl && verifyQrSvg ? `<div class="verify-box"><div class="verify-qr">${verifyQrSvg}</div><div class="verify-copy"><p><strong>Verify This Receipt Independently</strong></p><p>Scan the QR code or open the link below to recompute the canonical receipt digest, check the Stellar Horizon transaction, and verify the Soroban anchor without a wallet:</p><p><a href="${escapePrintHtml(verifyUrl)}">${escapePrintHtml(verifyUrl)}</a></p></div></div>` : ''}
 
   <div class="footer">
     <p><strong>Quittance</strong> - Stellar Payment Platform</p>

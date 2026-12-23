@@ -152,6 +152,21 @@ describe('Invoice PDF Export (Issue #989)', () => {
     expect(pdfContent).toContain('Payment Verified');
   });
 
+  it('should embed the verify URL link and QR code SVG in paid proof PDFs', () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://quittance.example.com');
+    const pdfContent = generateInvoicePDF(paidInvoice as any);
+
+    expect(pdfContent).toContain(
+      `https://quittance.example.com/verify/${paidInvoice.id}`,
+    );
+    expect(pdfContent).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    expect(pdfContent).toContain('aria-label="Verification QR code"');
+
+    const unpaidPdfContent = generateInvoicePDF(unpaidInvoice as any);
+    expect(unpaidPdfContent).not.toContain(`/verify/${unpaidInvoice.id}`);
+    expect(unpaidPdfContent).not.toContain('aria-label="Verification QR code"');
+  });
+
   it('should include asset issuer when present and asset is non-native', () => {
     const pdfContent = generateInvoicePDF(paidInvoiceWithIssuer as any);
 

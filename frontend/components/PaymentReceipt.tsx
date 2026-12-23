@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { getPathPaymentSpend } from '@/lib/stellar';
 import { formatAmount } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
-import { Check, Download, ExternalLink, FileText, Mail } from 'lucide-react';
+import { Check, Download, ExternalLink, FileText, Mail, ShieldCheck } from 'lucide-react';
 import AssetLogo from './AssetLogo';
 import { openInvoicePDF, proofPdfCustomerEmail, shareInvoiceByEmail } from '@/lib/export';
 import { toast } from 'sonner';
@@ -269,6 +270,14 @@ Stellar Blockchain Payment System
             Email Proof
           </button>
         )}
+
+        <Link
+          href={`/verify/${encodeURIComponent(invoice.id)}`}
+          className="btn btn-outline w-full flex items-center justify-center gap-2"
+        >
+          <ShieldCheck aria-hidden="true" className="w-5 h-5" />
+          Verify Receipt
+        </Link>
 
         <a
           href={explorerTxUrl(invoice.paymentTxHash)}

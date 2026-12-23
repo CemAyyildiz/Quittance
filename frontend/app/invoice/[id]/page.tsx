@@ -18,7 +18,7 @@ import { openInvoicePDF } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
 import { useCountdown } from '@/lib/useCountdown';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
-import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
+import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function InvoiceDetailPage() {
@@ -393,6 +393,16 @@ export default function InvoiceDetailPage() {
                     <Download className="w-5 h-5" aria-hidden="true" />
                     Download Proof
                   </button>
+                )}
+
+                {invoice.status === 'PAID' && (
+                  <Link
+                    href={`/verify/${encodeURIComponent(invoice.id)}`}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                  >
+                    <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                    Verify Receipt Independently
+                  </Link>
                 )}
 
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
