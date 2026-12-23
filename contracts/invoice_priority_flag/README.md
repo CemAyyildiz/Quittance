@@ -95,9 +95,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The crate has its own Cargo workspace (`[workspace]` in `Cargo.toml`) and is not
-listed in `contracts/Cargo.toml`'s workspace members, matching most standalone
-crates under `contracts/`.
+The crate is a member of the shared `contracts/` Cargo workspace and is checked
+with the other members.
 
 ## Tests
 

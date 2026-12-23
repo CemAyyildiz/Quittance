@@ -51,8 +51,8 @@
 //!
 //! | Item | Type | Meaning |
 //! |------|------|---------|
-//! | `allow_currency(seller, code)` | `fn(Env, Address, Symbol) -> Result<(), AllowlistError>` | Add `code` to the seller's allowlist. |
-//! | `is_allowed_currency(seller, code)` | `fn(Env, Address, Symbol) -> bool` | Is `code` on the seller's allowlist? |
+//! | `allow_currency(seller, code)` | `fn(Env, Address, String) -> Result<(), AllowlistError>` | Add `code` to the seller's allowlist. |
+//! | `is_allowed_currency(seller, code)` | `fn(Env, Address, String) -> bool` | Is `code` on the seller's allowlist? |
 //! | `validate_asset_code(code)` | `fn(&str) -> Result<(), AllowlistError>` | Free-function form of the code rules. |
 //! | `AllowlistError` | `enum` | Stable error codes with `#[repr(u32)]` discriminants. |
 //! | `DataKey` | `enum` | Storage key layout (`Allowed(seller)`). |
@@ -63,7 +63,7 @@
 //! use seller_currency_allowlist::{
 //!     AllowlistError, SellerCurrencyAllowlist, SellerCurrencyAllowlistClient,
 //! };
-//! use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, Symbol};
+//! use soroban_sdk::{testutils::Address as _, Address, Env, String};
 //!
 //! let env = Env::default();
 //! env.mock_all_auths();
@@ -71,9 +71,9 @@
 //! let client = SellerCurrencyAllowlistClient::new(&env, &contract_id);
 //!
 //! let seller = Address::generate(&env);
-//! let xlm = symbol_short!("XLM");
-//! let usdc = symbol_short!("USDC");
-//! let eur = symbol_short!("EUR");
+//! let xlm = String::from_str(&env, "XLM");
+//! let usdc = String::from_str(&env, "USDC");
+//! let eur = String::from_str(&env, "EUR");
 //!
 //! // Nothing is allowed until the seller opts in.
 //! assert!(!client.is_allowed_currency(&seller, &xlm));
@@ -87,7 +87,7 @@
 //!
 //! // Invalid asset codes are rejected with a stable error.
 //! assert_eq!(
-//!     client.try_allow_currency(&seller, &Symbol::new(&env, "ABCDEFGHIJKLM")),
+//!     client.try_allow_currency(&seller, &String::from_str(&env, "ABCDEFGHIJKLM")),
 //!     Err(Ok(AllowlistError::InvalidAssetCode)),
 //! );
 //! ```
@@ -109,18 +109,14 @@
 #![no_std]
 #![deny(unsafe_code)]
 
-extern crate alloc;
-
 mod storage;
 mod types;
 mod validate;
 
 pub use crate::types::{AllowlistError, DataKey};
-pub use crate::validate::{validate_asset_code, MAX_ASSET_CODE_LEN};
+pub use crate::validate::{validate_asset_code, validate_asset_code_bytes, MAX_ASSET_CODE_LEN};
 
-use alloc::string::ToString;
-
-use soroban_sdk::{contract, contractimpl, Address, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, Address, Env, String};
 
 /// Per-seller currency allowlist.
 #[contract]
@@ -137,9 +133,9 @@ impl SellerCurrencyAllowlist {
     ///
     /// Allowing an already allowed code returns `Ok(())` and changes
     /// nothing, so a retried transaction cannot duplicate entries.
-    pub fn allow_currency(env: Env, seller: Address, code: Symbol) -> Result<(), AllowlistError> {
+    pub fn allow_currency(env: Env, seller: Address, code: String) -> Result<(), AllowlistError> {
         seller.require_auth();
-        validate_asset_code(&code.to_string())?;
+        validate_asset_code_bytes(&code.to_bytes())?;
         storage::allow(&env, &seller, &code);
         Ok(())
     }
@@ -149,7 +145,7 @@ impl SellerCurrencyAllowlist {
     /// This is a read-only query: it performs no authorization and no
     /// validation. A seller who has never allowed anything, or a code that
     /// was never allowed, returns `false`.
-    pub fn is_allowed_currency(env: Env, seller: Address, code: Symbol) -> bool {
+    pub fn is_allowed_currency(env: Env, seller: Address, code: String) -> bool {
         storage::is_allowed(&env, &seller, &code)
     }
 }

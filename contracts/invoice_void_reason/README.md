@@ -6,8 +6,8 @@ against further payment.
 The first authorized void is stored. A second void returns false and does not
 replace the reason. `can_pay` is false after that lock.
 
-This crate is standalone. It is not a member of the contracts workspace and it
-is not called by the Quittance frontend or backend.
+This crate is part of the shared `contracts/` workspace and is not called by
+the Quittance frontend or backend.
 
 ## Public API
 

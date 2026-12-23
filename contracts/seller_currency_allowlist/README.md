@@ -50,10 +50,10 @@ membership queries:
 pub fn allow_currency(
     env: Env,
     seller: Address,
-    code: Symbol,
+    code: String,
 ) -> Result<(), AllowlistError>
 
-pub fn is_allowed_currency(env: Env, seller: Address, code: Symbol) -> bool
+pub fn is_allowed_currency(env: Env, seller: Address, code: String) -> bool
 
 // Free-function form of the code rules (usable off-chain).
 pub fn validate_asset_code(code: &str) -> Result<(), AllowlistError>
@@ -78,7 +78,7 @@ pub enum DataKey { Allowed(Address) }
 use seller_currency_allowlist::{
     AllowlistError, SellerCurrencyAllowlist, SellerCurrencyAllowlistClient,
 };
-use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, Symbol};
+use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
 let env = Env::default();
 env.mock_all_auths();
@@ -86,9 +86,9 @@ let contract_id = env.register(SellerCurrencyAllowlist, ());
 let client = SellerCurrencyAllowlistClient::new(&env, &contract_id);
 
 let seller = Address::generate(&env);
-let xlm = symbol_short!("XLM");
-let usdc = symbol_short!("USDC");
-let eur = symbol_short!("EUR");
+let xlm = String::from_str(&env, "XLM");
+let usdc = String::from_str(&env, "USDC");
+let eur = String::from_str(&env, "EUR");
 
 // Nothing is allowed until the seller opts in.
 assert!(!client.is_allowed_currency(&seller, &xlm));
@@ -102,7 +102,7 @@ assert!(!client.is_allowed_currency(&seller, &eur));
 
 // Invalid asset codes are rejected with a stable error.
 assert_eq!(
-    client.try_allow_currency(&seller, &Symbol::new(&env, "ABCDEFGHIJKLM")),
+    client.try_allow_currency(&seller, &String::from_str(&env, "ABCDEFGHIJKLM")),
     Err(Ok(AllowlistError::InvalidAssetCode)),
 );
 ```

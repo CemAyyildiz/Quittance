@@ -1,13 +1,19 @@
 //! Edge and boundary case tests for `payout-memo-binding`.
 
-use payout_memo_binding::{matches_required_memo, memo_binding_satisfied, encode_expected_memo, decode_expected_memo, MemoBindingError};
-use soroban_sdk::{Env, Symbol, symbol_short};
+use payout_memo_binding::{
+    decode_expected_memo, encode_expected_memo, matches_required_memo, memo_binding_satisfied,
+    MemoBindingError,
+};
+use soroban_sdk::{symbol_short, Env, Symbol};
 
 #[test]
 fn empty_string_symbol_works_as_memo() {
     let env = Env::default();
     let empty = Symbol::new(&env, "");
-    assert_eq!(matches_required_memo(&env, Some(empty.clone()), Some(empty)), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, Some(empty.clone()), Some(empty)),
+        Ok(())
+    );
 }
 
 #[test]
@@ -17,21 +23,30 @@ fn max_length_symbol_works() {
     let env = Env::default();
     let long = "A".repeat(30);
     let memo = Symbol::new(&env, &long);
-    assert_eq!(matches_required_memo(&env, Some(memo.clone()), Some(memo)), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, Some(memo.clone()), Some(memo)),
+        Ok(())
+    );
 }
 
 #[test]
 fn unicode_memo_works() {
     let env = Env::default();
     let memo = Symbol::new(&env, "INV_123_ZH_CN");
-    assert_eq!(matches_required_memo(&env, Some(memo.clone()), Some(memo)), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, Some(memo.clone()), Some(memo)),
+        Ok(())
+    );
 }
 
 #[test]
 fn memo_with_numbers_and_symbols() {
     let env = Env::default();
     let memo = Symbol::new(&env, "INV_123_456_ABC");
-    assert_eq!(matches_required_memo(&env, Some(memo.clone()), Some(memo)), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, Some(memo.clone()), Some(memo)),
+        Ok(())
+    );
 }
 
 #[test]
@@ -39,7 +54,10 @@ fn case_sensitive_comparison() {
     let env = Env::default();
     let expected = Symbol::new(&env, "INV_123");
     let provided = Symbol::new(&env, "inv_123"); // Different case
-    assert_eq!(matches_required_memo(&env, Some(expected), Some(provided)), Err(MemoBindingError::MemoMismatch));
+    assert_eq!(
+        matches_required_memo(&env, Some(expected), Some(provided)),
+        Err(MemoBindingError::MemoMismatch)
+    );
 }
 
 #[test]
@@ -79,7 +97,11 @@ fn boolean_wrapper_false_for_missing() {
 #[test]
 fn boolean_wrapper_true_for_extra_memo_when_not_required() {
     let env = Env::default();
-    assert!(memo_binding_satisfied(&env, None, Some(symbol_short!("EXTRA"))));
+    assert!(memo_binding_satisfied(
+        &env,
+        None,
+        Some(symbol_short!("EXTRA"))
+    ));
 }
 
 #[test]

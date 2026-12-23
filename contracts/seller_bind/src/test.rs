@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 //! Unit tests for the `seller-bind` Soroban contract.
 //!
 //! Covers the acceptance criteria:

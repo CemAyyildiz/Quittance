@@ -48,15 +48,13 @@ pub fn count_in_window<I>(records: I, current_ledger: u32, window: u32) -> u32
 where
     I: IntoIterator<Item = u32>,
 {
-    records
-        .into_iter()
-        .fold(0_u32, |count, ledger| {
-            if is_in_window(ledger, current_ledger, window) {
-                count.saturating_add(1)
-            } else {
-                count
-            }
-        })
+    records.into_iter().fold(0_u32, |count, ledger| {
+        if is_in_window(ledger, current_ledger, window) {
+            count.saturating_add(1)
+        } else {
+            count
+        }
+    })
 }
 
 /// Return `true` when a record is old enough to be dropped by

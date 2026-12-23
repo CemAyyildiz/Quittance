@@ -68,14 +68,10 @@ Out of scope (matches `contracts/amount_scale/` task spec):
 
 ## Running the tests
 
-This crate has no external dependencies, so it only needs a standard Rust
-toolchain (1.74+ recommended). Install from <https://rustup.rs> if missing:
+The runtime library has no external dependencies. Its tests use `serde_json`
+to read shared vectors. Use the pinned toolchain from `contracts/`:
 
 ```bash
-cd contracts/amount_scale
-cargo test
+cd contracts
+cargo test -p quittance-amount-scale
 ```
-
-`cargo test` regenerates `Cargo.lock` on the first run and prints it to
-stderr as quiet informational output; that is expected for a fresh
-checkout.

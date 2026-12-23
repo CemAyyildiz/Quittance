@@ -10,8 +10,8 @@ pub fn invoice_id(env: &Env, id: &str) -> Symbol {
     Symbol::new(env, id)
 }
 
-mod happy_path;
 mod edge_boundary;
 mod failure_cases;
+mod happy_path;
 mod invoice_isolation;
 mod storage_tests;

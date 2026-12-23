@@ -1,12 +1,10 @@
-[workspace]
-
 [package]
 name        = "memo-template-validator"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Validates a Quittance payment memo against the INV-<digits> template."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["rlib"]
