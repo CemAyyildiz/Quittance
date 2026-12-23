@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
 export type InvoiceStatus =
@@ -43,6 +44,8 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+  /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
+  payees?: Array<{ address: string; bps: number }>;
 }
 
 export type StatusEventStatus =
@@ -116,6 +119,7 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
     this.invoices.set(invoice.id, invoice);
@@ -123,7 +127,7 @@ export class MemoryStorage {
     this.appendStatusEvent(invoice.id, 'CREATED');
     invoiceEvents.publish('created', invoice);
 
-    console.log('✅ Invoice created in memory:', invoice.id);
+    logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -242,7 +246,7 @@ export class MemoryStorage {
     }
     invoiceEvents.publishChange(invoice, updated);
 
-    console.log('✅ Invoice updated:', id);
+    logger.debug('Invoice updated', { invoiceId: id });
     return updated;
   }
 
@@ -397,7 +401,7 @@ export class MemoryStorage {
     });
 
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired`);
+      logger.info('Marked invoices as expired', { count });
     }
 
     return count;
@@ -409,7 +413,7 @@ export class MemoryStorage {
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
     this.statusHistory.clear();
-    console.log('🗑️ Memory storage cleared');
+    logger.debug('Memory storage cleared');
   }
 
   // Get size

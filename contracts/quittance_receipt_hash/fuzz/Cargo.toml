@@ -1,0 +1,35 @@
+[package]
+name = "quittance-receipt-hash-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "cargo-fuzz targets for quittance-receipt-hash (issue #1277)."
+
+[package.metadata]
+cargo-fuzz = true
+
+# Own workspace root: never joins contracts/ or the parent crate's workspace.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+quittance-receipt-hash = { path = ".." }
+soroban-sdk = { version = "25.0.0", features = ["alloc", "testutils"] }
+
+[[bin]]
+name = "decode_anchor_args"
+path = "fuzz_targets/decode_anchor_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "digest_encoding"
+path = "fuzz_targets/digest_encoding.rs"
+test = false
+doc = false
+bench = false
