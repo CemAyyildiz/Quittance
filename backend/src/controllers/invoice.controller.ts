@@ -5,7 +5,7 @@ import { createInvoiceSchema } from '../utils/validation';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from '../utils/qrcode';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { toInvoiceDTO } from '../utils/invoice-dto';
-import { paymentAssetMatchesInvoice, paymentDestinationMatchesInvoice } from '../utils/verify-invoice-payment';
+import { invoicePaymentOperation, paymentAssetMatchesInvoice, paymentDestinationMatchesInvoice } from '../utils/verify-invoice-payment';
 import { assertInvoiceSettleable } from '../utils/invoice-expiry';
 import { isDecimalEqual } from '../utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from '../utils/verify-errors';
@@ -176,7 +176,7 @@ class InvoiceController {
       // Now fetch transaction from Horizon
       const txDetails = await stellarService.getTransaction(txHash);
       const transaction = txDetails.transaction;
-      const paymentOp = txDetails.operations.find((op: any) => op.type === 'payment');
+      const paymentOp = invoicePaymentOperation(txDetails.operations as any[]);
 
       if (!paymentOp) {
         return res.status(400).json({

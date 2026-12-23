@@ -74,7 +74,11 @@ export class PostgresStorage {
         $$;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
-      `).then(() => undefined);
+      `).then(() => undefined).catch((error) => {
+        // Do not cache a failed setup: the next call tries again.
+        this.schemaReady = null;
+        throw error;
+      });
     }
     return this.schemaReady;
   }
@@ -377,8 +381,8 @@ export class PostgresStorage {
       `SELECT 
         COUNT(*) as total_invoices,
         COUNT(*) FILTER (WHERE status = 'PAID') as paid_invoices,
-        COUNT(*) FILTER (WHERE status = 'PENDING') as pending_invoices,
-        COUNT(*) FILTER (WHERE status = 'EXPIRED') as expired_invoices,
+        COUNT(*) FILTER (WHERE status = 'PENDING' AND (expires_at IS NULL OR expires_at > NOW())) as pending_invoices,
+        COUNT(*) FILTER (WHERE status = 'EXPIRED' OR (status = 'PENDING' AND expires_at IS NOT NULL AND expires_at <= NOW())) as expired_invoices,
         COUNT(*) FILTER (WHERE status = 'UNCOLLECTIBLE') as uncollectible_invoices,
         COALESCE(SUM(amount) FILTER (WHERE status = 'PAID'), 0) as total_revenue,
         COALESCE(MAX(asset_code), 'XLM') as asset_code

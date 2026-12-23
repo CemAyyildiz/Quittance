@@ -52,12 +52,15 @@ export type StatusEventStatus =
   | 'VOIDED'
   | 'REFUNDED'
   | 'EXPIRED'
-  | 'UNCOLLECTIBLE';
+  | 'UNCOLLECTIBLE'
+  | 'EMAIL_SENT';
 
 export interface StatusEvent {
   status: StatusEventStatus;
   at: Date;
   txHash?: string;
+  /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  detail?: string;
 }
 
 function statusEventFor(
@@ -178,6 +181,7 @@ export class MemoryStorage {
     status: StatusEventStatus,
     txHash?: string,
     at: Date = new Date(),
+    detail?: string,
   ): StatusEvent | undefined {
     if (!this.invoices.has(invoiceId)) return undefined;
 
@@ -187,6 +191,7 @@ export class MemoryStorage {
       last &&
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
+      (last.detail ?? undefined) === (detail ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -196,6 +201,7 @@ export class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(detail ? { detail } : {}),
     };
     events.push(event);
     this.statusHistory.set(invoiceId, events);
@@ -336,15 +342,22 @@ export class MemoryStorage {
 
   // Get stats
   getStats(sellerPublicKey: string): any {
+    const now = new Date();
     const invoices = Array.from(this.invoices.values()).filter(
       inv => inv.sellerPublicKey === sellerPublicKey
     );
 
+    const isEffectivePending = (inv: Invoice) =>
+      inv.status === 'PENDING' && (!inv.expiresAt || inv.expiresAt > now);
+    const isEffectiveExpired = (inv: Invoice) =>
+      inv.status === 'EXPIRED' ||
+      (inv.status === 'PENDING' && Boolean(inv.expiresAt) && inv.expiresAt <= now);
+
     return {
       total_invoices: invoices.length,
       paid_invoices: invoices.filter(inv => inv.status === 'PAID').length,
-      pending_invoices: invoices.filter(inv => inv.status === 'PENDING').length,
-      expired_invoices: invoices.filter(inv => inv.status === 'EXPIRED').length,
+      pending_invoices: invoices.filter(isEffectivePending).length,
+      expired_invoices: invoices.filter(isEffectiveExpired).length,
       uncollectible_invoices: invoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
       total_revenue: invoices
         .filter(inv => inv.status === 'PAID')

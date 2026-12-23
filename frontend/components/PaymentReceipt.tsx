@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import { getPathPaymentSpend } from '@/lib/stellar';
 import { formatAmount } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
@@ -23,6 +25,16 @@ export default function PaymentReceipt({
   userWallet,
 }: PaymentReceiptProps) {
   const paymentHash = invoice.paymentTxHash;
+  const [spend, setSpend] = useState<Awaited<ReturnType<typeof getPathPaymentSpend>>>(null);
+  useEffect(() => {
+    setSpend(null);
+    if (invoice.status !== 'PAID' || typeof paymentHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(paymentHash)) return;
+    const controller = new AbortController();
+    void getPathPaymentSpend(paymentHash, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSpend(result);
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [invoice.status, paymentHash]);
   if (invoice.status !== 'PAID' || typeof paymentHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(paymentHash)) {
     return null;
   }
@@ -61,7 +73,8 @@ Payment Date (UTC): ${formatUtc(invoice.paidAt)}
 PAYMENT DETAILS
 ───────────────────────────────────────
 
-Amount Paid: ${formatAmount(invoice.amount, 7)} ${invoice.assetCode}
+Amount Received: ${formatAmount(invoice.amount, 7)} ${invoice.assetCode}
+${spend ? `Payer spent: ${spend.amount} ${spend.code}` : ''}
 ${invoice.description ? `Description: ${invoice.description}` : ''}
 ${invoice.customerName ? `Customer: ${invoice.customerName}` : ''}
 ${showPrivateContacts && invoice.customerEmail ? `Email: ${invoice.customerEmail}` : ''}
@@ -123,6 +136,10 @@ Stellar Blockchain Payment System
             </div>
           </div>
         </div>
+
+        {spend && <p className="text-sm break-all">Payer spent <b>{spend.amount} {spend.code}</b>
+          {spend.issuer && <span className="block text-gray-600">Issuer {spend.issuer}</span>}
+        </p>}
 
         {invoice.description && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">

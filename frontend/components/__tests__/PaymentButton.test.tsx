@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach, type ComponentProps } 
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentButton from '../PaymentButton';
+import { Asset } from '@stellar/stellar-sdk';
+import { RequotePathPayment } from '@/lib/pathPayment';
 
 const {
   mockSendPayment,
@@ -9,6 +11,7 @@ const {
   mockRequestWalletAccess,
   mockGetUserPublicKey,
   mockGetAccountBalance,
+  mockGetPaymentPathQuotes,
   mockRequestFriendbotFunding,
   mockIsValidPublicKey,
   mockVerify,
@@ -20,6 +23,7 @@ const {
   mockRequestWalletAccess: vi.fn(),
   mockGetUserPublicKey: vi.fn(),
   mockGetAccountBalance: vi.fn(),
+  mockGetPaymentPathQuotes: vi.fn(),
   mockRequestFriendbotFunding: vi.fn(),
   mockIsValidPublicKey: vi.fn(),
   mockVerify: vi.fn(),
@@ -38,6 +42,7 @@ vi.mock('@/lib/stellar', () => ({
   requestWalletAccess: mockRequestWalletAccess,
   getUserPublicKey: mockGetUserPublicKey,
   getAccountBalance: mockGetAccountBalance,
+  getPaymentPathQuotes: mockGetPaymentPathQuotes,
   requestFriendbotFunding: mockRequestFriendbotFunding,
   isValidPublicKey: mockIsValidPublicKey,
   getWalletNetwork: mockGetWalletNetwork,
@@ -394,4 +399,22 @@ describe('PaymentButton testnet fee funding', () => {
     expect(screen.queryByRole('button', { name: FRIENDBOT_LABEL })).not.toBeInTheDocument();
     expect(screen.getByText(USDC_TRUSTLINE_GUIDANCE)).toBeInTheDocument();
   });
+});
+
+it('uses the selected path and refreshes the quote when the order book moves', async () => {
+  const quote = {
+    payer: PAYER_PUBLIC_KEY, source: Asset.native(), destination: new Asset('USDC', DESTINATION),
+    sourceAmount: '20.0', destinationAmount: '10', path: [], quotedAt: Date.now(), available: 300_000_000n,
+  };
+  mockGetPaymentPathQuotes.mockResolvedValue([quote]);
+  mockSendPayment.mockRejectedValueOnce(new RequotePathPayment('Refresh the quote'));
+  renderButton({ walletAddress: PAYER_PUBLIC_KEY, assetCode: 'USDC', assetIssuer: DESTINATION });
+  const picker = await screen.findByRole('combobox', { name: /pay with/i });
+  fireEvent.change(picker, { target: { value: 'XLM' } });
+  expect(screen.getByText('10 USDC', { exact: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+  await waitFor(() => expect(mockSendPayment).toHaveBeenCalledWith(DESTINATION, '10', 'memo-482',
+    'USDC', DESTINATION, expect.objectContaining({ pathPayment: { quote, slippageBps: 50 } })));
+  await waitFor(() => expect(mockToast.warning).toHaveBeenCalledWith('Refresh the quote', expect.anything()));
+  await waitFor(() => expect(mockGetPaymentPathQuotes.mock.calls.length).toBeGreaterThan(1));
 });
