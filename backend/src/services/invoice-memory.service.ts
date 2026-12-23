@@ -16,6 +16,17 @@ import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
+import { getEmailOutbox } from '../email';
+
+/**
+ * Tell the email outbox about a lifecycle change without ever letting email
+ * delay or fail the change itself.
+ */
+function emailHook(name: string, run: () => Promise<void>): void {
+  void Promise.resolve()
+    .then(run)
+    .catch((error) => console.error(`Email outbox ${name} hook failed:`, error));
+}
 
 /** Per-row field errors for a rejected batch, keyed by input row index. */
 export interface BatchRowError {
@@ -317,6 +328,7 @@ class InvoiceMemoryService {
     console.log('✅ Invoice marked as paid:', invoiceId);
 
     queueInvoicePaidWebhook(invoice);
+    emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
 
     return invoice;
   }
@@ -334,6 +346,7 @@ class InvoiceMemoryService {
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
       queueInvoicePaidWebhook(invoice);
+      emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
     }
     return invoice;
   }
@@ -476,7 +489,9 @@ class InvoiceMemoryService {
       });
     }
 
-    return storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    const voided = await storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    emailHook('voided', () => getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-voided'));
+    return voided;
   }
 
   /** Mark a pending invoice as uncollectible for its owning seller. */
@@ -496,7 +511,11 @@ class InvoiceMemoryService {
       });
     }
 
-    return storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    const closed = await storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    emailHook('uncollectible', () =>
+      getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-uncollectible'),
+    );
+    return closed;
   }
 
   /**
@@ -536,6 +555,7 @@ class InvoiceMemoryService {
 
     const updated = await storage.updateInvoice(invoiceId, updates);
     console.log('✅ Invoice expiry extended:', invoiceId);
+    if (updated) emailHook('extended', () => getEmailOutbox().onExpiryChanged(updated));
     return updated;
   }
 

@@ -13,6 +13,14 @@ import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { useMarkUncollectible } from '@/lib/queries/invoice-queries';
 import { useWalletAddress } from '@/lib/store';
+import { invoiceApi } from '@/lib/api';
+import { useWalletStore } from '@/lib/store';
+import {
+  describeEmailDelivery,
+  emailErrorMessage,
+  shouldFallBackToMailto,
+  type EmailDeliverySummary,
+} from '@/lib/emailDelivery';
 
 interface Invoice {
   id: string;
@@ -33,6 +41,8 @@ interface Invoice {
   payerEmail?: string;
   paymentTxHash?: string;
   paidAt?: string;
+  /** Seller-only email delivery summary from the API. */
+  emailDelivery?: EmailDeliverySummary;
 }
 
 interface InvoiceCardProps {
@@ -47,6 +57,10 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
   // immediately and roll back if the server rejects the change.
   const markUncollectible = useMarkUncollectible();
   const markingUncollectible = markUncollectible.isPending;
+  const [markingUncollectible, setMarkingUncollectible] = useState(false);
+  const [emailing, setEmailing] = useState(false);
+  const isSeller = Boolean(publicKey) && publicKey === invoice.sellerPublicKey;
+  const emailStatus = describeEmailDelivery(invoice.emailDelivery, (iso) => formatDate(iso));
   const statusColor = getStatusColor(invoice.status);
   const paymentUrl = `${window.location.origin}/pay/${invoice.id}`;
   const timeRemaining = useCountdown(invoice.status === 'PENDING' ? invoice.expiresAt : null);
@@ -63,8 +77,39 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
     toast.success('Opening payment proof');
   };
 
-  const handleEmailShare = () => {
+  const openMailto = () => {
     shareInvoiceByEmail({ ...invoice, sellerPublicKey: invoice.sellerPublicKey ?? '' });
+  };
+
+  // The owning seller has the server send it (queued, retried, recorded);
+  // without SMTP on the server, or for anyone else, the mail client opens.
+  const handleEmailShare = async () => {
+    if (!isSeller || !publicKey) {
+      openMailto();
+      return;
+    }
+    if (emailing) return;
+    setEmailing(true);
+    try {
+      const result = await invoiceApi.sendEmail(invoice.id, {
+        sellerPublicKey: publicKey,
+        template: invoice.status === 'PAID' ? 'receipt' : 'invoice_issued',
+      });
+      if (result.data.duplicate) {
+        toast.info(result.data.status === 'sent' ? 'This email was already sent' : 'This email is already queued');
+      } else {
+        toast.success('Email queued');
+      }
+      onUpdated?.();
+    } catch (error) {
+      if (shouldFallBackToMailto(error)) {
+        openMailto();
+      } else {
+        toast.error(emailErrorMessage(error));
+      }
+    } finally {
+      setEmailing(false);
+    }
   };
 
   const canMarkUncollectible =
@@ -217,6 +262,7 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
         {invoice.status === 'PAID' && invoice.customerEmail && (
           <button
             onClick={handleEmailShare}
+            disabled={emailing}
             className="btn btn-outline flex items-center justify-center gap-2 px-3"
             title="Email Proof"
             aria-label="Email payment proof"
@@ -224,7 +270,23 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
             <Mail className="w-4 h-4" aria-hidden="true" />
           </button>
         )}
+        {invoice.status === 'PENDING' && isSeller && invoice.customerEmail && (
+          <button
+            onClick={handleEmailShare}
+            disabled={emailing}
+            className="btn btn-outline flex items-center justify-center gap-2 px-3"
+            title="Email invoice"
+            aria-label="Email invoice to customer"
+          >
+            <Mail className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
+      {isSeller && emailStatus && (
+        <p className="mt-2 text-xs text-gray-500" data-testid="email-delivery">
+          {emailStatus}
+        </p>
+      )}
     </div>
   );
 }

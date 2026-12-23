@@ -11,10 +11,19 @@ import {
   useWalletStore,
 } from '@/lib/store';
 import { paymentMonitor } from '@/lib/payment-monitor';
+import type { StreamState } from '@/lib/account-stream-manager';
 import { Wallet, LogOut, Loader2, ExternalLink, Bell, BellOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAddress } from '@/lib/utils';
 import { explorerAccountUrl } from '@/lib/explorerUrl';
+
+const MONITORING_TITLES: Record<StreamState, string> = {
+  idle: 'Monitoring active',
+  connecting: 'Monitoring active (connecting)',
+  live: 'Monitoring active',
+  retrying: 'Monitoring active (reconnecting)',
+  paused: 'Monitoring active (paused while hidden or offline)',
+};
 
 interface WalletConnectProps {
   onConnect?: (publicKey: string) => void;
@@ -39,6 +48,9 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
 
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [dismissedMismatch, setDismissedMismatch] = useState<string | null>(null);
+  const [streamState, setStreamState] = useState<StreamState>('idle');
+  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
+  const [networkMismatch, setNetworkMismatch] = useState(false);
   const reportedWalletRef = useRef<string | null>(null);
 
   const connected = status === 'connected' && publicKey !== null;
@@ -170,7 +182,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
               ? 'text-green-600 bg-green-50 hover:bg-green-100'
               : 'text-gray-500 bg-gray-100 hover:bg-gray-200'
           }`}
-          title={monitoringActive ? 'Monitoring active' : 'Start monitoring'}
+          title={monitoringActive ? MONITORING_TITLES[streamState] : 'Start monitoring'}
           aria-label={monitoringActive ? 'Monitoring active' : 'Start monitoring'}
         >
           {monitoringActive ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
