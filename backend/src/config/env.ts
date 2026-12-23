@@ -10,6 +10,7 @@
 import * as path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import logger from '../utils/log';
 
 // Load .env once, from the backend directory, without overriding real env.
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -56,6 +57,26 @@ export const CONFIG_KEYS = [
   'TEST_MODE',
   'REQUIRE_INVOICE_TEST_DATABASE',
   'INVOICE_TEST_DATABASE_URL',
+  // Read by their own modules (logging, metrics, proxy, proof PDF, event
+  // streams); listed so the example files stay in step with the schema.
+  'LOG_LEVEL',
+  'METRICS_TOKEN',
+  'TRUST_PROXY',
+  'PROOF_LINK_SECRET',
+  'PROOF_PDF_CONCURRENCY',
+  'PROOF_PDF_QUEUE',
+  'PROOF_PDF_TIMEOUT_MS',
+  'PROOF_PDF_MAX_HEAP_MB',
+  'PROOF_PDF_RETRY_AFTER_SECONDS',
+  'PROOF_PDF_CACHE_MAX_BYTES',
+  'SSE_MAX_CONNECTIONS_PER_CLIENT',
+  'SSE_MAX_CONNECTIONS',
+  'SSE_HEARTBEAT_MS',
+  'SSE_RETRY_MS',
+  'SSE_MAX_BUFFERED_BYTES',
+  'INVOICE_EVENT_BUFFER_PER_INVOICE',
+  'INVOICE_EVENT_BUFFER_INVOICES',
+  'INVOICE_EVENT_BUFFER_GLOBAL',
 ] as const;
 
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
@@ -236,6 +257,24 @@ const rawSchema = z.object({
       'must be a postgres:// URL',
     ).optional(),
   ),
+  LOG_LEVEL: optionalString,
+  METRICS_TOKEN: optionalString,
+  TRUST_PROXY: optionalString,
+  PROOF_LINK_SECRET: optionalString,
+  PROOF_PDF_CONCURRENCY: optionalString,
+  PROOF_PDF_QUEUE: optionalString,
+  PROOF_PDF_TIMEOUT_MS: optionalString,
+  PROOF_PDF_MAX_HEAP_MB: optionalString,
+  PROOF_PDF_RETRY_AFTER_SECONDS: optionalString,
+  PROOF_PDF_CACHE_MAX_BYTES: optionalString,
+  SSE_MAX_CONNECTIONS_PER_CLIENT: optionalString,
+  SSE_MAX_CONNECTIONS: optionalString,
+  SSE_HEARTBEAT_MS: optionalString,
+  SSE_RETRY_MS: optionalString,
+  SSE_MAX_BUFFERED_BYTES: optionalString,
+  INVOICE_EVENT_BUFFER_PER_INVOICE: optionalString,
+  INVOICE_EVENT_BUFFER_INVOICES: optionalString,
+  INVOICE_EVENT_BUFFER_GLOBAL: optionalString,
 });
 
 function isLoopbackHost(hostname: string): boolean {
@@ -333,6 +372,11 @@ export function loadConfig(
     if (data.TEST_MODE) {
       issues.push({ variable: 'TEST_MODE', message: 'must be false in production' });
     }
+    // Email links (unsubscribe, proof links) are built from API_PUBLIC_URL;
+    // the localhost fallback would send unusable links to customers.
+    if (smtpPresent.length === REQUIRED_SMTP_KEYS.length && cleaned.API_PUBLIC_URL === undefined) {
+      issues.push({ variable: 'API_PUBLIC_URL', message: 'is required in production when SMTP is configured' });
+    }
   }
 
   if (issues.length > 0) {
@@ -342,7 +386,7 @@ export function loadConfig(
   const legacyAnchor = cleaned.ANCHOR_CONTRACT_ID;
   const canonicalAnchor = cleaned.RECEIPT_ANCHOR_CONTRACT_ID;
   if (legacyAnchor !== undefined && canonicalAnchor === undefined) {
-    const warn = options.warn ?? ((message: string) => console.warn(message));
+    const warn = options.warn ?? ((message: string) => logger.warn(message));
     warn('ANCHOR_CONTRACT_ID is deprecated; use RECEIPT_ANCHOR_CONTRACT_ID instead');
   }
 

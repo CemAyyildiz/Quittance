@@ -1,6 +1,6 @@
 //! Fixed-point payment split logic.
 
-use crate::types::{BPS_DENOMINATOR, SplitError};
+use crate::types::{SplitError, BPS_DENOMINATOR};
 
 /// Split `total` across `shares_bps` by basis-point shares.
 ///
@@ -43,15 +43,11 @@ pub fn split_amount(
     let mut allocated: i128 = 0;
     for &bps in shares_bps {
         let share = mul_bps(total, bps)?;
-        allocated = allocated
-            .checked_add(share)
-            .ok_or(SplitError::Overflow)?;
+        allocated = allocated.checked_add(share).ok_or(SplitError::Overflow)?;
         shares.push(share);
     }
 
-    let remainder = total
-        .checked_sub(allocated)
-        .ok_or(SplitError::Overflow)?;
+    let remainder = total.checked_sub(allocated).ok_or(SplitError::Overflow)?;
     let index = remainder_index as usize;
     shares[index] = shares[index]
         .checked_add(remainder)
@@ -71,7 +67,5 @@ fn mul_bps(amount: i128, bps: u32) -> Result<i128, SplitError> {
         .checked_mul(rate)
         .ok_or(SplitError::Overflow)?
         / denominator;
-    whole
-        .checked_add(fractional)
-        .ok_or(SplitError::Overflow)
+    whole.checked_add(fractional).ok_or(SplitError::Overflow)
 }

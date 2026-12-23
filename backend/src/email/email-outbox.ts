@@ -35,6 +35,7 @@ import {
   type OutboxStore,
   type OutboxTrigger,
 } from './outbox-store';
+import logger, { errorFields } from '../utils/log';
 
 /** The invoice fields the outbox reads. */
 export interface OutboxInvoice extends TemplateInvoice {
@@ -332,7 +333,7 @@ export class EmailOutbox {
       try {
         await this.enqueue(invoice, template, 'automatic');
       } catch (error) {
-        console.warn(`Automatic ${template} email skipped for ${invoice.id}:`, (error as Error).message);
+        logger.warn(`Automatic ${template} email skipped for ${invoice.id}`, errorFields(error));
       }
     }
   }
@@ -354,7 +355,7 @@ export class EmailOutbox {
     );
     if (issued && this.isConfigured()) {
       await this.scheduleReminder(invoice).catch((error) =>
-        console.warn(`Reminder not rescheduled for ${invoice.id}:`, (error as Error).message),
+        logger.warn(`Reminder not rescheduled for ${invoice.id}`, errorFields(error)),
       );
     }
   }
@@ -434,7 +435,7 @@ export class EmailOutbox {
         try {
           await this.deliver(message);
         } catch (error) {
-          console.error(`Email ${message.id} could not be processed:`, error);
+          logger.error(`Email ${message.id} could not be processed`, errorFields(error));
         }
         handled += 1;
       }
@@ -532,7 +533,7 @@ export class EmailOutbox {
     try {
       await this.deps.recordSent?.(message.invoiceId, message.template, sentAt);
     } catch (error) {
-      console.warn(`Could not record email ${message.id} in status history:`, error);
+      logger.warn(`Could not record email ${message.id} in status history`, errorFields(error));
     }
   }
 
@@ -540,7 +541,7 @@ export class EmailOutbox {
   private kick(): void {
     if (!this.timer || this.stopped) return;
     setImmediate(() => {
-      void this.runOnce().catch((error) => console.error('Email outbox pass failed:', error));
+      void this.runOnce().catch((error) => logger.error('Email outbox pass failed', errorFields(error)));
     });
   }
 
@@ -548,7 +549,7 @@ export class EmailOutbox {
     if (this.timer) return;
     this.stopped = false;
     this.timer = setInterval(() => {
-      void this.runOnce().catch((error) => console.error('Email outbox pass failed:', error));
+      void this.runOnce().catch((error) => logger.error('Email outbox pass failed', errorFields(error)));
     }, intervalMs);
     this.timer.unref?.();
   }

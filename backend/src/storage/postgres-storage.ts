@@ -2,6 +2,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
+import invoiceEvents from '../events/invoice-event-bus';
 
 import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
 
@@ -37,6 +39,7 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
         CREATE TABLE IF NOT EXISTS invoice_status_history (
           event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
           invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
@@ -95,8 +98,8 @@ export class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        status, created_at, expires_at, original_expires_at, expiry_extended, payees
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       RETURNING *`,
       [
         id,
@@ -115,11 +118,14 @@ export class PostgresStorage {
         expiresAt,
         originalExpiresAt,
         data.expiryExtended ?? false,
+        data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
       ]
     );
 
-    console.log('✅ Invoice created in Postgres:', id);
-    return this.mapRow(result.rows[0]);
+    logger.info('Invoice created in Postgres', { invoiceId: id });
+    const created = this.mapRow(result.rows[0]);
+    invoiceEvents.publish('created', created);
+    return created;
   }
 
   async importInvoices(invoices: Invoice[]): Promise<void> {
@@ -285,8 +291,11 @@ export class PostgresStorage {
       values
     );
 
-    console.log('✅ Invoice updated in Postgres:', id);
-    return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
+    logger.debug('Invoice updated in Postgres', { invoiceId: id });
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(invoice, updated);
+    return updated;
   }
 
   // Mark as paid
@@ -354,7 +363,32 @@ export class PostgresStorage {
         payment.paidAt,
       ],
     );
-    return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    // One UPDATE, so there is no prior row to diff: the flag says what happened.
+    invoiceEvents.publish(paid ? 'paid' : 'payment_recorded', updated);
+    return updated;
+  }
+
+  /**
+   * Expire one invoice if it is still pending and past due. The condition is
+   * in the UPDATE itself, so a settlement that commits first wins.
+   */
+  async expireInvoice(id: string): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const result = await pool.query(
+      `UPDATE invoices
+       SET status = 'EXPIRED'
+       WHERE id = $1 AND status = 'PENDING' AND expires_at < NOW()
+       RETURNING *`,
+      [id],
+    );
+    if (result.rows[0]) {
+      const expired = this.mapRow(result.rows[0]);
+      invoiceEvents.publish('expired', expired);
+      return expired;
+    }
+    return this.getInvoiceById(id);
   }
 
   // Get all invoices
@@ -410,12 +444,16 @@ export class PostgresStorage {
       `UPDATE invoices 
        SET status = 'EXPIRED' 
        WHERE status = 'PENDING' AND expires_at < NOW()
-       RETURNING id`
+       RETURNING *`
     );
+
+    for (const row of result.rows) {
+      invoiceEvents.publish('expired', this.mapRow(row));
+    }
 
     const count = result.rowCount || 0;
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired in Postgres`);
+      logger.info('Marked invoices as expired in Postgres', { count });
     }
 
     return count;
@@ -454,6 +492,7 @@ export class PostgresStorage {
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],
       receivedAmount: String(row.received_amount ?? '0'),
+      ...(Array.isArray(row.payees) && row.payees.length > 0 ? { payees: row.payees } : {}),
     };
   }
 }

@@ -8,17 +8,17 @@ attempt to lock the same invoice to a different code fails and leaves the origin
 place.
 
 The crate is **not** wired into the frontend, backend, or any other contract in this repo. It
-ships and is tested entirely on its own, matching how most existing crates under `contracts/`
-are structured (standalone `Cargo.toml`, not a member of the root workspace).
+remains independently usable as a focused primitive and is tested as part of the shared
+`contracts/` Cargo workspace.
 
 ## What it does
 
 | Function | Signature | Meaning |
 |----------|-----------|---------|
-| `lock_currency` | `fn(Env, Symbol, Symbol) -> Result<(), CurrencyLockError>` | Lock an invoice to an asset code. |
-| `assert_currency` | `fn(Env, Symbol, Symbol) -> bool` | Whether the invoice is locked to the given code. |
-| `require_currency` | `fn(Env, Symbol, Symbol) -> Result<(), CurrencyLockError>` | Fail unless the invoice is locked to the given code. |
-| `locked_currency` | `fn(Env, Symbol) -> Option<Symbol>` | Read the locked asset code, if any. |
+| `lock_currency` | `fn(Env, Symbol, String) -> Result<(), CurrencyLockError>` | Lock an invoice to an asset code. |
+| `assert_currency` | `fn(Env, Symbol, String) -> bool` | Whether the invoice is locked to the given code. |
+| `require_currency` | `fn(Env, Symbol, String) -> Result<(), CurrencyLockError>` | Fail unless the invoice is locked to the given code. |
+| `locked_currency` | `fn(Env, Symbol) -> Option<String>` | Read the locked asset code, if any. |
 | `is_locked` | `fn(Env, Symbol) -> bool` | Whether the invoice has a currency lock. |
 
 The first argument is the invoice identifier, the second the asset code.
@@ -27,7 +27,7 @@ The first argument is the invoice identifier, the second the asset code.
 
 ```rust
 use invoice_currency_lock::{InvoiceCurrencyLock, InvoiceCurrencyLockClient};
-use soroban_sdk::{symbol_short, Env};
+use soroban_sdk::{symbol_short, Env, String};
 
 let env = Env::default();
 env.mock_all_auths();
@@ -35,11 +35,11 @@ let contract_id = env.register(InvoiceCurrencyLock, ());
 let client = InvoiceCurrencyLockClient::new(&env, &contract_id);
 
 let invoice = symbol_short!("INV1");
-let usd = symbol_short!("USD");
+let usd = String::from_str(&env, "USD");
 
 client.lock_currency(&invoice, &usd);
 assert!(client.assert_currency(&invoice, &usd));
-assert!(!client.assert_currency(&invoice, &symbol_short!("EUR")));
+assert!(!client.assert_currency(&invoice, &String::from_str(&env, "EUR")));
 ```
 
 ## Rules
@@ -83,9 +83,8 @@ cargo test --manifest-path contracts/invoice_currency_lock/Cargo.toml
 cargo clippy --manifest-path contracts/invoice_currency_lock/Cargo.toml --all-targets -- -D warnings
 ```
 
-The crate declares its own `[workspace]`, so it is deliberately **not** listed in
-`contracts/Cargo.toml`'s workspace `members`. Building it therefore never disturbs the other
-contracts in the repo.
+The crate is listed in `contracts/Cargo.toml` and participates in the shared
+workspace checks.
 
 ## License
 

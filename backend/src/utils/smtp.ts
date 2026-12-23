@@ -3,6 +3,7 @@
  * Uses nodemailer when SMTP environment variables are configured
  */
 import nodemailer from 'nodemailer';
+import { metrics } from './metrics';
 import { escapeHtml, safeUrl, sanitizeHeader, sanitizeText } from '../email/email-templates';
 import { getConfig } from '../config/env';
 
@@ -46,6 +47,7 @@ export async function sendEmail(content: EmailContent): Promise<void> {
   const config = getSmtpConfig();
   
   if (!config) {
+    metrics.emailDeliveries.inc({ outcome: 'not_configured' });
     throw new Error('SMTP is not configured');
   }
 
@@ -60,14 +62,20 @@ export async function sendEmail(content: EmailContent): Promise<void> {
     },
   });
 
-  // Send email
-  await transporter.sendMail({
-    from: config.from,
-    to: content.to,
-    subject: content.subject,
-    text: content.text,
-    html: content.html,
-  });
+  // Send email (outcome counted; the caller still sees the original error)
+  try {
+    await transporter.sendMail({
+      from: config.from,
+      to: content.to,
+      subject: content.subject,
+      text: content.text,
+      html: content.html,
+    });
+  } catch (error) {
+    metrics.emailDeliveries.inc({ outcome: 'failed' });
+    throw error;
+  }
+  metrics.emailDeliveries.inc({ outcome: 'sent' });
 }
 
 /**

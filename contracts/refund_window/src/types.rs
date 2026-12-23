@@ -10,7 +10,10 @@ pub struct RefundWindow {
 impl RefundWindow {
     /// Build a window from the payment ledger and its length.
     pub fn new(paid_ledger: u32, window: u32) -> Self {
-        Self { paid_ledger, window }
+        Self {
+            paid_ledger,
+            window,
+        }
     }
 
     /// Whether `current_ledger` is still inside this window.

@@ -153,6 +153,27 @@ describe('typed backend config (issue #1318)', () => {
     );
   });
 
+  it('requires API_PUBLIC_URL in production when SMTP is configured', () => {
+    const smtp = {
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: '587',
+      SMTP_USER: 'user',
+      SMTP_PASS: 'pass',
+      SMTP_FROM: 'Quittance <invoices@example.com>',
+    };
+    expectConfigError(
+      { NODE_ENV: 'production', FRONTEND_URL: 'https://app.example.com', ...smtp },
+      ['API_PUBLIC_URL'],
+    );
+    const config = loadConfig({
+      NODE_ENV: 'production',
+      FRONTEND_URL: 'https://app.example.com',
+      API_PUBLIC_URL: 'https://api.example.com',
+      ...smtp,
+    });
+    expect(config.smtp).not.toBeNull();
+  });
+
   it('accepts a safe production profile', () => {
     const config = loadConfig({
       NODE_ENV: 'production',

@@ -335,7 +335,10 @@ mod tests {
             PaidStatus::Pending.message(),
             "Invoice has been issued but no payment has been confirmed."
         );
-        assert_eq!(PaidStatus::Paid.message(), "Payment confirmed on the ledger.");
+        assert_eq!(
+            PaidStatus::Paid.message(),
+            "Payment confirmed on the ledger."
+        );
         assert_eq!(
             PaidStatus::Expired.message(),
             "Settlement window elapsed without a confirmed payment."
@@ -426,11 +429,7 @@ mod tests {
 
         // Exhaustive: every non-Pending variant rejects further
         // transitions, including the already-paid case.
-        for already_terminal in [
-            PaidStatus::Paid,
-            PaidStatus::Expired,
-            PaidStatus::Cancelled,
-        ] {
+        for already_terminal in [PaidStatus::Paid, PaidStatus::Expired, PaidStatus::Cancelled] {
             assert!(
                 already_terminal.is_terminal(),
                 "{:?} must be terminal — any attempt to transition it \

@@ -1,16 +1,14 @@
-[workspace]
-
 [package]
 name = "invoice-sequence-counter"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 rust-version = "1.74"
 description = "Per-seller invoice sequence counter. Issues monotonic sequence numbers and detects collisions and out-of-order submissions."
-license = "MIT"
+license.workspace = true
 readme = "README.md"
 keywords = ["stellar", "soroban", "invoice", "sequence", "quittance"]
 categories = ["finance"]
-publish = false
+publish.workspace = true
 
 [lib]
 name = "invoice_sequence_counter"

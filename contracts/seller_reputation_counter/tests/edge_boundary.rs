@@ -1,6 +1,6 @@
 //! Edge and boundary case tests for `seller-reputation-counter`.
 
-use seller_reputation_counter::{total_invoices, success_rate, MAX_COUNT, ReputationScore};
+use seller_reputation_counter::{success_rate, total_invoices, ReputationScore, MAX_COUNT};
 
 #[test]
 fn zero_counts_initially() {

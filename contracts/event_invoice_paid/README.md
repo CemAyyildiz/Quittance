@@ -84,16 +84,7 @@ the regular public `soroban-sdk` API** — no `testutils` feature:
   so the issue #50 acceptance criterion ("Topic builder covered by
   unit tests") is met by topic-and-data-builder tests alone.
 
-The dev-dependency comment in `Cargo.toml` documents why
-`testutils` is intentionally not enabled: `soroban-sdk v22.0.0`
-hard-pins `soroban-env-host = "=22.1.0"`, and env-host 22.1.0's
-`builtin_contracts::testutils::with_test_prng` lambda is
-uncompilable against the resolved `rand 0.8` /
-`ed25519-dalek 3.x` trait graph (an upstream
-`ChaCha20Rng: ed25519_dalek::rand_core::CryptoRng` trait-bound
-mismatch). The `cargo test` failure mode is internal to
-`soroban-env-host`, so the workaround is to leave `testutils` off
-and use the regular SDK surface instead.
+`testutils` is intentionally not enabled because these tests exercise the event topic and data builders using the regular shared SDK surface; they do not need a Soroban host.
 
 ## Scope
 

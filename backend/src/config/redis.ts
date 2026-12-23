@@ -9,6 +9,7 @@
  */
 import Redis from 'ioredis';
 import { getConfig } from './env';
+import logger from '../utils/log';
 
 const config = getConfig();
 
@@ -23,11 +24,11 @@ export const redis = new Redis({
 });
 
 redis.on('connect', () => {
-  console.log('✅ Redis connected');
+  logger.info('Redis connected');
 });
 
 redis.on('error', (err) => {
-  console.error('❌ Redis error:', err);
+  logger.error('Redis error', { err });
 });
 
 export default redis;

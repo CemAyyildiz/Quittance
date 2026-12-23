@@ -32,17 +32,17 @@ export class AnchorError extends Error {
 }
 
 export interface CanonicalProofInvoice {
-  id: string;
+  id?: string;
   paymentTxHash?: string;
   paymentLedger?: number;
   /** Ledger sequence as stored on the invoice by `markAsPaid`. */
   ledger?: number;
   sellerPublicKey: string;
   payerPublicKey?: string;
-  amount: number;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
-  memo: string;
+  memo?: string;
 }
 
 function u32be(value: number): Buffer {

@@ -162,6 +162,8 @@ describe('GET /health/detail', () => {
     expect(body.endpoints).toEqual({
       health: '/api/health',
       detail: '/api/health/detail',
+      live: '/api/health/live',
+      ready: '/api/health/ready',
     });
   });
 });
