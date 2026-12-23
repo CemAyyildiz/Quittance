@@ -31,8 +31,9 @@ describe('seller wallet authentication', () => {
       .expect('Cache-Control', 'private, no-store').expect(200);
     await request(app).get('/api/auth/session').set('Authorization', `Bearer ${body.token}`)
       .expect(200, { account: client.publicKey() });
-    await request(app).post('/api/auth/token').send({ transaction: tx.toXDR() })
-      .expect(401, { code: 'CHALLENGE_ALREADY_USED' });
+    const replay = await request(app).post('/api/auth/token').send({ transaction: tx.toXDR() })
+      .expect(401);
+    expect(replay.body.code).toBe('CHALLENGE_ALREADY_USED');
   });
 
   it('rejects missing, foreign and wrong-network signatures', async () => {
@@ -59,7 +60,8 @@ describe('seller wallet authentication', () => {
   });
 
   it('requires bearer credentials and rate-limits the challenge endpoint', async () => {
-    await request(app).get('/api/auth/session').expect(401, { code: 'SESSION_REQUIRED' });
+    const missing = await request(app).get('/api/auth/session').expect(401);
+    expect(missing.body.code).toBe('SESSION_REQUIRED');
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await request(app).get('/api/auth/challenge').query({ account: 'bad' }).expect(400);
     }
