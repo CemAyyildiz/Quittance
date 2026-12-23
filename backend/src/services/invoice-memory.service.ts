@@ -16,6 +16,8 @@ import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
+import logger from '../utils/log';
+import { recordSettlement } from '../utils/metrics';
 
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave
@@ -111,7 +113,7 @@ class InvoiceMemoryService {
       expiresAt,
     });
 
-    console.log('✅ Invoice created:', invoice.id);
+    logger.info('Invoice created', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -198,7 +200,9 @@ class InvoiceMemoryService {
       throw new Error('Invoice not found');
     }
 
-    console.log('✅ Invoice marked as paid:', invoiceId);
+    logger.info('Invoice marked as paid', { invoiceId });
+    // Source (monitor / verify / simulate) comes from the async scope.
+    recordSettlement();
 
     queueInvoicePaidWebhook(invoice);
 
@@ -217,6 +221,7 @@ class InvoiceMemoryService {
     const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
+      recordSettlement();
       queueInvoicePaidWebhook(invoice);
     }
     return invoice;
@@ -419,7 +424,7 @@ class InvoiceMemoryService {
     }
 
     const updated = await storage.updateInvoice(invoiceId, updates);
-    console.log('✅ Invoice expiry extended:', invoiceId);
+    logger.info('Invoice expiry extended', { invoiceId });
     return updated;
   }
 

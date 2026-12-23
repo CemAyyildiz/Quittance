@@ -18,6 +18,7 @@ import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 import logger, { errorFields } from '../utils/log';
 import { JobRunner, type JobDefinition } from '../jobs/job-runner';
+import { metrics } from '../utils/metrics';
 import { MemoryLeadership, PostgresLeadership, type Leadership } from '../jobs/leadership';
 import { getNetworkConfig, runtime, setShutdownRequester } from './runtime';
 import { pool } from '../config/database';
@@ -98,6 +99,12 @@ export function startServer(app: Application, options: StartServerOptions): Runn
     close: async () => (await leadershipReady).close(),
   };
   const runner = new JobRunner({ leadership: lazyLeadership });
+  // Export per-job iteration counts and durations to /metrics (#1278). The
+  // runner itself stays metrics-agnostic; this listener is the only coupling.
+  runner.onRunComplete.push(({ job, durationMs, ok }) => {
+    metrics.jobRuns.inc({ job, outcome: ok ? 'ok' : 'error' });
+    metrics.jobDuration.observe({ job }, durationMs / 1000);
+  });
   for (const job of options.jobs ?? []) runner.register(job);
   runtime.runner = runner;
   runtime.shuttingDown = false;

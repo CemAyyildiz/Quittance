@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -115,7 +116,7 @@ class MemoryStorage {
     this.invoicesByMemo.set(invoice.memo, invoice.id);
     this.appendStatusEvent(invoice.id, 'CREATED');
 
-    console.log('✅ Invoice created in memory:', invoice.id);
+    logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -202,7 +203,7 @@ class MemoryStorage {
       this.appendStatusEvent(id, statusEventFor(updates.status), updates.paymentTxHash);
     }
 
-    console.log('✅ Invoice updated:', id);
+    logger.debug('Invoice updated', { invoiceId: id });
     return updated;
   }
 
@@ -343,7 +344,7 @@ class MemoryStorage {
     });
 
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired`);
+      logger.info('Marked invoices as expired', { count });
     }
 
     return count;
@@ -355,7 +356,7 @@ class MemoryStorage {
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
     this.statusHistory.clear();
-    console.log('🗑️ Memory storage cleared');
+    logger.debug('Memory storage cleared');
   }
 
   // Get size

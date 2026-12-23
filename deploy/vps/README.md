@@ -46,6 +46,8 @@ Edit `/opt/quittance/backend/.env`:
 | `FRONTEND_URL` | exact Vercel origin, no trailing slash (e.g. `https://quittance.vercel.app`) |
 | `ALLOW_SIMULATE` | `false` |
 | `QUITTANCE_SHUTDOWN_DEADLINE_MS` | optional, default `25000` (drain deadline on SIGTERM; the unit sets it) |
+| `LOG_LEVEL` | `info` (one of `debug`, `info`, `warn`, `error`, `silent`) |
+| `METRICS_TOKEN` | long random string, e.g. `openssl rand -hex 32`; leave unset to disable `/metrics` |
 
 `FRONTEND_URL` must match the browser origin of the Next.js app (CORS + payment links).
 
@@ -120,6 +122,91 @@ sudo certbot --nginx -d api.YOURDOMAIN.com
 ```
 
 Public health check: `https://api.YOURDOMAIN.com/api/health`
+
+## 6a. Logs and metrics
+
+### Logs
+
+The API writes one JSON object per line to stdout (errors to stderr), so
+`journalctl -u quittance-api -o cat | jq .` works. Every request produces one
+`"message":"request completed"` line with `requestId` (echoed in the
+`x-request-id` response header), `method`, `route` (the route pattern such as
+`/api/invoices/:id`, or `unmatched`), `status`, `durationMs`, `responseBytes`
+and `aborted: true` when the client hung up first. Secrets, Stellar secret
+seeds, bearer tokens, webhook signatures and email addresses are redacted
+before a line is written.
+
+### Scraping `/metrics`
+
+`GET /metrics` serves the Prometheus text format and requires
+`Authorization: Bearer $METRICS_TOKEN`. With `METRICS_TOKEN` unset it answers
+404, so metrics are never public by accident. Prefer scraping over the
+private network or localhost; if you scrape through nginx, keep TLS on.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: quittance-api
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/quittance-metrics-token   # contains METRICS_TOKEN
+    static_configs:
+      - targets: ['api.YOURDOMAIN.com']
+```
+
+Quick check: `curl -H "Authorization: Bearer $METRICS_TOKEN" https://api.YOURDOMAIN.com/metrics | head`
+
+Main series (labels are bounded: route patterns, status classes, operation
+names; never invoice ids, addresses or raw paths):
+
+| Metric | Labels |
+|--------|--------|
+| `quittance_http_requests_total`, `quittance_http_request_duration_seconds` | `method`, `route`, `status_class` |
+| `quittance_http_requests_aborted_total` | `method`, `route` |
+| `quittance_verify_outcomes_total` | `endpoint` (verify, partial_payment), `code` (OK or a VerifyErrorCode) |
+| `quittance_settlements_total` | `source` (verify, partial_payment, simulate, monitor, other) |
+| `quittance_upstream_request_duration_seconds`, `quittance_upstream_failures_total` | `upstream` (horizon), `operation`, `outcome` |
+| `quittance_monitor_pass_duration_seconds`, `quittance_monitor_last_pass_timestamp_seconds`, `quittance_monitor_settlement_lag_seconds`, `quittance_monitor_pass_failures_total`, `quittance_monitor_pending_invoices` | `monitor` |
+| `quittance_webhook_deliveries_total` | `outcome` (delivered, dropped, error, disabled) |
+| `quittance_email_deliveries_total` | `outcome` (sent, failed, not_configured) |
+| `quittance_store_operation_duration_seconds` | `operation`, `outcome` |
+
+Counters reset when the process restarts; use `rate()` / `increase()`.
+
+### Sample alerts
+
+```yaml
+groups:
+  - name: quittance-api
+    rules:
+      - alert: QuittanceApiDown
+        expr: up{job="quittance-api"} == 0
+        for: 2m
+      - alert: QuittanceHigh5xxRate
+        expr: |
+          sum(rate(quittance_http_requests_total{status_class="5xx"}[5m]))
+            / sum(rate(quittance_http_requests_total[5m])) > 0.05
+        for: 10m
+      - alert: QuittanceSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(quittance_http_request_duration_seconds_bucket{route!="unmatched"}[5m]))) > 2
+        for: 10m
+      - alert: QuittanceHorizonFailing
+        expr: sum(rate(quittance_upstream_failures_total{upstream="horizon"}[5m])) > 0.1
+        for: 10m
+      - alert: QuittancePaymentMonitorStalled
+        expr: time() - max(quittance_monitor_last_pass_timestamp_seconds) > 120
+        for: 5m
+      - alert: QuittanceSettlementLagHigh
+        expr: histogram_quantile(0.9, sum by (le) (rate(quittance_monitor_settlement_lag_seconds_bucket[15m]))) > 300
+        for: 15m
+      - alert: QuittanceWebhooksDropped
+        expr: increase(quittance_webhook_deliveries_total{outcome=~"dropped|error"}[30m]) > 0
+      - alert: QuittanceEmailFailures
+        expr: increase(quittance_email_deliveries_total{outcome="failed"}[30m]) > 3
+```
 
 ## 7. Wire frontend (Vercel)
 
