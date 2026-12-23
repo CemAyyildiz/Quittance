@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { mockInvoiceApi, mockStellarApi, mockHealthCheck } from './mock-api';
 import { isMockEnabled } from './api-config';
+import { getPublicConfig } from './config';
 import type * as Api from './generated/api-types';
 import type {
   HealthCheck,
@@ -15,7 +16,7 @@ export type * from './api-contract';
 // Mock API is for local development only.
 // Production/demo must use the real API (default when unset).
 const USE_MOCK_API = isMockEnabled();
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+const API_URL = getPublicConfig().apiUrl;
 
 const api = axios.create({
   baseURL: API_URL,

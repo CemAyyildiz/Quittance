@@ -1,31 +1,29 @@
 /** @type {import('next').NextConfig} */
+const { validatePublicConfig, assertValid } = require('./lib/publicConfig');
 
-/**
- * Prefer a non-localhost API URL in Vercel/production builds.
- * Dashboard env sometimes still points at localhost from early deploys;
- * Cloudflare quick-tunnel is the public HTTPS front for the VPS MVP.
- */
-function resolvePublicApiUrl() {
-  const fromEnv = process.env.NEXT_PUBLIC_API_URL;
-  const onVercel = Boolean(process.env.VERCEL);
-  const isProd = process.env.NODE_ENV === 'production' || onVercel;
-  const looksLocal =
-    !fromEnv ||
-    fromEnv.includes('localhost') ||
-    fromEnv.includes('127.0.0.1');
+// Validate the public configuration before anything is bundled. A missing or
+// unsafe value fails the build and names the variable; there is no fallback to
+// a hosted default.
+const { config, errors } = validatePublicConfig(process.env);
 
-  if (isProd && looksLocal) {
-    return 'https://insertion-followed-agencies-rejected.trycloudflare.com/api';
-  }
-
-  return fromEnv || 'http://localhost:3001/api';
-}
+// `next lint` loads this file with NODE_ENV=production but bundles nothing, so
+// it must not need a deployment's environment to run.
+const isLint = process.argv.includes('lint');
+if (!isLint) assertValid(errors, config.profile);
 
 const nextConfig = {
   reactStrictMode: true,
+  // Inline the validated, normalized values (no trailing slashes, defaults
+  // applied) so every module reads exactly what was checked here.
   env: {
-    NEXT_PUBLIC_API_URL: resolvePublicApiUrl(),
-    NEXT_PUBLIC_STELLAR_NETWORK: process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET',
+    NEXT_PUBLIC_API_URL: config.apiUrl,
+    NEXT_PUBLIC_APP_URL: config.appUrl,
+    NEXT_PUBLIC_STELLAR_NETWORK: config.network,
+    NEXT_PUBLIC_HORIZON_URL: config.horizonUrl,
+    NEXT_PUBLIC_USE_MOCK: String(config.useMock),
+    NEXT_PUBLIC_FEEDBACK_EMAIL: config.feedbackEmail,
+    NEXT_PUBLIC_APP_NAME: config.appName,
+    NEXT_PUBLIC_DEPLOY_PROFILE: config.profile,
   },
   images: {
     domains: ['localhost', 'assets.coingecko.com'],
