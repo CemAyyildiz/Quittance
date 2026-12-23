@@ -9,6 +9,7 @@
  */
 import Redis from 'ioredis';
 import dotenv from 'dotenv';
+import logger from '../utils/log';
 
 dotenv.config();
 
@@ -23,11 +24,11 @@ export const redis = new Redis({
 });
 
 redis.on('connect', () => {
-  console.log('✅ Redis connected');
+  logger.info('Redis connected');
 });
 
 redis.on('error', (err) => {
-  console.error('❌ Redis error:', err);
+  logger.error('Redis error', { err });
 });
 
 export default redis;

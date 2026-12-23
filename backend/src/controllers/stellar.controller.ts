@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import stellarService from '../services/stellar.service';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
+import logger from '../utils/log';
 
 class StellarController {
   /**
@@ -24,7 +25,7 @@ class StellarController {
         },
       });
     } catch (error: any) {
-      console.error('Get account info error:', error);
+      logger.error('Get account info error', { err: error });
       res.status(500).json({
         success: false,
         error: error.message || 'Failed to get account info',
@@ -48,7 +49,7 @@ class StellarController {
         data: payments,
       });
     } catch (error: any) {
-      console.error('Get payments error:', error);
+      logger.error('Get payments error', { err: error });
       res.status(500).json({
         success: false,
         error: error.message || 'Failed to get payments',
@@ -70,7 +71,7 @@ class StellarController {
         data: transaction,
       });
     } catch (error: any) {
-      console.error('Get transaction error:', error);
+      logger.error('Get transaction error', { err: error });
       res.status(500).json({
         success: false,
         error: error.message || 'Failed to get transaction',
@@ -105,7 +106,7 @@ class StellarController {
         },
       });
     } catch (error: any) {
-      console.error('Verify payment error:', error);
+      logger.error('Verify payment error', { err: error });
       res.status(500).json({
         success: false,
         error: error.message || 'Failed to verify payment',

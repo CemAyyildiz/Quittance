@@ -7,6 +7,7 @@
  */
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
+import logger from '../utils/log';
 
 dotenv.config();
 
@@ -19,7 +20,7 @@ export const pool = new Pool({
 });
 
 pool.on('error', (err) => {
-  console.error('Unexpected database error:', err);
+  logger.error('Unexpected database error', { err });
   process.exit(-1);
 });
 
@@ -27,7 +28,8 @@ export const query = async (text: string, params?: any[]) => {
   const start = Date.now();
   const res = await pool.query(text, params);
   const duration = Date.now() - start;
-  console.log('Executed query', { text, duration, rows: res.rowCount });
+  // debug: query text only (never parameters), off at the default level.
+  logger.debug('Executed query', { text, durationMs: duration, rows: res.rowCount });
   return res;
 };
 

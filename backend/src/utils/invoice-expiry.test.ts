@@ -160,7 +160,8 @@ describe('runExpirySweep', () => {
   });
 
   it('swallows a failing sweep so a background timer cannot kill the server', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Failures are logged through the structured logger (stderr), not console.
+    const consoleError = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 
     await expect(
       runExpirySweep({
