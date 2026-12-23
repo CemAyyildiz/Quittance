@@ -52,12 +52,15 @@ export type StatusEventStatus =
   | 'VOIDED'
   | 'REFUNDED'
   | 'EXPIRED'
-  | 'UNCOLLECTIBLE';
+  | 'UNCOLLECTIBLE'
+  | 'EMAIL_SENT';
 
 export interface StatusEvent {
   status: StatusEventStatus;
   at: Date;
   txHash?: string;
+  /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  detail?: string;
 }
 
 function statusEventFor(
@@ -158,6 +161,7 @@ class MemoryStorage {
     status: StatusEventStatus,
     txHash?: string,
     at: Date = new Date(),
+    detail?: string,
   ): StatusEvent | undefined {
     if (!this.invoices.has(invoiceId)) return undefined;
 
@@ -167,6 +171,7 @@ class MemoryStorage {
       last &&
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
+      (last.detail ?? undefined) === (detail ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -176,6 +181,7 @@ class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(detail ? { detail } : {}),
     };
     events.push(event);
     this.statusHistory.set(invoiceId, events);

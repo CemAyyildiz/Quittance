@@ -101,3 +101,52 @@ SELECT
 FROM invoices
 GROUP BY seller_public_key, asset_code;
 
+
+-- Outbound email outbox (issue #1261). The API also creates these tables on
+-- first use (backend/src/email/outbox-store.ts).
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id UUID PRIMARY KEY,
+  dedupe_key TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  seller_public_key TEXT NOT NULL,
+  template TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  content_version TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  text_body TEXT NOT NULL,
+  html_body TEXT NOT NULL,
+  headers JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  not_before TIMESTAMPTZ NOT NULL,
+  next_attempt_at TIMESTAMPTZ NOT NULL,
+  lease_until TIMESTAMPTZ,
+  last_error TEXT,
+  cancel_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  sent_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS email_outbox_dedupe_live
+  ON email_outbox (dedupe_key) WHERE status IN ('queued', 'sending', 'sent');
+CREATE INDEX IF NOT EXISTS email_outbox_due
+  ON email_outbox (next_attempt_at) WHERE status IN ('queued', 'sending');
+CREATE INDEX IF NOT EXISTS email_outbox_invoice ON email_outbox (invoice_id);
+CREATE INDEX IF NOT EXISTS email_outbox_seller_created ON email_outbox (seller_public_key, created_at);
+
+CREATE TABLE IF NOT EXISTS email_suppressions (
+  seller_public_key TEXT NOT NULL,
+  email TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (seller_public_key, email)
+);
+
+CREATE TABLE IF NOT EXISTS email_preferences (
+  seller_public_key TEXT PRIMARY KEY,
+  receipt_on_paid BOOLEAN NOT NULL DEFAULT false,
+  notify_seller_on_paid BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL
+);
