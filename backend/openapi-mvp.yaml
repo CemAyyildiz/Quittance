@@ -432,6 +432,112 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/invoices/{id}/proof.pdf:
+    get:
+      summary: Proof PDF rendered from the stored invoice
+      description: |
+        Paid or refunded invoices only. Access for the owning seller
+        (`sellerPublicKey`) or through a signed `token` from
+        `POST /api/invoices/{id}/proof-link`. Identical invoice state yields
+        byte-identical files; the SHA-256 is returned in `X-Content-SHA256`,
+        `Repr-Digest` and the strong `ETag`.
+      operationId: getProofPdf
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sellerPublicKey
+          in: query
+          schema:
+            type: string
+        - name: token
+          in: query
+          schema:
+            type: string
+        - name: includeCustomerEmail
+          in: query
+          description: Seller only; ignored for signed links.
+          schema:
+            type: string
+            enum: ["true", "1"]
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The PDF
+          headers:
+            ETag:
+              schema:
+                type: string
+            X-Content-SHA256:
+              schema:
+                type: string
+            X-Proof-Digest:
+              description: Receipt digest (Quittance/ReceiptHash/v1/STELLAR)
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: Not modified (If-None-Match matched)
+        "403":
+          description: PROOF_FORBIDDEN or PROOF_LINK_INVALID
+        "404":
+          description: Invoice not found
+        "409":
+          description: PROOF_NOT_AVAILABLE (not paid, or a simulated payment)
+        "410":
+          description: PROOF_LINK_EXPIRED
+        "503":
+          description: PROOF_RENDER_BUSY or PROOF_RENDER_TIMEOUT, with Retry-After
+
+  /api/invoices/{id}/proof-link:
+    post:
+      summary: Signed, expiring proof link for the payer (owning seller)
+      operationId: createProofLink
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sellerPublicKey]
+              properties:
+                sellerPublicKey:
+                  type: string
+                ttlSeconds:
+                  type: number
+                  minimum: 60
+                  description: Default 7 days, capped at 30 days.
+      responses:
+        "201":
+          description: "`{ token, path, url?, expiresAt }`; `url` is set when API_PUBLIC_URL is configured"
+        "400":
+          description: INVALID_TTL
+        "403":
+          description: PROOF_FORBIDDEN
+        "404":
+          description: Invoice not found
+        "409":
+          description: PROOF_NOT_AVAILABLE
+
   /api/invoices/{id}/simulate-payment:
     post:
       summary: Simulate a payment (dev only)
