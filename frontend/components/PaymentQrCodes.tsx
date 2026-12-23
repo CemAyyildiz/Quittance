@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import QRCodeDisplay from '@/components/QRCodeDisplay';
 
 export interface PaymentQrCodesProps {
@@ -23,22 +25,22 @@ export default function PaymentQrCodes({
     <div className="space-y-8">
       <div>
         <h3 className="text-sm font-medium text-gray-700 text-center mb-3">
-          Payment link
+          {t('ui.payment.link.d6a195')}
         </h3>
         <p className="text-xs text-gray-500 text-center mb-4 max-w-sm mx-auto">
-          Opens the Quittance pay page in a browser. Share this URL with your client.
+          {t('ui.opens.the.quittance.pay.page.in.a.browser.share.fe1fa5')}
         </p>
-        <QRCodeDisplay value={paymentUrl} size={size} />
+        <QRCodeDisplay value={paymentUrl} size={size} label="payment link" />
       </div>
 
       <div className="border-t pt-8">
         <h3 className="text-sm font-medium text-gray-700 text-center mb-3">
-          SEP-0007 wallet payment
+          {t('ui.sep.0007.wallet.payment.7f2053')}
         </h3>
         <p className="text-xs text-gray-500 text-center mb-4 max-w-sm mx-auto">
-          Scan with a Stellar wallet that supports SEP-0007 to pre-fill destination, amount, asset, and memo.
+          {t('ui.scan.with.a.stellar.wallet.that.supports.sep.000.ca351d')}
         </p>
-        <QRCodeDisplay value={stellarPaymentUri} size={size} />
+        <QRCodeDisplay value={stellarPaymentUri} size={size} label="SEP-0007 wallet payment URI" />
       </div>
     </div>
   );

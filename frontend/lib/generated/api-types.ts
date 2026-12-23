@@ -659,6 +659,37 @@ export interface ImportInvoicesOperation {
   };
 }
 
+export type LookupInvoicesBody = {
+  /** Seller whose invoices are searched. */
+  sellerPublicKey: string;
+  /** Transaction hashes (64 hex characters). */
+  txHashes: string[];
+};
+/** POST /api/invoices/lookup: Map transaction hashes to the seller's own invoices */
+export type LookupInvoicesResponse = {
+  success: true;
+  data: Record<string, {
+    invoiceId: string;
+    invoiceNumber: string;
+  }>;
+};
+export interface LookupInvoicesOperation {
+  method: "post";
+  path: "/api/invoices/lookup";
+  body: LookupInvoicesBody;
+  responses: {
+    200: {
+      success: true;
+      data: Record<string, {
+        invoiceId: string;
+        invoiceNumber: string;
+      }>;
+    };
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
 export type GetInvoiceStatsQuery = {
   /** Stellar public key (G...) of the seller. */
   sellerPublicKey: string;
@@ -1270,6 +1301,7 @@ export interface Operations {
   exportInvoices: ExportInvoicesOperation;
   exportInvoicesCsv: ExportInvoicesCsvOperation;
   importInvoices: ImportInvoicesOperation;
+  lookupInvoices: LookupInvoicesOperation;
   getInvoiceStats: GetInvoiceStatsOperation;
   getInvoice: GetInvoiceOperation;
   anchorInvoice: AnchorInvoiceOperation;

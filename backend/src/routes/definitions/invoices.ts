@@ -277,6 +277,27 @@ const csvExportBase = {
   },
 };
 
+export const lookupInvoices = defineRoute({
+  method: 'post',
+  path: '/api/invoices/lookup',
+  operationId: 'lookupInvoices',
+  summary: "Map transaction hashes to the seller's own invoices",
+  description:
+    'Hashes that are malformed, unknown or belong to another seller are left out of the result. At most 100 hashes per request.',
+  tags: TAGS,
+  body: z.object({
+    sellerPublicKey: z.string().meta({ description: 'Seller whose invoices are searched.', example: EXAMPLE_SELLER }),
+    txHashes: z.array(z.string()).meta({ description: 'Transaction hashes (64 hex characters).', example: [EXAMPLE_TX_HASH] }),
+  }),
+  responses: {
+    200: {
+      description: 'Matching invoices keyed by transaction hash.',
+      schema: success(z.record(z.string(), z.object({ invoiceId: z.string(), invoiceNumber: z.string() }))),
+    },
+    ...errors(400, 500),
+  },
+});
+
 export const exportInvoicesCsv = defineRoute({
   ...csvExportBase,
   path: '/api/invoices/export.csv',

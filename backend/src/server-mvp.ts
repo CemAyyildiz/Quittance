@@ -485,6 +485,46 @@ registerRoute(app, defs.invoices.exportInvoices, async (req: Request, res: Respo
     });
   }
 });
+// Map transaction hashes to the seller's own invoices in one call (#1270).
+// Seller identity follows the existing MVP pattern (sellerPublicKey in the
+// body, as on the partial-payment and anchor routes); hashes belonging to
+// another seller return nothing, so the response never leaks across sellers.
+const MAX_LOOKUP_HASHES = 100;
+registerRoute(app, defs.invoices.lookupInvoices, async (req: Request, res: Response) => {
+  const { sellerPublicKey, txHashes } = req.body ?? {};
+  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, error: 'Invalid sellerPublicKey' });
+  }
+  if (!Array.isArray(txHashes) || txHashes.length === 0) {
+    return res.status(400).json({ success: false, error: 'txHashes must be a non-empty array' });
+  }
+  if (txHashes.length > MAX_LOOKUP_HASHES) {
+    return res.status(400).json({
+      success: false,
+      error: `txHashes is limited to ${MAX_LOOKUP_HASHES} hashes per request`,
+    });
+  }
+  try {
+    const data: Record<string, { invoiceId: string; invoiceNumber: string }> = {};
+    for (const hash of new Set(txHashes)) {
+      if (typeof hash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(hash)) continue;
+      const invoice = (await invoiceService.getInvoiceByTxHash(hash))
+        ?? (await invoiceService.getInvoiceByTxHash(hash.toLowerCase()));
+      if (!invoice) continue;
+      if (invoice.sellerPublicKey.toLowerCase() !== seller.data.toLowerCase()) continue;
+      const dto = mapInvoiceDTO(invoice as any, { includePrivateContacts: false });
+      data[hash] = {
+        invoiceId: invoice.id,
+        invoiceNumber: (dto as any).invoiceNumber?.trim() || invoice.id,
+      };
+    }
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: 'Failed to look up invoices' });
+  }
+});
+
 registerRoute(app, defs.invoices.exportInvoicesCsv, handleInvoiceCsvExport);
 registerRoute(app, defs.invoices.exportInvoicesCsvAlias, handleInvoiceCsvExport);
 

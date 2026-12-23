@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { FormEvent, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -20,7 +22,7 @@ export default function FeedbackPage() {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!rating || !message.trim()) {
-      toast.error('Please rate the product and leave a short note');
+      toast.error(t('ui.please.rate.the.product.and.leave.a.short.note.63f2b2'));
       return;
     }
 
@@ -52,11 +54,11 @@ export default function FeedbackPage() {
         const subject = encodeURIComponent(`Quittance feedback (${rating})`);
         const body = encodeURIComponent(detail);
         window.location.href = `mailto:${FEEDBACK_EMAIL}?subject=${subject}&body=${body}`;
-        toast.success('Opening email to send feedback');
+        toast.success(t('ui.opening.email.to.send.feedback.dbc77c'));
       } else {
         const url = `${GITHUB_FEEDBACK_URL}&body=${encodeURIComponent(detail)}`;
         window.open(url, '_blank', 'noopener,noreferrer');
-        toast.success('Opening GitHub to file feedback');
+        toast.success(t('ui.opening.github.to.file.feedback.7f89cf'));
       }
 
       setMessage('');
@@ -72,24 +74,23 @@ export default function FeedbackPage() {
       <header className="border-b border-[var(--line)] bg-white/80 backdrop-blur">
         <div className="max-w-2xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
           <Link href="/" className="font-display text-2xl text-[var(--ink)]">
-            Quittance
+            {t('ui.quittance.4488b8')}
           </Link>
           <Link href="/" className="text-sm text-[var(--muted)] hover:text-[var(--ink)]">
-            Back
+            {t('ui.back.b52b36')}
           </Link>
         </div>
       </header>
 
       <main className="max-w-2xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
-        <h1 className="font-display text-4xl sm:text-5xl text-[var(--ink)]">Feedback</h1>
+        <h1 className="font-display text-4xl sm:text-5xl text-[var(--ink)]">{t('ui.feedback.c8d767')}</h1>
         <p className="mt-3 text-[var(--muted)] leading-relaxed max-w-lg">
-          Tell us what worked after you created or paid an invoice. Short notes help us ship a
-          clearer proof workflow.
+          {t('ui.tell.us.what.worked.after.you.created.or.paid.an.02d905')}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-10 space-y-6">
           <fieldset>
-            <legend className="text-sm font-medium text-[var(--ink)]">How useful was Quittance?</legend>
+            <legend className="text-sm font-medium text-[var(--ink)]">{t('ui.how.useful.was.quittance.5b71ec')}</legend>
             <div className="mt-3 flex flex-wrap gap-2">
               {(
                 [
@@ -118,12 +119,12 @@ export default function FeedbackPage() {
               onChange={(e) => setWalletUsed(e.target.checked)}
               className="mt-1"
             />
-            <span>I connected Freighter and completed a wallet action (create or pay).</span>
+            <span>{t('ui.i.connected.freighter.and.completed.a.wallet.act.a84f4a')}</span>
           </label>
 
           <div>
             <label htmlFor="feedback-message" className="text-sm font-medium text-[var(--ink)]">
-              What should we improve?
+              {t('ui.what.should.we.improve.1f1b61')}
             </label>
             <textarea
               id="feedback-message"
@@ -131,7 +132,7 @@ export default function FeedbackPage() {
               onChange={(e) => setMessage(e.target.value)}
               rows={5}
               maxLength={2000}
-              placeholder="e.g. Proof download was clear, but verifying payment felt slow…"
+              placeholder={t('ui.e.g.proof.download.was.clear.but.verifying.payme.f3789c')}
               className="mt-2 w-full rounded-md border border-[var(--line)] bg-white px-3 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]"
               required
             />
@@ -142,8 +143,7 @@ export default function FeedbackPage() {
           </button>
 
           <p className="text-xs text-[var(--muted)]">
-            Opens email (if configured) or a GitHub issue. A copy is also saved in this browser for
-            the owner to summarize in EVIDENCE.md.
+            {t('ui.opens.email.if.configured.or.a.github.issue.a.co.12d336')}
           </p>
         </form>
       </main>
