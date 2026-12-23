@@ -7,34 +7,34 @@ together; this contract records which invoices belong to which batch and enforce
 how many invoices a single batch may hold.
 
 The crate is **not** wired into the frontend, backend, or any other contract in this repo. It
-ships and is tested entirely on its own, matching how most existing crates under `contracts/`
-are structured (standalone `Cargo.toml`, not a member of the root workspace).
+remains independently usable as a focused primitive and is tested as part of the shared
+`contracts/` Cargo workspace.
 
 ## What it does
 
 | Function | Signature | Meaning |
 |----------|-----------|---------|
-| `start_batch` | `fn(Env, Vec<Symbol>, u32) -> Result<Symbol, BatchError>` | Group invoice ids into a batch and return the batch id. |
-| `batch_invoices` | `fn(Env, Symbol) -> Vec<Symbol>` | Read the invoices grouped under a batch (empty when unknown). |
+| `start_batch` | `fn(Env, Vec<String>, u32) -> Result<Symbol, BatchError>` | Group invoice ids into a batch and return the batch id. |
+| `batch_invoices` | `fn(Env, Symbol) -> Vec<String>` | Read the invoices grouped under a batch (empty when unknown). |
 | `batch_size` | `fn(Env, Symbol) -> u32` | Read the invoice count of a batch (0 when unknown). |
-| `is_in_batch` | `fn(Env, Symbol, Symbol) -> bool` | Whether an invoice is grouped under a batch. |
+| `is_in_batch` | `fn(Env, Symbol, String) -> bool` | Whether an invoice is grouped under a batch. |
 | `total_batches` | `fn(Env) -> u32` | How many distinct batches have been started. |
 
 ### Example
 
 ```rust
 use settlement_batch_id::{SettlementBatchId, SettlementBatchIdClient};
-use soroban_sdk::{symbol_short, vec, Env};
+use soroban_sdk::{vec, Env, String};
 
 let env = Env::default();
 env.mock_all_auths();
 let contract_id = env.register(SettlementBatchId, ());
 let client = SettlementBatchIdClient::new(&env, &contract_id);
 
-let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV2")];
+let invoices = vec![&env, String::from_str(&env, "INV1"), String::from_str(&env, "INV2")];
 let batch_id = client.start_batch(&invoices, &5);
 
-assert!(client.is_in_batch(&batch_id, &symbol_short!("INV1")));
+assert!(client.is_in_batch(&batch_id, &String::from_str(&env, "INV1")));
 assert_eq!(client.batch_size(&batch_id), 2);
 ```
 
@@ -44,13 +44,14 @@ assert_eq!(client.batch_size(&batch_id), 2);
 2. **Bounded** — the batch may not hold more invoices than `max_size`.
 3. **No duplicates** — an invoice id appears at most once in a batch.
 4. **Bounded cap** — `max_size` is at least 1 and at most `MAX_BATCH_SIZE` (10).
+5. **Valid identifiers** — invoice ids contain 1–32 ASCII letters, digits, or underscores.
 
 ## Batch ids
 
 The batch id is derived from the batch contents, not from a counter:
 
 1. The invoice ids are sorted, so the order they are supplied in does not matter.
-2. They are joined with a `|` separator, which cannot occur inside a `Symbol`, so
+2. They are joined with a `|` separator, which is excluded from valid invoice ids, so
    `["A", "BC"]` and `["AB", "C"]` hash differently.
 3. The joined bytes are hashed with SHA-256, and the first 16 hex characters of the digest are
    rendered as the id, prefixed with `B` — for example `B3f8a1c0d2e4b5a6`.
@@ -70,6 +71,7 @@ Two consequences follow:
 | `BatchError::MaxSizeTooLarge` | `3` | Maximum batch size exceeds the supported limit. |
 | `BatchError::BatchTooLarge` | `4` | Batch contains more invoices than its maximum size. |
 | `BatchError::DuplicateInvoice` | `5` | The same invoice id cannot appear twice in one batch. |
+| `BatchError::InvalidInvoiceId` | `6` | Invoice ids must be 1–32 ASCII letters, digits, or underscores. |
 
 Each variant carries a stable `#[repr(u32)]` discriminant, and `message()` returns a stable
 English description for off-chain tooling.
@@ -94,9 +96,8 @@ cargo test --manifest-path contracts/settlement_batch_id/Cargo.toml
 cargo clippy --manifest-path contracts/settlement_batch_id/Cargo.toml --all-targets -- -D warnings
 ```
 
-The crate declares its own `[workspace]`, so it is deliberately **not** listed in
-`contracts/Cargo.toml`'s workspace `members`. Building it therefore never disturbs the other
-contracts in the repo.
+The crate is listed in `contracts/Cargo.toml` and participates in the shared
+workspace checks.
 
 ## License
 

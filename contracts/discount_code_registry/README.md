@@ -8,10 +8,11 @@ still in force and that a use remains, then increments the counter. The same
 code cannot be registered twice. Unknown, expired, and exhausted codes come
 back as errors.
 
-This crate is **not** wired into the Next.js / Express MVP demos in this PR. It
-is the registry primitive that a future invoice flow can call into. It is pure
-Rust: it does not depend on `soroban-sdk`, it is not compiled to Soroban
-WASM, and it is not a member of the `contracts/` workspace.
+This crate is **not** wired into the Next.js / Express MVP demos. It is the
+registry primitive that a future invoice flow can call into. It is pure Rust:
+it does not depend on `soroban-sdk` and is not compiled to Soroban WASM. It is
+a member of the `contracts/` workspace, so its tests and lint checks run with
+the rest of the Rust crates.
 
 ## What it does
 
