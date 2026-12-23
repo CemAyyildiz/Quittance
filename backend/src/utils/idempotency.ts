@@ -12,6 +12,7 @@
 import { amountToStroops } from './amount-compare';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
 import { BoundedMap } from './bounded-map';
+import { getConfig } from '../config/env';
 
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 export const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
@@ -102,8 +103,7 @@ interface InFlightEntry {
 // limit; each lives until its own TTL and, at the cap, the oldest goes first.
 // In-flight entries stay in a plain Map: evicting one would let a retry
 // create a second invoice. They are removed as soon as the create settles.
-const IDEMPOTENCY_MAX_KEYS = Number(process.env.IDEMPOTENCY_MAX_KEYS || 50_000);
-const completed = new BoundedMap<string, CompletedEntry>(IDEMPOTENCY_MAX_KEYS, DEFAULT_TTL_MS);
+const completed = new BoundedMap<string, CompletedEntry>(getConfig().idempotencyMaxKeys, DEFAULT_TTL_MS);
 const inFlight = new Map<string, InFlightEntry>();
 
 function scopeOf(sellerPublicKey: string, key: string): string {

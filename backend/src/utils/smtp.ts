@@ -5,6 +5,7 @@
 import nodemailer from 'nodemailer';
 import { metrics } from './metrics';
 import { escapeHtml, safeUrl, sanitizeHeader, sanitizeText } from '../email/email-templates';
+import { getConfig } from '../config/env';
 
 export interface SmtpConfig {
   host: string;
@@ -27,24 +28,8 @@ export interface EmailContent {
  * Returns null if SMTP is not configured
  */
 export function getSmtpConfig(): SmtpConfig | null {
-  const host = process.env.SMTP_HOST;
-  const port = process.env.SMTP_PORT;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  const from = process.env.SMTP_FROM;
-
-  if (!host || !port || !user || !pass || !from) {
-    return null;
-  }
-
-  return {
-    host,
-    port: parseInt(port, 10),
-    secure: process.env.SMTP_SECURE === 'true',
-    user,
-    pass,
-    from,
-  };
+  const smtp = getConfig().smtp;
+  return smtp ? { ...smtp } : null;
 }
 
 /**

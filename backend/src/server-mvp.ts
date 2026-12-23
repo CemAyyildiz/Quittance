@@ -2,7 +2,6 @@ import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import cors from 'cors';
 import { createHash, timingSafeEqual } from 'crypto';
-import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import { securityHeaders } from './middleware/security-headers';
 import { lookupIssuerDomain, IssuerDomainError } from './utils/stellar-toml';
@@ -81,6 +80,7 @@ import { SorobanRpcClient } from './services/soroban-rpc-client';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { STELLAR_NETWORK } from './config/stellar';
+import { getConfig } from './config/env';
 import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
@@ -93,11 +93,10 @@ import {
   parseIdempotencyKey,
 } from './utils/idempotency';
 
-// Load environment variables
-dotenv.config();
+const config = getConfig();
 
 const app: Application = express();
-const PORT = process.env.PORT || 3001;
+const PORT = config.port;
 
 // Behind a reverse proxy (deploy/vps/nginx-quittance-api.conf), set
 // TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
@@ -110,8 +109,8 @@ if (process.env.TRUST_PROXY) {
     raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
   );
 }
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
-const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
+const FRONTEND_URL = config.frontendUrl;
+const ALLOW_SIMULATE = config.allowSimulate;
 
 /** Map invoices through the DTO helper with the configured Stellar network. */
 function toInvoiceDTO(
@@ -2011,7 +2010,7 @@ app.use((req: Request, res: Response) => {
 // (never at import time), and skipped under test so supertest can import the
 // app without binding a port or starting jobs. startServer() owns the job
 // runner, readiness and graceful shutdown (issue #1279).
-if (process.env.NODE_ENV !== 'test') {
+if (!config.testMode && config.nodeEnv !== 'test') {
   // With Postgres, several API instances may serve one database: fan events
   // out between them so a stream on one instance sees changes made on another.
   const stopFanout = process.env.DATABASE_URL
@@ -2025,7 +2024,7 @@ if (process.env.NODE_ENV !== 'test') {
     : async () => undefined;
 
   // The outbox worker sends queued email in the background.
-  getEmailOutbox().start();
+  getEmailOutbox().start(config.email.workerIntervalMs);
 
   startServer(app, {
     port: PORT,

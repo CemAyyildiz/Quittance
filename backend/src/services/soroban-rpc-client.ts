@@ -1,4 +1,5 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
+import { getConfig } from '../config/env';
 
 const DEFAULT_RPC_URL = 'https://soroban-testnet.stellar.org';
 
@@ -23,7 +24,7 @@ export interface GetEventsResponse {
  */
 export class SorobanRpcClient {
   constructor(
-    private readonly url: string = process.env.SOROBAN_RPC_URL?.trim() || DEFAULT_RPC_URL,
+    private readonly url: string = getConfig().sorobanRpcUrl || DEFAULT_RPC_URL,
   ) {}
 
   async getEvents(params: {

@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { getConfig } from '../config/env';
 
 /** Canonical domain separator shared with contracts/invoice_key. */
 export const INVOICE_KEY_DOMAIN = 'Quittance/InvoiceKey/v1';
@@ -13,7 +14,7 @@ export type InvoiceKeyNetwork = keyof typeof INVOICE_KEY_NETWORKS;
 
 /** Resolve a network label (TESTNET / PUBLIC) like the DTO does. */
 export function resolveInvoiceKeyNetwork(network?: string | null): InvoiceKeyNetwork {
-  return (network || process.env.STELLAR_NETWORK)?.trim().toUpperCase() === 'PUBLIC'
+  return (network || getConfig().stellarNetwork)?.trim().toUpperCase() === 'PUBLIC'
     ? 'PUBLIC'
     : 'TESTNET';
 }

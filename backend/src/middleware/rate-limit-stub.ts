@@ -36,6 +36,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
+import { getConfig } from '../config/env';
 import { BoundedMap } from '../utils/bounded-map';
 import logger from '../utils/log';
 
@@ -58,8 +59,7 @@ export interface RateLimitOptions {
 // Each entry lives until its own window ends, so a long window is never cut
 // short. The cap bounds memory when many distinct clients arrive; at the cap
 // expired counters go first, then the oldest.
-const RATE_LIMIT_MAX_KEYS = Number(process.env.RATE_LIMIT_MAX_KEYS || 50_000);
-const store = new BoundedMap<string, RateLimitEntry>(RATE_LIMIT_MAX_KEYS, 60_000);
+const store = new BoundedMap<string, RateLimitEntry>(getConfig().rateLimitMaxKeys, 60_000);
 
 /** Clears all rate-limit counters (for tests). */
 export function clearRateLimitStore(): void {
@@ -113,16 +113,14 @@ function resolveSellerLimitOptions(options: RateLimitOptions = {}): {
   windowMs: number;
   maxRequests: number;
 } {
-  const windowMs =
-    options.windowMs ??
-    Number(process.env.SELLER_RATE_LIMIT_WINDOW_MS || 60_000);
-  const maxRequests =
-    options.maxRequests ?? Number(process.env.SELLER_RATE_LIMIT_MAX || 60);
+  const config = getConfig();
+  const windowMs = options.windowMs ?? config.sellerRateLimitWindowMs;
+  const maxRequests = options.maxRequests ?? config.sellerRateLimitMax;
   return { windowMs, maxRequests };
 }
 
 function sellerLimitsEnabled(): boolean {
-  return process.env.SELLER_RATE_LIMIT_ENABLED !== 'false';
+  return getConfig().sellerRateLimitEnabled;
 }
 
 // ── Middleware factory ───────────────────────────────────────────────────────
@@ -156,7 +154,7 @@ export function rateLimitStub(options: RateLimitOptions = {}) {
  * demo UX unchanged by default.
  */
 export function rateLimitIfEnabled(options?: RateLimitOptions) {
-  const enabled = process.env.RATE_LIMIT_ENABLED === 'true';
+  const enabled = getConfig().rateLimitEnabled;
 
   if (!enabled) {
     return (_req: Request, _res: Response, next: NextFunction): void => next();
