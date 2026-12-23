@@ -1013,7 +1013,7 @@ registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Respon
 
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).
-app.get('/api/recurring/subscriptions', async (req: Request, res: Response) => {
+registerRoute(app, defs.recurring.listRecurringSubscriptions, async (req: Request, res: Response) => {
   try {
     const sellerPublicKey = req.query.sellerPublicKey;
     if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
@@ -1025,10 +1025,10 @@ app.get('/api/recurring/subscriptions', async (req: Request, res: Response) => {
     const data = await recurringIndexingService.listSellerSubscriptions(sellerPublicKey);
     return res.json({ success: true, data });
   } catch (error: any) {
-    console.error('List recurring subscriptions error:', error);
+    logger.error('List recurring subscriptions error', errorFields(error));
     return res.status(500).json({
       success: false,
-      error: error.message || 'Failed to list recurring subscriptions',
+      error: 'Failed to list recurring subscriptions',
     });
   }
 });
@@ -1048,7 +1048,7 @@ function hasRecurringSyncToken(req: Request): boolean {
   return given.length > 0 && timingSafeEqual(a, b);
 }
 
-app.post('/api/recurring/sync', async (req: Request, res: Response) => {
+registerRoute(app, defs.recurring.syncRecurringCharges, async (req: Request, res: Response) => {
   try {
     if (!hasRecurringSyncToken(req)) {
       return res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -1073,7 +1073,7 @@ app.post('/api/recurring/sync', async (req: Request, res: Response) => {
     const result = await service.syncFromRpc({ contractId, startLedger, limit: pageLimit });
     return res.json({ success: true, data: result });
   } catch (error: any) {
-    console.error('Sync recurring charges error:', error);
+    logger.error('Sync recurring charges error', errorFields(error));
     return res.status(500).json({
       success: false,
       error: 'Failed to sync recurring charges',
