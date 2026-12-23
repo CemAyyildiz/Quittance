@@ -186,9 +186,11 @@ export function startServer(app: Application, options: StartServerOptions): Runn
     for (const signal of ['SIGTERM', 'SIGINT'] as const) {
       on(signal, () => {
         if (shutdownPromise) {
-          // Second signal: the operator really wants us gone.
-          logger.warn('Second signal during shutdown; exiting immediately', { signal });
-          exit(1);
+          // Deliberately NOT a force-exit: under `npm run`/tsx with systemd's
+          // default KillMode=control-group the node process receives SIGTERM
+          // both from systemd and relayed by its wrapper, and a "second signal
+          // kills" rule would skip the drain. The drain deadline bounds us.
+          logger.warn('Signal received while already shutting down; ignoring', { signal });
           return;
         }
         void shutdown(signal, 0);
