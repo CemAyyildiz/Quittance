@@ -6,7 +6,8 @@ After=network.target
 Type=simple
 WorkingDirectory=/opt/quittance/backend
 EnvironmentFile=/opt/quittance/backend/.env
-ExecStart=/usr/bin/npm run start:mvp
+# Same compiled entrypoint as `npm start` and the Render blueprint.
+ExecStart=/usr/bin/node --enable-source-maps dist/server-mvp.js
 Restart=always
 RestartSec=5
 User=quittance

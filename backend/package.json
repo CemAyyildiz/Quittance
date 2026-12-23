@@ -2,13 +2,18 @@
   "name": "quittance-backend",
   "version": "1.0.0",
   "description": "Stellar-based invoice system backend",
-  "main": "dist/server.js",
+  "main": "dist/server-mvp.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "dev:mvp": "tsx watch src/server-mvp.ts",
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "start:mvp": "tsx src/server-mvp.ts",
+    "dev:legacy": "tsx watch src/server.ts",
+    "generate": "node scripts/generate-runtime-files.mjs",
+    "generate:check": "node scripts/generate-runtime-files.mjs --check",
+    "prebuild": "npm run generate",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --enable-source-maps dist/server-mvp.js",
+    "start:mvp": "npm start",
+    "start:legacy": "node --enable-source-maps dist/server.js",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "test": "vitest run",
@@ -36,7 +41,6 @@
     "nodemailer": "^10.6.1",
     "pg": "^8.11.3",
     "qrcode": "^1.5.3",
-    "tsx": "^4.7.1",
     "uuid": "^9.0.1",
     "zod": "^4.4.3"
   },
@@ -51,6 +55,7 @@
     "@types/uuid": "^9.0.8",
     "esbuild": "^0.28.2",
     "supertest": "^7.3.2",
+    "tsx": "^4.7.1",
     "typescript": "^5.3.3",
     "vitest": "^4.1.10"
   }

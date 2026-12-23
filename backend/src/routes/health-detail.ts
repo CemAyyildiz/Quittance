@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import { VERSION } from '../generated/build-info';
 
 const router = Router();
 
@@ -29,7 +30,7 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
 
   const base = {
     service: 'Quittance API',
-    version: '1.0.0',
+    version: VERSION,
     network: networkIsValid ? normalizedNetwork : 'INVALID',
     networkStatus: networkIsValid ? 'configured' : 'invalid',
     horizonStatus: horizonUrlConfigured ? 'configured' : 'not configured',

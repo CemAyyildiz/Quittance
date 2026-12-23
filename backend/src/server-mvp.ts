@@ -3,6 +3,7 @@ import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import { VERSION } from './generated/build-info';
 import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
@@ -113,7 +114,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 app.get('/', (req: Request, res: Response) => {
   res.json({
     name: 'Quittance API (MVP)',
-    version: '1.0.0',
+    version: VERSION,
     status: 'running',
     mode: 'in-memory',
     documentation: '/api/health',
@@ -130,6 +131,7 @@ app.get('/api/health', (req: Request, res: Response) => {
     status: 'ok',
     timestamp: new Date().toISOString(),
     service: 'Quittance API',
+    version: VERSION,
     mode: 'MVP - In-Memory Storage (Dynamic Seller)',
     message: 'Each user uses their own wallet for payments',
     smtp: isSmtpConfigured(),
