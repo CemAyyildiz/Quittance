@@ -2,6 +2,7 @@ import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'http';
 import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
+import { recordedPayment } from './stellar-horizon-fixtures';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
@@ -89,9 +90,15 @@ describe('muxed seller invoice', () => {
   it('accepts a matching muxed destination reported by Horizon', async () => {
     const { body } = await create(SELLER_MUXED);
     const invoice = body.data.invoice;
-    getTransaction.mockResolvedValue(horizonPayment(invoice.memo, {
-      to_muxed: SELLER_MUXED,
-      to_muxed_id: '42',
+    getTransaction.mockResolvedValue(recordedPayment('muxed-payment', {
+      memo: invoice.memo,
+      payer: PAYER,
+      seller: SELLER,
+      amount: '1.5000000',
+      destination: {
+        to_muxed: SELLER_MUXED,
+        to_muxed_id: '42',
+      },
     }));
     const verified = await call('POST', `/api/invoices/${invoice.id}/verify`, { txHash: TX_HASH });
     expect(verified.status).toBe(200);

@@ -167,7 +167,9 @@ mod tests {
 
     #[test]
     fn validate_seller_accepts_valid() {
-        assert!(validate_seller("GA7YNBW5CBTZBB64JUTNQPJNKXKYQD3JPP3WJQX4VPOZ5A3WJ5E7V7V7").is_ok());
+        assert!(
+            validate_seller("GA7YNBW5CBTZBB64JUTNQPJNKXKYQD3JPP3WJQX4VPOZ5A3WJ5E7V7V7").is_ok()
+        );
         assert!(validate_seller("TEST_SELLER").is_ok());
     }
 
@@ -207,7 +209,13 @@ mod tests {
         let err2 = err;
         let err3 = err;
         assert_eq!(err2, err3);
-        assert_eq!(ReputationError::InvalidSeller, ReputationError::InvalidSeller);
-        assert_ne!(ReputationError::InvalidSeller, ReputationError::InternalError);
+        assert_eq!(
+            ReputationError::InvalidSeller,
+            ReputationError::InvalidSeller
+        );
+        assert_ne!(
+            ReputationError::InvalidSeller,
+            ReputationError::InternalError
+        );
     }
 }

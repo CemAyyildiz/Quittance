@@ -42,7 +42,8 @@ describe('MVP duplicate invoice', () => {
       description: 'Monthly design work',
       customerName: 'Ada',
       customerEmail: 'ada@example.com',
-      lineItems: [{ description: 'Design', amount: 12.5 }],
+      // Current line-item shape: the response contract (openapi-contract) checks it.
+      lineItems: [{ label: 'Design', quantity: 1, unitPrice: 12.5 }],
     });
     memoryStorage.markAsPaid(source.id, 'a'.repeat(64), OTHER_SELLER, { ledger: 1 });
 

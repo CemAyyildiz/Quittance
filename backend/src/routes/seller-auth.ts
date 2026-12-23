@@ -1,8 +1,14 @@
 import { Router } from 'express';
 import { StrKey } from '@stellar/stellar-sdk';
 import { rateLimitStub } from '../middleware/rate-limit-stub';
+import { registerMountedRoute } from './define-route';
+import { getAuthChallenge, exchangeAuthToken, getAuthSession } from './definitions/auth';
 import { requireSellerSession } from '../middleware/seller-session';
 import { issueChallenge, issueSellerToken, verifyChallenge, type AuthConfig } from '../services/auth.service';
+
+const MOUNT = '/api/auth';
+
+const fail = (code: string, error: string) => ({ success: false as const, code, error });
 
 export function createSellerAuthRouter(config: AuthConfig | undefined) {
   const router = Router();
@@ -14,12 +20,12 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
     next();
   });
 
-  router.get('/challenge', limiter, (req, res) => {
-    if (!config) return res.status(503).json({ code: 'AUTH_UNAVAILABLE' });
+  registerMountedRoute(router, MOUNT, getAuthChallenge, limiter, (req, res) => {
+    if (!config) return res.status(503).json(fail('AUTH_UNAVAILABLE', 'Seller sign-in is not configured'));
     const account = req.query.account;
     if (typeof account !== 'string' || !StrKey.isValidEd25519PublicKey(account) ||
         account === config.signer.publicKey()) {
-      return res.status(400).json({ code: 'INVALID_ACCOUNT' });
+      return res.status(400).json(fail('INVALID_ACCOUNT', 'account must be a Stellar public key'));
     }
     return res.json({
       transaction: issueChallenge(config, account),
@@ -27,11 +33,11 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
     });
   });
 
-  router.post('/token', limiter, (req, res) => {
-    if (!config) return res.status(503).json({ code: 'AUTH_UNAVAILABLE' });
+  registerMountedRoute(router, MOUNT, exchangeAuthToken, limiter, (req, res) => {
+    if (!config) return res.status(503).json(fail('AUTH_UNAVAILABLE', 'Seller sign-in is not configured'));
     const transaction = req.body?.transaction;
     if (typeof transaction !== 'string' || transaction.length > 4096) {
-      return res.status(400).json({ code: 'INVALID_CHALLENGE' });
+      return res.status(400).json(fail('INVALID_CHALLENGE', 'transaction must be a signed challenge envelope'));
     }
     try {
       const challenge = verifyChallenge(config, transaction);
@@ -40,18 +46,18 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
         if (expiry <= now) consumed.delete(id);
       }
       if (consumed.has(challenge.id)) {
-        return res.status(401).json({ code: 'CHALLENGE_ALREADY_USED' });
+        return res.status(401).json(fail('CHALLENGE_ALREADY_USED', 'This challenge was already exchanged'));
       }
-      if (consumed.size >= 10_000) return res.status(503).json({ code: 'AUTH_BUSY' });
+      if (consumed.size >= 10_000) return res.status(503).json(fail('AUTH_BUSY', 'Too many sign-ins in progress; try again shortly'));
       const session = issueSellerToken(config, challenge.account, now);
       consumed.set(challenge.id, challenge.expiresAt);
       return res.json({ token: session.token, expiresAt: session.expiresAt });
     } catch {
-      return res.status(401).json({ code: 'INVALID_CHALLENGE' });
+      return res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
     }
   });
 
-  router.get('/session', requireSellerSession(config), (req, res) => {
+  registerMountedRoute(router, MOUNT, getAuthSession, requireSellerSession(config), (req, res) => {
     res.json({ account: req.sellerAccount });
   });
 

@@ -60,6 +60,9 @@ impl BatchConfig {
         if max_total < 0 {
             return Err(BatchError::InvalidMaxTotal);
         }
-        Ok(Self { max_count, max_total })
+        Ok(Self {
+            max_count,
+            max_total,
+        })
     }
 }

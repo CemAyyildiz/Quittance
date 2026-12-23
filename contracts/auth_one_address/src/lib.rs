@@ -1,6 +1,6 @@
 #![no_std]
 
-use soroban_sdk::{contract, contractimpl, Address, Env};
+use soroban_sdk::{contract, contractimpl, Address};
 
 /// Minimal demo contract: a no-op method gated behind single-Address authorization.
 ///
@@ -26,7 +26,7 @@ impl AuthOneAddress {
     /// // 2. Sign with the user's key via Freighter / wallet SDK
     /// // 3. Submit — the contract verifies require_auth on-chain
     /// ```
-    pub fn noop(env: Env, user: Address) {
+    pub fn noop(user: Address) {
         // Require that `user` has authorized this contract call.
         // Panics with `AuthorizationError` if the transaction
         // envelope does not contain a valid signed authorization
@@ -48,7 +48,7 @@ mod test {
 
     /// Helper: register the contract and return a typed client handle.
     fn setup(env: &Env) -> AuthOneAddressClient<'static> {
-        let contract_id = env.register_contract(None, AuthOneAddress);
+        let contract_id = env.register(AuthOneAddress, ());
         AuthOneAddressClient::new(env, &contract_id)
     }
 
@@ -85,7 +85,7 @@ mod test {
     #[should_panic(expected = "Error(Auth")]
     fn noop_with_unauthorized_caller_panics() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, AuthOneAddress);
+        let contract_id = env.register(AuthOneAddress, ());
         let client = AuthOneAddressClient::new(&env, &contract_id);
         let authorized = Address::generate(&env);
         let user = Address::generate(&env);
