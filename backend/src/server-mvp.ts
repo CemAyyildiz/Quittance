@@ -63,6 +63,7 @@ import {
   getAnchorContractId,
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
+import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
@@ -195,13 +196,23 @@ async function buildCreateInvoiceResponse(invoice: any) {
     invoice.assetIssuer
   );
 
-  return {
+  const response: any = {
     invoice: toInvoiceDTO(invoice, { includePrivateContacts: true }),
     paymentUrl,
     qrCode: qrCodeDataUrl,
     stellarQrCode,
     stellarPaymentUri,
   };
+
+  // Include payee split info if this is an escrow invoice
+  if (invoice.payees && invoice.payees.length > 0) {
+    response.payees = invoice.payees.map((p: any) => ({
+      address: p.address,
+      bps: p.bps,
+    }));
+  }
+
+  return response;
 }
 
 // Create invoice (per-seller rate limit on by default).
@@ -226,6 +237,7 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
         amount: validatedData.amount,
         assetCode: validatedData.assetCode,
         assetIssuer: validatedData.assetIssuer,
+        payees: validatedData.payees,
       });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
@@ -888,6 +900,9 @@ app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) =>
     return res.status(500).json({ success: false, error: error.message || 'Failed to compute digest' });
   }
 });
+
+// Server-rendered proof PDF and signed payer links (issue #1262).
+registerProofPdfRoutes(app, { getInvoice: (id) => invoiceService.getInvoiceById(id) });
 
 // Validate a proposed digest BEFORE the wallet is asked to sign anything.
 // The frontend calls this with the digest it intends to submit on chain.

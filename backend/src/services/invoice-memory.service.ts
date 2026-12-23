@@ -1,4 +1,5 @@
 // Invoice service with in-memory storage
+import { invalidateProofPdf } from '../pdf/proof-cache';
 import {
   MAX_MEMO_GENERATION_ATTEMPTS,
   MemoError,
@@ -120,6 +121,7 @@ class InvoiceMemoryService {
       customerName: input.customerName,
       customerEmail: input.customerEmail,
       expiresAt,
+      ...(input.payees && input.payees.length > 0 ? { payees: input.payees } : {}),
     });
 
     console.log('✅ Invoice created:', invoice.id);
@@ -243,6 +245,8 @@ class InvoiceMemoryService {
     }
     const updated = await storage.markAsRefunded(invoiceId, refundTxHash, { ledger, refundedAt });
     if (!updated) throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
+    // A cached proof no longer shows the refund.
+    invalidateProofPdf(invoiceId);
     return updated;
   }
 
@@ -564,6 +568,8 @@ class InvoiceMemoryService {
     if (!updated) {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
+    // A cached proof no longer shows the anchor.
+    invalidateProofPdf(invoiceId);
     return updated;
   }
 
