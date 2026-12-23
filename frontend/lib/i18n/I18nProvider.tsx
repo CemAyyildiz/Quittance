@@ -34,6 +34,8 @@ export default function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocale] = useState<Locale>('en');
 
   useEffect(() => {
+    // Pseudo-locales are a development and test aid only.
+    if (process.env.NODE_ENV === 'production') return;
     try {
       const param = new URLSearchParams(window.location.search).get('lang');
       if (param !== null) {
