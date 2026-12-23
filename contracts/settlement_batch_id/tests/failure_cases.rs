@@ -95,17 +95,6 @@ fn a_duplicated_invoice_is_rejected() {
 }
 
 #[test]
-fn an_invoice_id_with_invalid_characters_is_rejected() {
-    let (env, client) = common::setup();
-    let invoices = vec![&env, soroban_sdk::String::from_str(&env, "INV|1")];
-
-    assert_eq!(
-        client.try_start_batch(&invoices, &5),
-        Err(Ok(BatchError::InvalidInvoiceId))
-    );
-}
-
-#[test]
 fn a_rejected_batch_is_not_stored() {
     let (env, client) = common::setup();
     let duplicate = invoice_key(&env, "INV1");

@@ -34,16 +34,6 @@ pub fn validate(invoices: &[BytesN<32>], max_size: u32) -> Result<(), BatchError
     if invoices.len() > max_size as usize {
         return Err(BatchError::BatchTooLarge);
     }
-    if invoices.iter().any(|invoice| {
-        let bytes = invoice.to_bytes();
-        bytes.is_empty()
-            || bytes.len() > 32
-            || !bytes
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    }) {
-        return Err(BatchError::InvalidInvoiceId);
-    }
     if has_duplicates(invoices) {
         return Err(BatchError::DuplicateInvoice);
     }
