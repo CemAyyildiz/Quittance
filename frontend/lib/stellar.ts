@@ -8,16 +8,17 @@ import {
   getNetworkDetails,
 } from '@stellar/freighter-api';
 import { hasAssetTrustline } from './assets';
+import { getPublicConfig } from './config';
+import {
+  createHorizonPaymentSource,
+  getSharedAccountStreamManager,
+  type AccountStreamManager,
+} from './account-stream-manager';
 import { amountToStroops } from './formatStroops';
 import { findPathQuotes, isPathQuoteFailure, isQuoteStale, pathSendMax, RequotePathPayment, type PathQuote } from './pathPayment';
 
 // Network configuration
-const STELLAR_NETWORK = process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET';
-const HORIZON_URL =
-  process.env.NEXT_PUBLIC_HORIZON_URL ||
-  (STELLAR_NETWORK === 'TESTNET'
-    ? 'https://horizon-testnet.stellar.org'
-    : 'https://horizon.stellar.org');
+const { network: STELLAR_NETWORK, horizonUrl: HORIZON_URL } = getPublicConfig();
 
 export const NETWORK_PASSPHRASE =
   STELLAR_NETWORK === 'TESTNET'
@@ -26,6 +27,10 @@ export const NETWORK_PASSPHRASE =
 
 export const server = new StellarSdk.Horizon.Server(HORIZON_URL);
 
+/** The app-wide payments stream manager (one Horizon stream per account). */
+export const getAccountStreams = (): AccountStreamManager =>
+  getSharedAccountStreamManager(() => createHorizonPaymentSource(server));
+
 const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 
 /** XLM a single-operation payment needs to cover the base network fee. */
@@ -33,12 +38,7 @@ export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
 
 export type WalletNetwork = 'TESTNET' | 'PUBLIC' | 'UNKNOWN';
 
-export const getConfiguredNetwork = (): 'TESTNET' | 'PUBLIC' =>
-  (process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET')
-    .trim()
-    .toUpperCase() === 'PUBLIC'
-    ? 'PUBLIC'
-    : 'TESTNET';
+export const getConfiguredNetwork = (): 'TESTNET' | 'PUBLIC' => getPublicConfig().network;
 
 export const isTestnetNetwork = (): boolean => getConfiguredNetwork() === 'TESTNET';
 
@@ -478,22 +478,11 @@ export const streamPayments = (
   publicKey: string,
   onPayment: (payment: any) => void
 ) => {
-  const closeHandler = server
-    .payments()
-    .forAccount(publicKey)
-    .cursor('now')
-    .stream({
-      onmessage: (payment: any) => {
-        if (payment.type === 'payment') {
-          onPayment(payment);
-        }
-      },
-      onerror: (error: any) => {
-        console.error('Payment stream error:', error);
-      },
-    });
-
-  return closeHandler;
+  // Shares the account's stream; resumes from the last record after a drop.
+  return getAccountStreams().subscribe(publicKey, {
+    filter: { direction: 'any', types: ['payment'] },
+    onPayment: (event) => onPayment(event.record),
+  });
 };
 
 /**

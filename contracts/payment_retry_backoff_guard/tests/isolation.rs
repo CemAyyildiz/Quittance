@@ -1,6 +1,4 @@
-use payment_retry_backoff_guard::{
-    PaymentRetryBackoffGuard, PaymentRetryBackoffGuardClient,
-};
+use payment_retry_backoff_guard::{PaymentRetryBackoffGuard, PaymentRetryBackoffGuardClient};
 use soroban_sdk::{symbol_short, Env};
 
 #[test]

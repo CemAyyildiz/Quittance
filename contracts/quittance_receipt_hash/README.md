@@ -9,8 +9,8 @@ two different hashes. The encoding is documented in detail so that a Soroban
 contract can recompute the same hash on-chain.
 
 The crate also ships the `QuittanceAnchor` Soroban contract, which stores that
-digest together with the invoice id in instance storage (see
-[On-chain anchoring](#on-chain-anchoring)).
+digest together with the invoice id, one persistent ledger entry per
+`(seller, invoice_id)` (see [On-chain anchoring](#on-chain-anchoring)).
 
 This crate is **not** wired into the Next.js / Express MVP demos in this PR.
 
@@ -160,41 +160,161 @@ This is also asserted by `tests/stability.rs::pinned_canonical_sample_hash`.
 If you re-run `cargo run --example canonical_sample` in a working Rust
 environment, you should see this exact hex.
 
-## Tests
-
-```bash
-cargo test
-```
-
-The integration tests in `tests/` cover:
-
-- **Stability** - identical inputs always produce the same hash.
-- **Domain separation** - changing only the domain changes the hash.
-- **Field independence** - changing exactly one field changes the hash.
-- **Edge cases** - native vs non-native asset, `None` vs `Some("")` memo,
-  empty vs present invoice id, all-optional-fields-missing.
-
 ## On-chain anchoring
 
 The same crate also defines the Soroban contract that writes the record for a
 paid invoice (`src/anchor.rs`): the invoice id plus the canonical 32-byte
-digest. [`QuittanceAnchor`] exposes:
+digest. `QuittanceAnchor` exposes:
 
 ```text
 anchor(env, seller: Address, invoice_id: String, digest: Bytes) -> Result<(), AnchorError>
-get_anchor(env, invoice_id: String) -> Option<ReceiptAnchor>
+get_anchor(env, seller: Address, invoice_id: String) -> Option<ReceiptAnchor>
 ```
 
 The seller's address authorizes the `anchor` host-function call — the backend
-never holds a signing key. The digest must be exactly 32 bytes, and a second
-anchor for the same invoice is rejected with `AnchorError::AlreadyAnchored`.
-The record is written to Soroban **instance storage** keyed by invoice id, with
-its TTL extended to roughly 90 days on every write and read, so it persists
-beyond the invocation that created it. The backend recomputes the digest and
-checks the paid invoice before the wallet is asked to sign (rejecting unpaid
-invoices and mismatched digests off chain, where it can see invoice state), and
-stores the anchoring transaction hash on the invoice; the payer's proof page is
-unaffected.
+never holds a signing key. `get_anchor` needs no authorization. The digest must
+be exactly 32 bytes (`AnchorError::InvalidDigest` otherwise, nothing written),
+and a second anchor by the same seller for the same invoice is rejected with
+`AnchorError::AlreadyAnchored`, leaving the first record unchanged.
+
+Storage layout (changed in #1277):
+
+- **Keyed by `(seller, invoice_id)`** (`DataKey::Anchor(Address, String)`).
+  Records used to be keyed by invoice id only, so any address could anchor
+  another seller's invoice id first and block the real seller for good. Now a
+  write can only occupy the caller's own slot; two sellers may anchor the same
+  invoice id independently. `get_anchor` therefore takes the seller too.
+  `ReceiptAnchor` itself (invoice id + digest) is unchanged on the wire.
+- **One persistent entry per record.** Records used to live in instance
+  storage, a single entry loaded on every invocation, so every call got more
+  expensive as anchors accumulated and the entry would eventually hit the size
+  limit. Each record is now its own persistent entry with its own TTL,
+  extended to ~90 days (`TTL_EXTEND_TO`) on write and on any successful read
+  that finds it below ~30 days (`TTL_THRESHOLD`). The contract instance, now a
+  small fixed-size entry, is bumped on the same calls so the contract stays
+  live while it is used.
+- Reads never change a stored record. Their only side effect is that TTL
+  extension (a footprint/rent change, not a value change).
+
+The backend recomputes the digest and checks the paid invoice before the
+wallet is asked to sign (rejecting unpaid invoices and mismatched digests off
+chain, where it can see invoice state), and stores the anchoring transaction
+hash on the invoice; the payer's proof page is unaffected. Nothing in the
+backend or frontend calls `get_anchor`.
+
+## Tests
+
+```bash
+cargo test                      # everything below, on stable
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+```
+
+| File | What it checks |
+|------|----------------|
+| `tests/stability.rs`, `domain_separation.rs`, `field_changes.rs`, `edge_cases.rs` | Hash stability, domain separation, field independence, optional-field edge cases. |
+| `src/anchor.rs` (unit) | Basic anchor/read flow, persistent (not instance) storage, a second seller cannot block an invoice id. |
+| `tests/anchor_model.rs` | Stateful property test: random `anchor` / `get_anchor` sequences over 3 sellers x 4 invoice ids (incl. the empty id) and digests of length 32, 0, 31, 33, 64 and random, against a `BTreeMap` model. After every step the whole contract state must equal the model: write-once per `(seller, invoice)`, seller isolation (also with every op on one shared invoice id), invalid digests write nothing, reads change no record. |
+| `tests/anchor_auth.rs` | Authorization without `mock_all_auths`: no auth, a different signer, or the seller signing different args all fail and write nothing; the seller's exact auth succeeds and `env.auths()` is exactly one `anchor(seller, invoice_id, digest)` entry with no sub-invocations; `get_anchor` needs no auth. |
+| `tests/anchor_ttl.rs` | Ledger-sequence manipulation: TTLs after a write, a read above the threshold leaves the TTL alone, a read below it bumps back to the full TTL without changing the record, a miss bumps nothing, archived-entry behaviour (see Known limitations). |
+| `tests/anchor_edge_cases.rs` | Empty invoice id; the longest invoice id that fits (128 bytes) and ids beyond it. |
+| `tests/budget.rs` | Resource budget snapshot (below). |
+| `tests/fuzz_invariants.rs` | The fuzz targets' invariants as bounded proptests, so stable CI runs them. |
+
+`tests/common/mod.rs` holds the shared harness: a `StateMachine` trait and
+driver (real contract + reference model, invariants after every step), the
+shared proptest config, and an `AnchorHarness` with fixed actor pools. An
+escrow model test can implement the same trait once the escrow contract
+exists (see Known limitations).
+
+### Property tests: case count and replaying a failure
+
+- `PROPTEST_CASES` sets the number of cases per property (default **64**; CI
+  uses 256).
+- Every run picks a seed (or takes `PROPTEST_RNG_SEED`) and prints it with a
+  ready-made replay command; the test harness shows that line when a test
+  fails, next to proptest's shrunk minimal failing input:
+
+  ```text
+  proptest: cases=256 seed=1734950000123456789
+    replay with: PROPTEST_RNG_SEED=1734950000123456789 PROPTEST_CASES=256 cargo test --test anchor_model
+  ```
+
+- Failing inputs are also saved to `tests/<test>.proptest-regressions` and
+  replayed first on the next run; commit that file to keep the regression.
+
+### Resource budget snapshot
+
+`tests/budget.rs` measures `env.cost_estimate().resources()` for `anchor`
+(success and `AlreadyAnchored`) and `get_anchor` (hit and miss) and compares
+them with the committed `test_snapshots/budget.json`:
+
+- **Entry counts** (disk/memory read entries, write entries) must match
+  **exactly**. They are structural: any change means the contract touches a
+  different set of ledger entries — the kind of regression this crate just
+  fixed (every call loading every anchor) — so it always needs a review.
+- **CPU instructions, memory bytes and read/write bytes** may grow by up to
+  **10% or a small absolute slack** (2 000 instructions, 512 memory bytes,
+  16 ledger bytes), whichever is larger, so an SDK/host patch release that
+  re-tunes cost models does not fail CI. More growth fails the test.
+- Figures that shrink pass and print a note.
+
+After an intended change, regenerate and commit the snapshot:
+
+```bash
+UPDATE_BUDGET_SNAPSHOT=1 cargo test --test budget
+```
+
+The contract is registered natively in tests, so Wasm VM costs are not
+included; the figures track the host work the contract itself asks for.
+
+### Fuzzing
+
+`fuzz/` is a standard cargo-fuzz crate (its own `[workspace]`), needing a
+nightly toolchain and `cargo install cargo-fuzz`. Targets:
+
+- `decode_anchor_args` — arbitrary invoice id + hex string into
+  `ReceiptAnchor::new`: never panics; `Ok` exactly for 64 hex digits, with a
+  32-byte digest whose `digest_hex()` is the input lowercased.
+- `digest_encoding` — arbitrary receipt fields via `ReceiptFieldsBuilder`:
+  `compute` / `compute_hex` never panic, are deterministic, give 64 lowercase
+  hex chars, and two different domain separators give different digests.
+
+The invariants live in `fuzz/src/invariants.rs`; `tests/fuzz_invariants.rs`
+includes that same file, so stable CI checks them on every push. Hand-made
+seeds are in `fuzz/corpus/<target>/seed-*`. Pass a scratch directory first so
+new corpus entries do not land in the repo:
+
+```bash
+cargo +nightly fuzz run decode_anchor_args /tmp/corpus-decode fuzz/corpus/decode_anchor_args -- -max_total_time=30
+cargo +nightly fuzz run digest_encoding    /tmp/corpus-digest fuzz/corpus/digest_encoding    -- -max_total_time=30
+```
+
+`.github/workflows/contracts-fuzz.yml` runs both targets weekly and on manual
+dispatch for 10 minutes each.
+
+## Known limitations
+
+- **Archived anchors.** An anchor nobody reads for ~90 days is archived (not
+  deleted). Since Protocol 23 a transaction that touches an archived entry
+  restores it automatically when the entry is in its footprint (simulation
+  adds it, and the transaction pays the restore fee); soroban-sdk 25's test
+  host emulates this. So reading an archived anchor returns the original
+  record (and bumps it back to the full TTL), and anchoring the same
+  `(seller, invoice_id)` again still fails with `AlreadyAnchored` — archival
+  never reopens the slot. A client that submits without simulating, or a
+  network before Protocol 23, needs a `RestoreFootprint` operation for the
+  key (`DataKey::anchor(seller, invoice_id)`) first.
+- **Invoice ids are not validated.** The empty id is accepted and is
+  write-once like any other. Ids longer than **128 bytes** make the storage
+  key exceed the network's 250-byte contract-data key limit: the invocation
+  fails with `Error(Budget, ExceededLimit)` rather than an `AnchorError`, and
+  nothing is committed. Quittance ids are 36-byte UUIDs.
+- **Escrow tests are blocked on #1248.** The escrow parts of #1277
+  (escrow state-machine model, amounts at the upper bound, a misbehaving
+  token contract) need the `invoice_escrow` contract from #1248, which is not
+  in this repository yet. The `StateMachine` harness in `tests/common` is
+  ready for that test.
 
 ## Out of scope (this PR)
 

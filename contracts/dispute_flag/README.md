@@ -52,5 +52,5 @@ cargo clippy --manifest-path contracts/dispute_flag/Cargo.toml --all-targets -- 
 cargo build --manifest-path contracts/dispute_flag/Cargo.toml --target wasm32v1-none --release
 ```
 
-The final command requires the `wasm32v1-none` Rust target. This crate has
-its own `[workspace]` declaration and is not a member of `contracts/Cargo.toml`.
+The final command requires the `wasm32v1-none` target installed by the
+shared `contracts/rust-toolchain.toml`. This crate is a member of the workspace.

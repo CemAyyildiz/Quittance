@@ -88,12 +88,7 @@ pub fn topic(env: &Env) -> Symbol {
 ///
 /// Off-chain consumers can subscribe to a specific invoice id, seller,
 /// or payer by matching the corresponding topic position.
-pub fn topics(
-    env: &Env,
-    invoice_id: &String,
-    seller: &Address,
-    payer: &Address,
-) -> Vec<Val> {
+pub fn topics(env: &Env, invoice_id: &String, seller: &Address, payer: &Address) -> Vec<Val> {
     Vec::from_array(
         env,
         [
@@ -134,6 +129,7 @@ pub fn data(env: &Env, amount: i128, asset: &Address, created_at: u64) -> Val {
 /// silently misroutes off-chain indexers. Callers should pass the
 /// **invoice creator** as `seller` and the **invoice funder** as
 /// `payer`, matching the dashboard's wallet roles.
+#[allow(deprecated)]
 pub fn publish(
     env: &Env,
     invoice_id: &String,

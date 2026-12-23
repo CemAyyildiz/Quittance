@@ -14,6 +14,9 @@ on:
       - '.github/workflows/backend-build.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build and start from an isolated copy of backend/

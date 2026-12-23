@@ -48,7 +48,8 @@ jobs:
 
       - name: Smoke test (read-only root, non-root user, health)
         run: |
-          docker run -d --name api --read-only --tmpfs /tmp -p 3001:3001 quittance-api:ci
+          docker run -d --name api --read-only --tmpfs /tmp -p 3001:3001 \
+            -e FRONTEND_URL=https://app.example.com quittance-api:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3001/api/health; then ok=1; break; fi
             sleep 1
@@ -59,7 +60,7 @@ jobs:
           test "$(docker inspect --format '{{.State.ExitCode}}' api)" = 0
 
       - name: Scan for vulnerabilities (fails on HIGH/CRITICAL with a fix)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: quittance-api:ci
           severity: HIGH,CRITICAL
@@ -67,7 +68,7 @@ jobs:
           exit-code: '1'
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: quittance-api:ci
           format: spdx-json

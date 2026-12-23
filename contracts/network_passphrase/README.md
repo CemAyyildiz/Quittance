@@ -38,7 +38,7 @@ dedicated passphrase contract has two advantages:
 ```sh
 cd contracts/network_passphrase
 cargo test
-cargo build --target wasm32-unknown-unknown --release
+cargo build --target wasm32v1-none --release
 ```
 
 ## Scope guard
