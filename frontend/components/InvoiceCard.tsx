@@ -9,7 +9,7 @@ import { copyToClipboard } from '@/lib/utils';
 import { toast } from 'sonner';
 import AssetLogo from './AssetLogo';
 import MemoChip from './MemoChip';
-import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
+import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '@/lib/export';
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { invoiceApi } from '@/lib/api';
 import { useWalletStore } from '@/lib/store';
@@ -66,9 +66,16 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
     }
   };
 
-  const handleDownloadPDF = () => {
-    openInvoicePDF({ ...invoice, sellerPublicKey: invoice.sellerPublicKey ?? '' });
-    toast.success('Opening payment proof');
+  const handleDownloadPDF = async () => {
+    try {
+      await openInvoicePDF(
+        { ...invoice, sellerPublicKey: invoice.sellerPublicKey ?? '' },
+        { sellerPublicKey: publicKey },
+      );
+      toast.success('Payment proof downloaded');
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
   };
 
   const openMailto = () => {

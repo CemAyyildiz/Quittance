@@ -6,8 +6,8 @@ The contract checks that payee shares sum to exactly 10_000 basis points, then
 divides the amount. Integer division can leave a remainder; that remainder is
 added to the last payee so the shares add back to the original amount.
 
-This crate is standalone. It is not a member of the contracts workspace and it
-is not called by the Quittance frontend or backend.
+This crate is part of the shared `contracts/` workspace and is not called by
+the Quittance frontend or backend.
 
 ## What it does
 

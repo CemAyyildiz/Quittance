@@ -1,6 +1,8 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
+import invoiceEvents from '../events/invoice-event-bus';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -42,6 +44,13 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+  /** Set when this invoice was created by indexing a recurring charge event. */
+  recurringSubscriptionId?: string;
+  recurringPeriod?: number;
+  /** Proof of the on-chain recurring charge (usually the charge tx hash). */
+  recurringProof?: string;
+  /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
+  payees?: Array<{ address: string; bps: number }>;
 }
 
 export type StatusEventStatus =
@@ -109,19 +118,24 @@ export class MemoryStorage {
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
-      createdAt: new Date(),
+      createdAt: data.createdAt ? new Date(data.createdAt) : new Date(),
+      recurringSubscriptionId: data.recurringSubscriptionId,
+      recurringPeriod: data.recurringPeriod,
+      recurringProof: data.recurringProof,
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
     this.invoices.set(invoice.id, invoice);
     this.invoicesByMemo.set(invoice.memo, invoice.id);
     this.appendStatusEvent(invoice.id, 'CREATED');
+    invoiceEvents.publish('created', invoice);
 
-    console.log('✅ Invoice created in memory:', invoice.id);
+    logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -238,8 +252,9 @@ export class MemoryStorage {
       const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
       this.appendStatusEvent(id, statusEventFor(updated.status), hash);
     }
+    invoiceEvents.publishChange(invoice, updated);
 
-    console.log('✅ Invoice updated:', id);
+    logger.debug('Invoice updated', { invoiceId: id });
     return updated;
   }
 
@@ -323,6 +338,19 @@ export class MemoryStorage {
     return invoice;
   }
 
+  /**
+   * Move one invoice from PENDING to EXPIRED if, and only if, it is still
+   * pending and past due. Read routes call this for the invoices they return
+   * instead of sweeping the whole store on every request.
+   */
+  expireInvoice(id: string, now: Date = new Date()): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING' || !(invoice.expiresAt < now)) {
+      return invoice;
+    }
+    return this.updateInvoice(id, { status: 'EXPIRED' });
+  }
+
   markUncollectible(id: string): Invoice | undefined {
     const invoice = this.invoices.get(id);
     if (!invoice || invoice.status !== 'PENDING') return invoice;
@@ -375,12 +403,13 @@ export class MemoryStorage {
       if (invoice.status === 'PENDING' && invoice.expiresAt < now) {
         invoice.status = 'EXPIRED';
         this.appendStatusEvent(invoice.id, 'EXPIRED');
+        invoiceEvents.publish('expired', invoice);
         count++;
       }
     });
 
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired`);
+      logger.info('Marked invoices as expired', { count });
     }
 
     return count;
@@ -392,7 +421,7 @@ export class MemoryStorage {
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
     this.statusHistory.clear();
-    console.log('🗑️ Memory storage cleared');
+    logger.debug('Memory storage cleared');
   }
 
   // Get size

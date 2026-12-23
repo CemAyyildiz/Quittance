@@ -5,6 +5,8 @@ import memoryStorage from './memory-storage';
 import type { StatusEvent, StatusEventStatus } from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
+import logger from '../utils/log';
+import { instrumentStore } from '../utils/metrics';
 
 export interface InvoiceStore {
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
@@ -38,6 +40,8 @@ export interface InvoiceStore {
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
   getStats(sellerPublicKey: string): Promise<any> | any;
   markExpiredInvoices(): Promise<number> | number;
+  /** Expire one invoice if it is still pending and past due; returns it either way. */
+  expireInvoice(id: string): Promise<any> | any;
   /**
    * Append one lifecycle event. Optional: a backend without an append-only
    * history table simply does not implement it.
@@ -72,21 +76,21 @@ export async function getStorage(): Promise<InvoiceStore> {
     try {
       // Test the connection
       await pool.query('SELECT 1');
-      console.log('✅ Postgres connection established');
-      storageInstance = postgresStorage;
-      return postgresStorage;
+      logger.info('Postgres connection established');
+      // Every store call is timed in one place (quittance_store_operation_duration_seconds).
+      storageInstance = instrumentStore(postgresStorage as InvoiceStore);
+      return storageInstance;
     } catch (error: any) {
-      console.error('❌ Failed to connect to Postgres:', error.message);
-      console.error('DATABASE_URL is set but database is unavailable');
+      logger.error('DATABASE_URL is set but the database is unavailable', { err: error });
       throw new Error(
         `DATABASE_URL is set but database connection failed: ${error.message}`
       );
     }
   } else {
     // No DATABASE_URL - use memory storage
-    console.log('💾 Using in-memory storage (DATABASE_URL not set)');
-    storageInstance = memoryStorage;
-    return memoryStorage;
+    logger.info('Using in-memory storage (DATABASE_URL not set)');
+    storageInstance = instrumentStore(memoryStorage as InvoiceStore);
+    return storageInstance;
   }
 }
 

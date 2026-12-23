@@ -17,7 +17,9 @@ pub fn record_payment(
         return Err(PaymentError::PaidExceedsTotal);
     }
 
-    let new_paid = paid_so_far.checked_add(new_payment).ok_or(PaymentError::Overpayment)?;
+    let new_paid = paid_so_far
+        .checked_add(new_payment)
+        .ok_or(PaymentError::Overpayment)?;
     if new_paid > total {
         return Err(PaymentError::Overpayment);
     }
