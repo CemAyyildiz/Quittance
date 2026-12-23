@@ -14,11 +14,7 @@ pub struct DisputeEvidenceHashStore;
 #[contractimpl]
 impl DisputeEvidenceHashStore {
     /// Store the first evidence hash for a dispute.
-    pub fn commit_evidence(
-        env: Env,
-        dispute_id: Symbol,
-        hash: BytesN<32>,
-    ) -> Result<(), Error> {
+    pub fn commit_evidence(env: Env, dispute_id: Symbol, hash: BytesN<32>) -> Result<(), Error> {
         let key = DataKey::EvidenceHash(dispute_id);
         if env.storage().persistent().has(&key) {
             return Err(Error::AlreadyCommitted);

@@ -1,6 +1,6 @@
 //! Type definitions for the payout-memo-binding crate.
 
-use soroban_sdk::{Symbol, symbol_short};
+use soroban_sdk::{symbol_short, Symbol};
 
 /// Error codes returned by [`matches_required_memo`].
 ///
@@ -22,7 +22,9 @@ impl MemoBindingError {
     /// Return a stable English message describing the error.
     pub fn message(&self) -> &'static str {
         match self {
-            MemoBindingError::MissingRequiredMemo => "Payout destination requires a memo but none was provided.",
+            MemoBindingError::MissingRequiredMemo => {
+                "Payout destination requires a memo but none was provided."
+            }
             MemoBindingError::MemoMismatch => "Provided memo does not match the expected memo.",
             MemoBindingError::InternalError => "Internal error during memo binding check.",
         }

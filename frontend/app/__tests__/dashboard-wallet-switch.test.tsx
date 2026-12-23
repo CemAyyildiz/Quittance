@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
@@ -9,6 +9,8 @@ const FIRST_WALLET = 'GFIRSTWALLET';
 const SECOND_WALLET = 'GSECONDWALLET';
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
@@ -60,6 +62,7 @@ function connectWallet(publicKey: string | null) {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
 });
 
 describe('dashboard wallet switching', () => {
@@ -76,6 +79,21 @@ describe('dashboard wallet switching', () => {
       }
       return { data: [], pagination: {} } as never;
     });
+  });
+
+  it('restores the selected status across reloads and ignores invalid filters for another wallet', async () => {
+    connectWallet(FIRST_WALLET);
+    const initial = render(<DashboardPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paid' }));
+    initial.unmount();
+    const view = render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Paid' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(invoiceApi.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'PAID' }));
+    localStorage.setItem(`quittance:dashboard:status:${SECOND_WALLET}`, 'retired');
+    connectWallet(SECOND_WALLET);
+    view.rerender(<DashboardPage />);
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(invoiceApi.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined }));
   });
 
   it('removes the previous wallet invoice after Freighter switches accounts', async () => {

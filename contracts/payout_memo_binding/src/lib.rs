@@ -112,4 +112,6 @@ mod types;
 mod validate;
 
 pub use crate::types::{MemoBindingError, MemoBindingResult};
-pub use crate::validate::{decode_expected_memo, encode_expected_memo, matches_required_memo, memo_binding_satisfied};
+pub use crate::validate::{
+    decode_expected_memo, encode_expected_memo, matches_required_memo, memo_binding_satisfied,
+};

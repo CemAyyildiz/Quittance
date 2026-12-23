@@ -1,12 +1,10 @@
-[workspace]
-
 [package]
 name        = "invoice-claim"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Domain-separated SHA-256 invoice claim hash helper for Quittance (seller + amount + memo + expiry)."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 keywords    = ["stellar", "soroban", "sha256", "claim", "quittance"]
 categories  = ["cryptography"]
 
