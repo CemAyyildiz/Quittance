@@ -271,8 +271,8 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
             onClick={handleEmailShare}
             disabled={emailing}
             className="btn btn-outline flex items-center justify-center gap-2 px-3"
-            title="Email invoice"
-            aria-label="Email invoice to customer"
+            title={t('invoiceCard.emailInvoice')}
+            aria-label={t('invoiceCard.emailInvoiceToCustomer')}
           >
             <Mail className="w-4 h-4" aria-hidden="true" />
           </button>

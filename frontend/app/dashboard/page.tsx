@@ -474,7 +474,7 @@ export default function DashboardPage() {
                   onChange={(event) => setIncludeCustomerEmailInCsv(event.target.checked)}
                   disabled={exporting !== null}
                 />
-                Include customer emails in this CSV
+                {t('dashboard.includeCustomerEmailsCsv')}
               </label>
               <button
                 type="button"
