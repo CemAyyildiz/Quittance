@@ -1,0 +1,14 @@
+[package]
+name = "quittance-invoice-escrow"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+soroban-sdk = { version = "22.0.0", features = ["auto-math"] }
+quittance-error-codes = { path = "../error_codes" }
+quittance-storage-ttl = { path = "../storage_ttl" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1

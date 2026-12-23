@@ -6,6 +6,7 @@ members = [
   "init_once",
   "max_amount",
   "min_amount",
+  "invoice_escrow",
 ]
 
 [workspace.package]
