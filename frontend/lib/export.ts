@@ -512,7 +512,10 @@ export function getStellarExpertTransactionUrl(
   return `https://stellar.expert/explorer/${explorerNetwork}/tx/${encodeURIComponent(hash)}`;
 }
 
-export function generateInvoiceCSV(invoices: Invoice[]): string {
+export function generateInvoiceCSV(
+  invoices: Invoice[],
+  includeCustomerEmail = false,
+): string {
   const headers = [
     'Invoice ID',
     'Created At',
@@ -538,7 +541,7 @@ export function generateInvoiceCSV(invoices: Invoice[]): string {
     inv.sellerName || '',
     inv.sellerEmail || '',
     inv.customerName || '',
-    inv.customerEmail || '',
+    includeCustomerEmail ? inv.customerEmail || '' : '',
     inv.description || '',
     inv.amount,
     inv.assetCode,
@@ -554,8 +557,12 @@ export function generateInvoiceCSV(invoices: Invoice[]): string {
   return [csvRow(headers), ...rows.map(csvRow)].join('\n');
 }
 
-export function downloadInvoiceCSV(invoices: Invoice[], filename?: string) {
-  const csv = generateInvoiceCSV(invoices);
+export function downloadInvoiceCSV(
+  invoices: Invoice[],
+  filename?: string,
+  includeCustomerEmail = false,
+) {
+  const csv = generateInvoiceCSV(invoices, includeCustomerEmail);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
@@ -965,6 +972,7 @@ export type InvoiceExportSellerArg =
       publicKey?: string;
       connectedPublicKey?: string;
       walletPublicKey?: string;
+      includeCustomerEmail?: boolean;
     };
 
 function resolveSellerPublicKey(arg?: InvoiceExportSellerArg): string | undefined {
@@ -1010,7 +1018,23 @@ const PAID_INVOICE_CSV_HEADERS = [
   'Memo',
   'Payer',
   'Transaction Hash',
+  'Customer Email',
 ];
+
+function resolveIncludeCustomerEmail(
+  seller?: InvoiceExportSellerArg,
+  includeCustomerEmail?: boolean,
+): boolean {
+  if (includeCustomerEmail === true) return true;
+  return Boolean(
+    seller && typeof seller === 'object' && seller.includeCustomerEmail === true,
+  );
+}
+
+function customerEmailValue(inv: any, includeCustomerEmail: boolean): string {
+  if (!includeCustomerEmail) return '';
+  return inv?.customerEmail || '';
+}
 
 function scopeInvoices(invoices: any[], seller?: InvoiceExportSellerArg, paidOnly?: boolean) {
   const sellerKey = resolveSellerPublicKey(seller);
@@ -1024,8 +1048,14 @@ function scopeInvoices(invoices: any[], seller?: InvoiceExportSellerArg, paidOnl
   return result;
 }
 
-function buildPaidInvoiceCSV(invoices: any[], seller?: InvoiceExportSellerArg, paidOnly?: boolean): string {
+function buildPaidInvoiceCSV(
+  invoices: any[],
+  seller?: InvoiceExportSellerArg,
+  paidOnly?: boolean,
+  includeCustomerEmail = false,
+): string {
   const scoped = scopeInvoices(invoices, seller, paidOnly);
+  const includeEmail = resolveIncludeCustomerEmail(seller, includeCustomerEmail);
   const rows = scoped.map((inv) => [
     inv?.id ?? '',
     invoiceNumber(inv),
@@ -1037,20 +1067,29 @@ function buildPaidInvoiceCSV(invoices: any[], seller?: InvoiceExportSellerArg, p
     inv?.memo ?? '',
     payerValue(inv),
     inv?.status === 'PAID' ? inv?.paymentTxHash || '' : '',
+    customerEmailValue(inv, includeEmail),
   ]);
   return [csvRow(PAID_INVOICE_CSV_HEADERS), ...rows.map(csvRow)].join('\n');
 }
 
-export function generatePaidInvoiceCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
-  return buildPaidInvoiceCSV(invoices, sellerPublicKey, true);
+export function generatePaidInvoiceCSV(
+  invoices: any[],
+  sellerPublicKey?: InvoiceExportSellerArg,
+  includeCustomerEmail = false,
+): string {
+  return buildPaidInvoiceCSV(invoices, sellerPublicKey, true, includeCustomerEmail);
 }
 
 export function generatePaidInvoicesCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
   return generatePaidInvoiceCSV(invoices, sellerPublicKey);
 }
 
-export function generateAllInvoiceCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
-  return buildPaidInvoiceCSV(invoices, sellerPublicKey, false);
+export function generateAllInvoiceCSV(
+  invoices: any[],
+  sellerPublicKey?: InvoiceExportSellerArg,
+  includeCustomerEmail = false,
+): string {
+  return buildPaidInvoiceCSV(invoices, sellerPublicKey, false, includeCustomerEmail);
 }
 
 export function generateAllInvoicesCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
@@ -1079,6 +1118,7 @@ export const generateInvoiceCsv = generateAllInvoiceCSV;
 function parseDownloadArgs(arg2?: any, arg3?: any) {
   let seller: InvoiceExportSellerArg | undefined;
   let filename: string | undefined;
+  let includeCustomerEmail = false;
   if (typeof arg2 === 'string') {
     if (arg2.includes('.csv') || arg2.toLowerCase().startsWith('quittance')) {
       filename = arg2;
@@ -1088,9 +1128,11 @@ function parseDownloadArgs(arg2?: any, arg3?: any) {
   } else if (arg2 && typeof arg2 === 'object') {
     seller = arg2;
     if (typeof arg2.filename === 'string') filename = arg2.filename;
+    includeCustomerEmail = arg2.includeCustomerEmail === true;
   }
   if (typeof arg3 === 'string') filename = arg3;
-  return { seller, filename };
+  if (arg3 === true) includeCustomerEmail = true;
+  return { seller, filename, includeCustomerEmail };
 }
 
 function downloadPaidCsv(
@@ -1100,10 +1142,10 @@ function downloadPaidCsv(
   arg3?: any,
   defaultPrefix?: string,
 ) {
-  const { seller, filename } = parseDownloadArgs(arg2, arg3);
+  const { seller, filename, includeCustomerEmail } = parseDownloadArgs(arg2, arg3);
   const csv = paidOnly
-    ? generatePaidInvoiceCSV(invoices, seller)
-    : generateAllInvoiceCSV(invoices, seller);
+    ? generatePaidInvoiceCSV(invoices, seller, includeCustomerEmail)
+    : generateAllInvoiceCSV(invoices, seller, includeCustomerEmail);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);

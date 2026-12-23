@@ -18,6 +18,8 @@ const STATUS_LABELS: Record<string, string> = {
   PAID: 'Paid',
   REFUNDED: 'Refunded',
   EXPIRED: 'Expired',
+  UNCOLLECTIBLE: 'Uncollectible',
+  EMAIL_SENT: 'Email sent',
 };
 
 function labelFor(status: string): string {
