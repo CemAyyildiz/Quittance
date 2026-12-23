@@ -890,23 +890,36 @@ export type SendInvoiceParams = {
   /** Invoice id. */
   id: string;
 };
-/** POST /api/invoices/{id}/send: Email the invoice to its customer (SMTP) */
+/** POST /api/invoices/{id}/send: Queue an invoice email to its customer (owner only) */
 export type SendInvoiceResponse = {
   success: true;
-  message: string;
+  data: {
+    messageId: string;
+    template: string;
+    status: string;
+    duplicate: boolean;
+  };
 };
 export interface SendInvoiceOperation {
   method: "post";
   path: "/api/invoices/{id}/send";
   params: SendInvoiceParams;
   responses: {
-    200: {
+    202: {
       success: true;
-      message: string;
+      data: {
+        messageId: string;
+        template: string;
+        status: string;
+        duplicate: boolean;
+      };
     };
     400: ErrorEnvelope;
     404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
