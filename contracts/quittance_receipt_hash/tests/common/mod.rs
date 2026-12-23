@@ -23,6 +23,7 @@ use proptest::test_runner::{Config, FileFailurePersistence, RngSeed};
 use quittance_receipt_hash::{DataKey, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor};
 use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
 use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::EnvTestConfig;
 use soroban_sdk::{Address, Bytes, Env, String};
 
 /// Default number of cases per property test when `PROPTEST_CASES` is unset.
@@ -118,7 +119,12 @@ impl AnchorHarness {
     /// New harness. With `mock_all_auths` every `require_auth` passes; the
     /// auth tests build their own `Env` instead.
     pub fn new(mock_all_auths: bool) -> Self {
-        let env = Env::default();
+        // The SDK's per-Env JSON snapshots are off: property tests create
+        // hundreds of Envs per run, and this crate does not commit them
+        // (see .gitignore). The resource snapshot lives in tests/budget.rs.
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
         if mock_all_auths {
             env.mock_all_auths();
         }
