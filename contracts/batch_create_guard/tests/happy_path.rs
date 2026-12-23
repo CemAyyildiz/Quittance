@@ -3,7 +3,7 @@
 //! These tests cover the successful validation scenarios where all
 //! constraints are satisfied.
 
-use batch_create_guard::{validate_batch, validate_batch_with_config, is_valid_batch, BatchConfig};
+use batch_create_guard::{is_valid_batch, validate_batch, validate_batch_with_config, BatchConfig};
 
 const ONE_XLM_STROOPS: i128 = 10_000_000;
 const TEN_XLM_STROOPS: i128 = 100_000_000;
@@ -70,10 +70,10 @@ fn large_amounts_within_i128_range() {
 #[test]
 fn mixed_amounts_within_limits() {
     let amounts = [
-        50_000_000i128,    // 5 XLM
-        150_000_000i128,   // 15 XLM
-        250_000_000i128,   // 25 XLM
-        50_000_000i128,    // 5 XLM
+        50_000_000i128,  // 5 XLM
+        150_000_000i128, // 15 XLM
+        250_000_000i128, // 25 XLM
+        50_000_000i128,  // 5 XLM
     ]; // Total: 50 XLM
     assert_eq!(validate_batch(&amounts, 10, HUNDRED_XLM_STROOPS), Ok(()));
 }

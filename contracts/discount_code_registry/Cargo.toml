@@ -1,16 +1,14 @@
-[workspace]
-
 [package]
 name = "discount-code-registry"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 rust-version = "1.74"
 description = "Admin-managed discount code registry with an expiry ledger and a usage cap."
-license = "MIT"
+license.workspace = true
 readme = "README.md"
 keywords = ["stellar", "soroban", "discount", "registry", "quittance"]
 categories = ["finance"]
-publish = false
+publish.workspace = true
 
 [lib]
 name = "discount_code_registry"
