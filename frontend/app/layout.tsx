@@ -13,6 +13,11 @@ const instrumentSerif = Instrument_Serif({
   display: 'swap',
 });
 
+// Every page is rendered per request so Next can put the CSP nonce (set in
+// middleware.ts) on its scripts; a statically prerendered page has none, and an
+// enforced policy would block its scripts.
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: 'Quittance — Invoice on Stellar. Keep the proof.',
   description:

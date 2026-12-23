@@ -3,6 +3,8 @@ import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import { securityHeaders } from './middleware/security-headers';
+import { lookupIssuerDomain, IssuerDomainError } from './utils/stellar-toml';
 import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
@@ -91,7 +93,11 @@ function toInvoiceDTO(
   return mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK });
 }
 
+// Do not advertise the framework.
+app.disable('x-powered-by');
+
 // Middleware
+app.use(securityHeaders);
 app.use(cors({
   origin: FRONTEND_URL,
   credentials: true,
@@ -135,6 +141,26 @@ app.get('/api/health', (req: Request, res: Response) => {
     message: 'Each user uses their own wallet for payments',
     smtp: isSmtpConfigured(),
   });
+});
+
+// Verified-issuer lookup (stellar.toml), done here so the browser never has to
+// connect to arbitrary issuer domains. See utils/stellar-toml.ts.
+app.get('/api/assets/issuer-domain', async (req: Request, res: Response) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const issuer = stellarPublicKeySchema.safeParse(req.query.issuer);
+  if (!/^[A-Za-z0-9]{1,12}$/.test(code) || !issuer.success) {
+    return res.status(400).json({ success: false, error: 'Invalid code or issuer' });
+  }
+  try {
+    const domain = await lookupIssuerDomain(code, issuer.data, {
+      loadHomeDomain: async (address) => (await stellarService.loadAccount(address)).home_domain,
+    });
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({ success: true, data: { domain } });
+  } catch (error) {
+    const detail = error instanceof IssuerDomainError ? error.message : 'Lookup failed';
+    return res.status(502).json({ success: false, error: detail });
+  }
 });
 
 /** Builds the create-invoice response payload (shared by new creates and replays). */
