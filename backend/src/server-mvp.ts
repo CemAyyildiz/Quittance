@@ -38,6 +38,11 @@ import {
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
+import webhookRouter from './routes/webhooks';
+import {
+  startWebhookOutboxWorker,
+  stopWebhookOutboxWorker,
+} from './services/webhook.service';
 import {
   toInvoiceDTO as mapInvoiceDTO,
   toStatusHistoryDTO,
@@ -260,6 +265,9 @@ const { router: invoiceEventRouter, hub: invoiceEventHub } = createInvoiceEventR
 });
 app.use('/api', invoiceEventRouter);
 export { invoiceEventHub };
+
+// Webhook deliveries and per-seller destinations
+app.use('/api/webhooks', webhookRouter);
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
@@ -2124,6 +2132,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
 
   // The outbox worker sends queued email in the background.
   getEmailOutbox().start(config.email.workerIntervalMs);
+  startWebhookOutboxWorker();
 
   startServer(app, {
     port: PORT,
@@ -2145,7 +2154,11 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     // them until the drain deadline: end them first (browsers reconnect, to
     // another instance if there is one).
     preDrainHooks: [() => invoiceEventHub.closeAll()],
-    shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
+    shutdownHooks: [
+      () => getEmailOutbox().stop(),
+      () => stopFanout(),
+      () => stopWebhookOutboxWorker(),
+    ],
   });
 }
 
