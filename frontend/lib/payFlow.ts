@@ -36,7 +36,7 @@ export const PAY_FLOW_STATES = [
 export type PayFlowState = (typeof PAY_FLOW_STATES)[number];
 
 export type PayFlowEvent =
-  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED'; partiallyPaid?: boolean }
+  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
   | { type: 'INVOICE_NOT_FOUND' }
   | { type: 'LOAD_FAILED'; recoverable: boolean; message: string }
   | { type: 'RETRY_LOAD' }
@@ -151,7 +151,11 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
   if (event.type === 'INVOICE_SETTLED_EXTERNALLY' || (event.type === 'INVOICE_LOADED' && event.status === 'PAID')) {
     return withState(machine, 'settled', { error: null, manualVerification: false });
   }
-  if (event.type === 'INVOICE_VOIDED' || (event.type === 'INVOICE_LOADED' && event.status === 'CANCELLED')) {
+  // An uncollectible invoice is written off by the seller: no longer payable.
+  if (
+    event.type === 'INVOICE_VOIDED' ||
+    (event.type === 'INVOICE_LOADED' && (event.status === 'CANCELLED' || event.status === 'UNCOLLECTIBLE'))
+  ) {
     if (submitted && (state === 'confirming' || state === 'verifying')) return machine;
     return withState(machine, 'voided', { error: null, manualVerification: false });
   }
