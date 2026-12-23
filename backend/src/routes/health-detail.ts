@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
 import { getConfig, webhookEnabled } from '../config/env';
+import { VERSION } from '../generated/build-info';
 import healthProbesRouter from './health';
 import { runtime } from '../lifecycle/runtime';
 import { checkStorage } from '../lifecycle/storage-check';
@@ -43,7 +44,7 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
 
   const base = {
     service: 'Quittance API',
-    version: '1.0.0',
+    version: VERSION,
     network: networkIsValid ? normalizedNetwork : 'INVALID',
     networkStatus: networkIsValid ? 'configured' : 'invalid',
     horizonStatus: horizonUrlConfigured ? 'configured' : 'not configured',

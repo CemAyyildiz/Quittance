@@ -1750,6 +1750,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "recurring-invoice"
+version = "0.1.0"
+dependencies = [
+ "quittance-recurring-schedule",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "ref-cast"
 version = "1.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"

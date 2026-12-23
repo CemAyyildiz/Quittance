@@ -37,6 +37,7 @@ import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
 import { getConfig } from '../config/env';
+import { BoundedMap } from '../utils/bounded-map';
 import logger from '../utils/log';
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -55,23 +56,15 @@ export interface RateLimitOptions {
 
 // ── In-memory store ─────────────────────────────────────────────────────────
 
-const store = new Map<string, RateLimitEntry>();
+// Each entry lives until its own window ends, so a long window is never cut
+// short. The cap bounds memory when many distinct clients arrive; at the cap
+// expired counters go first, then the oldest.
+const store = new BoundedMap<string, RateLimitEntry>(getConfig().rateLimitMaxKeys, 60_000);
 
 /** Clears all rate-limit counters (for tests). */
 export function clearRateLimitStore(): void {
   store.clear();
 }
-
-/** Periodic cleanup of expired entries so the store doesn't leak memory. */
-const CLEANUP_INTERVAL_MS = 60_000; // every 60 s
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of store.entries()) {
-    if (now > entry.resetAt) {
-      store.delete(key);
-    }
-  }
-}, CLEANUP_INTERVAL_MS).unref(); // .unref() so the timer doesn't prevent process exit
 
 // ── Shared consume helper ───────────────────────────────────────────────────
 
@@ -90,7 +83,7 @@ function consumeRateLimit(
 
   if (!entry || now > entry.resetAt) {
     const resetAt = now + windowMs;
-    store.set(clientKey, { count: 1, resetAt });
+    store.set(clientKey, { count: 1, resetAt }, resetAt);
     setHeaders(res, maxRequests, maxRequests - 1, resetAt);
     return true;
   }

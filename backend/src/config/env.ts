@@ -32,6 +32,11 @@ export const CONFIG_KEYS = [
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
   'SELLER_RATE_LIMIT_MAX',
+  'RATE_LIMIT_MAX_KEYS',
+  'SOROBAN_RPC_URL',
+  'RECURRING_CONTRACT_ID',
+  'RECURRING_SYNC_TOKEN',
+  'IDEMPOTENCY_MAX_KEYS',
   'SMTP_HOST',
   'SMTP_PORT',
   'SMTP_SECURE',
@@ -128,11 +133,17 @@ export interface AppConfig {
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
   readonly sellerRateLimitMax: number;
+  /** Most distinct clients the in-memory rate limiter tracks. */
+  readonly rateLimitMaxKeys: number;
+  /** Most completed idempotency keys kept in memory. */
+  readonly idempotencyMaxKeys: number;
   readonly smtp: Readonly<SmtpConfig> | null;
   readonly emailLinkSecret: string | undefined;
   readonly apiPublicUrl: string;
   readonly email: Readonly<EmailConfig>;
   readonly webhookUrl: string | undefined;
+  /** Soroban RPC endpoint for contract event indexing (recurring charges). */
+  readonly sorobanRpcUrl: string | undefined;
   readonly webhookSecret: string | undefined;
   readonly anchorContractId: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
@@ -226,6 +237,11 @@ const rawSchema = z.object({
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
   SELLER_RATE_LIMIT_MAX: integerValue(60),
+  RATE_LIMIT_MAX_KEYS: integerValue(50_000, 1),
+  SOROBAN_RPC_URL: optionalUrl,
+  RECURRING_CONTRACT_ID: optionalString,
+  RECURRING_SYNC_TOKEN: optionalString,
+  IDEMPOTENCY_MAX_KEYS: integerValue(50_000, 1),
   SMTP_HOST: optionalString,
   SMTP_PORT: integerValue(587, 1, 65535).optional(),
   SMTP_SECURE: booleanFlag(false),
@@ -446,11 +462,14 @@ export function loadConfig(
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,
     sellerRateLimitMax: data.SELLER_RATE_LIMIT_MAX,
+    rateLimitMaxKeys: data.RATE_LIMIT_MAX_KEYS,
+    idempotencyMaxKeys: data.IDEMPOTENCY_MAX_KEYS,
     smtp: smtp ? Object.freeze(smtp) : null,
     emailLinkSecret: data.EMAIL_LINK_SECRET,
     apiPublicUrl: data.API_PUBLIC_URL ?? `http://localhost:${data.PORT}`,
     email: Object.freeze(email),
     webhookUrl: data.WEBHOOK_URL,
+    sorobanRpcUrl: data.SOROBAN_RPC_URL,
     webhookSecret: data.WEBHOOK_SECRET,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,

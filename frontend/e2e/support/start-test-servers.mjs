@@ -332,7 +332,8 @@ await new Promise((resolve, reject) => {
   horizon.listen(horizonPort, '127.0.0.1', resolve);
 });
 
-const backendProcess = spawn('npm', ['run', 'start:mvp'], {
+// Runs the TypeScript source directly: `npm start` needs a compiled dist/.
+const backendProcess = spawn('npx', ['tsx', 'src/server-mvp.ts'], {
   cwd: backend,
   stdio: 'inherit',
   env: {
