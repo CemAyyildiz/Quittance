@@ -1,12 +1,10 @@
-[workspace]
-
 [package]
 name        = "invoice-expiry-extend"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Lets an issuer extend an invoice's expiry exactly once, with an audit trail of the old and new value."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["rlib"]

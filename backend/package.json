@@ -12,6 +12,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "test": "vitest run",
+    "test:integration": "node scripts/run-stellar-integration.mjs",
     "test:watch": "vitest"
   },
   "engines": {
@@ -50,6 +51,7 @@
     "@types/supertest": "^7.2.1",
     "@types/uuid": "^9.0.8",
     "esbuild": "^0.28.2",
+    "fast-check": "^3.23.2",
     "supertest": "^7.3.2",
     "typescript": "^5.3.3",
     "vitest": "^4.1.10"

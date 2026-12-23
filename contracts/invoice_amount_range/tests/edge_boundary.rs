@@ -119,7 +119,7 @@ fn stroop_amounts_work() {
 
     assert!(client.in_range(&seller, &one_xlm));
     assert!(client.in_range(&seller, &ten_xlm));
-    assert!(client.in_range(&seller, &50_000_000));    // 5 XLM
-    assert!(!client.in_range(&seller, &9_999_999));   // 1 stroop below 1 XLM
+    assert!(client.in_range(&seller, &50_000_000)); // 5 XLM
+    assert!(!client.in_range(&seller, &9_999_999)); // 1 stroop below 1 XLM
     assert!(!client.in_range(&seller, &100_000_001)); // 1 stroop above 10 XLM
 }
