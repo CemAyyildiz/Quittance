@@ -4,7 +4,7 @@
   "description": "Stellar-based invoice system backend",
   "main": "dist/server-mvp.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch src/server-mvp.ts",
     "dev:mvp": "tsx watch src/server-mvp.ts",
     "dev:legacy": "tsx watch src/server.ts",
     "generate": "node scripts/generate-runtime-files.mjs",
