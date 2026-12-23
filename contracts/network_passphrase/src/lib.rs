@@ -66,7 +66,6 @@ pub enum Network {
     Public,
 }
 
-
 /// Returns `true` when `passphrase` is exactly the Stellar Testnet passphrase.
 pub fn is_testnet_passphrase(passphrase: &str) -> bool {
     passphrase == TESTNET_PASSPHRASE
@@ -279,23 +278,31 @@ mod tests {
 
     #[test]
     fn is_known_passphrase_rejects_typo() {
-        assert!(!is_known_passphrase("Public Global Stellar Network ; September 2016"));
+        assert!(!is_known_passphrase(
+            "Public Global Stellar Network ; September 2016"
+        ));
     }
 
     // ----- Futurenet tests (added for issue #636) ----------------------
 
     #[test]
     fn is_known_passphrase_rejects_futurenet() {
-        assert!(!is_known_passphrase("Test SDF Future Network ; October 2022"));
+        assert!(!is_known_passphrase(
+            "Test SDF Future Network ; October 2022"
+        ));
     }
 
     #[test]
     fn is_testnet_passphrase_rejects_futurenet() {
-        assert!(!is_testnet_passphrase("Test SDF Future Network ; October 2022"));
+        assert!(!is_testnet_passphrase(
+            "Test SDF Future Network ; October 2022"
+        ));
     }
 
     #[test]
     fn is_public_passphrase_rejects_futurenet() {
-        assert!(!is_public_passphrase("Test SDF Future Network ; October 2022"));
+        assert!(!is_public_passphrase(
+            "Test SDF Future Network ; October 2022"
+        ));
     }
 }

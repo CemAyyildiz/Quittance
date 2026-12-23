@@ -1477,7 +1477,9 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
 
     // A payment must carry a ledger sequence; otherwise we would store
     // Number(undefined) and mark the invoice paid without a real anchor.
-    const ledgerSequence = Number(transaction?.ledger_sequence);
+    const ledgerSequence = Number(
+      transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+    );
     if (!Number.isFinite(ledgerSequence) || ledgerSequence <= 0) {
       return res.status(400).json({
         success: false,
@@ -1660,7 +1662,9 @@ app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
     const refundSource = paymentOp.source_account ?? paymentOp.from;
     const opIsNative = paymentOp.asset_type === 'native';
     const opAsset = opIsNative ? 'XLM' : paymentOp.asset_code;
-    const ledger = Number(transaction?.ledger_sequence);
+    const ledger = Number(
+      transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+    );
     const valid =
       transaction.memo === invoice.memo &&
       refundSource === invoice.sellerPublicKey &&

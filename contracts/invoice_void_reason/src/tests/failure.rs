@@ -8,7 +8,11 @@ use soroban_sdk::Env;
 fn void_without_auth_panics() {
     let env = Env::default();
     let api = client(&env);
-    api.void(&issuer(&env), &invoice(&env, "inv_auth"), &VoidReason::Fraud);
+    api.void(
+        &issuer(&env),
+        &invoice(&env, "inv_auth"),
+        &VoidReason::Fraud,
+    );
 }
 
 #[test]
