@@ -2,6 +2,11 @@
 
 Standalone Soroban contract: invoice id format & checksum validator.
 
+This crate only validates the human-readable display format. It does not
+define the on-chain invoice identity: contracts that store per-invoice data use
+the shared 32-byte key from `contracts/invoice_key` (derived from domain,
+network id and the exact UTF-8 invoice id).
+
 ## Purpose
 
 Pure, allocation-free validator enforcing a fixed invoice id convention and

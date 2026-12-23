@@ -1,13 +1,13 @@
-use soroban_sdk::{Address, Env, Symbol, Vec};
+use soroban_sdk::{Address, BytesN, Env, Vec};
 
 use crate::storage;
 
-/// Sets the allowlist for a given invoice.
+/// Sets the allowlist for a given invoice key.
 ///
 /// An empty vector clears the allowlist, allowing all payers.
 /// A non-empty vector restricts payment to only the addresses in the list.
-pub(crate) fn set_allowlist(env: &Env, invoice_id: &Symbol, payers: &Vec<Address>) {
-    storage::set_allowlist(env, invoice_id, payers);
+pub(crate) fn set_allowlist(env: &Env, invoice_key: &BytesN<32>, payers: &Vec<Address>) {
+    storage::set_allowlist(env, invoice_key, payers);
 }
 
 /// Checks if a payer is allowed to pay a specific invoice.
@@ -18,8 +18,8 @@ pub(crate) fn set_allowlist(env: &Env, invoice_id: &Symbol, payers: &Vec<Address
 ///
 /// Returns `false` if:
 /// - An allowlist exists but the payer is not in it
-pub(crate) fn is_allowed(env: &Env, invoice_id: &Symbol, payer: &Address) -> bool {
-    match storage::get_allowlist(env, invoice_id) {
+pub(crate) fn is_allowed(env: &Env, invoice_key: &BytesN<32>, payer: &Address) -> bool {
+    match storage::get_allowlist(env, invoice_key) {
         None => {
             // No allowlist set, allow everyone
             true

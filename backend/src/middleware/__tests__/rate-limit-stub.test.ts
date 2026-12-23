@@ -6,6 +6,7 @@ import {
   invoiceVerifyRateLimit,
   clearRateLimitStore,
 } from '../rate-limit-stub';
+import { setConfigForTests } from '../../config/env';
 
 const SELLER_A = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const SELLER_B = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
@@ -50,13 +51,12 @@ function nextSpy() {
 
 beforeEach(() => {
   clearRateLimitStore();
+  setConfigForTests({});
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  delete process.env.SELLER_RATE_LIMIT_ENABLED;
-  delete process.env.SELLER_RATE_LIMIT_MAX;
-  delete process.env.SELLER_RATE_LIMIT_WINDOW_MS;
+  setConfigForTests({});
 });
 
 describe('rateLimitStub', () => {
@@ -252,11 +252,11 @@ describe('rateLimitStub', () => {
 
 describe('rateLimitIfEnabled', () => {
   afterEach(() => {
-    delete process.env.RATE_LIMIT_ENABLED;
+    setConfigForTests({});
   });
 
   it('is a no-op pass-through when RATE_LIMIT_ENABLED is not "true"', () => {
-    delete process.env.RATE_LIMIT_ENABLED;
+    setConfigForTests({});
     const middleware = rateLimitIfEnabled({ windowMs: 60_000, maxRequests: 1 });
 
     const req = mockReq();
@@ -272,7 +272,7 @@ describe('rateLimitIfEnabled', () => {
   });
 
   it('enforces the limit when RATE_LIMIT_ENABLED is "true"', () => {
-    process.env.RATE_LIMIT_ENABLED = 'true';
+    setConfigForTests({ RATE_LIMIT_ENABLED: 'true' });
     const middleware = rateLimitIfEnabled({ windowMs: 60_000, maxRequests: 1 });
 
     const req = mockReq();
@@ -335,7 +335,7 @@ describe('sellerCreateRateLimit', () => {
   });
 
   it('is a no-op when SELLER_RATE_LIMIT_ENABLED=false', () => {
-    process.env.SELLER_RATE_LIMIT_ENABLED = 'false';
+    setConfigForTests({ SELLER_RATE_LIMIT_ENABLED: 'false' });
     const middleware = sellerCreateRateLimit({ windowMs: 60_000, maxRequests: 1 });
     const req: any = { body: { sellerPublicKey: SELLER_A }, params: {} };
     const res = mockRes();

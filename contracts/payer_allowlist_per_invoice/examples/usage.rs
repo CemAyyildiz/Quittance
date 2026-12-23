@@ -1,10 +1,16 @@
 //! Example usage of the payer_allowlist_per_invoice contract.
 //!
 //! This example demonstrates how to use the contract to manage per-invoice
-//! payer allowlists.
+//! payer allowlists addressed by their 32-byte invoice keys.
 
+use invoice_key::{InvoiceKey, TESTNET_PASSPHRASE};
 use payer_allowlist_per_invoice::PayerAllowlistPerInvoiceClient;
-use soroban_sdk::{testutils::Address as _, vec, Address, Env, Symbol};
+use soroban_sdk::{testutils::Address as _, vec, Address, BytesN, Env};
+
+fn invoice_key(env: &Env, id: &str) -> BytesN<32> {
+    let key = InvoiceKey::derive(TESTNET_PASSPHRASE, id);
+    BytesN::from_array(env, key.as_bytes())
+}
 
 fn main() {
     let env = Env::default();
@@ -18,9 +24,9 @@ fn main() {
     let bob = Address::generate(&env);
     let charlie = Address::generate(&env);
 
-    // Create invoice IDs
-    let invoice1 = Symbol::new(&env, "INV-001");
-    let invoice2 = Symbol::new(&env, "INV-002");
+    // Create invoice keys
+    let invoice1 = invoice_key(&env, "INV-001");
+    let invoice2 = invoice_key(&env, "INV-002");
 
     println!("=== Payer Allowlist Per Invoice Example ===\n");
 

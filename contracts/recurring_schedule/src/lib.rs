@@ -9,6 +9,7 @@
 //! the function returns the following occurrence. The current instant is
 //! treated as already reached, so the next invoice is one interval later.
 
+#![no_std]
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
