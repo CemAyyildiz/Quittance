@@ -236,6 +236,7 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
         amount: validatedData.amount,
         assetCode: validatedData.assetCode,
         assetIssuer: validatedData.assetIssuer,
+        payees: validatedData.payees,
       });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
