@@ -11,11 +11,11 @@ use soroban_sdk::{symbol_short, Env};
 
 #[test]
 fn many_invoices_lock_side_by_side() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let codes = [
-        symbol_short!("USD"),
-        symbol_short!("EUR"),
-        symbol_short!("USDT"),
+        soroban_sdk::String::from_str(&env, "USD"),
+        soroban_sdk::String::from_str(&env, "EUR"),
+        soroban_sdk::String::from_str(&env, "USDT"),
     ];
     let invoices = [
         symbol_short!("INV1"),
@@ -35,10 +35,10 @@ fn many_invoices_lock_side_by_side() {
 
 #[test]
 fn a_rejected_currency_change_leaves_the_invoice_payable() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
-    let eur = symbol_short!("EUR");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     client.lock_currency(&invoice, &usd);
     let _ = client.try_lock_currency(&invoice, &eur);
@@ -50,9 +50,9 @@ fn a_rejected_currency_change_leaves_the_invoice_payable() {
 
 #[test]
 fn a_retried_lock_does_not_duplicate_or_reset_the_lock() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
 
     client.lock_currency(&invoice, &usd);
     for _ in 0..3 {
@@ -74,8 +74,8 @@ fn two_contract_instances_keep_independent_locks() {
     let b = InvoiceCurrencyLockClient::new(&env, &b_id);
 
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
-    let eur = symbol_short!("EUR");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     a.lock_currency(&invoice, &usd);
 
@@ -100,8 +100,8 @@ fn a_mismatch_in_one_instance_says_nothing_about_the_other() {
     let b = InvoiceCurrencyLockClient::new(&env, &b_id);
 
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
-    let eur = symbol_short!("EUR");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     a.lock_currency(&invoice, &usd);
     assert_eq!(
@@ -116,8 +116,8 @@ fn a_mismatch_in_one_instance_says_nothing_about_the_other() {
 
 #[test]
 fn locking_many_invoices_to_one_currency_keeps_them_distinct() {
-    let (_env, client) = common::setup();
-    let usd = symbol_short!("USD");
+    let (env, client) = common::setup();
+    let usd = soroban_sdk::String::from_str(&env, "USD");
     let invoices = [
         symbol_short!("INV1"),
         symbol_short!("INV2"),

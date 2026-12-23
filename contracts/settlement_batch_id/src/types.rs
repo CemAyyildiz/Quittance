@@ -51,6 +51,8 @@ pub enum BatchError {
     BatchTooLarge = 4,
     /// The same invoice key appeared twice in one batch.
     DuplicateInvoice = 5,
+    /// An invoice id must be 1–32 ASCII letters, digits, or underscores.
+    InvalidInvoiceId = 6,
 }
 
 impl BatchError {
@@ -62,6 +64,9 @@ impl BatchError {
             BatchError::MaxSizeTooLarge => "Maximum batch size exceeds the supported limit.",
             BatchError::BatchTooLarge => "Batch contains more invoices than its maximum size.",
             BatchError::DuplicateInvoice => "The same invoice id cannot appear twice in one batch.",
+            BatchError::InvalidInvoiceId => {
+                "Invoice ids must be 1-32 ASCII letters, digits, or underscores."
+            }
         }
     }
 }

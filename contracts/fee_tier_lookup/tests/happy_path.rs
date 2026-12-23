@@ -71,16 +71,20 @@ fn maximum_fee_tier_is_allowed() {
 fn set_tiers_replaces_the_whole_list_at_once() {
     let (env, admin, client) = common::setup();
 
-    client
-        .set_tiers(
-            &admin,
-            &vec![
-                &env,
-                Tier { upto_amount: 100, bps: 10 },
-                Tier { upto_amount: 200, bps: 20 },
-            ],
-        )
-        ;
+    client.set_tiers(
+        &admin,
+        &vec![
+            &env,
+            Tier {
+                upto_amount: 100,
+                bps: 10,
+            },
+            Tier {
+                upto_amount: 200,
+                bps: 20,
+            },
+        ],
+    );
 
     assert_eq!(client.tiers().len(), 2);
     assert_eq!(client.fee_bps_for(&50), 10);

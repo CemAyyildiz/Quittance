@@ -2,6 +2,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import invoiceEvents from '../events/invoice-event-bus';
 
 import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
 
@@ -119,7 +120,9 @@ export class PostgresStorage {
     );
 
     console.log('✅ Invoice created in Postgres:', id);
-    return this.mapRow(result.rows[0]);
+    const created = this.mapRow(result.rows[0]);
+    invoiceEvents.publish('created', created);
+    return created;
   }
 
   async importInvoices(invoices: Invoice[]): Promise<void> {
@@ -286,7 +289,10 @@ export class PostgresStorage {
     );
 
     console.log('✅ Invoice updated in Postgres:', id);
-    return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(invoice, updated);
+    return updated;
   }
 
   // Mark as paid
@@ -354,7 +360,32 @@ export class PostgresStorage {
         payment.paidAt,
       ],
     );
-    return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    // One UPDATE, so there is no prior row to diff: the flag says what happened.
+    invoiceEvents.publish(paid ? 'paid' : 'payment_recorded', updated);
+    return updated;
+  }
+
+  /**
+   * Expire one invoice if it is still pending and past due. The condition is
+   * in the UPDATE itself, so a settlement that commits first wins.
+   */
+  async expireInvoice(id: string): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const result = await pool.query(
+      `UPDATE invoices
+       SET status = 'EXPIRED'
+       WHERE id = $1 AND status = 'PENDING' AND expires_at < NOW()
+       RETURNING *`,
+      [id],
+    );
+    if (result.rows[0]) {
+      const expired = this.mapRow(result.rows[0]);
+      invoiceEvents.publish('expired', expired);
+      return expired;
+    }
+    return this.getInvoiceById(id);
   }
 
   // Get all invoices
@@ -410,8 +441,12 @@ export class PostgresStorage {
       `UPDATE invoices 
        SET status = 'EXPIRED' 
        WHERE status = 'PENDING' AND expires_at < NOW()
-       RETURNING id`
+       RETURNING *`
     );
+
+    for (const row of result.rows) {
+      invoiceEvents.publish('expired', this.mapRow(row));
+    }
 
     const count = result.rowCount || 0;
     if (count > 0) {

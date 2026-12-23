@@ -1,12 +1,10 @@
-[workspace]
-
 [package]
 name        = "destination-guard"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Interface-level Stellar destination address guard helpers. Reject empty and wrong-length inputs before deeper StrKey parsing."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["rlib"]

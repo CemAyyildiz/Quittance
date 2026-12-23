@@ -3,8 +3,10 @@
 //! These tests cover the successful validation scenarios where memo
 //! binding is satisfied.
 
-use payout_memo_binding::{matches_required_memo, memo_binding_satisfied, encode_expected_memo, decode_expected_memo};
-use soroban_sdk::{Env, Symbol, symbol_short};
+use payout_memo_binding::{
+    decode_expected_memo, encode_expected_memo, matches_required_memo, memo_binding_satisfied,
+};
+use soroban_sdk::{symbol_short, Env, Symbol};
 
 #[test]
 fn no_memo_required_no_memo_provided() {
@@ -17,7 +19,10 @@ fn no_memo_required_no_memo_provided() {
 fn no_memo_required_memo_provided_allowed() {
     let env = Env::default();
     let extra = symbol_short!("EXTRA");
-    assert_eq!(matches_required_memo(&env, None, Some(extra.clone())), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, None, Some(extra.clone())),
+        Ok(())
+    );
     assert!(memo_binding_satisfied(&env, None, Some(extra)));
 }
 
@@ -25,8 +30,15 @@ fn no_memo_required_memo_provided_allowed() {
 fn memo_required_correct_memo_provided() {
     let env = Env::default();
     let expected = Symbol::new(&env, "INV_123");
-    assert_eq!(matches_required_memo(&env, Some(expected.clone()), Some(expected.clone())), Ok(()));
-    assert!(memo_binding_satisfied(&env, Some(expected.clone()), Some(expected)));
+    assert_eq!(
+        matches_required_memo(&env, Some(expected.clone()), Some(expected.clone())),
+        Ok(())
+    );
+    assert!(memo_binding_satisfied(
+        &env,
+        Some(expected.clone()),
+        Some(expected)
+    ));
 }
 
 #[test]
@@ -35,7 +47,10 @@ fn different_symbol_instances_same_value_are_equal() {
     let env = Env::default();
     let expected = Symbol::new(&env, "INV_123");
     let provided = Symbol::new(&env, "INV_123");
-    assert_eq!(matches_required_memo(&env, Some(expected), Some(provided)), Ok(()));
+    assert_eq!(
+        matches_required_memo(&env, Some(expected), Some(provided)),
+        Ok(())
+    );
 }
 
 #[test]
@@ -44,8 +59,16 @@ fn boolean_wrapper_returns_true_for_satisfied_cases() {
     let expected = Symbol::new(&env, "INV_123");
 
     assert!(memo_binding_satisfied(&env, None, None));
-    assert!(memo_binding_satisfied(&env, None, Some(symbol_short!("extra"))));
-    assert!(memo_binding_satisfied(&env, Some(expected.clone()), Some(expected)));
+    assert!(memo_binding_satisfied(
+        &env,
+        None,
+        Some(symbol_short!("extra"))
+    ));
+    assert!(memo_binding_satisfied(
+        &env,
+        Some(expected.clone()),
+        Some(expected)
+    ));
 }
 
 #[test]

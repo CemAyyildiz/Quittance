@@ -12,11 +12,16 @@ export const STELLAR_HORIZON_URL =
     ? 'https://horizon.stellar.org'
     : 'https://horizon-testnet.stellar.org');
 
+// A custom passphrase is honoured only for a LOCAL network, so a stray value
+// can never make TESTNET or PUBLIC verify against the wrong network.
 export const NETWORK_PASSPHRASE =
-  STELLAR_NETWORK === 'PUBLIC' ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
+  (STELLAR_NETWORK === 'LOCAL' ? process.env.STELLAR_NETWORK_PASSPHRASE?.trim() : undefined) ||
+  (STELLAR_NETWORK === 'PUBLIC' ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET);
 
 // Stellar server instance
-export const server = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL);
+export const server = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, {
+  allowHttp: STELLAR_NETWORK === 'LOCAL',
+});
 
 // Seller account configuration
 export const SELLER_PUBLIC_KEY = process.env.SELLER_PUBLIC_KEY || '';
