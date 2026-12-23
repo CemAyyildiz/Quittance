@@ -14,14 +14,18 @@
 import { Router, Request, Response } from 'express';
 import { getNetworkConfig, runtime } from '../lifecycle/runtime';
 import { checkStorage } from '../lifecycle/storage-check';
+import { registerMountedRoute } from './define-route';
+import { getHealthLive, getHealthReady } from './definitions/system';
 
 const router = Router();
 
-router.get('/health/live', (_req: Request, res: Response) => {
+// Mounted at /api (through health-detail.ts); the definitions carry the full
+// path so the OpenAPI document and the route-coverage test see them (#1280).
+registerMountedRoute(router, '/api', getHealthLive, (_req: Request, res: Response) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-router.get('/health/ready', async (_req: Request, res: Response) => {
+registerMountedRoute(router, '/api', getHealthReady, async (_req: Request, res: Response) => {
   const network = getNetworkConfig();
   // Skip the DB round trip once we know we are going away.
   const storage = runtime.shuttingDown ? null : await checkStorage();
