@@ -1,17 +1,15 @@
 [package]
 name = "batch-create-guard"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Batch invoice creation guard — validates a batch of invoice-creation requests against a maximum batch size and a maximum total amount."
-license = "MIT"
-publish = false
+license.workspace = true
+publish.workspace = true
 readme = "README.md"
 
 [lib]
 name = "batch_create_guard"
 path = "src/lib.rs"
 crate-type = ["rlib"]
-
-[workspace]
 
 [dev-dependencies]

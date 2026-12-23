@@ -244,6 +244,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
       onClick={handleConnect}
       disabled={loading}
       aria-busy={loading}
+      aria-label="Connect Wallet"
       className="btn btn-primary flex items-center gap-2"
     >
       {loading ? (

@@ -4,7 +4,9 @@
 //! on Stellar, such as asset-specific limits, multi-currency batches,
 //! and integration-style workflows.
 
-use batch_create_guard::{validate_batch, validate_batch_with_config, is_valid_batch, BatchConfig, BatchError};
+use batch_create_guard::{
+    is_valid_batch, validate_batch, validate_batch_with_config, BatchConfig, BatchError,
+};
 
 const ONE_XLM_STROOPS: i128 = 10_000_000;
 const TEN_XLM_STROOPS: i128 = 100_000_000;
@@ -28,11 +30,17 @@ fn freelancer_milestone_invoices_scenario() {
 
     // 11 milestones would exceed count
     let amounts = [1_000 * ONE_XLM_STROOPS; 11];
-    assert_eq!(validate_batch(&amounts, max_count, max_total), Err(BatchError::CountExceeded));
+    assert_eq!(
+        validate_batch(&amounts, max_count, max_total),
+        Err(BatchError::CountExceeded)
+    );
 
     // 10 milestones at 1,001 XLM = 10,010 XLM (exceeds total)
     let amounts = [1_001 * ONE_XLM_STROOPS; 10];
-    assert_eq!(validate_batch(&amounts, max_count, max_total), Err(BatchError::TotalExceeded));
+    assert_eq!(
+        validate_batch(&amounts, max_count, max_total),
+        Err(BatchError::TotalExceeded)
+    );
 }
 
 /// Scenario: Platform enforces per-batch limits for USDC invoices.
@@ -56,7 +64,10 @@ fn usdc_batch_limits_scenario() {
 
     // 20 invoices at 2,501 USDC = 50,020 USDC (over limit)
     let amounts = [2_501 * ONE_USDC_STROOPS; 20];
-    assert_eq!(validate_batch(&amounts, max_count, max_total), Err(BatchError::TotalExceeded));
+    assert_eq!(
+        validate_batch(&amounts, max_count, max_total),
+        Err(BatchError::TotalExceeded)
+    );
 }
 
 /// Scenario: Mixed XLM and USDC invoices in a single batch.
@@ -71,12 +82,12 @@ fn mixed_asset_batch_scenario() {
     // Total in raw stroops depends on interpretation, but validator
     // just sums the i128 values provided.
     let amounts = [
-        100 * TEN_XLM_STROOPS,  // 100 XLM (as if 10 XLM units)
+        100 * TEN_XLM_STROOPS, // 100 XLM (as if 10 XLM units)
         100 * TEN_XLM_STROOPS,
         100 * TEN_XLM_STROOPS,
         100 * TEN_XLM_STROOPS,
         100 * TEN_XLM_STROOPS,
-        200 * TEN_XLM_STROOPS,  // 200 USDC (same stroop scale for test)
+        200 * TEN_XLM_STROOPS, // 200 USDC (same stroop scale for test)
         200 * TEN_XLM_STROOPS,
         200 * TEN_XLM_STROOPS,
         200 * TEN_XLM_STROOPS,
@@ -88,10 +99,11 @@ fn mixed_asset_batch_scenario() {
     assert_eq!(validate_batch(&amounts, 20, max_total), Ok(()));
 
     // Add one more -> count exceeded
-    let amounts_with_extra = [
-        100 * TEN_XLM_STROOPS; 11
-    ];
-    assert_eq!(validate_batch(&amounts_with_extra, 10, max_total), Err(BatchError::CountExceeded));
+    let amounts_with_extra = [100 * TEN_XLM_STROOPS; 11];
+    assert_eq!(
+        validate_batch(&amounts_with_extra, 10, max_total),
+        Err(BatchError::CountExceeded)
+    );
 }
 
 /// Scenario: Config object reused across multiple validation calls
@@ -115,7 +127,10 @@ fn server_side_reusable_config_scenario() {
 
     // Request 4: Over total limit
     let batch4 = [20_001 * TEN_XLM_STROOPS; 50];
-    assert_eq!(validate_batch_with_config(&batch4, &config), Err(BatchError::TotalExceeded));
+    assert_eq!(
+        validate_batch_with_config(&batch4, &config),
+        Err(BatchError::TotalExceeded)
+    );
 }
 
 /// Scenario: Client-side pre-validation before submitting to server.
@@ -166,12 +181,18 @@ fn saturating_add_prevents_overflow_false_pass() {
     // This is actually correct behavior for saturating semantics.
     let result = validate_batch(&amounts, 10, i128::MAX);
     // With saturating semantics, this passes because the capped sum equals max_total
-    assert!(result.is_ok(), "saturating add should cap at MAX, not overflow");
+    assert!(
+        result.is_ok(),
+        "saturating add should cap at MAX, not overflow"
+    );
 
     // To properly test overflow protection, use a smaller max_total
     let amounts2 = [i128::MAX - 100, 200]; // Sum would overflow
-    // With saturating_add: (MAX-100) + 200 = MAX
-    assert_eq!(validate_batch(&amounts2, 10, i128::MAX - 1000), Err(BatchError::TotalExceeded));
+                                           // With saturating_add: (MAX-100) + 200 = MAX
+    assert_eq!(
+        validate_batch(&amounts2, 10, i128::MAX - 1000),
+        Err(BatchError::TotalExceeded)
+    );
 }
 
 /// Scenario: Rapid validation of many small batches (performance smoke test).
@@ -196,30 +217,48 @@ fn many_small_batches_performance_smoke() {
 #[test]
 fn detection_order_is_documented_and_stable() {
     // 1. InvalidMaxCount takes precedence over everything
-    assert_eq!(validate_batch(&[TEN_XLM_STROOPS], 0, -1), Err(BatchError::InvalidMaxCount));
+    assert_eq!(
+        validate_batch(&[TEN_XLM_STROOPS], 0, -1),
+        Err(BatchError::InvalidMaxCount)
+    );
 
     // 2. InvalidMaxTotal takes precedence over EmptyBatch
     assert_eq!(validate_batch(&[], 5, -1), Err(BatchError::InvalidMaxTotal));
 
     // 3. EmptyBatch takes precedence over CountExceeded (when params are valid)
-    assert_eq!(validate_batch(&[], 5, HUNDRED_XLM_STROOPS), Err(BatchError::EmptyBatch));
+    assert_eq!(
+        validate_batch(&[], 5, HUNDRED_XLM_STROOPS),
+        Err(BatchError::EmptyBatch)
+    );
 
     // 4. CountExceeded takes precedence over NegativeAmount
     let amounts_count = [-1i128; 10];
-    assert_eq!(validate_batch(&amounts_count, 5, HUNDRED_XLM_STROOPS), Err(BatchError::CountExceeded));
+    assert_eq!(
+        validate_batch(&amounts_count, 5, HUNDRED_XLM_STROOPS),
+        Err(BatchError::CountExceeded)
+    );
 
     // 5. NegativeAmount takes precedence over ZeroAmount
     // (Can't have both in same element, but NegativeAmount is checked first in loop)
     let amounts_neg = [-1, 0];
-    assert_eq!(validate_batch(&amounts_neg, 10, HUNDRED_XLM_STROOPS), Err(BatchError::NegativeAmount));
+    assert_eq!(
+        validate_batch(&amounts_neg, 10, HUNDRED_XLM_STROOPS),
+        Err(BatchError::NegativeAmount)
+    );
 
     // 6. ZeroAmount takes precedence over TotalExceeded
     let amounts_zero = [0; 100]; // Would sum to 0, but zero check fires first
-    assert_eq!(validate_batch(&amounts_zero, 200, HUNDRED_XLM_STROOPS), Err(BatchError::ZeroAmount));
+    assert_eq!(
+        validate_batch(&amounts_zero, 200, HUNDRED_XLM_STROOPS),
+        Err(BatchError::ZeroAmount)
+    );
 
     // 7. TotalExceeded is last
     let amounts_total = [HUNDRED_XLM_STROOPS; 11]; // 11 * 100 XLM = 1,100 XLM > 100 XLM limit
-    assert_eq!(validate_batch(&amounts_total, 20, HUNDRED_XLM_STROOPS), Err(BatchError::TotalExceeded));
+    assert_eq!(
+        validate_batch(&amounts_total, 20, HUNDRED_XLM_STROOPS),
+        Err(BatchError::TotalExceeded)
+    );
 }
 
 /// Scenario: BatchError implements standard traits for ergonomic use.

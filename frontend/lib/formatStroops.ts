@@ -30,6 +30,7 @@
  */
 
 const STROOPS_PER_UNIT = 10_000_000n;
+const MAX_STROOPS = 9_223_372_036_854_775_807n;
 
 export function formatStroops(stroops: bigint | number | string, locale: string = 'en-US'): string {
   let amount: bigint;
@@ -43,7 +44,7 @@ export function formatStroops(stroops: bigint | number | string, locale: string 
     amount = BigInt(Math.trunc(stroops));
   } else if (typeof stroops === 'string') {
     if (stroops.length === 0) {
-      throw new RangeError("Invalid stroop amount: empty string");
+      throw new RangeError('Invalid stroop amount: empty string');
     }
     // BigInt constructor throws SyntaxError for non-numeric strings;
     // let that propagate naturally.
@@ -111,5 +112,5 @@ export function amountToStroops(amount: string | number | null | undefined): str
   if (fraction.length > 7) return undefined;
 
   const stroops = BigInt(whole) * STROOPS_PER_UNIT + BigInt(fraction.padEnd(7, '0'));
-  return stroops > 0n ? stroops.toString() : undefined;
+  return stroops > 0n && stroops <= MAX_STROOPS ? stroops.toString() : undefined;
 }

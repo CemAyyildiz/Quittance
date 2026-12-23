@@ -479,6 +479,7 @@ export default function PaymentButton({
         disabled={
           !canBuildPayment(flow) ||
           disabled ||
+          networkMismatch ||
           (timeBounds !== undefined && !timeBounds.ok)
         }
         aria-busy={loading}
