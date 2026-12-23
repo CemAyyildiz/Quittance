@@ -39,6 +39,58 @@ pub const DECIMALS: u32 = 7;
 /// `1 XLM == 10_000_000 stroops`.
 pub const STROOPS_PER_UNIT: i128 = 10_000_000;
 
+/// Parse a non-negative decimal amount into Stellar stroops.
+///
+/// The input must contain a whole-number component and at most seven
+/// fractional digits. Values outside Stellar's signed-int64 stroop range are
+/// rejected rather than rounded or truncated.
+pub fn parse_amount_to_stroops(amount: &str) -> Option<i64> {
+    let amount = amount.trim();
+    let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
+    if whole.is_empty()
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > DECIMALS as usize
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+
+    let whole = whole.parse::<i128>().ok()?;
+    let whole_stroops = whole.checked_mul(STROOPS_PER_UNIT)?;
+    let fraction = if fraction.is_empty() {
+        0
+    } else {
+        let padded = format!("{fraction:0<7}");
+        padded.parse::<i128>().ok()?
+    };
+    let stroops = whole_stroops.checked_add(fraction)?;
+    if stroops > i64::MAX as i128 {
+        return None;
+    }
+    Some(stroops as i64)
+}
+
+/// Format non-negative stroops with seven decimals and English group separators.
+pub fn format_stroops(stroops: i64) -> Option<String> {
+    if stroops < 0 {
+        return None;
+    }
+
+    let amount = stroops as u64;
+    let whole = amount / STROOPS_PER_UNIT as u64;
+    let fraction = amount % STROOPS_PER_UNIT as u64;
+    let digits = whole.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+
+    Some(format!("{grouped}.{fraction:07}"))
+}
+
 /// Convert a display-unit amount into stroops.
 ///
 /// Multiplies by [`STROOPS_PER_UNIT`] using [`i128::checked_mul`].
@@ -198,7 +250,10 @@ mod tests {
     #[test]
     fn from_stroops_truncates_fractions() {
         // An exact multiple of STROOPS_PER_UNIT divides back out cleanly:
-        assert_eq!(from_stroops(123_456_789 * STROOPS_PER_UNIT), Some(123_456_789));
+        assert_eq!(
+            from_stroops(123_456_789 * STROOPS_PER_UNIT),
+            Some(123_456_789)
+        );
         // Anything below 1 display unit floors to 0:
         assert_eq!(from_stroops(1), Some(0));
         assert_eq!(from_stroops(STROOPS_PER_UNIT - 1), Some(0));
@@ -232,7 +287,10 @@ mod tests {
     #[test]
     fn remainder_stroops_sub_unit_residue() {
         assert_eq!(remainder_stroops(STROOPS_PER_UNIT + 500_000), Some(500_000));
-        assert_eq!(remainder_stroops(123_456_789 * STROOPS_PER_UNIT + 1), Some(1));
+        assert_eq!(
+            remainder_stroops(123_456_789 * STROOPS_PER_UNIT + 1),
+            Some(1)
+        );
     }
 
     #[test]
@@ -304,6 +362,24 @@ mod tests {
             assert_eq!(display, 0, "stroops={stroops}");
             assert_eq!(to_stroops(display), Some(0));
         }
+    }
+
+    #[test]
+    fn decimal_parser_and_formatter_cover_stellar_boundaries() {
+        assert_eq!(parse_amount_to_stroops("0"), Some(0));
+        assert_eq!(parse_amount_to_stroops("0.0000001"), Some(1));
+        assert_eq!(
+            parse_amount_to_stroops("922337203685.4775807"),
+            Some(i64::MAX)
+        );
+        assert_eq!(
+            format_stroops(i64::MAX).as_deref(),
+            Some("922,337,203,685.4775807")
+        );
+        assert_eq!(parse_amount_to_stroops("1.00000000"), None);
+        assert_eq!(parse_amount_to_stroops("-1"), None);
+        assert_eq!(parse_amount_to_stroops("922337203685.4775808"), None);
+        assert_eq!(format_stroops(-1), None);
     }
 
     /// Property-style sweep: for a large, deterministic set of display

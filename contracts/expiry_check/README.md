@@ -125,18 +125,10 @@ and delegates to the pure helper.
 
 ## SDK pin
 
-This crate is pinned to `soroban-sdk = 22.0.0` to stay consistent with
-the other rlib helper crates in the repository. The pure `u64`
-helpers and the `Result` semantics are SDK-version independent; the
-`Env` wrappers require `Env` types to match exactly.
-
-> Note: the `soroban-sdk` 22.0.0 `testutils` feature has an upstream
-> compilation conflict with `ed25519-dalek` / `rand` that affects the
-> `Env::default()` round-trip tests. The pure helpers are therefore
-> unit-tested without the host; the `Env` wrappers are guarded by
-> signature-level smoke tests. Consumers who need full round-trip
-> tests should pin `soroban-sdk` ≥ 25.x where the conflict is
-> resolved, or integration-test against Futurenet / Testnet RPC.
+This crate uses the workspace-pinned `soroban-sdk` version so its `Env`
+types remain compatible with consuming contracts. The pure `u64` helpers and
+the `Result` semantics are SDK-version independent. Its tests do not require
+Soroban host test utilities.
 
 ## License
 

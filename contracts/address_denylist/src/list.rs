@@ -28,5 +28,7 @@ pub(crate) fn allow(env: &Env, admin: &Address, who: &Address) {
 }
 
 pub(crate) fn is_denied(env: &Env, who: &Address) -> bool {
-    env.storage().persistent().has(&DataKey::Denied(who.clone()))
+    env.storage()
+        .persistent()
+        .has(&DataKey::Denied(who.clone()))
 }

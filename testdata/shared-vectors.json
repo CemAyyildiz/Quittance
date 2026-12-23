@@ -1,0 +1,244 @@
+{
+  "amounts": [
+    {
+      "amount": "0",
+      "formatted": "0.0000000",
+      "frontendConversionValid": false,
+      "parsingValid": true,
+      "stroops": "0",
+      "valid": true
+    },
+    {
+      "amount": "0.0000001",
+      "formatted": "0.0000001",
+      "frontendConversionValid": true,
+      "parsingValid": true,
+      "stroops": "1",
+      "valid": true
+    },
+    {
+      "amount": "1.2345678",
+      "formatted": "1.2345678",
+      "frontendConversionValid": true,
+      "parsingValid": true,
+      "stroops": "12345678",
+      "valid": true
+    },
+    {
+      "amount": "922337203685.4775807",
+      "formatted": "922,337,203,685.4775807",
+      "frontendConversionValid": true,
+      "parsingValid": true,
+      "stroops": "9223372036854775807",
+      "valid": true
+    },
+    {
+      "amount": "1.00000000",
+      "frontendConversionValid": false,
+      "parsingValid": false,
+      "valid": false
+    },
+    {
+      "amount": "-1",
+      "frontendConversionValid": false,
+      "parsingValid": false,
+      "valid": false
+    },
+    {
+      "amount": "922337203685.4775808",
+      "frontendConversionValid": false,
+      "parsingValid": false,
+      "valid": false
+    }
+  ],
+  "memos": [
+    {
+      "byteLength": 27,
+      "name": "ascii-27-bytes",
+      "printableAscii": true,
+      "validLength": true,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "byteLength": 28,
+      "name": "ascii-28-bytes",
+      "printableAscii": true,
+      "validLength": true,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "byteLength": 29,
+      "name": "ascii-29-bytes",
+      "printableAscii": true,
+      "validLength": false,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "byteLength": 27,
+      "name": "utf8-27-bytes",
+      "printableAscii": false,
+      "validLength": true,
+      "value": "éééééééééééééa"
+    },
+    {
+      "byteLength": 28,
+      "name": "utf8-28-bytes",
+      "printableAscii": false,
+      "validLength": true,
+      "value": "éééééééééééééé"
+    },
+    {
+      "byteLength": 29,
+      "name": "utf8-29-bytes",
+      "printableAscii": false,
+      "validLength": false,
+      "value": "ééééééééééééééa"
+    }
+  ],
+  "receipts": [
+    {
+      "amount": "0.0000001",
+      "assetCode": "XLM",
+      "assetIssuer": null,
+      "digest": "2c177e6895d0f924d2ae94eeaa9ae35a89fb745c6b1337f668e037def2db4730",
+      "invoiceId": null,
+      "ledger": 0,
+      "memo": null,
+      "name": "required-fields-with-optionals-absent",
+      "payer": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "seller": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "txHash": "0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "amount": "922337203685.4775807",
+      "assetCode": "USDC",
+      "assetIssuer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "digest": "f98638b3c41530f33f52ef713fa694ec03382bde3c5e5a21d59dee931bf97202",
+      "invoiceId": "11111111-1111-4111-8111-111111111111",
+      "ledger": 4294967295,
+      "memo": "Invoice €",
+      "name": "credit-asset-with-all-fields",
+      "payer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "seller": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+      "txHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "amount": "1",
+      "assetCode": "XLM",
+      "assetIssuer": null,
+      "digest": "20773ce0b17beae39a78ff177858f2f527bc97319bb2bbf0ad16606e6fb8eedc",
+      "invoiceId": "",
+      "ledger": 1,
+      "memo": "",
+      "name": "present-empty-optionals",
+      "payer": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "seller": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "txHash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "amount": "166186103441.6929659",
+      "assetCode": "XLM",
+      "assetIssuer": null,
+      "digest": "996ad1c20563b45853f512694e17c18da964ad95ce4621fb9f1e9c9fda184aab",
+      "invoiceId": "11111111-1111-4111-8111-e144d6e8f2cf",
+      "ledger": 2714061548,
+      "memo": null,
+      "name": "seeded-random-00",
+      "payer": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "seller": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "txHash": "dc1b77ae0bf34dad64f0eeb9026e60767b07ce91e5906136305f050c368dcc74"
+    },
+    {
+      "amount": "617794689781.7735678",
+      "assetCode": "USDC",
+      "assetIssuer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "digest": "29565353ffe4d7c3fac06055b123f7793f35e0e13abab9f05ee5127d741f1428",
+      "invoiceId": null,
+      "ledger": 1456938755,
+      "memo": "INV-D63B809E",
+      "name": "seeded-random-01",
+      "payer": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+      "seller": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "txHash": "d9aa792e1af470eaddaa4e85b0d6e28b8f8ea9d349428d8e08f474ffb8e8ab15"
+    },
+    {
+      "amount": "136773728228.5443611",
+      "assetCode": "XLM",
+      "assetIssuer": null,
+      "digest": "c95d8b4b58f77afa10d57ac52daed8990013e8aaf89ccfe2912bc09f8e48faea",
+      "invoiceId": "11111111-1111-4111-8111-0ec76d00616d",
+      "ledger": 1802586959,
+      "memo": "INV-6D00616D",
+      "name": "seeded-random-02",
+      "payer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "seller": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+      "txHash": "b92199e83f5a101fc5765079fc5d43ff353cfc387dfae6b8a32edabf5585bd75"
+    },
+    {
+      "amount": "666721402063.9847957",
+      "assetCode": "USDC",
+      "assetIssuer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "digest": "f716188f08c692a4d0d54d2e52b5d4a177f0fd911d2e601a51d99f2a4990bc04",
+      "invoiceId": null,
+      "ledger": 3254418404,
+      "memo": null,
+      "name": "seeded-random-03",
+      "payer": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "seller": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "txHash": "bcbb9b7e9a319aef0f1a50d59c0aa21a80ae2120826571de0e1ecd02ed7c0cbd"
+    },
+    {
+      "amount": "351127927006.442315",
+      "assetCode": "XLM",
+      "assetIssuer": null,
+      "digest": "0b5d7ed899a53fb646687764e0ecd70634a997670c1cb2c1ea21a94c330e751c",
+      "invoiceId": "11111111-1111-4111-8111-4c36d0db7fed",
+      "ledger": 2022087514,
+      "memo": "INV-D0DB7FED",
+      "name": "seeded-random-04",
+      "payer": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "seller": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "txHash": "3681da7f6993082d5b928e2c987d857d6c716e1e6ced8137ccb870213498f7f5"
+    },
+    {
+      "amount": "325072210625.4691935",
+      "assetCode": "USDC",
+      "assetIssuer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "digest": "6bb20a1b2a62496d64877df907cfc1952ad04b1e1cf5a1ebd3430e2c93ad4bec",
+      "invoiceId": null,
+      "ledger": 213696288,
+      "memo": "INV-48B3FDC2",
+      "name": "seeded-random-05",
+      "payer": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+      "seller": "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U",
+      "txHash": "35f305b0c0fc92527ac78fb373ffbff68e39b81de71b7d0959a69ba126cd29b3"
+    },
+    {
+      "amount": "742937962453.1445367",
+      "assetCode": "XLM",
+      "assetIssuer": null,
+      "digest": "9977f2e30a1c3053c1d9cce257ea76a1f0c3e5b344e5450b2ec08e96329d071c",
+      "invoiceId": "11111111-1111-4111-8111-4cf841ee8ab9",
+      "ledger": 3296500749,
+      "memo": null,
+      "name": "seeded-random-06",
+      "payer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "seller": "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG",
+      "txHash": "32b911499417aab917a8ec88e0da0bac0cc88eab2f9ad4bbbc3a5b419a43afd2"
+    },
+    {
+      "amount": "403799554650.7451154",
+      "assetCode": "USDC",
+      "assetIssuer": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "digest": "c2ebed4e08f2bc1cd941c0715d7f338bdac37d11940fe2984026a04d04045adf",
+      "invoiceId": null,
+      "ledger": 1232027922,
+      "memo": "INV-4EB30026",
+      "name": "seeded-random-07",
+      "payer": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+      "seller": "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP",
+      "txHash": "e375837da840d9ec578eb22e1ea5a35f4efa582ee029dfd9f3b363e938295a26"
+    }
+  ],
+  "version": 1
+}
