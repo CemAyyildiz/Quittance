@@ -28,6 +28,10 @@ export type CreateInvoiceRequest = {
   expiresAt?: string;
   sellerPublicKey: string;
   memo?: string;
+  payees?: Array<{
+    address: string;
+    bps: number;
+  }>;
 };
 
 export type CreateInvoiceResult = {

@@ -2757,6 +2757,30 @@
           },
           "memo": {
             "type": "string"
+          },
+          "payees": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "minLength": 56,
+                  "maxLength": 56,
+                  "pattern": "^G[A-Z2-7]{55}$"
+                },
+                "bps": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "address",
+                "bps"
+              ]
+            }
           }
         },
         "required": [
