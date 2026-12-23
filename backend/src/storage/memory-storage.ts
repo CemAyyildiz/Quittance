@@ -42,6 +42,11 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+  /** Set when this invoice was created by indexing a recurring charge event. */
+  recurringSubscriptionId?: string;
+  recurringPeriod?: number;
+  /** Proof of the on-chain recurring charge (usually the charge tx hash). */
+  recurringProof?: string;
 }
 
 export type StatusEventStatus =
@@ -103,7 +108,10 @@ class MemoryStorage {
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
-      createdAt: new Date(),
+      createdAt: data.createdAt ? new Date(data.createdAt) : new Date(),
+      recurringSubscriptionId: data.recurringSubscriptionId,
+      recurringPeriod: data.recurringPeriod,
+      recurringProof: data.recurringProof,
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,

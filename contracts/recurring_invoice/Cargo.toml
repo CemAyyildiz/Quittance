@@ -1,0 +1,31 @@
+[workspace]
+
+[package]
+name = "recurring-invoice"
+version = "0.1.0"
+edition = "2021"
+description = "Soroban recurring invoice contract: pulls scheduled payments within a payer token allowance."
+license = "MIT"
+publish = false
+
+[lib]
+name = "recurring_invoice"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+soroban-sdk = "25.0.0"
+recurring_schedule = { package = "quittance-recurring-schedule", path = "../recurring_schedule" }
+
+[dev-dependencies]
+soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

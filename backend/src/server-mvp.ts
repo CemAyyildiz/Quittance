@@ -64,6 +64,8 @@ import {
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
+import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
+import { SorobanRpcClient } from './services/soroban-rpc-client';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
 import { STELLAR_NETWORK } from './config/stellar';
 import {
@@ -972,6 +974,51 @@ app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
     }
     console.error('Anchor proof error:', error);
     return res.status(500).json({ success: false, error: error.message || 'Failed to anchor proof' });
+  }
+});
+
+// Recurring subscriptions: seller-scoped list of subscriptions and their
+// indexed charge history (each charge is a paid invoice linked to the sub).
+app.get('/api/recurring/subscriptions', async (req: Request, res: Response) => {
+  try {
+    const sellerPublicKey = req.query.sellerPublicKey;
+    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'sellerPublicKey query parameter is required',
+      });
+    }
+    const data = await recurringIndexingService.listSellerSubscriptions(sellerPublicKey);
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    console.error('List recurring subscriptions error:', error);
+    return res.status(500).json({
+      success: false,
+      error: error.message || 'Failed to list recurring subscriptions',
+    });
+  }
+});
+
+// Pull recurring charge events from Soroban RPC and index them into invoices.
+app.post('/api/recurring/sync', async (req: Request, res: Response) => {
+  try {
+    const { contractId, startLedger, limit } = req.body ?? {};
+    if (typeof contractId !== 'string' || !contractId) {
+      return res.status(400).json({ success: false, error: 'contractId is required' });
+    }
+    if (!Number.isInteger(startLedger) || startLedger < 1) {
+      return res.status(400).json({ success: false, error: 'startLedger must be a positive integer' });
+    }
+    const rpc = new SorobanRpcClient();
+    const service = new RecurringIndexingService(rpc);
+    const result = await service.syncFromRpc({ contractId, startLedger, limit });
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    console.error('Sync recurring charges error:', error);
+    return res.status(500).json({
+      success: false,
+      error: error.message || 'Failed to sync recurring charges',
+    });
   }
 });
 

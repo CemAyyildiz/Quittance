@@ -183,6 +183,16 @@ export const stellarApi = USE_MOCK_API ? mockStellarApi : {
   },
 };
 
+// Recurring subscriptions (contract charge history indexed by the backend)
+export const recurringApi = {
+  getSubscriptions: async (sellerPublicKey: string) => {
+    const response = await api.get('/recurring/subscriptions', {
+      params: { sellerPublicKey },
+    });
+    return response.data;
+  },
+};
+
 // Health check
 export const healthCheck = USE_MOCK_API ? mockHealthCheck : async () => {
   const response = await api.get('/health');
