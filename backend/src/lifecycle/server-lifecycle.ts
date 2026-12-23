@@ -247,6 +247,9 @@ export function startServer(app: Application, options: StartServerOptions): Runn
       reject(error);
       void shutdown('listen error', 1);
     });
+    // A signal right after listen() closes the server before 'listening'
+    // fires (which then never fires): settle the promise instead of hanging.
+    server.once('close', () => reject(new Error('Server closed before listening')));
     // During shutdown, ask clients to drop keep-alive connections so the
     // drain is not held open by idle sockets.
     server.on('request', (_req, res) => {
