@@ -14,7 +14,8 @@ import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
-import { startMvpPaymentMonitor } from './services/mvp-payment-monitor';
+import { createExpirySweepJob, createPaymentMonitorJob } from './jobs/mvp-jobs';
+import { startServer } from './lifecycle/server-lifecycle';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService, {
   HorizonUnavailableError,
@@ -41,7 +42,6 @@ import { VerifyErrorCode, VerifyErrorMessages } from './utils/verify-errors';
 import {
   assertInvoiceSettleable,
   runExpirySweep,
-  startExpirySweep,
 } from './utils/invoice-expiry';
 import {
   checkTransactionTimeBounds,
@@ -1784,22 +1784,28 @@ app.use((req: Request, res: Response) => {
 
 // Start server
 //
-// Listening (and the sweep timer) are skipped under test so the module can be
-// imported by supertest without binding a port or leaving a timer running.
+// Listening and background jobs are started only from this entrypoint block
+// (never at import time), and skipped under test so supertest can import the
+// app without binding a port or starting jobs. startServer() owns the job
+// runner, readiness and graceful shutdown (issue #1279).
 if (process.env.NODE_ENV !== 'test') {
-  startExpirySweep(invoiceService);
-  startMvpPaymentMonitor(invoiceService, stellarService);
-
-  app.listen(PORT, () => {
-    console.log('\n🚀 Quittance Backend (MVP Mode)');
-    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-    console.log(`✅ Server running on port ${PORT}`);
-    console.log(`📍 API: http://localhost:${PORT}/api`);
-    console.log(`🏥 Health: http://localhost:${PORT}/api/health`);
-    console.log(`💾 Storage: In-Memory (No Database)`);
-    console.log(`💰 Dynamic Seller: Each user uses their own wallet!`);
-    console.log(`🌐 Frontend: ${FRONTEND_URL}`);
-    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+  startServer(app, {
+    port: PORT,
+    jobs: [
+      createExpirySweepJob(invoiceService),
+      createPaymentMonitorJob(invoiceService, stellarService),
+    ],
+    onListening: (port) => {
+      console.log('\n🚀 Quittance Backend (MVP Mode)');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.log(`✅ Server running on port ${port}`);
+      console.log(`📍 API: http://localhost:${port}/api`);
+      console.log(`🏥 Health: http://localhost:${port}/api/health`);
+      console.log(`💾 Storage: In-Memory (No Database)`);
+      console.log(`💰 Dynamic Seller: Each user uses their own wallet!`);
+      console.log(`🌐 Frontend: ${FRONTEND_URL}`);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    },
   });
 }
 
