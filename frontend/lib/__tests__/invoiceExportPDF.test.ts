@@ -160,6 +160,19 @@ describe('Invoice PDF Export (Issue #989)', () => {
     expect(pdfContent).toContain('Asset Issuer');
   });
 
+  it.each([undefined, null, '', '  ', 'null'])('rejects a missing credit issuer (%s)', (assetIssuer) => {
+    expect(() => generateInvoicePDF({ ...paidInvoiceWithIssuer, assetIssuer } as any))
+      .toThrow(/without an issuer/);
+  });
+
+  it('distinguishes two issuers of the same asset code', () => {
+    const other = 'G' + 'B'.repeat(55);
+    const html = generateInvoicePDF({ ...paidInvoiceWithIssuer, assetIssuer: other } as any);
+    expect(html).toContain('USDC');
+    expect(html).toContain(other);
+    expect(html).not.toContain(paidInvoiceWithIssuer.assetIssuer);
+  });
+
   it('should not include asset issuer for native XLM', () => {
     const pdfContent = generateInvoicePDF(paidInvoice as any);
 

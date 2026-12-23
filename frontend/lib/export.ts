@@ -578,6 +578,11 @@ export function downloadInvoiceCSV(
 }
 
 export function generateInvoicePDF(invoice: Invoice): string {
+  const issuer = invoice.assetCode === 'XLM' ? '' : invoice.assetIssuer?.trim();
+  if (invoice.status === 'PAID' && invoice.assetCode !== 'XLM' &&
+      (!issuer || /^(null|undefined)$/i.test(issuer))) {
+    throw new Error('Cannot generate a credit asset payment proof without an issuer');
+  }
   const configuredNetwork = invoice.network?.trim().toUpperCase();
   const network = configuredNetwork === 'TESTNET' || configuredNetwork === 'PUBLIC'
     ? configuredNetwork
@@ -822,7 +827,7 @@ export function generateInvoicePDF(invoice: Invoice): string {
   <div class="amount-section">
     <div class="amount-label">Amount ${isPaid ? 'Paid' : 'Due'}</div>
     <div class="amount-value">${escapePrintHtml(invoice.amount)}</div>
-    <div class="amount-asset">${escapePrintHtml(invoice.assetCode)}${invoice.assetIssuer && invoice.assetCode !== 'XLM' ? ' (Non-Native)' : ''}</div>
+    <div class="amount-asset">${escapePrintHtml(invoice.assetCode)}${issuer ? ' (Non-Native)' : ''}</div>
   </div>
 
   ${renderInvoiceLineItems(invoice)}
@@ -833,7 +838,7 @@ export function generateInvoicePDF(invoice: Invoice): string {
     <tr><td>Invoice ID</td><td style="font-family: monospace; font-size: 11px; word-break: break-all;">${escapePrintHtml(invoice.id)}</td></tr>
     <tr><td>Memo</td><td style="font-family: monospace; font-size: 11px;">${escapePrintHtml(invoice.memo)}</td></tr>
     <tr><td>Asset Code</td><td style="font-family: monospace; font-size: 11px;">${escapePrintHtml(invoice.assetCode)}</td></tr>
-    ${invoice.assetIssuer && invoice.assetCode !== 'XLM' ? `<tr><td>Asset Issuer</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.assetIssuer)}</td></tr>` : ''}
+    ${issuer ? `<tr><td>Asset Issuer</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(issuer)}</td></tr>` : ''}
     <tr><td>Seller Address</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.sellerPublicKey)}</td></tr>
     ${isPaid && invoice.paymentTxHash ? `
     <tr><td>Transaction Hash</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.paymentTxHash)}</td></tr>
