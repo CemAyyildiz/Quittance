@@ -1,6 +1,16 @@
 # Quittance MVP API — VPS runbook
 
-Self-host `server-mvp.ts` (in-memory). Do **not** use `backend/vercel.json` / Postgres `server.ts` for the public demo.
+Self-host `server-mvp.ts` (in-memory). The server is compiled: `npm run build` emits `dist/server-mvp.js` and every target below runs that same file with plain `node` (`npm start`). Do **not** use the legacy Postgres `server.ts` (`npm run start:legacy`) for the public demo.
+
+## Deployment targets
+
+| Target | Entrypoint | Background jobs (expiry sweep, payment monitor) |
+|--------|------------|--------------------------------------------------|
+| VPS + systemd (this guide) | `node dist/server-mvp.js` | Supported: the process is long-lived |
+| Render web service (`backend/render.yaml`) | `npm start` | Supported on a plan that does not sleep the service |
+| Vercel (`backend/vercel.json`) | `dist/server-mvp.js` as a function | **Not supported**: a serverless function cannot keep timers running, so invoices are neither expired nor matched to payments in the background, and its in-memory store does not persist between invocations. Use it only to try the read and create endpoints. |
+
+`backend/` is self-contained: CI copies only that directory to a temporary location, runs `npm ci && npm run build`, starts `dist/server-mvp.js` and probes `/api/health`. Anything the server needs from elsewhere in the repository must be generated into `src/generated/` by `scripts/generate-runtime-files.mjs`.
 
 ## Requirements
 
@@ -28,7 +38,8 @@ sudo -u quittance -H bash -lc '
   cd /opt/quittance
   git clone https://github.com/CemAyyildiz/Quittance.git .
   cd backend
-  npm install
+  npm ci
+  npm run build
   cp env.mvp.example .env
 '
 ```
@@ -54,7 +65,7 @@ Edit `/opt/quittance/backend/.env`:
 ## 4. Smoke test
 
 ```bash
-sudo -u quittance -H bash -lc 'cd /opt/quittance/backend && npm run start:mvp'
+sudo -u quittance -H bash -lc 'cd /opt/quittance/backend && npm start'
 # elsewhere:
 curl -sS http://127.0.0.1:3001/api/health/live    # process up
 curl -sS http://127.0.0.1:3001/api/health/ready   # 200 once ready to serve

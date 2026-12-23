@@ -373,6 +373,12 @@ export default function DashboardPage() {
               }} />
             )}
             <Link
+              href="/recurring"
+              className="btn btn-outline hidden sm:inline-flex items-center gap-2"
+            >
+              Recurring
+            </Link>
+            <Link
               href="/"
               className="btn btn-primary flex items-center gap-2"
               aria-label={t('ui.new.invoice.878bae')}

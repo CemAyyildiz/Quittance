@@ -299,6 +299,26 @@ export type Readiness = {
   };
 };
 
+export type RecurringCharge = {
+  invoiceId: string;
+  period: number;
+  amount: number;
+  assetCode: string;
+  payerPublicKey: string;
+  txHash: string;
+  ledger: number;
+  chargedAt?: string;
+  proof: string;
+};
+
+export type RecurringSubscription = {
+  subscriptionId: string;
+  sellerPublicKey: string;
+  chargeCount: number;
+  totalCharged: number;
+  charges: RecurringCharge[];
+};
+
 export type StatusHistoryEntry = {
   status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
@@ -1070,6 +1090,64 @@ export interface GetOpenApiDocumentOperation {
   };
 }
 
+export type ListRecurringSubscriptionsQuery = {
+  /** Seller whose subscriptions are listed. */
+  sellerPublicKey?: string;
+};
+/** GET /api/recurring/subscriptions: List a seller's recurring subscriptions and their indexed charges */
+export type ListRecurringSubscriptionsResponse = {
+  success: true;
+  data: RecurringSubscription[];
+};
+export interface ListRecurringSubscriptionsOperation {
+  method: "get";
+  path: "/api/recurring/subscriptions";
+  query: ListRecurringSubscriptionsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: RecurringSubscription[];
+    };
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type SyncRecurringChargesBody = {
+  /** First ledger to read (positive integer). */
+  startLedger?: unknown;
+  /** Events per page, 1 to 200 (default 100). */
+  limit?: unknown;
+};
+/** POST /api/recurring/sync: Index recurring charge events from Soroban RPC (operator only) */
+export type SyncRecurringChargesResponse = {
+  success: true;
+  data: {
+    created: number;
+    skipped: number;
+    fetched: number;
+  };
+};
+export interface SyncRecurringChargesOperation {
+  method: "post";
+  path: "/api/recurring/sync";
+  body: SyncRecurringChargesBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        created: number;
+        skipped: number;
+        fetched: number;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type GetStellarAccountQuery = {
   publicKey?: string;
 };
@@ -1134,6 +1212,8 @@ export interface Operations {
   markUncollectible: MarkUncollectibleOperation;
   verifyPayment: VerifyPaymentOperation;
   getOpenApiDocument: GetOpenApiDocumentOperation;
+  listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
+  syncRecurringCharges: SyncRecurringChargesOperation;
   getStellarAccount: GetStellarAccountOperation;
   getMetrics: GetMetricsOperation;
 }

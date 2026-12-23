@@ -3,6 +3,7 @@ import type { Transaction } from '@/components/TransactionHistory';
 import { csvRow } from '@/lib/csvEscape';
 import { mailtoProof } from '@/lib/mailtoProof';
 import { apiAbsoluteUrl, invoiceApi } from '@/lib/api';
+import { getPublicConfig } from '@/lib/config';
 
 interface Invoice {
   id: string;
@@ -101,7 +102,7 @@ export function generatePDFContent(
     .filter((tx) => tx.type === 'sent')
     .reduce((sum, tx) => sum + parseFloat(tx.amount), 0);
 
-  const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET' ? 'Testnet' : 'Mainnet';
+  const network = getPublicConfig().network === 'TESTNET' ? 'Testnet' : 'Mainnet';
 
   return `
 <!DOCTYPE html>

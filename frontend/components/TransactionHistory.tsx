@@ -21,6 +21,7 @@ import { formatAddress } from '@/lib/utils';
 import { downloadCSV, downloadPDF, downloadJSON } from '@/lib/export';
 import { toast } from 'sonner';
 import { networkBadgeModel } from '@/lib/networkBadgeModel';
+import { getPublicConfig } from '@/lib/config';
 import AssetLogo from './AssetLogo';
 import { useTransactionHistory } from '@/lib/useTransactionHistory';
 import { useI18n } from '@/lib/i18n/I18nProvider';
@@ -40,7 +41,7 @@ interface TransactionHistoryProps {
  * "public" to mirror how `networkBadgeModel` treats them.
  */
 const explorerNetworkSegment = (): 'testnet' | 'public' =>
-  networkBadgeModel(process.env.NEXT_PUBLIC_STELLAR_NETWORK) === 'TESTNET'
+  networkBadgeModel(getPublicConfig().network) === 'TESTNET'
     ? 'testnet'
     : 'public';
 

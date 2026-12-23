@@ -45,11 +45,14 @@ async function axeSerious(page: Page) {
     path: path.join(__dirname, '..', 'node_modules', 'axe-core', 'axe.min.js'),
   });
   return page.evaluate(async () => {
-    const axe = (window as unknown as { axe: { run: () => Promise<{ violations: { impact: string; id: string }[] }> } }).axe;
+    type Violation = { impact: string; id: string; nodes: { target: string[]; html: string }[] };
+    const axe = (window as unknown as { axe: { run: () => Promise<{ violations: Violation[] }> } }).axe;
     const results = await axe.run();
+    // Each entry names the rule and the offending elements, so a failure says
+    // what to fix.
     return results.violations
       .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-      .map((v) => v.id);
+      .map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(' ')} ${n.html.slice(0, 160)}`).join(' | ')}`);
   });
 }
 

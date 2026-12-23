@@ -8,8 +8,8 @@ services:
     runtime: node
     rootDir: backend
     plan: free
-    buildCommand: npm install
-    startCommand: npm run start:mvp
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
     # Readiness, not liveness: 503 until storage/network/Horizon are OK and
     # again while draining, so Render only routes traffic to ready instances.
     healthCheckPath: /api/health/ready
