@@ -6,20 +6,43 @@
 //! chain. Reusing the crate keeps the digest and the anchor on the same wire
 //! format — no second crate and no second hashing implementation.
 //!
-//! The contract entry point is:
+//! The contract entry points are:
 //!
 //! ```text
 //! anchor(env, seller: Address, invoice_id: String, digest: Bytes) -> Result<(), AnchorError>
+//! get_anchor(env, seller: Address, invoice_id: String) -> Option<ReceiptAnchor>
 //! ```
 //!
-//! The seller's address must authorize that host-function call; the server
-//! never holds a signing key. The digest is the canonical 32-byte receipt hash
-//! the backend recomputed and checked against the confirmed payment before the
-//! wallet was asked to sign.
+//! The seller's address must authorize the `anchor` host-function call; the
+//! server never holds a signing key. The digest is the canonical 32-byte
+//! receipt hash the backend recomputed and checked against the confirmed
+//! payment before the wallet was asked to sign. `get_anchor` is a read and
+//! needs no authorization.
 //!
-//! Each invoice can be anchored once. The record lives in Soroban instance
-//! storage under [`DataKey::Anchor`], so it survives the invocation and is
-//! readable by later calls to [`QuittanceAnchor::get_anchor`].
+//! # Storage layout (issue #1277)
+//!
+//! * **Keyed by `(seller, invoice_id)`.** Each seller has its own namespace:
+//!   [`DataKey::Anchor`] carries the seller address as well as the invoice id.
+//!   An earlier version keyed records by invoice id only, which let any
+//!   address anchor someone else's invoice id first and permanently block the
+//!   real seller (front-running / griefing). With the seller in the key a
+//!   write can only ever occupy the caller's own slot.
+//! * **One persistent entry per record.** Records live in *persistent*
+//!   storage, not instance storage. Instance storage is a single ledger entry
+//!   that is loaded on every invocation, so keeping every anchor there made
+//!   each call more expensive as the contract was used and would eventually
+//!   hit the entry size limit. Each persistent entry has its own TTL, which is
+//!   extended to [`TTL_EXTEND_TO`] on write and again on every successful
+//!   read once it has dropped below [`TTL_THRESHOLD`].
+//!
+//! Each `(seller, invoice_id)` pair can be anchored once. The stored value
+//! never changes after the first successful write: reads only ever bump the
+//! entry's TTL (a footprint/rent side effect), never its contents.
+//!
+//! An entry whose TTL lapses is *archived*, not deleted. While archived it
+//! cannot be read or overwritten from a contract call; it has to be restored
+//! with a `RestoreFootprint` operation first. See the crate README's "Known
+//! limitations".
 
 use alloc::string::String as StdString;
 use soroban_sdk::{
@@ -29,12 +52,14 @@ use soroban_sdk::{
 /// Fixed byte length of the canonical SHA-256 digest.
 pub const DIGEST_LEN: usize = 32;
 
-/// Ledgers a stored anchor is bumped by when it falls below the threshold.
+/// Remaining-TTL threshold (in ledgers) below which a stored anchor is bumped.
 ///
 /// Same 30/90 day convention as the other Quittance contracts: the entry is
-/// extended whenever it is within ~30 days of archiving, out to ~90 days.
-const TTL_THRESHOLD: u32 = 30 * 17_280;
-const TTL_EXTEND_TO: u32 = 90 * 17_280;
+/// extended whenever it is within ~30 days of archiving, out to ~90 days
+/// (17 280 ledgers ≈ one day at 5 s per ledger).
+pub const TTL_THRESHOLD: u32 = 30 * 17_280;
+/// TTL (in ledgers) a stored anchor is extended to on write / read.
+pub const TTL_EXTEND_TO: u32 = 90 * 17_280;
 
 /// Errors returned when an anchor is written.
 #[contracterror]
@@ -44,7 +69,7 @@ pub enum AnchorError {
     /// The invoice is not in the PAID state yet (checked by the caller before
     /// signing; the contract cannot see off-chain invoice state).
     InvoiceNotPaid = 1,
-    /// This invoice already has an anchor; anchors are one-shot.
+    /// This seller already anchored this invoice id; anchors are one-shot.
     AlreadyAnchored = 2,
     /// The submitted digest is not the canonical digest of the invoice
     /// (checked by the caller before signing).
@@ -66,6 +91,10 @@ impl core::fmt::Display for AnchorError {
 }
 
 /// The immutable record written on chain: invoice id plus canonical digest.
+///
+/// The seller is not repeated in the record: it is part of the storage key
+/// and of the `get_anchor` call that returns the record. The struct is kept
+/// unchanged so its wire encoding stays the same.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReceiptAnchor {
@@ -98,10 +127,23 @@ impl ReceiptAnchor {
 
 /// Storage keys used by the anchor contract.
 #[contracttype]
-#[derive(Clone)]
-pub(crate) enum DataKey {
-    /// One anchor per invoice id.
-    Anchor(String),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DataKey {
+    /// One anchor per `(seller, invoice_id)` pair, in persistent storage.
+    ///
+    /// The seller is part of the key so one seller can never occupy (and so
+    /// block) another seller's slot for the same invoice id.
+    Anchor(Address, String),
+}
+
+impl DataKey {
+    /// Storage key of the anchor for `invoice_id` written by `seller`.
+    ///
+    /// Public so tests and off-chain tooling (e.g. building a
+    /// `RestoreFootprint` for an archived anchor) can derive the ledger key.
+    pub fn anchor(seller: &Address, invoice_id: &String) -> Self {
+        DataKey::Anchor(seller.clone(), invoice_id.clone())
+    }
 }
 
 /// Write-once on-chain anchor for paid Quittance invoices.
@@ -112,11 +154,13 @@ pub struct QuittanceAnchor;
 impl QuittanceAnchor {
     /// Store the canonical digest for `invoice_id`, authorized by `seller`.
     ///
-    /// The call persists [`ReceiptAnchor`] in instance storage. A second
-    /// anchor for the same invoice is rejected with
-    /// [`AnchorError::AlreadyAnchored`]; a digest that is not exactly
-    /// [`DIGEST_LEN`] bytes is rejected with [`AnchorError::InvalidDigest`]
-    /// and nothing is written.
+    /// The call persists [`ReceiptAnchor`] in persistent storage under
+    /// `(seller, invoice_id)`. A second anchor by the same seller for the same
+    /// invoice is rejected with [`AnchorError::AlreadyAnchored`] and leaves the
+    /// first record untouched; a digest that is not exactly [`DIGEST_LEN`]
+    /// bytes is rejected with [`AnchorError::InvalidDigest`] and nothing is
+    /// written. Another seller anchoring the same invoice id does not affect
+    /// this seller's slot.
     pub fn anchor(
         env: Env,
         seller: Address,
@@ -125,8 +169,9 @@ impl QuittanceAnchor {
     ) -> Result<(), AnchorError> {
         seller.require_auth();
 
-        let key = DataKey::Anchor(invoice_id.clone());
-        if env.storage().instance().has(&key) {
+        let key = DataKey::anchor(&seller, &invoice_id);
+        let storage = env.storage().persistent();
+        if storage.has(&key) {
             return Err(AnchorError::AlreadyAnchored);
         }
         if digest.len() as usize != DIGEST_LEN {
@@ -140,22 +185,27 @@ impl QuittanceAnchor {
             digest: BytesN::from_array(&env, &raw),
         };
 
-        env.storage().instance().set(&key, &record);
-        env.storage()
-            .instance()
-            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+        storage.set(&key, &record);
+        // A freshly created persistent entry starts at the network's minimum
+        // TTL; extend it right away so the anchor outlives that minimum.
+        storage.extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         Ok(())
     }
 
-    /// Return the anchor recorded for `invoice_id`, or `None` when the
-    /// invoice has not been anchored yet.
-    pub fn get_anchor(env: Env, invoice_id: String) -> Option<ReceiptAnchor> {
-        let key = DataKey::Anchor(invoice_id);
-        let record: Option<ReceiptAnchor> = env.storage().instance().get(&key);
+    /// Return the anchor `seller` recorded for `invoice_id`, or `None` when
+    /// that seller has not anchored the invoice.
+    ///
+    /// Needs no authorization. The only side effect is a TTL extension of the
+    /// entry when it is found and below [`TTL_THRESHOLD`]; the stored value is
+    /// never modified.
+    pub fn get_anchor(env: Env, seller: Address, invoice_id: String) -> Option<ReceiptAnchor> {
+        let key = DataKey::anchor(&seller, &invoice_id);
+        let storage = env.storage().persistent();
+        let record: Option<ReceiptAnchor> = storage.get(&key);
         if record.is_some() {
-            env.storage()
-                .instance()
-                .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+            // Reading keeps a record in use alive; a record nobody reads
+            // eventually archives (see module docs).
+            storage.extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         }
         record
     }
@@ -195,13 +245,15 @@ mod tests {
 
         client.anchor(&seller, &invoice_id, &digest);
 
-        let record = client.get_anchor(&invoice_id).expect("anchor must persist");
+        let record = client
+            .get_anchor(&seller, &invoice_id)
+            .expect("anchor must persist");
         assert_eq!(record.invoice_id, invoice_id);
         assert_eq!(record.digest, BytesN::from_array(&env, &[0xab; DIGEST_LEN]));
     }
 
     #[test]
-    fn writes_the_record_to_instance_storage() {
+    fn writes_the_record_to_persistent_storage_not_instance() {
         let env = Env::default();
         let (client, seller, invoice_id, contract_id) = setup(&env);
         let digest = digest_bytes(&env);
@@ -209,13 +261,37 @@ mod tests {
         client.anchor(&seller, &invoice_id, &digest);
 
         env.as_contract(&contract_id, || {
-            let stored: Option<ReceiptAnchor> = env
-                .storage()
-                .instance()
-                .get(&DataKey::Anchor(invoice_id.clone()));
-            let stored = stored.expect("anchor must be in instance storage");
+            let key = DataKey::anchor(&seller, &invoice_id);
+            let stored: Option<ReceiptAnchor> = env.storage().persistent().get(&key);
+            let stored = stored.expect("anchor must be in persistent storage");
             assert_eq!(stored.invoice_id, invoice_id);
+            assert!(
+                !env.storage().instance().has(&key),
+                "anchors must not grow instance storage"
+            );
         });
+    }
+
+    #[test]
+    fn another_seller_cannot_block_an_invoice_id() {
+        let env = Env::default();
+        let (client, seller, invoice_id, _) = setup(&env);
+        let attacker = Address::generate(&env);
+        let junk = Bytes::from_array(&env, &[0x00; DIGEST_LEN]);
+
+        // The attacker anchors the victim's invoice id first...
+        client.anchor(&attacker, &invoice_id, &junk);
+        // ...and the real seller can still anchor it in their own slot.
+        client.anchor(&seller, &invoice_id, &digest_bytes(&env));
+
+        assert_eq!(
+            client.get_anchor(&seller, &invoice_id).unwrap().digest,
+            BytesN::from_array(&env, &[0xab; DIGEST_LEN])
+        );
+        assert_eq!(
+            client.get_anchor(&attacker, &invoice_id).unwrap().digest,
+            BytesN::from_array(&env, &[0x00; DIGEST_LEN])
+        );
     }
 
     #[test]
@@ -233,7 +309,7 @@ mod tests {
                 .unwrap(),
             AnchorError::AlreadyAnchored
         );
-        assert!(client.get_anchor(&invoice_id).is_some());
+        assert!(client.get_anchor(&seller, &invoice_id).is_some());
     }
 
     #[test]
@@ -249,7 +325,7 @@ mod tests {
                 .unwrap(),
             AnchorError::InvalidDigest
         );
-        assert_eq!(client.get_anchor(&invoice_id), None);
+        assert_eq!(client.get_anchor(&seller, &invoice_id), None);
     }
 
     #[test]
@@ -264,7 +340,7 @@ mod tests {
         assert!(client
             .try_anchor(&seller, &invoice_id, &digest_bytes(&env))
             .is_err());
-        assert_eq!(client.get_anchor(&invoice_id), None);
+        assert_eq!(client.get_anchor(&seller, &invoice_id), None);
     }
 
     #[test]
@@ -292,7 +368,13 @@ mod tests {
             &Bytes::from_array(&env, &record.digest.to_array()),
         );
 
-        assert_eq!(client.get_anchor(&invoice_id).unwrap().digest_hex(), digest);
+        assert_eq!(
+            client
+                .get_anchor(&seller, &invoice_id)
+                .unwrap()
+                .digest_hex(),
+            digest
+        );
     }
 
     #[test]
