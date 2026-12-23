@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import invoiceEvents from '../events/invoice-event-bus';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -120,6 +121,7 @@ export class MemoryStorage {
     this.invoices.set(invoice.id, invoice);
     this.invoicesByMemo.set(invoice.memo, invoice.id);
     this.appendStatusEvent(invoice.id, 'CREATED');
+    invoiceEvents.publish('created', invoice);
 
     console.log('✅ Invoice created in memory:', invoice.id);
     return invoice;
@@ -238,6 +240,7 @@ export class MemoryStorage {
       const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
       this.appendStatusEvent(id, statusEventFor(updated.status), hash);
     }
+    invoiceEvents.publishChange(invoice, updated);
 
     console.log('✅ Invoice updated:', id);
     return updated;
@@ -323,6 +326,19 @@ export class MemoryStorage {
     return invoice;
   }
 
+  /**
+   * Move one invoice from PENDING to EXPIRED if, and only if, it is still
+   * pending and past due. Read routes call this for the invoices they return
+   * instead of sweeping the whole store on every request.
+   */
+  expireInvoice(id: string, now: Date = new Date()): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING' || !(invoice.expiresAt < now)) {
+      return invoice;
+    }
+    return this.updateInvoice(id, { status: 'EXPIRED' });
+  }
+
   markUncollectible(id: string): Invoice | undefined {
     const invoice = this.invoices.get(id);
     if (!invoice || invoice.status !== 'PENDING') return invoice;
@@ -375,6 +391,7 @@ export class MemoryStorage {
       if (invoice.status === 'PENDING' && invoice.expiresAt < now) {
         invoice.status = 'EXPIRED';
         this.appendStatusEvent(invoice.id, 'EXPIRED');
+        invoiceEvents.publish('expired', invoice);
         count++;
       }
     });

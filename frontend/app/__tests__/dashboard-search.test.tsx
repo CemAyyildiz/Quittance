@@ -15,6 +15,8 @@ const invoices = [
 ].map((invoice) => ({ ...invoice, status: 'PENDING', amount: 1, assetCode: 'XLM' }));
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
 }));
 vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
