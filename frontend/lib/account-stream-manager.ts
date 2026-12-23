@@ -707,7 +707,10 @@ export function getSharedAccountStreamManager(
   if (!holder[GLOBAL_KEY]) {
     holder[GLOBAL_KEY] = new AccountStreamManager({ source: createSource() });
     if (typeof window !== 'undefined') {
-      window.addEventListener('pagehide', () => holder[GLOBAL_KEY]?.dispose());
+      // A page kept in the back/forward cache (persisted) comes back alive, so keep its streams.
+      window.addEventListener('pagehide', (event) => {
+        if (!event.persisted) holder[GLOBAL_KEY]?.dispose();
+      });
     }
   }
   return holder[GLOBAL_KEY]!;
