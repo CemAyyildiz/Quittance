@@ -148,6 +148,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [trustlineWarning, setTrustlineWarning] = useState<string | null>(null);
   const [serverWarning, setServerWarning] = useState<string | null>(null);
   const [acknowledgedWarning, setAcknowledgedWarning] = useState(false);
+  const [feeSponsorshipEnabled, setFeeSponsorshipEnabled] = useState(false);
   const [amountError, setAmountError] = useState('');
   const [emailError, setEmailError] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
@@ -361,6 +362,14 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       toast.error('Connect your wallet first');
       return;
     }
+    if (walletNetwork === 'UNKNOWN') {
+      setSubmitError('Connect a wallet that can confirm its Stellar network before creating an invoice');
+      return;
+    }
+    if (networkMismatch) {
+      setSubmitError(`Wallet network does not match ${configuredNetwork}`);
+      return;
+    }
 
     const enteredMuxedAddress = muxedAddress.trim();
     if (enteredMuxedAddress) {
@@ -451,6 +460,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         memo: memo || undefined,
         customerName: customerName.trim() || undefined,
         customerEmail: customerEmail.trim() || undefined,
+        feeSponsorshipEnabled,
         ...(acknowledgedWarning ? { acknowledgeNoTrustline: true } : {}),
       }, { idempotencyKey });
 
@@ -519,6 +529,16 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
       {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
+      {networkMismatch && (
+        <p role="alert" className="text-sm text-red-700">
+          Wallet network does not match the configured {configuredNetwork} network.
+        </p>
+      )}
+      {userWallet && walletNetwork === 'UNKNOWN' && (
+        <p role="alert" className="text-sm text-amber-800">
+          The selected wallet has not confirmed its Stellar network. Invoice creation is disabled.
+        </p>
+      )}
       <div>
         <label className="label" htmlFor="invoice-amount">Invoice Amount *</label>
         <div className="flex gap-3 flex-col sm:flex-row sm:items-end">
@@ -599,6 +619,17 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             </label>
           </div>
         )}
+        <label className="mt-4 flex items-start gap-2 text-sm text-gray-700">
+          <input
+            type="checkbox"
+            checked={feeSponsorshipEnabled}
+            onChange={(event) => setFeeSponsorshipEnabled(event.target.checked)}
+            aria-label="Allow the service to sponsor this invoice's network fee"
+          />
+          <span>
+            Allow the service to sponsor the payer&apos;s Stellar fee when sponsorship is configured.
+          </span>
+        </label>
       </div>
 
       <div>
@@ -749,7 +780,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
 
       <button
         type="submit"
-        disabled={loading}
+        disabled={loading || walletNetwork === 'UNKNOWN' || networkMismatch}
         aria-busy={loading}
         className="btn btn-primary w-full flex items-center justify-center gap-2 mt-6"
       >

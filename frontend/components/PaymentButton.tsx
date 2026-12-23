@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   sendPayment,
+  sendClaimablePayment,
   checkWalletConnection,
   requestWalletAccess,
   getWalletNetwork,
@@ -25,6 +26,7 @@ import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
 import { amountToStroops } from '@/lib/formatStroops';
 import { assetId, DEFAULT_SLIPPAGE_BPS, isQuoteStale, MAX_SLIPPAGE_BPS, pathSendMax, RequotePathPayment, type PathQuote } from '@/lib/pathPayment';
+import { getActiveWalletAdapter } from '@/lib/wallet/registry';
 
 interface PaymentButtonProps {
   destination: string;
@@ -33,6 +35,7 @@ interface PaymentButtonProps {
   assetCode?: string;
   assetIssuer?: string;
   invoiceId?: string;
+  feeSponsorshipEnabled?: boolean;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
   walletAddress?: string | null;
@@ -56,6 +59,7 @@ export default function PaymentButton({
   assetCode = 'XLM',
   assetIssuer,
   invoiceId,
+  feeSponsorshipEnabled = false,
   expiresAt,
   walletAddress,
   payerName,
@@ -73,9 +77,13 @@ export default function PaymentButton({
   const [offerFunding, setOfferFunding] = useState(false);
   const [funding, setFunding] = useState(false);
   const [fundingError, setFundingError] = useState<string | null>(null);
+  const [claimableOffer, setClaimableOffer] = useState(false);
+  const [claimableLoading, setClaimableLoading] = useState(false);
   const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
+  const [walletName, setWalletName] = useState('Freighter');
   const [networkMismatch, setNetworkMismatch] = useState(false);
   const configuredNetwork = getConfiguredNetwork();
+  const networkUnconfirmed = Boolean(walletAddress) && walletNetwork === 'UNKNOWN';
   const [quotes, setQuotes] = useState<PathQuote[]>([]);
   const [selectedAsset, setSelectedAsset] = useState('');
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
@@ -83,6 +91,18 @@ export default function PaymentButton({
   const [refreshCount, setRefreshCount] = useState(0);
   const quoteRequest = useRef<AbortController | undefined>();
   const activeQuote = quotes.find(quote => assetId(quote.source) === selectedAsset);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getActiveWalletAdapter()
+      .then((adapter) => {
+        if (!cancelled) setWalletName(adapter.name);
+      })
+      .catch((error) => console.error('Could not load the active wallet adapter:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -106,7 +126,7 @@ export default function PaymentButton({
   const issuer = assetIssuer || getAssetByCode(assetCode)?.issuer;
   const timeBounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
   const canQuote = !!walletAddress && !networkMismatch && !settled && !loading && !verifying &&
-    (!timeBounds || timeBounds.ok) && (assetCode === 'XLM' || !!issuer);
+    !networkUnconfirmed && (!timeBounds || timeBounds.ok) && (assetCode === 'XLM' || !!issuer);
 
   useEffect(() => {
     setQuotes([]);
@@ -186,9 +206,13 @@ export default function PaymentButton({
       const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
       setWalletNetwork(liveWalletNetwork);
       setNetworkMismatch(mismatch);
+      if (liveWalletNetwork === 'UNKNOWN') {
+        toast.error('The selected wallet cannot confirm its Stellar network. Choose a wallet with a confirmed network.');
+        return;
+      }
       if (mismatch) {
         toast.error(
-          `Network mismatch: Freighter is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
+          `Network mismatch: wallet is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
         );
         return;
       }
@@ -201,7 +225,7 @@ export default function PaymentButton({
         }
       }
 
-      if (checkFeeBalance && !feeBumpEnabled && (await needsTestnetFunding())) {
+      if (checkFeeBalance && !feeBumpEnabled && !feeSponsorshipEnabled && (await needsTestnetFunding())) {
         setOfferFunding(true);
         return;
       }
@@ -220,15 +244,21 @@ export default function PaymentButton({
 
       toast.loading('Confirm in wallet...', { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
+      const paymentOptions = {
+        ...(feeBumpEnabled ? { feeSource: feeSourceAccount } : {}),
+        ...(feeSponsorshipEnabled && !feeBumpEnabled && invoiceId ? { sponsorInvoiceId: invoiceId } : {}),
+      };
       const txHash = quote
         ? await sendPayment(destination, amount, memo, assetCode, issuer, {
-            maxTime, feeSource: feeBumpEnabled ? feeSourceAccount : undefined,
+            maxTime,
+            ...paymentOptions,
             pathPayment: { quote, slippageBps },
           })
-        : maxTime !== undefined && feeBumpEnabled
-          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, { feeSource: feeSourceAccount })
-          : await sendPayment(destination, amount, memo, assetCode, issuer,
-              feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime);
+        : maxTime !== undefined
+          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, paymentOptions)
+          : Object.keys(paymentOptions).length > 0
+            ? await sendPayment(destination, amount, memo, assetCode, issuer, paymentOptions)
+            : await sendPayment(destination, amount, memo, assetCode, issuer);
 
       if (invoiceId) {
         toast.loading('Verifying payment...', { id: PAY_TOAST_ID });
@@ -271,6 +301,13 @@ export default function PaymentButton({
         toast.warning(error.message, { id: PAY_TOAST_ID });
         return;
       }
+      if ((error as { code?: string })?.code === 'DESTINATION_CANNOT_RECEIVE' && invoiceId && expiresAt) {
+        setClaimableOffer(true);
+        toast.warning('The seller cannot receive this asset directly yet. A claimable-balance payment is available.', {
+          id: PAY_TOAST_ID,
+        });
+        return;
+      }
       if (onError) {
         onError(error);
       } else {
@@ -309,11 +346,66 @@ export default function PaymentButton({
     }
   };
 
+  const handleClaimablePayment = async () => {
+    if (!invoiceId || !expiresAt) return;
+    setClaimableLoading(true);
+    try {
+      const liveNetwork = await getWalletNetwork();
+      if (liveNetwork === 'UNKNOWN' || getNetworkMismatch(liveNetwork, configuredNetwork)) {
+        throw new Error('The selected wallet must confirm the configured Stellar network before paying');
+      }
+      const txHash = await sendClaimablePayment(
+        destination,
+        amount,
+        memo,
+        assetCode,
+        issuer,
+        expiresAt,
+      );
+      await invoiceApi.verifyClaimable(invoiceId, txHash);
+      setSettled(true);
+      setClaimableOffer(false);
+      toast.success('Funds secured in a claimable balance', {
+        id: PAY_TOAST_ID,
+        description: 'The seller can claim the funds once their account is ready.',
+      });
+      onSuccess?.(txHash);
+    } catch (error) {
+      onError?.(error);
+      toast.error('Could not create claimable balance', {
+        id: PAY_TOAST_ID,
+        description: error instanceof Error ? error.message : 'Try again.',
+      });
+    } finally {
+      setClaimableLoading(false);
+    }
+  };
+
   return (
     <div>
       {networkMismatch && (
         <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 mb-4 text-sm text-red-800">
-          Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+          Network mismatch: wallet is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+        </div>
+      )}
+      {networkUnconfirmed && (
+        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 mb-4 text-sm text-amber-900">
+          The selected wallet has not confirmed its Stellar network. Payment actions stay disabled until it does.
+        </div>
+      )}
+      {claimableOffer && (
+        <div className="mb-4 rounded-lg border border-cyan-200 bg-cyan-50 p-4">
+          <p className="text-sm text-cyan-900 mb-3">
+            The seller cannot receive this asset yet. You can place the exact invoice amount in a claimable balance; the seller is the immediate claimant and you can reclaim it after the invoice expiry plus 30 days.
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleClaimablePayment()}
+            disabled={claimableLoading || loading || settled}
+            className="btn btn-primary w-full"
+          >
+            {claimableLoading ? 'Building claimable payment…' : 'Pay into claimable balance'}
+          </button>
         </div>
       )}
       {assetCode !== 'XLM' && issuer && !activeQuote && (
@@ -322,7 +414,7 @@ export default function PaymentButton({
             Paying with {assetCode}{isTestnetNetwork() ? ' (testnet)' : ''}
           </p>
           <p className="text-xs text-amber-700 break-all">
-            Your Freighter wallet needs a {assetCode} trustline to issuer {issuer} and at
+          Your {walletName} wallet needs a {assetCode} trustline to issuer {issuer} and at
             least {amount} {assetCode}. Without it the payment cannot go through.
           </p>
         </div>
@@ -392,6 +484,11 @@ export default function PaymentButton({
         </div>
       )}
       <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+        {feeSponsorshipEnabled && (
+          <p className="mb-3 text-sm text-green-800">
+            This invoice allows fee sponsorship. The payer still signs the payment; the service may pay its network fee.
+          </p>
+        )}
         <label className="flex items-start gap-3 text-sm font-medium text-gray-900">
           <input
             type="checkbox"
@@ -402,8 +499,8 @@ export default function PaymentButton({
           <span>
             Another account pays the network fee
             <span className="mt-1 block text-xs font-normal text-gray-600">
-              Fee-bump this payment. The fee source account must also be unlocked in
-              Freighter.
+              Fee-bump this payment. The fee source account must also be available in
+              your selected wallet.
             </span>
           </span>
         </label>
@@ -438,6 +535,7 @@ export default function PaymentButton({
           settled ||
           disabled ||
           networkMismatch ||
+          networkUnconfirmed ||
           (timeBounds !== undefined && !timeBounds.ok)
         }
         aria-busy={loading}
@@ -451,7 +549,7 @@ export default function PaymentButton({
         ) : (
           <>
             <Wallet aria-hidden="true" className="w-5 h-5" />
-            Pay with Freighter
+            Pay with {walletName}
           </>
         )}
       </button>

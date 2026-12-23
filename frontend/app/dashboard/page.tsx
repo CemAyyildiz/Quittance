@@ -27,7 +27,7 @@ import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { getInvoiceReminder } from '@/lib/mailtoProof';
 
 const PAGE_SIZE = 50;
-const STATUS_FILTERS = ['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'];
+const STATUS_FILTERS = ['all', 'pending', 'paid', 'claimable', 'expired', 'cancelled', 'uncollectible'];
 
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();

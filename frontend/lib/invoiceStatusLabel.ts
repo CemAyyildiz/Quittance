@@ -20,7 +20,7 @@
 // ---------------------------------------------------------------------------
 
 /** The canonical invoice statuses used across the backend and frontend. */
-export type InvoiceStatus = 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+export type InvoiceStatus = 'PENDING' | 'PAID' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -31,6 +31,8 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   pending: 'Pending',
   paid: 'Paid',
   refunded: 'Refunded',
+  partially_refunded: 'Partially refunded',
+  claimable: 'Funds waiting',
   expired: 'Expired',
   cancelled: 'Cancelled',
   uncollectible: 'Uncollectible',

@@ -7,6 +7,7 @@ import { RequotePathPayment } from '@/lib/pathPayment';
 
 const {
   mockSendPayment,
+  mockSendClaimablePayment,
   mockCheckWalletConnection,
   mockRequestWalletAccess,
   mockGetUserPublicKey,
@@ -15,10 +16,12 @@ const {
   mockRequestFriendbotFunding,
   mockIsValidPublicKey,
   mockVerify,
+  mockVerifyClaimable,
   mockGetWalletNetwork,
   mockToast,
 } = vi.hoisted(() => ({
   mockSendPayment: vi.fn(),
+  mockSendClaimablePayment: vi.fn(),
   mockCheckWalletConnection: vi.fn(),
   mockRequestWalletAccess: vi.fn(),
   mockGetUserPublicKey: vi.fn(),
@@ -27,6 +30,7 @@ const {
   mockRequestFriendbotFunding: vi.fn(),
   mockIsValidPublicKey: vi.fn(),
   mockVerify: vi.fn(),
+  mockVerifyClaimable: vi.fn(),
   mockGetWalletNetwork: vi.fn(),
   mockToast: {
     error: vi.fn(),
@@ -38,6 +42,7 @@ const {
 
 vi.mock('@/lib/stellar', () => ({
   sendPayment: mockSendPayment,
+  sendClaimablePayment: mockSendClaimablePayment,
   checkWalletConnection: mockCheckWalletConnection,
   requestWalletAccess: mockRequestWalletAccess,
   getUserPublicKey: mockGetUserPublicKey,
@@ -61,6 +66,7 @@ vi.mock('@/lib/stellar', () => ({
 vi.mock('@/lib/api', () => ({
   invoiceApi: {
     verify: mockVerify,
+    verifyClaimable: mockVerifyClaimable,
   },
 }));
 
@@ -109,7 +115,9 @@ beforeEach(() => {
   mockGetAccountBalance.mockResolvedValue([{ assetCode: 'XLM', balance: '1' }]);
   mockIsValidPublicKey.mockReturnValue(true);
   mockSendPayment.mockResolvedValue(TX_HASH);
+  mockSendClaimablePayment.mockResolvedValue(TX_HASH);
   mockVerify.mockResolvedValue({ verified: true });
+  mockVerifyClaimable.mockResolvedValue({ verified: true });
 });
 
 afterEach(() => {
@@ -118,6 +126,29 @@ afterEach(() => {
 });
 
 describe('PaymentButton', () => {
+  it('offers and verifies a claimable payment when the seller cannot receive directly', async () => {
+    mockSendPayment.mockRejectedValueOnce(
+      Object.assign(new Error('Destination cannot receive'), { code: 'DESTINATION_CANNOT_RECEIVE' }),
+    );
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    renderButton({ invoiceId: 'inv-claimable', expiresAt });
+
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Pay into claimable balance' }));
+
+    await waitFor(() => {
+      expect(mockSendClaimablePayment).toHaveBeenCalledWith(
+        DESTINATION,
+        '10',
+        'memo-482',
+        'XLM',
+        undefined,
+        expiresAt,
+      );
+      expect(mockVerifyClaimable).toHaveBeenCalledWith('inv-claimable', TX_HASH);
+    });
+  });
+
   it('renders an enabled "Pay with Freighter" button with no spinner while idle', () => {
     renderButton();
 
@@ -284,6 +315,15 @@ describe('PaymentButton', () => {
 
       await waitFor(() => expect(mockSendPayment).toHaveBeenCalled());
       expect(mockSendPayment.mock.calls[0][5]).toBe(Math.floor(Date.parse(expiresAt) / 1000));
+    });
+
+    it('passes the invoice id for opt-in fee sponsorship', async () => {
+      renderButton({ invoiceId: 'inv-sponsored', feeSponsorshipEnabled: true });
+
+      fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+
+      await waitFor(() => expect(mockSendPayment).toHaveBeenCalled());
+      expect(mockSendPayment.mock.calls[0][5]).toEqual({ sponsorInvoiceId: 'inv-sponsored' });
     });
 
     it('refuses to pay an invoice that expires in under a minute', () => {

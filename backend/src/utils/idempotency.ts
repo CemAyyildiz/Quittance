@@ -27,6 +27,7 @@ export interface IdempotencyPayload {
   amount: number | string;
   assetCode?: string | null;
   assetIssuer?: string | null;
+  feeSponsorshipEnabled?: boolean;
 }
 
 /** Error thrown when an Idempotency-Key is reused with a different amount or asset. */
@@ -53,7 +54,7 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();
-  return `${stroops}|${assetCode}|${assetIssuer}`;
+  return `${stroops}|${assetCode}|${assetIssuer}|${payload.feeSponsorshipEnabled === true ? 'sponsored' : 'unsponsored'}`;
 }
 
 /**

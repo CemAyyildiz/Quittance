@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
+import { getRefundReference } from './refund-reference';
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 
@@ -29,6 +30,7 @@ export interface InvoiceDTO {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
+  feeSponsorshipEnabled: boolean;
   amount: number;
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
@@ -41,10 +43,16 @@ export interface InvoiceDTO {
     | 'PENDING'
     | 'PAID'
     | 'REFUNDED'
+    | 'PARTIALLY_REFUNDED'
+    | 'CLAIMABLE'
     | 'EXPIRED'
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -52,6 +60,15 @@ export interface InvoiceDTO {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -139,6 +156,7 @@ export function toInvoiceDTO(
     sellerMuxedAddress?: string;
     sellerName?: string;
     sellerEmail?: string;
+    feeSponsorshipEnabled?: boolean;
     amount: number;
     assetCode: string;
     assetIssuer?: string;
@@ -151,10 +169,16 @@ export function toInvoiceDTO(
       | 'PENDING'
       | 'PAID'
       | 'REFUNDED'
+      | 'PARTIALLY_REFUNDED'
+      | 'CLAIMABLE'
       | 'EXPIRED'
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
     paymentTxHash?: string;
+    claimableBalanceId?: string;
+    claimTxHash?: string;
+    claimableReclaimAt?: Date;
+    claimableReclaimedAt?: Date;
     payerPublicKey?: string;
     ledger?: number;
     createdAt: Date;
@@ -162,6 +186,14 @@ export function toInvoiceDTO(
     refundTxHash?: string;
     refundedAt?: Date;
     refundLedger?: number;
+    refunds?: Array<{
+      txHash: string;
+      paymentTxHash: string;
+      amount: string;
+      ledger: number;
+      refundedAt: Date;
+    }>;
+    refundedAmount?: string;
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
@@ -198,6 +230,14 @@ export function toInvoiceDTO(
     customerName: invoice.customerName,
     status: invoice.status,
     paymentTxHash: invoice.paymentTxHash,
+    ...(invoice.claimableBalanceId ? { claimableBalanceId: invoice.claimableBalanceId } : {}),
+    ...(invoice.claimTxHash ? { claimTxHash: invoice.claimTxHash } : {}),
+    ...(invoice.claimableReclaimAt
+      ? { claimableReclaimAt: invoice.claimableReclaimAt.toISOString() }
+      : {}),
+    ...(invoice.claimableReclaimedAt
+      ? { claimableReclaimedAt: invoice.claimableReclaimedAt.toISOString() }
+      : {}),
     payerPublicKey: invoice.payerPublicKey,
     ledger: invoice.ledger,
     createdAt: invoice.createdAt.toISOString(),
@@ -205,9 +245,16 @@ export function toInvoiceDTO(
     refundTxHash: invoice.refundTxHash,
     refundedAt: invoice.refundedAt?.toISOString(),
     refundLedger: invoice.refundLedger,
+    refunds: (invoice.refunds ?? []).map((refund) => ({
+      ...refund,
+      refundedAt: refund.refundedAt.toISOString(),
+    })),
+    refundedAmount: invoice.refundedAmount ?? '0',
+    refundReference: getRefundReference(invoice.id),
     expiresAt: invoice.expiresAt.toISOString(),
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,
+    feeSponsorshipEnabled: invoice.feeSponsorshipEnabled ?? false,
     payments: (invoice.payments ?? []).map((payment) => ({
       ...payment,
       paidAt: payment.paidAt.toISOString(),

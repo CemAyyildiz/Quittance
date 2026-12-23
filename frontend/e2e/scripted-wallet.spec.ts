@@ -149,6 +149,9 @@ test.describe('Scripted Freighter and in-memory Stellar network', () => {
     await payingPage.close();
 
     await sellerPage.goto(`/invoice/${invoice.id}`);
+    await expect(
+      sellerPage.getByRole('heading', { name: 'Invoice Details' }),
+    ).toBeVisible({ timeout: 30_000 });
     const proofButton = sellerPage.getByRole('button', { name: 'Download Proof' }).last();
     await expect(proofButton).toBeVisible();
     const downloadReady = sellerPage.waitForEvent('download');

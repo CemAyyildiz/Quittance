@@ -56,6 +56,7 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     sellerName?: string;
     sellerEmail?: string;
     acknowledgeNoTrustline?: boolean;
+    feeSponsorshipEnabled?: boolean;
   }, options?: { idempotencyKey?: string }) => {
     // A key per submit attempt lets the backend return the original invoice
     // if the same submit reaches it twice.
@@ -161,7 +162,12 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     return response.data;
   },
 
-  refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
+  refund: async (id: string, data: {
+    sellerPublicKey: string;
+    refundTxHash: string;
+    paymentTxHash: string;
+    refundAmount: string;
+  }) => {
     const response = await api.post(`/invoices/${id}/refund`, data);
     return response.data;
   },
@@ -171,6 +177,11 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
       txHash,
       ...payerInfo 
     });
+    return response.data;
+  },
+
+  verifyClaimable: async (id: string, txHash: string, sellerPublicKey?: string) => {
+    const response = await api.post(`/invoices/${id}/claimable/verify`, { txHash, sellerPublicKey });
     return response.data;
   },
 

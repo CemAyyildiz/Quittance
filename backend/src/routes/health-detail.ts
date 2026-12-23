@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import { getFeeSponsorHealthDetail } from '../services/fee-sponsor.service';
 
 const router = Router();
 
@@ -56,7 +57,10 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
     return;
   }
 
-  const horizon = await stellarService.checkHorizonHealth();
+  const [horizon, feeSponsorship] = await Promise.all([
+    stellarService.checkHorizonHealth(),
+    getFeeSponsorHealthDetail().catch(() => ({ configured: Boolean(process.env.FEE_SPONSOR_SECRET_KEY?.trim()) })),
+  ]);
 
   if (!horizon.reachable) {
     res.status(503).json({
@@ -71,6 +75,7 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
     status: 'ok',
     ...base,
     latestLedger: horizon.latestLedger,
+    feeSponsorship,
   });
 });
 

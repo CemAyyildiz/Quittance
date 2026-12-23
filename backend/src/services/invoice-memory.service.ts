@@ -9,7 +9,7 @@ import { CreateInvoiceInput } from '../utils/validation';
 import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
-import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
+import type { InvoiceRefund, StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
@@ -235,6 +235,65 @@ class InvoiceMemoryService {
     return invoice;
   }
 
+  async recordClaimable(
+    invoiceId: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.recordClaimable(
+      invoiceId, paymentTxHash, balanceId, payerPublicKey, ledger, reclaimAt, createdAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Invoice is no longer pending or this transaction hash is already used'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    return invoice;
+  }
+
+  async markClaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimed(invoiceId, balanceId, claimTxHash, ledger, claimedAt);
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    queueInvoicePaidWebhook(invoice);
+    emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
+    return invoice;
+  }
+
+  async markClaimableReclaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    reclaimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimableReclaimed(invoiceId, balanceId, claimTxHash, reclaimedAt);
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    return invoice;
+  }
+
   async markAsRefunded(invoiceId: string, refundTxHash: string, ledger?: number, refundedAt?: Date): Promise<any> {
     const storage = await getStorage();
     const invoice = await storage.getInvoiceById(invoiceId);
@@ -243,6 +302,18 @@ class InvoiceMemoryService {
     }
     const updated = await storage.markAsRefunded(invoiceId, refundTxHash, { ledger, refundedAt });
     if (!updated) throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
+    return updated;
+  }
+
+  async recordRefund(invoiceId: string, refund: InvoiceRefund): Promise<any> {
+    const storage = await getStorage();
+    const updated = await storage.recordRefund(invoiceId, refund);
+    if (!updated) {
+      throw Object.assign(new Error('Refund exceeds the remaining amount for this payment'), {
+        code: 'REFUND_LIMIT_EXCEEDED',
+        status: 409,
+      });
+    }
     return updated;
   }
 
@@ -522,7 +593,7 @@ class InvoiceMemoryService {
   }
 
   /** Record a refund of a previously paid invoice. */
-  async recordRefund(invoiceId: string, txHash?: string): Promise<any> {
+  async appendRefundHistory(invoiceId: string, txHash?: string): Promise<any> {
     const storage = await getStorage();
     const invoice = await storage.getInvoiceById(invoiceId);
     if (!invoice || invoice.status !== 'PAID') {

@@ -159,6 +159,7 @@ const createInvoiceObjectSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }).optional(),
   sellerPublicKey: sellerAddressSchema,
   memo: memoByteLengthSchema.optional(),
+  feeSponsorshipEnabled: z.boolean().optional(),
 }).superRefine((invoice, ctx) => {
   if (invoice.expiresAt !== undefined && !isFutureExpiry(invoice.expiresAt)) {
     ctx.addIssue({

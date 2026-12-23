@@ -4,6 +4,12 @@ import React, { useState } from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
+const registryMocks = vi.hoisted(() => ({
+  getActiveWalletAdapter: vi.fn().mockResolvedValue({ id: 'freighter' }),
+  getAvailableWalletAdapters: vi.fn().mockResolvedValue([]),
+  selectWalletAdapter: vi.fn().mockResolvedValue(undefined),
+}));
+
 const FREIGHTER_INSTALL_URL = 'https://www.freighter.app/';
 
 vi.mock('@/lib/stellar', () => ({
@@ -16,6 +22,7 @@ vi.mock('@/lib/stellar', () => ({
   getNetworkMismatch: (wallet: string, configured: string) =>
     wallet !== 'UNKNOWN' && wallet !== configured,
 }));
+vi.mock('@/lib/wallet/registry', () => registryMocks);
 
 vi.mock('@/lib/store', () => ({
   useWalletStore: vi.fn(() => ({
@@ -92,6 +99,9 @@ function FreighterGuard() {
 describe('WalletConnect', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    registryMocks.getAvailableWalletAdapters.mockResolvedValue([]);
+    registryMocks.getActiveWalletAdapter.mockResolvedValue({ id: 'freighter' });
+    registryMocks.selectWalletAdapter.mockResolvedValue(undefined);
   });
 
   it('renders Connect Wallet button when not connected', () => {
@@ -135,6 +145,25 @@ describe('WalletConnect', () => {
       expect(toast.error).toHaveBeenCalledWith(
         expect.stringContaining('Freighter')
       );
+    });
+  });
+
+  it('lets the user choose and remember an available wallet adapter', async () => {
+    registryMocks.getAvailableWalletAdapters.mockResolvedValue([
+      { id: 'freighter', name: 'Freighter' },
+      { id: 'walletconnect', name: 'WalletConnect' },
+    ]);
+    registryMocks.getActiveWalletAdapter.mockResolvedValue({ id: 'freighter' });
+    render(<WalletConnect />);
+
+    const chooser = await screen.findByRole('combobox', { name: 'Choose wallet' });
+    expect(chooser).toHaveValue('freighter');
+    expect(screen.getByRole('option', { name: 'WalletConnect' })).toBeInTheDocument();
+
+    fireEvent.change(chooser, { target: { value: 'walletconnect' } });
+    await waitFor(() => {
+      expect(registryMocks.selectWalletAdapter).toHaveBeenCalledWith('walletconnect');
+      expect(chooser).toHaveValue('walletconnect');
     });
   });
 });

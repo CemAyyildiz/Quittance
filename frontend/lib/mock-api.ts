@@ -337,6 +337,10 @@ export const mockInvoiceApi = {
     };
   },
 
+  verifyClaimable: async () => {
+    throw new Error('Claimable-balance verification is not available in mock mode');
+  },
+
   getStats: async () => {
     await delay(500);
     
