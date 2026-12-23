@@ -139,7 +139,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleDownloadProof = async () => {
-    if (!isSeller) return;
+    if (!isSeller || !invoice) return;
     try {
       await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
       toast.success('Payment proof downloaded');
@@ -149,7 +149,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleCopyProofLink = async () => {
-    if (!isSeller) return;
+    if (!isSeller || !invoice) return;
     try {
       const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
       if (await copyToClipboard(url)) {

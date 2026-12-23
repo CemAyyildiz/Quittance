@@ -53,6 +53,14 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+/** Absolute URL for an API path such as `/api/invoices/x/proof.pdf?token=...`. */
+export function apiAbsoluteUrl(path: string): string {
+  const base = /^https?:\/\//i.test(API_URL)
+    ? API_URL
+    : `${typeof window !== 'undefined' ? window.location.origin : 'http://localhost'}${API_URL}`;
+  return new URL(path, base).toString();
+}
+
 export interface CreateInvoiceInput {
   amount: number;
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
@@ -111,6 +119,19 @@ export interface InvoiceApi {
     id: string,
     sellerPublicKey: string,
   ): Promise<ApiEnvelope<ProofDigestResult>>;
+  /** Server-rendered proof PDF (#1262): owning seller key or signed token. */
+  downloadProofPdf(
+    id: string,
+    access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
+  ): Promise<Blob>;
+  /** Signed, expiring link to the proof PDF for the payer. */
+  createProofLink(
+    id: string,
+    data?: { sellerPublicKey?: string; ttlSeconds?: number },
+  ): Promise<{
+    success: true;
+    data: { token: string; path: string; url?: string; expiresAt: string };
+  }>;
   prepareAnchorProof(
     id: string,
     digest: string,
@@ -220,6 +241,34 @@ const realInvoiceApi: InvoiceApi = {
       params: { sellerPublicKey },
     });
     return response.data;
+  },
+
+  /**
+   * The server-rendered proof PDF (paid or refunded invoices): the owning
+   * seller passes their key, anyone else a signed token from createProofLink.
+   */
+  downloadProofPdf: async (
+    id: string,
+    access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
+  ): Promise<Blob> => {
+    const params =
+      'token' in access
+        ? { token: access.token }
+        : {
+            sellerPublicKey: access.sellerPublicKey,
+            ...(access.includeCustomerEmail ? { includeCustomerEmail: 'true' } : {}),
+          };
+    const response = await api.get(`/invoices/${id}/proof.pdf`, { params, responseType: 'blob' });
+    return response.data as Blob;
+  },
+
+  /** A signed, expiring link to the proof PDF. */
+  createProofLink: async (id: string, data: { sellerPublicKey?: string; ttlSeconds?: number } = {}) => {
+    const response = await api.post(`/invoices/${id}/proof-link`, data);
+    return response.data as {
+      success: true;
+      data: { token: string; path: string; url?: string; expiresAt: string };
+    };
   },
 
   prepareAnchorProof: async (id, digest, sellerPublicKey, scheme) => {
