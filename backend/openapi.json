@@ -62,6 +62,118 @@
         }
       }
     },
+    "/api/assets/issuer-domain": {
+      "get": {
+        "operationId": "getIssuerDomain",
+        "summary": "Look up an asset issuer's verified home domain (stellar.toml)",
+        "description": "The server fetches the issuer stellar.toml so the browser never connects to issuer domains. Results are cached per issuer and the route is rate limited per client.",
+        "tags": [
+          "Assets"
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "description": "Asset code (1-12 letters or digits).",
+            "example": "USDC",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issuer",
+            "in": "query",
+            "required": false,
+            "description": "Issuer account (G...).",
+            "example": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The verified home domain, or null when the issuer does not list this asset.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cached by clients for 5 minutes (public, max-age=300).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "domain": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "domain"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "getHealth",
@@ -3270,6 +3382,10 @@
               "PUBLIC"
             ]
           },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
           "invoiceNumber": {
             "type": "string"
           },
@@ -3383,6 +3499,7 @@
         "required": [
           "id",
           "network",
+          "invoiceKey",
           "sellerPublicKey",
           "amount",
           "assetCode",
@@ -3578,6 +3695,10 @@
               "PUBLIC"
             ]
           },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
           "invoiceNumber": {
             "type": "string"
           },
@@ -3679,6 +3800,7 @@
         "required": [
           "id",
           "network",
+          "invoiceKey",
           "sellerPublicKey",
           "amount",
           "assetCode",

@@ -46,6 +46,18 @@ vercel --prod
 
 A Vercel preview (`VERCEL_ENV=preview`) uses the **preview profile**: no variable is required, so pull requests from forks, which build without project secrets, still pass. Set `NEXT_PUBLIC_API_URL` for the Preview environment to point previews at a staging API; any http(s) URL is accepted there. When it is not set the preview has no API and says so. `NEXT_PUBLIC_APP_URL` defaults to the preview host. Every preview shows a "Preview deployment, not production" banner. Malformed values (a non-URL, an unknown network) still fail the build.
 
+## Security headers and the Content-Security-Policy
+
+Every page response carries a Content-Security-Policy with a per-request script nonce (no `'unsafe-inline'` for scripts), plus `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and, in production, HSTS. `connect-src` is built from the validated `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_HORIZON_URL`, so changing those changes the policy; no extra step is needed.
+
+The policy ships as **Report-Only**. To enforce it:
+
+1. Deploy, browse the pay page, dashboard and an invoice with a connected wallet, and read the function logs for `CSP violation` lines (they come from `/api/csp-report`).
+2. When there are none, set `CSP_MODE=enforce` in Vercel (a server-side variable, not `NEXT_PUBLIC_`) and redeploy.
+3. To go back, remove the variable.
+
+All pages are rendered per request (`dynamic = 'force-dynamic'` in the root layout) because a statically prerendered page cannot carry a nonce.
+
 ## After deploy — CORS wire-up
 
 1. On VPS `.env`, set `FRONTEND_URL` to the **exact** Vercel origin (no trailing slash).  

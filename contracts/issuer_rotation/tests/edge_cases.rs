@@ -1,5 +1,8 @@
+mod common;
+
+use common::invoice_key;
 use issuer_rotation::{IssuerRotation, IssuerRotationClient};
-use soroban_sdk::{testutils::Address as _, Address, Env, Symbol};
+use soroban_sdk::{testutils::Address as _, Address, Env};
 
 #[test]
 fn cannot_rotate_to_the_same_issuer() {
@@ -7,7 +10,7 @@ fn cannot_rotate_to_the_same_issuer() {
     env.mock_all_auths();
     let contract_id = env.register(IssuerRotation, ());
     let client = IssuerRotationClient::new(&env, &contract_id);
-    let invoice = Symbol::new(&env, "same");
+    let invoice = invoice_key(&env, "same");
     let issuer = Address::generate(&env);
 
     client.initialize(&invoice, &issuer);

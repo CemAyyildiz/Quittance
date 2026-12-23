@@ -111,6 +111,8 @@ export type ImportResult = {
 export type Invoice = {
   id: string;
   network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -191,6 +193,8 @@ export type InvoiceBackupImportRow = {
 export type InvoiceBackupRecord = {
   id: string;
   network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -366,6 +370,36 @@ export interface GetRootOperation {
       documentation: string;
       smtp: boolean;
     };
+  };
+}
+
+export type GetIssuerDomainQuery = {
+  /** Asset code (1-12 letters or digits). */
+  code?: string;
+  /** Issuer account (G...). */
+  issuer?: string;
+};
+/** GET /api/assets/issuer-domain: Look up an asset issuer's verified home domain (stellar.toml) */
+export type GetIssuerDomainResponse = {
+  success: true;
+  data: {
+    domain: string | null;
+  };
+};
+export interface GetIssuerDomainOperation {
+  method: "get";
+  path: "/api/assets/issuer-domain";
+  query: GetIssuerDomainQuery;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        domain: string | null;
+      };
+    };
+    400: ErrorEnvelope;
+    429: ErrorEnvelope;
+    502: ErrorEnvelope;
   };
 }
 
@@ -1153,6 +1187,7 @@ export interface GetMetricsOperation {
 /** Every operation by operationId. */
 export interface Operations {
   getRoot: GetRootOperation;
+  getIssuerDomain: GetIssuerDomainOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;
   getHealthLive: GetHealthLiveOperation;

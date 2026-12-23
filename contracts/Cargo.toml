@@ -32,6 +32,7 @@ members = [
   "invoice_expiry_extend",
   "invoice_grace_fee_waiver",
   "invoice_id_format_validator",
+  "invoice_key",
   "invoice_max_count_per_seller",
   "invoice_priority_flag",
   "invoice_sequence_counter",

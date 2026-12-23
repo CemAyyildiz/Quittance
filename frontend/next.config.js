@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const { validatePublicConfig, assertValid } = require('./lib/publicConfig');
+const { staticHeaders } = require('./lib/securityHeaders');
 
 // Validate the public configuration before anything is bundled. A missing or
 // unsafe value fails the build and names the variable; there is no fallback to
@@ -24,6 +25,11 @@ const nextConfig = {
     NEXT_PUBLIC_FEEDBACK_EMAIL: config.feedbackEmail,
     NEXT_PUBLIC_APP_NAME: config.appName,
     NEXT_PUBLIC_DEPLOY_PROFILE: config.profile,
+  },
+  // The per-request Content-Security-Policy (it needs a nonce) is set in
+  // middleware.ts; everything that does not vary per request is here.
+  async headers() {
+    return [{ source: '/:path*', headers: staticHeaders(config) }];
   },
   images: {
     domains: ['localhost', 'assets.coingecko.com'],
