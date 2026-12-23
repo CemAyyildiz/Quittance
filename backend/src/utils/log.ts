@@ -2,16 +2,33 @@ type LogLevel = 'info' | 'warn' | 'error';
 
 type LogContext = Record<string, unknown>;
 
+const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+
+const redactEmails = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value;
+  return value.replace(EMAIL_PATTERN, '[REDACTED]');
+};
+
 const sanitise = (ctx: LogContext): LogContext => {
   const sanitised: LogContext = {};
   for (const [key, value] of Object.entries(ctx)) {
+    // Drop email fields entirely so a missing email does not change log shape.
+    if (/email/i.test(key)) continue;
     if (/secret|password|token|key|auth/i.test(key)) {
       sanitised[key] = '[REDACTED]';
     } else {
-      sanitised[key] = value;
+      sanitised[key] = redactEmails(value);
     }
   }
   return sanitised;
+};
+
+/** Safe error fields for logs: message only, never the original payload. */
+export const errorFields = (error: unknown): { error: string } => {
+  if (error instanceof Error) {
+    return { error: String(redactEmails(error.message)) };
+  }
+  return { error: String(redactEmails(String(error))) };
 };
 
 const log = (level: LogLevel, message: string, ctx?: LogContext): void => {

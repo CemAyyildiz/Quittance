@@ -3,6 +3,7 @@ import { z } from 'zod';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import logger, { errorFields } from './utils/log';
 import {
   createInvoiceSchema,
   memoByteLengthSchema,
@@ -45,6 +46,7 @@ import {
 import {
   checkTransactionTimeBounds,
   feeBumpWrapsOnlyPayment,
+  invoicePaymentOperation,
   isFeeBumpTransaction,
   isNestedFeeBump,
   isSelfPayment,
@@ -62,10 +64,13 @@ import {
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { createInvoiceBackup } from './utils/invoice-backup';
-import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
+import { isSmtpConfigured } from './utils/smtp';
+import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { STELLAR_NETWORK } from './config/stellar';
 import {
   IDEMPOTENCY_KEY_HEADER,
+  IdempotencyConflictError,
+  buildIdempotencyFingerprint,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
@@ -179,11 +184,18 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
     let invoice: any;
     let replayed = false;
     if (parsedKey.key) {
+      const fingerprint = buildIdempotencyFingerprint({
+        amount: validatedData.amount,
+        assetCode: validatedData.assetCode,
+        assetIssuer: validatedData.assetIssuer,
+      });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
         parsedKey.key,
         (invoiceId) => invoiceService.getInvoiceById(invoiceId),
         () => invoiceService.createInvoice(validatedData),
+        undefined,
+        fingerprint,
       ));
     } else {
       invoice = await invoiceService.createInvoice(validatedData);
@@ -193,15 +205,26 @@ app.post('/api/invoices', sellerCreateRateLimit(), async (req: Request, res: Res
       res.set('Idempotent-Replayed', 'true');
     }
 
+    logger.info('Invoice created', {
+      requestId: req.requestId,
+      invoiceId: invoice.id,
+    });
+
     res.status(201).json({
       success: true,
       data: await buildCreateInvoiceResponse(invoice),
     });
   } catch (error: any) {
-    console.error('Create invoice error:', error);
-    res.status(error instanceof MemoError ? error.status : 400).json({
+    logger.error('Create invoice error', {
+      requestId: req.requestId,
+      invoiceId: null,
+      ...errorFields(error),
+    });
+    const isHttpError =
+      error instanceof MemoError || error instanceof IdempotencyConflictError;
+    res.status(isHttpError ? error.status : 400).json({
       success: false,
-      ...(error instanceof MemoError ? { code: error.code } : {}),
+      ...(isHttpError ? { code: error.code } : {}),
       error: error.message || 'Failed to create invoice',
     });
   }
@@ -419,6 +442,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -428,9 +452,16 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
       typeof sellerPublicKey === 'string' &&
       sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
 
+    // The email delivery summary is seller-only, like the contact fields.
+    const emailDelivery = isSeller
+      ? (await getEmailOutbox().summaries([invoice.id]).catch(() => new Map())).get(invoice.id)
+      : undefined;
     res.json({
       success: true,
-      data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+      data: {
+        ...toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        ...(emailDelivery ? { emailDelivery } : {}),
+      },
     });
   } catch (error: any) {
     console.error('Get invoice error:', error);
@@ -498,12 +529,18 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
         throw new Error('Date filters must be valid date strings');
       }
 
-      const date = new Date(value);
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      // Timestamps need an explicit timezone; otherwise Date uses the server's.
+      if (!dateOnly && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+        throw new Error('Date filters must be valid date strings');
+      }
+
+      const date = new Date(dateOnly ? `${value}T00:00:00.000Z` : value);
       if (Number.isNaN(date.getTime())) {
         throw new Error('Date filters must be valid date strings');
       }
 
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      if (dateOnly) {
         if (date.toISOString().slice(0, 10) !== value) {
           throw new Error('Date filters must be valid date strings');
         }
@@ -566,11 +603,16 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
       searchQuery || undefined
     );
 
+    // Seller-scoped list: each invoice carries its email delivery summary.
+    const deliveries = await getEmailOutbox()
+      .summaries(result.invoices.map((invoice) => invoice.id))
+      .catch(() => new Map());
     res.json({
       success: true,
-      data: result.invoices.map((invoice) =>
-        toInvoiceDTO(invoice, { includePrivateContacts: true }),
-      ),
+      data: result.invoices.map((invoice) => ({
+        ...toInvoiceDTO(invoice, { includePrivateContacts: true }),
+        emailDelivery: deliveries.get(invoice.id),
+      })),
       pagination: {
         limit: result.limit,
         nextCursor: result.nextCursor,
@@ -955,6 +997,7 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
     if (!invoice) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
@@ -1096,56 +1139,135 @@ app.post('/api/invoices/:id/uncollectible', async (req: Request, res: Response) 
 
 // Send invoice via email (SMTP). Email is delivery only, not a login.
 app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
+  // Queues the email (issue #1261): the response never waits on SMTP. 202
+  // carries the message id; repeating the request returns the same message.
   try {
     const { id } = req.params;
+    const { sellerPublicKey, template, resend } = req.body ?? {};
     const invoice = await invoiceService.getInvoiceById(id);
 
-    if (!invoice) {
+    // Owning seller only; anyone else learns nothing about the invoice.
+    if (!invoice || typeof sellerPublicKey !== 'string' || sellerPublicKey !== invoice.sellerPublicKey) {
       return res.status(404).json({
         success: false,
+        code: 'INVOICE_NOT_FOUND',
         error: 'Invoice not found',
       });
     }
 
-    if (!invoice.customerEmail) {
+    if (
+      template !== undefined &&
+      (typeof template !== 'string' ||
+        !(['invoice_issued', 'payment_reminder', 'receipt'] as string[]).includes(template))
+    ) {
       return res.status(400).json({
         success: false,
-        error: 'Customer email is required',
+        code: 'INVALID_TEMPLATE',
+        error: 'template must be invoice_issued, payment_reminder or receipt',
       });
     }
 
-    if (!isSmtpConfigured()) {
-      return res.status(400).json({
-        success: false,
-        error: 'SMTP is not configured on the server',
-      });
-    }
+    const { message, duplicate } = await getEmailOutbox().enqueueManual(invoice, {
+      template: template as EmailTemplate | undefined,
+      resend: resend === true,
+    });
 
-    const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
-    const emailContent = generateInvoiceEmail(
-      invoice.id,
-      invoice.amount,
-      invoice.assetCode,
-      invoice.memo,
-      paymentUrl,
-      invoice.customerName
-    );
-    emailContent.to = invoice.customerEmail;
-
-    await sendEmail(emailContent);
-
-    res.json({
+    res.status(202).json({
       success: true,
-      message: 'Invoice sent successfully',
+      data: {
+        messageId: message.id,
+        template: message.template,
+        status: message.status,
+        duplicate,
+      },
     });
   } catch (error: any) {
+    if (error instanceof EmailOutboxError) {
+      return res.status(error.status).json({ success: false, code: error.code, error: error.message });
+    }
     console.error('Send invoice error:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Failed to send invoice',
+      error: 'Failed to queue invoice email',
     });
   }
 });
+
+// One-click unsubscribe from the link in every email (no session needed;
+// the link is signed for one seller and one address). GET for browsers,
+// POST for mail clients (RFC 8058 List-Unsubscribe-Post).
+async function handleUnsubscribe(req: Request, res: Response) {
+  const token = req.query.token ?? req.body?.token;
+  const page = (title: string, body: string) =>
+    `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${title}</title></head>` +
+    `<body style="font-family:Arial,sans-serif;max-width:480px;margin:40px auto;color:#333">` +
+    `<h1 style="font-size:20px">${title}</h1><p>${body}</p></body></html>`;
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const claim = await getEmailOutbox().unsubscribe(token);
+    if (!claim) {
+      return res
+        .status(400)
+        .type('html')
+        .send(page('Link not valid', 'This unsubscribe link is invalid or incomplete.'));
+    }
+    return res
+      .status(200)
+      .type('html')
+      .send(page('Unsubscribed', 'You will no longer receive emails from this seller through Quittance.'));
+  } catch (error) {
+    console.error('Unsubscribe failed:', error);
+    return res.status(500).type('html').send(page('Something went wrong', 'Please try the link again later.'));
+  }
+}
+app.get('/api/email/unsubscribe', handleUnsubscribe);
+app.post('/api/email/unsubscribe', handleUnsubscribe);
+
+// Seller email preferences: receipt to the customer and notice to the seller
+// when an invoice is paid. Seller-identified like the other seller routes.
+app.get('/api/email/preferences', async (req: Request, res: Response) => {
+  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
+  }
+  try {
+    const preferences = await getEmailOutbox().getPreferences(seller.data);
+    res.json({ success: true, data: { ...preferences, smtpConfigured: getEmailOutbox().isConfigured() } });
+  } catch (error) {
+    console.error('Get email preferences failed:', error);
+    res.status(500).json({ success: false, error: 'Failed to load email preferences' });
+  }
+});
+
+app.put('/api/email/preferences', async (req: Request, res: Response) => {
+  const { sellerPublicKey, receiptOnPaid, notifySellerOnPaid } = req.body ?? {};
+  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
+  if (!seller.success) {
+    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
+  }
+  if (
+    (receiptOnPaid !== undefined && typeof receiptOnPaid !== 'boolean') ||
+    (notifySellerOnPaid !== undefined && typeof notifySellerOnPaid !== 'boolean')
+  ) {
+    return res.status(400).json({ success: false, code: 'INVALID_PREFERENCES', error: 'Preferences must be booleans' });
+  }
+  try {
+    const preferences = await getEmailOutbox().setPreferences(seller.data, {
+      ...(receiptOnPaid !== undefined ? { receiptOnPaid } : {}),
+      ...(notifySellerOnPaid !== undefined ? { notifySellerOnPaid } : {}),
+    });
+    res.json({ success: true, data: preferences });
+  } catch (error) {
+    console.error('Set email preferences failed:', error);
+    res.status(500).json({ success: false, error: 'Failed to save email preferences' });
+  }
+});
+
+// The outbox worker sends queued email in the background (not under test,
+// where suites drive it with runOnce()).
+if (process.env.NODE_ENV !== 'test') {
+  getEmailOutbox().start();
+}
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
 app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) => {
@@ -1339,7 +1461,7 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       });
     }
 
-    const paymentOp = txDetails.operations.find((op: any) => op.type === 'payment');
+    const paymentOp = invoicePaymentOperation(txDetails.operations);
 
     if (!paymentOp) {
       return res.status(400).json({
@@ -1427,7 +1549,8 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
     const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
     if (
       compareDecimals(paymentOp.amount, '0') <= 0 ||
-      compareDecimals(paymentOp.amount, remainingAmount) > 0
+      compareDecimals(paymentOp.amount, remainingAmount) > 0 ||
+      (paymentOp.type === 'path_payment_strict_receive' && !isDecimalEqual(paymentOp.amount, remainingAmount))
     ) {
       return res.status(400).json({
         success: false,
@@ -1484,7 +1607,11 @@ app.post('/api/invoices/:id/verify', invoiceVerifyRateLimit(), async (req: Reque
       message: isPaid ? 'Payment verified on Stellar' : 'Partial payment recorded on Stellar',
     });
   } catch (error: any) {
-    console.error('Verify payment error:', error);
+    logger.error('Verify payment error', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
     res.status(500).json({
       success: false,
       code: VerifyErrorCode.VERIFY_FAILED,
@@ -1728,7 +1855,11 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   if ((err as Error & { status?: number }).status === 400) {
     return res.status(400).json({ success: false, error: 'Malformed request body' });
   }
-  console.error('Unhandled error:', err);
+  logger.error('Unhandled error', {
+    requestId: req.requestId,
+    invoiceId: typeof req.params?.id === 'string' ? req.params.id : null,
+    ...errorFields(err),
+  });
   res.status(500).json({
     success: false,
     error: err.message || 'Internal server error',
