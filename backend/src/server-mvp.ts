@@ -4,6 +4,7 @@ import cors from 'cors';
 import { createHash, timingSafeEqual } from 'crypto';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import { VERSION } from './generated/build-info';
 import { registerRoute } from './routes/define-route';
 import * as defs from './routes/definitions';
 import { backupInvoice } from './routes/definitions/invoices';
@@ -139,7 +140,7 @@ registerRoute(app, defs.system.getMetrics, metricsHandler);
 registerRoute(app, defs.system.getRoot, (req: Request, res: Response) => {
   res.json({
     name: 'Quittance API (MVP)',
-    version: '1.0.0',
+    version: VERSION,
     status: 'running',
     mode: 'in-memory',
     documentation: '/api/health',
@@ -186,6 +187,7 @@ registerRoute(app, defs.system.getHealth, (req: Request, res: Response) => {
     status: 'ok',
     timestamp: new Date().toISOString(),
     service: 'Quittance API',
+    version: VERSION,
     mode: 'MVP - In-Memory Storage (Dynamic Seller)',
     message: 'Each user uses their own wallet for payments',
     smtp: isSmtpConfigured(),
