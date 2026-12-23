@@ -3270,6 +3270,10 @@
               "PUBLIC"
             ]
           },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
           "invoiceNumber": {
             "type": "string"
           },
@@ -3383,6 +3387,7 @@
         "required": [
           "id",
           "network",
+          "invoiceKey",
           "sellerPublicKey",
           "amount",
           "assetCode",
@@ -3578,6 +3583,10 @@
               "PUBLIC"
             ]
           },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
           "invoiceNumber": {
             "type": "string"
           },
@@ -3679,6 +3688,7 @@
         "required": [
           "id",
           "network",
+          "invoiceKey",
           "sellerPublicKey",
           "amount",
           "assetCode",

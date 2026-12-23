@@ -49,6 +49,7 @@ export const Invoice = z
   .object({
     id: z.string(),
     network: z.enum(['TESTNET', 'PUBLIC']),
+    invoiceKey: z.string().meta({ description: 'Fixed-width 32-byte invoice key (hex) shared with the contracts.' }),
     invoiceNumber: z.string().optional(),
     sellerPublicKey: z.string(),
     sellerMuxedAddress: z.string().optional(),
