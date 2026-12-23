@@ -10,7 +10,7 @@ repository = "https://github.com/CemAyyildiz/Quittance"
 publish = false
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 soroban-sdk = "25.0.0"

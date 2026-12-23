@@ -1,0 +1,27 @@
+[workspace]
+
+[package]
+name = "invoice-escrow"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Soroban contract that holds a token payment in escrow until release or refund."
+license = "MIT"
+repository = "https://github.com/CemAyyildiz/Quittance"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = "25.0.0"
+confirmation-quorum = { path = "../confirmation_quorum" }
+
+[dev-dependencies]
+soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+lto = true
+codegen-units = 1
