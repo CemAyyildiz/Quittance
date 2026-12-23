@@ -30,7 +30,7 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 # ---- runtime ----------------------------------------------------------------
 FROM ${NODE_IMAGE} AS runtime
 # tini is PID 1, so SIGTERM from `docker stop` reaches Node, which then stops
-# the background jobs and closes the listener (see src/utils/graceful-shutdown.ts).
+# the background jobs and closes the listener (see src/lifecycle/server-lifecycle.ts).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/*
