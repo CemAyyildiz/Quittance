@@ -25,6 +25,7 @@ paths:
       summary: API root
       description: Returns service identity and version metadata.
       operationId: getRoot
+      security: []
       x-error-codes: [INTERNAL_ERROR]
       tags:
         - System
@@ -43,6 +44,7 @@ paths:
         Liveness probe for the MVP server. Returns current status,
         timestamp, and operational mode.
       operationId: healthCheck
+      security: []
       x-error-codes: [INTERNAL_ERROR]
       tags:
         - System
@@ -63,6 +65,7 @@ paths:
         endpoint is purely informational and does not perform database
         health checks.
       operationId: healthCheckDetail
+      security: []
       x-error-codes: [INTERNAL_ERROR]
       tags:
         - System
@@ -82,7 +85,8 @@ paths:
         Returns a payment URL, QR code, and Stellar QR code for
         the payer. The seller must provide their Stellar public key.
       operationId: createInvoice
-      x-error-codes: [VALIDATION_ERROR, MALFORMED_JSON, INTERNAL_ERROR]
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, VALIDATION_ERROR, MALFORMED_JSON, INTERNAL_ERROR]
       tags:
         - Invoices
       requestBody:
@@ -111,7 +115,8 @@ paths:
         Supports optional status filtering, pagination via limit
         and offset. The sellerPublicKey query parameter is required.
       operationId: listInvoices
-      x-error-codes: [SELLER_PUBLIC_KEY_REQUIRED, VALIDATION_ERROR, INTERNAL_ERROR]
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, VALIDATION_ERROR, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -172,7 +177,8 @@ paths:
         including counts by status and total amounts.
         The sellerPublicKey query parameter is required.
       operationId: getInvoiceStats
-      x-error-codes: [SELLER_PUBLIC_KEY_REQUIRED, INTERNAL_ERROR]
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -203,6 +209,7 @@ paths:
       summary: Get an invoice by ID
       description: Fetches a single invoice by its unique identifier.
       operationId: getInvoiceById
+      security: []
       x-error-codes: [INVOICE_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Invoices
@@ -235,6 +242,7 @@ paths:
         Returns the payment URL, QR code data URLs, and full invoice
         details for the given invoice. Useful for the pay page.
       operationId: getPaymentInfo
+      security: []
       x-error-codes: [INVOICE_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Invoices
@@ -268,7 +276,8 @@ paths:
         PENDING status can be cancelled. PAID invoices cannot
         be cancelled.
       operationId: cancelInvoice
-      x-error-codes: [INVOICE_NOT_CANCELLABLE, INVOICE_NOT_FOUND, INTERNAL_ERROR]
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, INVOICE_NOT_FOUND, INVOICE_NOT_CANCELLABLE, INTERNAL_ERROR]
       tags:
         - Invoices
       parameters:
@@ -307,6 +316,7 @@ paths:
         Checks memo, amount, asset, and destination match the invoice.
         On success the invoice status moves to PAID.
       operationId: verifyPayment
+      security: []
       x-error-codes: [MALFORMED_JSON, TX_HASH_REQUIRED, INVOICE_NOT_FOUND, INVOICE_ALREADY_PAID, INVOICE_NOT_PENDING, INVOICE_EXPIRED, NO_PAYMENT_OPERATION, MEMO_MISMATCH, DESTINATION_MISMATCH, AMOUNT_MISMATCH, ASSET_MISMATCH, VERIFY_FAILED, IDEMPOTENCY_CONFLICT, INTERNAL_ERROR]
       tags:
         - Verification
@@ -352,6 +362,7 @@ paths:
         Only available when ALLOW_SIMULATE=true is set. Returns a
         mock transaction hash and marks the invoice as PAID.
       operationId: simulatePayment
+      security: []
       x-error-codes: [ENDPOINT_NOT_FOUND, INVOICE_NOT_FOUND, INVOICE_ALREADY_PAID, INVOICE_NOT_PENDING, INTERNAL_ERROR]
       tags:
         - Verification
@@ -391,6 +402,7 @@ paths:
         sequence number, and subentry count. Used for UI
         development and testing.
       operationId: getStellarAccount
+      security: []
       x-error-codes: [ENDPOINT_NOT_FOUND, INTERNAL_ERROR]
       tags:
         - Stellar
@@ -411,6 +423,12 @@ paths:
                 $ref: "#/components/schemas/StellarAccountResponse"
 
 components:
+  securitySchemes:
+    sellerSession:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Seller session token verified by backend/src/http/seller-session.ts
   schemas:
     # ------------------------------------------------------------------
     # Response wrappers
@@ -457,6 +475,7 @@ components:
             - VERIFY_FAILED
             - INVOICE_NOT_CANCELLABLE
             - IDEMPOTENCY_CONFLICT
+            - UNAUTHORIZED
             - ENDPOINT_NOT_FOUND
             - INTERNAL_ERROR
           example: INVOICE_NOT_FOUND

@@ -1,0 +1,64 @@
+{
+  "routes": {
+    "getRoot": {
+      "method": "GET",
+      "path": "/",
+      "policy": "public"
+    },
+    "healthCheck": {
+      "method": "GET",
+      "path": "/api/health",
+      "policy": "public"
+    },
+    "healthCheckDetail": {
+      "method": "GET",
+      "path": "/api/health/detail",
+      "policy": "public"
+    },
+    "createInvoice": {
+      "method": "POST",
+      "path": "/api/invoices",
+      "policy": "seller-any"
+    },
+    "listInvoices": {
+      "method": "GET",
+      "path": "/api/invoices",
+      "policy": "seller-any"
+    },
+    "getInvoiceStats": {
+      "method": "GET",
+      "path": "/api/invoices/stats",
+      "policy": "seller-any"
+    },
+    "getInvoiceById": {
+      "method": "GET",
+      "path": "/api/invoices/:id",
+      "policy": "public"
+    },
+    "getPaymentInfo": {
+      "method": "GET",
+      "path": "/api/invoices/:id/payment-info",
+      "policy": "payer"
+    },
+    "cancelInvoice": {
+      "method": "POST",
+      "path": "/api/invoices/:id/cancel",
+      "policy": "seller-owner"
+    },
+    "verifyPayment": {
+      "method": "POST",
+      "path": "/api/invoices/:id/verify",
+      "policy": "payer"
+    },
+    "simulatePayment": {
+      "method": "POST",
+      "path": "/api/invoices/:id/simulate-payment",
+      "policy": "dev-only"
+    },
+    "getStellarAccount": {
+      "method": "GET",
+      "path": "/api/stellar/account",
+      "policy": "dev-only"
+    }
+  }
+}

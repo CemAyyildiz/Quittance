@@ -78,6 +78,7 @@ export const API_ERROR_REGISTRY = Object.freeze({
   },
 
   // --- Routing / server -----------------------------------------------
+  UNAUTHORIZED: { status: 401, message: 'Authentication required' },
   ENDPOINT_NOT_FOUND: { status: 404, message: 'Endpoint not found' },
   INTERNAL_ERROR: { status: 500, message: 'Internal server error' },
 }) satisfies Record<string, ApiErrorDefinition>;

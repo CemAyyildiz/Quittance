@@ -27,6 +27,9 @@ vi.mock('../src/services/stellar.service', () => ({
 
 const { default: app } = await import('../src/server-mvp');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
+const { createSellerSessionToken } = await import('../src/http/seller-session');
+
+const SESSION_SECRET = 'expiry-test-secret';
 
 let server: Server;
 let baseUrl: string;
@@ -64,15 +67,19 @@ function matchingHorizonTx(memo: string) {
 }
 
 async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+  const token = createSellerSessionToken(SELLER, { secret: SESSION_SECRET });
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (body) headers['content-type'] = 'application/json';
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };
 }
 
 beforeEach(async () => {
+  process.env.SELLER_SESSION_SECRET = SESSION_SECRET;
   memoryStorage.clear();
   memoCounter = 0;
   getTransaction.mockReset();

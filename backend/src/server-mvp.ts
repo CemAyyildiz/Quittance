@@ -2,14 +2,13 @@ import express, { Application, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
-import { asyncHandler } from './middleware/async-handler';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { createInvoiceSchema } from './utils/validation';
 import invoiceService from './services/invoice-memory.service';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService from './services/stellar.service';
 import { rateLimitIfEnabled } from './middleware/rate-limit-stub';
-import healthDetailRouter from './routes/health-detail';
+import { healthDetailHandler } from './routes/health-detail';
 import { toInvoiceDTO } from './utils/invoice-dto';
 import { isDecimalEqual } from './utils/amount-compare';
 import { VerifyErrorCode } from './utils/verify-errors';
@@ -21,6 +20,7 @@ import {
 import { paymentAssetMatchesInvoice } from './utils/verify-invoice-payment';
 import { AppError } from './utils/api-errors';
 import { error as logError, errorFields, info as logInfo } from './utils/log';
+import { assertRoutePolicyCoverage, registerRoute } from './http/authorize';
 
 // Load environment variables
 dotenv.config();
@@ -54,7 +54,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 
 // Root endpoint
-app.get('/', (req: Request, res: Response) => {
+registerRoute(app, 'getRoot', (req: Request, res: Response) => {
   res.json({
     name: 'Quittance API (MVP)',
     version: '1.0.0',
@@ -64,11 +64,8 @@ app.get('/', (req: Request, res: Response) => {
   });
 });
 
-// Health detail router (mounted before the simple health check)
-app.use('/api', healthDetailRouter);
-
 // Health check
-app.get('/api/health', (req: Request, res: Response) => {
+registerRoute(app, 'healthCheck', (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
@@ -78,10 +75,16 @@ app.get('/api/health', (req: Request, res: Response) => {
   });
 });
 
-// Create invoice
-app.post('/api/invoices', asyncHandler(async (req: Request, res: Response) => {
+// Health detail
+registerRoute(app, 'healthCheckDetail', healthDetailHandler);
+
+// Create invoice (seller session supplies the seller public key)
+registerRoute(app, 'createInvoice', async (req: Request, res: Response) => {
   const validatedData = createInvoiceSchema.parse(req.body);
-  const invoice = await invoiceService.createInvoice(validatedData);
+  const invoice = await invoiceService.createInvoice({
+    ...validatedData,
+    sellerPublicKey: req.sellerPublicKey!,
+  });
 
   const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
   const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
@@ -110,31 +113,25 @@ app.post('/api/invoices', asyncHandler(async (req: Request, res: Response) => {
       stellarPaymentUri,
     },
   });
-}));
+});
 
 // Registered before `/api/invoices/:id`: Express matches in registration
 // order, so with `:id` first this route was shadowed and every request for
 // it returned "Invoice not found".
-// Get stats (scoped to seller)
-app.get('/api/invoices/stats', asyncHandler(async (req: Request, res: Response) => {
+// Get stats (scoped to the session seller)
+registerRoute(app, 'getInvoiceStats', async (req: Request, res: Response) => {
   await runExpirySweep(invoiceService);
 
-  const { sellerPublicKey } = req.query;
-
-  if (!sellerPublicKey) {
-    throw new AppError('SELLER_PUBLIC_KEY_REQUIRED');
-  }
-
-  const stats = await invoiceService.getInvoiceStats(sellerPublicKey as string);
+  const stats = await invoiceService.getInvoiceStats(req.sellerPublicKey!);
 
   res.json({
     success: true,
     data: stats,
   });
-}));
+});
 
 // Get invoice by ID
-app.get('/api/invoices/:id', asyncHandler(async (req: Request, res: Response) => {
+registerRoute(app, 'getInvoiceById', async (req: Request, res: Response) => {
   // Swept on read as well as on the timer, so a lookup one second after
   // expiry cannot report a stale PENDING while waiting for the next sweep.
   await runExpirySweep(invoiceService);
@@ -150,20 +147,16 @@ app.get('/api/invoices/:id', asyncHandler(async (req: Request, res: Response) =>
     success: true,
     data: toInvoiceDTO(invoice),
   });
-}));
+});
 
-// Get all invoices (scoped by sellerPublicKey when provided)
-app.get('/api/invoices', asyncHandler(async (req: Request, res: Response) => {
+// Get all invoices (scoped to the session seller)
+registerRoute(app, 'listInvoices', async (req: Request, res: Response) => {
   await runExpirySweep(invoiceService);
 
-  const { status, limit = 50, offset = 0, sellerPublicKey } = req.query;
-
-  if (!sellerPublicKey) {
-    throw new AppError('SELLER_PUBLIC_KEY_REQUIRED');
-  }
+  const { status, limit = 50, offset = 0 } = req.query;
 
   const invoices = await invoiceService.getInvoicesBySeller(
-    sellerPublicKey as string,
+    req.sellerPublicKey!,
     status as string | undefined,
     parseInt(limit as string),
     parseInt(offset as string)
@@ -178,10 +171,10 @@ app.get('/api/invoices', asyncHandler(async (req: Request, res: Response) => {
       total: invoices.length,
     },
   });
-}));
+});
 
 // Payment info
-app.get('/api/invoices/:id/payment-info', asyncHandler(async (req: Request, res: Response) => {
+registerRoute(app, 'getPaymentInfo', async (req: Request, res: Response) => {
   const { id } = req.params;
   const invoice = await invoiceService.getInvoiceById(id);
 
@@ -216,10 +209,10 @@ app.get('/api/invoices/:id/payment-info', asyncHandler(async (req: Request, res:
       invoice: toInvoiceDTO(invoice),
     },
   });
-}));
+});
 
 // Cancel invoice
-app.post('/api/invoices/:id/cancel', asyncHandler(async (req: Request, res: Response) => {
+registerRoute(app, 'cancelInvoice', async (req: Request, res: Response) => {
   const { id } = req.params;
   const invoice = await invoiceService.cancelInvoice(id);
 
@@ -227,10 +220,10 @@ app.post('/api/invoices/:id/cancel', asyncHandler(async (req: Request, res: Resp
     success: true,
     data: toInvoiceDTO(invoice),
   });
-}));
+});
 
 // Verify payment against Horizon (memo + amount + destination)
-app.post('/api/invoices/:id/verify', asyncHandler(async (req: Request, res: Response) => {
+registerRoute(app, 'verifyPayment', async (req: Request, res: Response) => {
   await runExpirySweep(invoiceService);
 
   const { id } = req.params;
@@ -311,10 +304,10 @@ app.post('/api/invoices/:id/verify', asyncHandler(async (req: Request, res: Resp
     data: toInvoiceDTO(updatedInvoice),
     message: 'Payment verified on Stellar',
   });
-}));
+});
 
-// Simulate payment — only when ALLOW_SIMULATE=true (local testing)
-app.post('/api/invoices/:id/simulate-payment', asyncHandler(async (req: Request, res: Response) => {
+// Simulate payment — dev-only, and only when ALLOW_SIMULATE=true
+registerRoute(app, 'simulatePayment', async (req: Request, res: Response) => {
   if (!ALLOW_SIMULATE) {
     throw new AppError('ENDPOINT_NOT_FOUND');
   }
@@ -344,11 +337,10 @@ app.post('/api/invoices/:id/simulate-payment', asyncHandler(async (req: Request,
     data: toInvoiceDTO(updatedInvoice),
     message: 'Payment simulated successfully',
   });
-}));
+});
 
-
-// Mock Stellar endpoints (MVP için)
-app.get('/api/stellar/account', (req: Request, res: Response) => {
+// Mock Stellar endpoints (dev-only)
+registerRoute(app, 'getStellarAccount', (req: Request, res: Response) => {
   const { publicKey } = req.query;
   res.json({
     success: true,
@@ -362,6 +354,9 @@ app.get('/api/stellar/account', (req: Request, res: Response) => {
     },
   });
 });
+
+// Fail at startup when a registered route and the policy table disagree.
+assertRoutePolicyCoverage(app);
 
 // Error handling middleware
 app.use(errorHandler);

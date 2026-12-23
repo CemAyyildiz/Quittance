@@ -15,7 +15,7 @@ const startTime: Date = new Date();
  * This endpoint is purely informational and does not perform database
  * health checks (out of scope — see issue #80).
  */
-router.get('/health/detail', (_req: Request, res: Response) => {
+export function healthDetailHandler(_req: Request, res: Response): void {
   const now: Date = new Date();
   const uptimeSeconds: number = Math.floor((now.getTime() - startTime.getTime()) / 1000);
 
@@ -38,6 +38,9 @@ router.get('/health/detail', (_req: Request, res: Response) => {
       detail: '/api/health/detail',
     },
   });
-});
+}
+
+// Kept for callers and tests that mount the router directly.
+router.get('/health/detail', healthDetailHandler);
 
 export default router;

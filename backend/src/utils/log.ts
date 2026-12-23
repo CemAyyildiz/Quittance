@@ -7,7 +7,7 @@ const SECRET_VALUE_PATTERN = /([a-z][a-z0-9+.-]*:\/\/[^:\s]+:)[^@\s]+@/gi;
 
 /** Remove email addresses and credentials embedded in URLs from text. */
 export const stripSensitiveText = (value: string): string =>
-  value.replace(EMAIL_PATTERN, '[EMAIL]').replace(SECRET_VALUE_PATTERN, '$1[REDACTED]@');
+  value.replace(SECRET_VALUE_PATTERN, '$1[REDACTED]@').replace(EMAIL_PATTERN, '[EMAIL]');
 
 const sanitise = (ctx: LogContext): LogContext => {
   const sanitised: LogContext = {};

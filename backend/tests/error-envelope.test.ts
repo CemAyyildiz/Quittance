@@ -11,12 +11,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Server } from 'http';
 import { API_ERROR_REGISTRY } from '../src/utils/api-errors';
+import { createSellerSessionToken } from '../src/http/seller-session';
 
 const { default: app } = await import('../src/server-mvp');
 const { default: invoiceService } = await import('../src/services/invoice-memory.service');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
+const SESSION_SECRET = 'envelope-test-secret';
+const AUTH_HEADER = { authorization: `Bearer ${createSellerSessionToken(SELLER, { secret: SESSION_SECRET })}` };
 
 let server: Server;
 let baseUrl: string;
@@ -47,6 +50,7 @@ async function call(
 }
 
 beforeEach(async () => {
+  process.env.SELLER_SESSION_SECRET = SESSION_SECRET;
   memoryStorage.clear();
   vi.restoreAllMocks();
   await new Promise<void>((resolve) => {
@@ -70,7 +74,7 @@ describe('API error envelope', () => {
     );
 
     const { status, body, headers } = await call('POST', '/api/invoices', {
-      headers: { 'x-request-id': 'req-1312-test' },
+      headers: { ...AUTH_HEADER, 'x-request-id': 'req-1312-test' },
       body: { amount: 10, sellerPublicKey: SELLER },
     });
 
@@ -92,6 +96,7 @@ describe('API error envelope', () => {
     vi.spyOn(invoiceService, 'createInvoice').mockRejectedValue('raw secret text');
 
     const { status, body } = await call('POST', '/api/invoices', {
+      headers: AUTH_HEADER,
       body: { amount: 10, sellerPublicKey: SELLER },
     });
 
@@ -103,6 +108,7 @@ describe('API error envelope', () => {
 
   it('keeps Zod field paths under details', async () => {
     const { status, body, headers } = await call('POST', '/api/invoices', {
+      headers: AUTH_HEADER,
       body: { amount: -5, sellerPublicKey: 'bad' },
     });
 
