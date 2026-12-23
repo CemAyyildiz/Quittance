@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
+import { getConfig } from '../config/env';
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 
@@ -123,7 +124,7 @@ export function computeProofDigest(fields: ProofDigestFields): string {
 }
 
 function resolveNetwork(options?: ToInvoiceDTOOptions): 'TESTNET' | 'PUBLIC' {
-  return (options?.network || process.env.STELLAR_NETWORK)?.trim().toUpperCase() === 'PUBLIC'
+  return (options?.network || getConfig().stellarNetwork)?.trim().toUpperCase() === 'PUBLIC'
     ? 'PUBLIC'
     : 'TESTNET';
 }

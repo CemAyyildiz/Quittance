@@ -5,6 +5,7 @@ import memoryStorage from './memory-storage';
 import type { StatusEvent, StatusEventStatus } from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
+import { getConfig } from '../config/env';
 
 export interface InvoiceStore {
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
@@ -65,7 +66,7 @@ export async function getStorage(): Promise<InvoiceStore> {
     return storageInstance;
   }
 
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = getConfig().databaseUrl;
 
   if (databaseUrl) {
     // DATABASE_URL is set - must use Postgres and fail if unavailable

@@ -21,6 +21,7 @@
  * the customer gets a receipt with the proof link (if the seller enabled it).
  */
 
+import { getConfig } from '../config/env';
 import { createHash } from 'crypto';
 import { renderEmail, type EmailTemplate, type TemplateInvoice } from './email-templates';
 import { buildUnsubscribeUrl, normalizeEmail, verifyUnsubscribeToken } from './unsubscribe';
@@ -124,25 +125,20 @@ const AUDIENCE: Record<EmailTemplate, OutboxAudience> = {
 /** Templates only meaningful while the invoice is unpaid. */
 const PENDING_TEMPLATES: EmailTemplate[] = ['invoice_issued', 'payment_reminder'];
 
-function envInt(name: string, fallback: number): number {
-  const raw = Number(process.env[name]);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
-}
-
 export function defaultOutboxConfig(): EmailOutboxConfig {
-  const port = process.env.PORT || 3001;
+  const config = getConfig();
   return {
-    frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
-    apiUrl: process.env.API_PUBLIC_URL || `http://localhost:${port}`,
-    maxAttempts: envInt('EMAIL_MAX_ATTEMPTS', 6),
-    baseDelayMs: envInt('EMAIL_RETRY_BASE_MS', 30_000),
-    maxDelayMs: envInt('EMAIL_RETRY_MAX_MS', 60 * 60_000),
-    leaseMs: envInt('EMAIL_LEASE_MS', 2 * 60_000),
-    batchSize: envInt('EMAIL_BATCH_SIZE', 10),
-    reminderLeadMs: envInt('EMAIL_REMINDER_LEAD_MS', 24 * 60 * 60_000),
-    perInvoiceLimit: envInt('EMAIL_PER_INVOICE_LIMIT', 8),
-    perSellerLimit: envInt('EMAIL_PER_SELLER_LIMIT', 200),
-    limitWindowMs: envInt('EMAIL_LIMIT_WINDOW_MS', 24 * 60 * 60_000),
+    frontendUrl: config.frontendUrl,
+    apiUrl: config.apiPublicUrl,
+    maxAttempts: config.email.maxAttempts,
+    baseDelayMs: config.email.baseDelayMs,
+    maxDelayMs: config.email.maxDelayMs,
+    leaseMs: config.email.leaseMs,
+    batchSize: config.email.batchSize,
+    reminderLeadMs: config.email.reminderLeadMs,
+    perInvoiceLimit: config.email.perInvoiceLimit,
+    perSellerLimit: config.email.perSellerLimit,
+    limitWindowMs: config.email.limitWindowMs,
   };
 }
 
@@ -548,7 +544,7 @@ export class EmailOutbox {
     });
   }
 
-  start(intervalMs = envInt('EMAIL_WORKER_INTERVAL_MS', 5_000)): void {
+  start(intervalMs = getConfig().email.workerIntervalMs): void {
     if (this.timer) return;
     this.stopped = false;
     this.timer = setInterval(() => {

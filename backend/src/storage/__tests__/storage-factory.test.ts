@@ -4,22 +4,19 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { getStorage, resetStorage } from '../storage-factory';
+import { getConfig, setConfigForTests } from '../../config/env';
 
 describe('Storage Factory (Issue #988)', () => {
-  const originalDatabaseUrl = process.env.DATABASE_URL;
+  const originalDatabaseUrl = getConfig().databaseUrl;
 
   afterEach(() => {
-    // Restore original DATABASE_URL
-    if (originalDatabaseUrl) {
-      process.env.DATABASE_URL = originalDatabaseUrl;
-    } else {
-      delete process.env.DATABASE_URL;
-    }
+    // Restore the original configuration
+    setConfigForTests({ DATABASE_URL: originalDatabaseUrl });
     resetStorage();
   });
 
   it('should use memory storage when DATABASE_URL is not set', async () => {
-    delete process.env.DATABASE_URL;
+    setConfigForTests({});
     resetStorage();
 
     const storage = await getStorage();
@@ -35,7 +32,7 @@ describe('Storage Factory (Issue #988)', () => {
       return;
     }
 
-    process.env.DATABASE_URL = originalDatabaseUrl;
+    setConfigForTests({ DATABASE_URL: originalDatabaseUrl });
     resetStorage();
 
     const storage = await getStorage();
@@ -46,7 +43,7 @@ describe('Storage Factory (Issue #988)', () => {
 
   it('should fail hard when DATABASE_URL is set but database is unavailable', async () => {
     // Set an invalid DATABASE_URL
-    process.env.DATABASE_URL = 'postgresql://invalid:invalid@localhost:54321/nonexistent';
+    setConfigForTests({ DATABASE_URL: 'postgresql://invalid:invalid@localhost:54321/nonexistent' });
     resetStorage();
 
     await expect(getStorage()).rejects.toThrow(/DATABASE_URL is set but database connection failed/);
@@ -54,7 +51,7 @@ describe('Storage Factory (Issue #988)', () => {
 
   it('should not silently fall back to memory when DATABASE_URL is set but DB fails', async () => {
     // Set an invalid DATABASE_URL
-    process.env.DATABASE_URL = 'postgresql://baduser:badpass@nonexistent.host:5432/baddb';
+    setConfigForTests({ DATABASE_URL: 'postgresql://baduser:badpass@nonexistent.host:5432/baddb' });
     resetStorage();
 
     // Should throw an error, not return memory storage

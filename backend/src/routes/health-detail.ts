@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import { getConfig, webhookEnabled } from '../config/env';
 
 const router = Router();
 
@@ -20,12 +21,11 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
   const now: Date = new Date();
   const uptimeSeconds: number = Math.floor((now.getTime() - startTime.getTime()) / 1000);
 
-  const configuredNetwork = process.env.STELLAR_NETWORK?.trim() || 'TESTNET';
-  const normalizedNetwork = configuredNetwork.toUpperCase();
+  const config = getConfig();
+  const normalizedNetwork = config.stellarNetwork;
   const networkIsValid = normalizedNetwork === 'TESTNET' || normalizedNetwork === 'PUBLIC';
-  const horizonUrlConfigured =
-    Boolean(process.env.STELLAR_HORIZON_URL?.trim()) || networkIsValid;
-  const nodeEnv: string = process.env.NODE_ENV || 'development';
+  const horizonUrlConfigured = config.stellarHorizonUrlExplicit || networkIsValid;
+  const nodeEnv: string = config.nodeEnv;
 
   const base = {
     service: 'Quittance API',
@@ -34,6 +34,19 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
     networkStatus: networkIsValid ? 'configured' : 'invalid',
     horizonStatus: horizonUrlConfigured ? 'configured' : 'not configured',
     environment: nodeEnv,
+    profile: config.profile,
+    features: {
+      database: Boolean(config.databaseUrl),
+      redis: Boolean(config.redisHost),
+      smtp: Boolean(config.smtp),
+      webhook: webhookEnabled(config),
+      simulatePayments: config.allowSimulate,
+      rateLimit: config.rateLimitEnabled,
+      sellerRateLimit: config.sellerRateLimitEnabled,
+      emailUnsubscribeLinks: Boolean(config.emailLinkSecret),
+      anchorContract: Boolean(config.anchorContractId),
+      testMode: config.testMode,
+    },
     uptime: {
       seconds: uptimeSeconds,
       human: formatUptime(uptimeSeconds),

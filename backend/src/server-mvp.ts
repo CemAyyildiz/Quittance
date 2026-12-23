@@ -1,7 +1,6 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import logger, { errorFields } from './utils/log';
 import {
@@ -67,6 +66,7 @@ import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { STELLAR_NETWORK } from './config/stellar';
+import { getConfig } from './config/env';
 import {
   IDEMPOTENCY_KEY_HEADER,
   IdempotencyConflictError,
@@ -75,13 +75,12 @@ import {
   parseIdempotencyKey,
 } from './utils/idempotency';
 
-// Load environment variables
-dotenv.config();
+const config = getConfig();
 
 const app: Application = express();
-const PORT = process.env.PORT || 3001;
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
-const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
+const PORT = config.port;
+const FRONTEND_URL = config.frontendUrl;
+const ALLOW_SIMULATE = config.allowSimulate;
 
 /** Map invoices through the DTO helper with the configured Stellar network. */
 function toInvoiceDTO(
@@ -1265,8 +1264,8 @@ app.put('/api/email/preferences', async (req: Request, res: Response) => {
 
 // The outbox worker sends queued email in the background (not under test,
 // where suites drive it with runOnce()).
-if (process.env.NODE_ENV !== 'test') {
-  getEmailOutbox().start();
+if (!config.testMode) {
+  getEmailOutbox().start(config.email.workerIntervalMs);
 }
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
@@ -1878,7 +1877,7 @@ app.use((req: Request, res: Response) => {
 //
 // Listening (and the sweep timer) are skipped under test so the module can be
 // imported by supertest without binding a port or leaving a timer running.
-if (process.env.NODE_ENV !== 'test') {
+if (!config.testMode) {
   startExpirySweep(invoiceService);
   startMvpPaymentMonitor(invoiceService, stellarService);
 

@@ -5,6 +5,7 @@
 // being marked paid: failures are retried with backoff and then dropped.
 import { createHmac } from 'crypto';
 import logger from '../utils/log';
+import { getConfig } from '../config/env';
 
 export const WEBHOOK_SIGNATURE_HEADER = 'X-Quittance-Signature';
 export const WEBHOOK_EVENT = 'invoice.paid';
@@ -59,17 +60,12 @@ export function signWebhookBody(body: string, secret: string): string {
  * misconfiguration, which is logged once per attempted delivery.
  */
 export function readWebhookConfig(): WebhookConfig | null {
-  const url = process.env.WEBHOOK_URL?.trim();
-  if (!url) {
+  const config = getConfig();
+  const url = config.webhookUrl;
+  const secret = config.webhookSecret;
+  if (!url || !secret) {
     return null;
   }
-
-  const secret = process.env.WEBHOOK_SECRET;
-  if (!secret) {
-    logger.warn('Webhook delivery disabled: WEBHOOK_SECRET is not set');
-    return null;
-  }
-
   return { url, secret };
 }
 
