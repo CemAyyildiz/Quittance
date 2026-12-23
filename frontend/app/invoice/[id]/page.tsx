@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import {
   useAnchorInvoice,
   useDuplicateInvoice,
@@ -25,6 +25,7 @@ import { openInvoicePDF } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
 import { useCountdown } from '@/lib/useCountdown';
 import { useWalletAddress } from '@/lib/store';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -45,12 +46,10 @@ export default function InvoiceDetailPage() {
   // viewer address: private contact fields fetched as the owning seller
   // live under that seller's scope and are cleared on account change,
   // so they cannot be shown after switching to a non-owner wallet.
-  // A pending invoice revalidates in the background instead of the old
-  // per-page reload timer.
+  // A pending invoice is kept live by the event stream below (with its
+  // slow-poll fallback) instead of a per-page reload timer.
   const invoiceQuery = useInvoice(id, userWallet, {
     sellerPublicKey: userWallet,
-    refetchInterval: (invoice) =>
-      invoice?.status === 'PENDING' ? 3000 : false,
   });
   const paymentInfoQuery = usePaymentInfo(id, userWallet);
   const invoice = invoiceQuery.data ?? null;
@@ -86,6 +85,27 @@ export default function InvoiceDetailPage() {
     }
     previousWalletRef.current = userWallet;
   }, [userWallet]);
+
+  // Live updates while pending. The stream carries only public fields, and
+  // the seller's copy has private ones, so a change refetches the cached
+  // queries rather than replacing the invoice with the pushed copy.
+  useInvoiceEvents({
+    url: invoiceEventsUrl(id),
+    enabled: invoice?.status === 'PENDING',
+    onSnapshot: (snapshot) => {
+      if (snapshot?.invoice?.status && snapshot.invoice.status !== invoice?.status) {
+        void invoiceQuery.refetch();
+        void paymentInfoQuery.refetch();
+      }
+    },
+    onEvent: () => {
+      void invoiceQuery.refetch();
+      void paymentInfoQuery.refetch();
+    },
+    poll: async () => {
+      await Promise.all([invoiceQuery.refetch(), paymentInfoQuery.refetch()]);
+    },
+  });
 
   useEffect(() => {
     if (invoiceQuery.error && !invoiceQuery.data) {

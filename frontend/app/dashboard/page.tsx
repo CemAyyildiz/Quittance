@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { importInvoiceBackup, invoiceApi } from '@/lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
 import BatchInvoiceUpload from '@/components/BatchInvoiceUpload';
@@ -109,13 +110,12 @@ export default function DashboardPage() {
       cursor: cursorStack[pageIndex],
       search: searchQuery || undefined,
     },
-    // Background revalidation replaces the old 3s reload timer; cached
-    // cards stay mounted while it runs.
-    { enabled: connected, refetchInterval: 3000 },
+    // Live changes arrive over the seller event stream below (with its
+    // slow-poll fallback); cached cards stay mounted while they refetch.
+    { enabled: connected },
   );
   const statsQuery = useInvoiceStats(publicKey, {
     enabled: connected,
-    refetchInterval: 3000,
   });
 
   const invoices = listQuery.data?.invoices ?? [];
@@ -129,6 +129,37 @@ export default function DashboardPage() {
       toast.error('Failed to load data');
     }
   }, [listQuery.error, listQuery.data]);
+
+  // Live updates for every invoice of this seller. A change invalidates
+  // the cached list/stats once, coalescing bursts such as an expiry
+  // sweep; slow polling is used only while the stream cannot be opened.
+  // Cached cards stay mounted during the refetch, so a confirmation
+  // dialog is not torn down before the seller can answer it.
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    if (!publicKey || refreshTimer.current) return;
+    const sellerPublicKey = publicKey;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      void invalidateSellerInvoiceQueries(queryClient, sellerPublicKey);
+    }, 250);
+  }, [publicKey, queryClient]);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    },
+    [],
+  );
+
+  useInvoiceEvents({
+    url: sellerEventsUrl(publicKey),
+    enabled: connected && Boolean(publicKey),
+    // Also on (re)connect: anything that changed while disconnected is caught.
+    onSnapshot: scheduleRefresh,
+    onEvent: scheduleRefresh,
+    poll: scheduleRefresh,
+  });
 
   // Filter and search the invoices on the current page
   useEffect(() => {

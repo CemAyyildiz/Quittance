@@ -215,6 +215,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
       onClick={handleConnect}
       disabled={checking}
       aria-busy={checking}
+      aria-label={checking ? undefined : 'Connect Wallet'}
       className="btn btn-primary flex items-center gap-2"
     >
       {checking ? (

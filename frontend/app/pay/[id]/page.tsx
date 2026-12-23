@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
+import { invoiceEventsUrl } from '@/lib/api';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
@@ -23,7 +24,6 @@ import { toast } from 'sonner';
 import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
 import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { loadAssetIssuerDomain } from '@/lib/stellarToml';
-import { streamInvoicePayments } from '@/lib/payment-monitor';
 import { useWalletAddress, useWalletStore } from '@/lib/store';
 import { useQueryClient } from '@/lib/queries/client';
 import {
@@ -33,6 +33,7 @@ import {
   useVerifyInvoicePayment,
 } from '@/lib/queries/invoice-queries';
 import { isNotFoundError } from '@/lib/queries/types';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -67,26 +68,23 @@ export default function PaymentPage() {
   const params = useParams();
   const id = params.id as string;
 
+  const [copyFailedFor, setCopyFailedFor] = useState<string | null>(null);
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
   const verifiedRef = useRef(false);
   // The connected wallet comes from the single wallet store (#1264), not
   // local page state, so an extension account switch is seen here too.
   const userWallet = useWalletAddress();
   const queryClient = useQueryClient();
+  const invoiceStatusRef = useRef<string | null>(null);
   const [txHash, setTxHash] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   // Server data comes from the typed query cache (#1265), scoped by the
-  // viewer address. A pending invoice revalidates every 3s while the
-  // Horizon stream is not live (replacing the old polling timer); an
-  // unknown id's 404 is cached briefly but Retry always refetches.
-  const invoiceQuery = useInvoice(id, userWallet, {
-    refetchInterval: (invoice) =>
-      invoice?.status === 'PENDING' && !streamActive && tabVisible
-        ? 3000
-        : false,
-  });
+  // viewer address. A pending invoice is kept live by the server event
+  // stream below, folding events into the cache (with its slow-poll
+  // fallback); an unknown id's 404 is cached briefly but Retry refetches.
+  const invoiceQuery = useInvoice(id, userWallet);
   const paymentInfoQuery = usePaymentInfo(id, userWallet);
   const verifyPayment = useVerifyInvoicePayment(userWallet);
   const verifyPaymentAsync = verifyPayment.mutateAsync;
@@ -167,19 +165,17 @@ export default function PaymentPage() {
     invoiceStatusRef.current = invoice?.status ?? null;
   }, [invoice?.status]);
 
-  // A pushed or polled copy of this invoice. The server settles payments
-  // itself (its Horizon monitor or a verify), so the page only listens.
+  // A pushed copy of this invoice. The server settles payments itself
+  // (its Horizon monitor or a verify), so the page only listens and
+  // folds the event into the query cache; the PENDING -> PAID toast is
+  // handled by the status effect above, exactly once.
   const applyLiveInvoice = (next: any) => {
     if (!next || next.id !== id) return;
-    if (
-      invoiceStatusRef.current === 'PENDING' &&
-      next.status === 'PAID' &&
-      !verifiedRef.current
-    ) {
-      toast.success('Payment confirmed!');
-    }
     invoiceStatusRef.current = next.status;
-    setInvoice(next);
+    applyInvoiceRealtimeEvent(queryClient, {
+      type: 'invoice.updated',
+      invoice: next,
+    });
   };
 
   // Live updates while the invoice can still change for the payer. Falls
@@ -190,8 +186,7 @@ export default function PaymentPage() {
     onSnapshot: (snapshot) => applyLiveInvoice(snapshot?.invoice),
     onEvent: (event) => applyLiveInvoice(event.invoice),
     poll: async () => {
-      const result = await invoiceApi.getById(id);
-      applyLiveInvoice(result.data);
+      await invoiceQuery.refetch();
     },
   });
 
@@ -216,59 +211,12 @@ export default function PaymentPage() {
     };
   }, [invoice?.assetCode, invoice?.assetIssuer]);
 
-  // Realtime: the Horizon payment stream is this repo's live channel.
-  // Events fold into the query cache (detail, lists, stats, payment
-  // info) instead of triggering component-level reloads.
-  useEffect(() => {
-    if (!invoice || invoice.status !== 'PENDING' || countdownExpired || !tabVisible) {
-      setStreamActive(false);
-      return;
-    }
-
-    let active = true;
-    setStreamError(false);
-    const closeStream = streamInvoicePayments(
-      invoice.sellerPublicKey,
-      invoice.memo,
-      (streamedTxHash) => {
-        void verifyPaymentAsync({ id, txHash: streamedTxHash })
-          .then((updated) => {
-            if (!active) return;
-            verifiedRef.current = true;
-            applyInvoiceRealtimeEvent(queryClient, {
-              type: 'invoice.updated',
-              invoice: updated,
-            });
-            toast.success('Payment confirmed!');
-          })
-          .catch((error) => {
-            console.error('Streamed payment verification failed:', error);
-          });
-      },
-      (error) => {
-        if (!active) return;
-        console.error('Payment stream error:', error);
-        setStreamActive(false);
-        setStreamError(true);
-        toast.error('Live payment connection dropped', {
-          description: 'Checking for payment periodically.',
-        });
-      }
-    );
-    setStreamActive(true);
-
-    return () => {
-      active = false;
-      closeStream();
-    };
-  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible, queryClient, verifyPaymentAsync, countdownExpired]);
-
   const handlePaymentSuccess = async () => {
     verifiedRef.current = true;
     void useWalletStore.getState().refreshBalances({ force: true });
     // The payment button already verified with the API; revalidate the
-    // cached invoice/payment info now, and background revalidation (or
-    // the stream) keeps checking while it is still PENDING.
+    // cached invoice/payment info now, and the event stream keeps
+    // checking while it is still PENDING.
     await Promise.all([invoiceQuery.refetch(), paymentInfoQuery.refetch()]);
   };
 
