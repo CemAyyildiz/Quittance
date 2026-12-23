@@ -5,7 +5,7 @@ mod window;
 
 pub use types::Error;
 
-use soroban_sdk::{contract, contractimpl, Address, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env};
 use types::{DataKey, Payment};
 
 /// A standalone dispute flag for payments recorded by a trusted resolver.
@@ -22,7 +22,7 @@ impl DisputeFlag {
     /// Record a confirmed payment. The resolver must verify it externally first.
     pub fn record_payment(
         env: Env,
-        invoice_id: Symbol,
+        invoice_key: BytesN<32>,
         payer: Address,
         paid_at: u64,
         window_secs: u64,
@@ -30,7 +30,7 @@ impl DisputeFlag {
         let resolver: Address = env.storage().instance().get(&DataKey::Resolver).unwrap();
         resolver.require_auth();
 
-        let key = DataKey::Payment(invoice_id);
+        let key = DataKey::PaymentV2(invoice_key);
         if env.storage().persistent().has(&key) {
             return Err(Error::AlreadyRecorded);
         }
@@ -53,9 +53,9 @@ impl DisputeFlag {
     }
 
     /// Flag a recorded payment through the inclusive dispute deadline.
-    pub fn flag_dispute(env: Env, invoice_id: Symbol, payer: Address) -> Result<bool, Error> {
+    pub fn flag_dispute(env: Env, invoice_key: BytesN<32>, payer: Address) -> Result<bool, Error> {
         payer.require_auth();
-        let key = DataKey::Payment(invoice_id);
+        let key = DataKey::PaymentV2(invoice_key);
         let mut payment: Payment = env
             .storage()
             .persistent()
@@ -85,10 +85,10 @@ impl DisputeFlag {
     }
 
     /// Resolve a flagged dispute. Only the resolver can clear the hold.
-    pub fn resolve_dispute(env: Env, invoice_id: Symbol) -> Result<bool, Error> {
+    pub fn resolve_dispute(env: Env, invoice_key: BytesN<32>) -> Result<bool, Error> {
         let resolver: Address = env.storage().instance().get(&DataKey::Resolver).unwrap();
         resolver.require_auth();
-        let key = DataKey::Payment(invoice_id);
+        let key = DataKey::PaymentV2(invoice_key);
         let mut payment: Payment = env
             .storage()
             .persistent()
@@ -108,8 +108,8 @@ impl DisputeFlag {
     }
 
     /// Return true only for a recorded payment without an unresolved dispute.
-    pub fn is_finalizable(env: Env, invoice_id: Symbol) -> bool {
-        let key = DataKey::Payment(invoice_id);
+    pub fn is_finalizable(env: Env, invoice_key: BytesN<32>) -> bool {
+        let key = DataKey::PaymentV2(invoice_key);
         let payment: Option<Payment> = env.storage().persistent().get(&key);
         match payment {
             Some(payment) => !payment.disputed || payment.resolved,

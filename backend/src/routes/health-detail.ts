@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import { getConfig, webhookEnabled } from '../config/env';
+import { VERSION } from '../generated/build-info';
 import healthProbesRouter from './health';
 import { runtime } from '../lifecycle/runtime';
 import { checkStorage } from '../lifecycle/storage-check';
@@ -34,20 +36,32 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
   const now: Date = new Date();
   const uptimeSeconds: number = Math.floor((now.getTime() - startTime.getTime()) / 1000);
 
-  const configuredNetwork = process.env.STELLAR_NETWORK?.trim() || 'TESTNET';
-  const normalizedNetwork = configuredNetwork.toUpperCase();
+  const config = getConfig();
+  const normalizedNetwork = config.stellarNetwork;
   const networkIsValid = normalizedNetwork === 'TESTNET' || normalizedNetwork === 'PUBLIC';
-  const horizonUrlConfigured =
-    Boolean(process.env.STELLAR_HORIZON_URL?.trim()) || networkIsValid;
-  const nodeEnv: string = process.env.NODE_ENV || 'development';
+  const horizonUrlConfigured = config.stellarHorizonUrlExplicit || networkIsValid;
+  const nodeEnv: string = config.nodeEnv;
 
   const base = {
     service: 'Quittance API',
-    version: '1.0.0',
+    version: VERSION,
     network: networkIsValid ? normalizedNetwork : 'INVALID',
     networkStatus: networkIsValid ? 'configured' : 'invalid',
     horizonStatus: horizonUrlConfigured ? 'configured' : 'not configured',
     environment: nodeEnv,
+    profile: config.profile,
+    features: {
+      database: Boolean(config.databaseUrl),
+      redis: Boolean(config.redisHost),
+      smtp: Boolean(config.smtp),
+      webhook: webhookEnabled(config),
+      simulatePayments: config.allowSimulate,
+      rateLimit: config.rateLimitEnabled,
+      sellerRateLimit: config.sellerRateLimitEnabled,
+      emailUnsubscribeLinks: Boolean(config.emailLinkSecret),
+      anchorContract: Boolean(config.anchorContractId),
+      testMode: config.testMode,
+    },
     uptime: {
       seconds: uptimeSeconds,
       human: formatUptime(uptimeSeconds),

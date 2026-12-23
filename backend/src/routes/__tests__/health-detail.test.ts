@@ -10,6 +10,7 @@ vi.mock('../../services/stellar.service', () => ({
 
 import healthDetailRouter from '../health-detail';
 import stellarService from '../../services/stellar.service';
+import { setConfigForTests } from '../../config/env';
 
 const checkHorizonHealth = vi.mocked(stellarService.checkHorizonHealth);
 
@@ -45,6 +46,7 @@ describe('GET /health/detail', () => {
 
   afterEach(async () => {
     vi.unstubAllEnvs();
+    setConfigForTests({});
     checkHorizonHealth.mockReset();
     if (server) {
       await new Promise((resolve) => server.close(resolve));
@@ -96,8 +98,7 @@ describe('GET /health/detail', () => {
   });
 
   it('does not leak secrets in the response', async () => {
-    vi.stubEnv('SELLER_SECRET_KEY', 'SSECRETVALUE');
-    vi.stubEnv('STELLAR_SECRET', 'another-secret');
+    setConfigForTests({ SELLER_SECRET_KEY: 'SSECRETVALUE' });
 
     const { body } = await request();
     const serialized = JSON.stringify(body);
@@ -109,7 +110,7 @@ describe('GET /health/detail', () => {
   });
 
   it('honors STELLAR_NETWORK env var for the network field', async () => {
-    vi.stubEnv('STELLAR_NETWORK', 'PUBLIC');
+    setConfigForTests({ STELLAR_NETWORK: 'PUBLIC' });
 
     const { body } = await request();
 
@@ -119,7 +120,7 @@ describe('GET /health/detail', () => {
   });
 
   it('defaults network to TESTNET when STELLAR_NETWORK is unset', async () => {
-    vi.stubEnv('STELLAR_NETWORK', '');
+    setConfigForTests({ STELLAR_NETWORK: '' });
 
     const { body } = await request();
 
@@ -128,8 +129,7 @@ describe('GET /health/detail', () => {
   });
 
   it('reports an unknown network as invalid without probing Horizon', async () => {
-    vi.stubEnv('STELLAR_NETWORK', 'LOCALNET');
-    vi.stubEnv('STELLAR_HORIZON_URL', '');
+    setConfigForTests({ STELLAR_NETWORK: 'LOCALNET', STELLAR_HORIZON_URL: '' });
 
     const { status, body } = await request();
 
@@ -142,7 +142,7 @@ describe('GET /health/detail', () => {
   });
 
   it('exposes NODE_ENV via the environment field', async () => {
-    vi.stubEnv('NODE_ENV', 'test');
+    setConfigForTests({ NODE_ENV: 'test' });
 
     const { body } = await request();
 

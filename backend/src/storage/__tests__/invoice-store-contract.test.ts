@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryStorage, type Invoice } from '../memory-storage';
 import { PostgresStorage } from '../postgres-storage';
 import type { InvoiceStore } from '../storage-factory';
+import { getConfig } from '../../config/env';
 
 type Store = InvoiceStore & { importInvoices(rows: Invoice[]): void | Promise<void> };
 type Fixture = { store: Store; close?: () => Promise<void> };
 type Factory = () => Fixture | Promise<Fixture>;
-const DB_URL = process.env.INVOICE_TEST_DATABASE_URL;
+const { invoiceTestDatabaseUrl: DB_URL, requireInvoiceTestDatabase } = getConfig();
 const seller = 'GSELLER';
 const payer = 'GPAYER';
 const input = { sellerPublicKey: seller, amount: 1.2345678, assetCode: 'XLM', memo: 'contract' };
@@ -151,6 +152,6 @@ if (DB_URL) {
       throw error;
     }
   }, true);
-} else if (process.env.REQUIRE_INVOICE_TEST_DATABASE === '1') {
+} else if (requireInvoiceTestDatabase) {
   throw new Error('INVOICE_TEST_DATABASE_URL is required for Postgres contract tests.');
 }

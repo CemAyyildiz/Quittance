@@ -62,19 +62,30 @@
         }
       }
     },
-    "/api/auth/challenge": {
+    "/api/assets/issuer-domain": {
       "get": {
-        "operationId": "getAuthChallenge",
-        "summary": "Get a SEP-10 style challenge transaction for a seller account",
+        "operationId": "getIssuerDomain",
+        "summary": "Look up an asset issuer's verified home domain (stellar.toml)",
+        "description": "The server fetches the issuer stellar.toml so the browser never connects to issuer domains. Results are cached per issuer and the route is rate limited per client.",
         "tags": [
-          "Auth"
+          "Assets"
         ],
         "parameters": [
           {
-            "name": "account",
+            "name": "code",
             "in": "query",
             "required": false,
-            "description": "Seller account (G...) that will sign the challenge.",
+            "description": "Asset code (1-12 letters or digits).",
+            "example": "USDC",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "issuer",
+            "in": "query",
+            "required": false,
+            "description": "Issuer account (G...).",
             "example": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
             "schema": {
               "type": "string"
@@ -83,23 +94,47 @@
         ],
         "responses": {
           "200": {
-            "description": "Challenge transaction for the wallet to sign.",
+            "description": "The verified home domain, or null when the issuer does not list this asset.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cached by clients for 5 minutes (public, max-age=300).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "transaction": {
-                      "type": "string",
-                      "description": "Challenge transaction envelope (base64 XDR)."
+                    "success": {
+                      "type": "boolean",
+                      "const": true
                     },
-                    "network_passphrase": {
-                      "type": "string"
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "domain": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "domain"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
-                    "transaction",
-                    "network_passphrase"
+                    "success",
+                    "data"
                   ],
                   "additionalProperties": false
                 }
@@ -126,162 +161,8 @@
               }
             }
           },
-          "503": {
-            "description": "Service unavailable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/auth/session": {
-      "get": {
-        "operationId": "getAuthSession",
-        "summary": "Return the seller account of the bearer session",
-        "tags": [
-          "Auth"
-        ],
-        "parameters": [
-          {
-            "name": "Authorization",
-            "in": "header",
-            "required": true,
-            "description": "Bearer <session token>.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The signed-in seller.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "account": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "account"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
+          "502": {
             "description": "Error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service unavailable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/auth/token": {
-      "post": {
-        "operationId": "exchangeAuthToken",
-        "summary": "Exchange a signed challenge for a seller session token",
-        "description": "Each challenge can be exchanged once.",
-        "tags": [
-          "Auth"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "transaction": {
-                    "description": "The challenge transaction signed by the seller (base64 XDR)."
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Session token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "token": {
-                      "type": "string"
-                    },
-                    "expiresAt": {
-                      "type": "integer",
-                      "minimum": -9007199254740991,
-                      "maximum": 9007199254740991,
-                      "description": "Expiry as Unix seconds."
-                    }
-                  },
-                  "required": [
-                    "token",
-                    "expiresAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request or a business rule rejected it.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2775,6 +2656,206 @@
         }
       }
     },
+    "/api/recurring/subscriptions": {
+      "get": {
+        "operationId": "listRecurringSubscriptions",
+        "summary": "List a seller's recurring subscriptions and their indexed charges",
+        "tags": [
+          "Recurring"
+        ],
+        "parameters": [
+          {
+            "name": "sellerPublicKey",
+            "in": "query",
+            "required": false,
+            "description": "Seller whose subscriptions are listed.",
+            "example": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Subscriptions with their charges.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RecurringSubscription"
+                      }
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/recurring/sync": {
+      "post": {
+        "operationId": "syncRecurringCharges",
+        "summary": "Index recurring charge events from Soroban RPC (operator only)",
+        "description": "Requires `Authorization: Bearer <RECURRING_SYNC_TOKEN>`. Events are read only from the configured RECURRING_CONTRACT_ID.",
+        "tags": [
+          "Recurring"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer RECURRING_SYNC_TOKEN.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "startLedger": {
+                    "description": "First ledger to read (positive integer).",
+                    "example": 1000
+                  },
+                  "limit": {
+                    "description": "Events per page, 1 to 200 (default 100).",
+                    "example": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Counts of indexed, skipped and fetched events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "created": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "skipped": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "fetched": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "created",
+                        "skipped",
+                        "fetched"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stellar/account": {
       "get": {
         "operationId": "getStellarAccount",
@@ -2849,7 +2930,7 @@
             }
           },
           "401": {
-            "description": "Error.",
+            "description": "Missing or invalid credentials.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3301,6 +3382,10 @@
               "PUBLIC"
             ]
           },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
           "invoiceNumber": {
             "type": "string"
           },
@@ -3414,6 +3499,7 @@
         "required": [
           "id",
           "network",
+          "invoiceKey",
           "sellerPublicKey",
           "amount",
           "assetCode",
@@ -3609,6 +3695,10 @@
               "PUBLIC"
             ]
           },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
           "invoiceNumber": {
             "type": "string"
           },
@@ -3710,6 +3800,7 @@
         "required": [
           "id",
           "network",
+          "invoiceKey",
           "sellerPublicKey",
           "amount",
           "assetCode",
@@ -4094,6 +4185,86 @@
           "status",
           "timestamp",
           "checks"
+        ],
+        "additionalProperties": false
+      },
+      "RecurringCharge": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "period": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "amount": {
+            "type": "number"
+          },
+          "assetCode": {
+            "type": "string"
+          },
+          "payerPublicKey": {
+            "type": "string"
+          },
+          "txHash": {
+            "type": "string"
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "chargedAt": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "invoiceId",
+          "period",
+          "amount",
+          "assetCode",
+          "payerPublicKey",
+          "txHash",
+          "ledger",
+          "proof"
+        ],
+        "additionalProperties": false
+      },
+      "RecurringSubscription": {
+        "type": "object",
+        "properties": {
+          "subscriptionId": {
+            "type": "string"
+          },
+          "sellerPublicKey": {
+            "type": "string"
+          },
+          "chargeCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "totalCharged": {
+            "type": "number"
+          },
+          "charges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecurringCharge"
+            }
+          }
+        },
+        "required": [
+          "subscriptionId",
+          "sellerPublicKey",
+          "chargeCount",
+          "totalCharged",
+          "charges"
         ],
         "additionalProperties": false
       },

@@ -49,6 +49,7 @@ export const Invoice = z
   .object({
     id: z.string(),
     network: z.enum(['TESTNET', 'PUBLIC']),
+    invoiceKey: z.string().meta({ description: 'Fixed-width 32-byte invoice key (hex) shared with the contracts.' }),
     invoiceNumber: z.string().optional(),
     sellerPublicKey: z.string(),
     sellerMuxedAddress: z.string().optional(),
@@ -181,6 +182,7 @@ export function success<T extends z.ZodType>(data: T, extra: z.ZodRawShape = {})
 
 const ERROR_DESCRIPTIONS: Record<number, string> = {
   400: 'Invalid request or a business rule rejected it.',
+  401: 'Missing or invalid credentials.',
   403: 'The caller is not the owning seller.',
   404: 'Not found.',
   409: 'Conflict with the current state.',

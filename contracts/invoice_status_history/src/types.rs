@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Symbol};
+use soroban_sdk::{contracterror, contracttype, BytesN, Symbol};
 
 /// Invoice statuses recorded by this log.
 #[contracttype]
@@ -24,7 +24,12 @@ pub struct Transition {
 #[derive(Clone)]
 pub(crate) enum DataKey {
     Admin,
+    /// Legacy v1 key: Symbol invoice id. Retained so v2 keys cannot collide
+    /// with the old layout.
+    #[allow(dead_code)]
     History(Symbol),
+    /// v2 key: 32-byte invoice key derived from domain, network id and id.
+    HistoryV2(BytesN<32>),
 }
 
 /// Errors returned when a transition cannot be appended.

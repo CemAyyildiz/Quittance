@@ -26,7 +26,9 @@
 //!
 //! This crate is standalone: it is not a member of the root
 //! `contracts/Cargo.toml` workspace and is not wired into the frontend,
-//! backend, or any other contract.
+//! backend, or any other contract. It validates only the display format; the
+//! on-chain identity used by per-invoice contracts is the shared 32-byte
+//! `contracts/invoice_key` derivation.
 
 mod checksum;
 mod format;

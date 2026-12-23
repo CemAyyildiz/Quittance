@@ -3,6 +3,7 @@ import { Instrument_Serif } from 'next/font/google';
 import { GeistSans } from 'geist/font/sans';
 import { Analytics } from '@vercel/analytics/react';
 import { Toaster } from 'sonner';
+import PreviewBanner from '@/components/PreviewBanner';
 import './globals.css';
 
 const instrumentSerif = Instrument_Serif({
@@ -11,6 +12,11 @@ const instrumentSerif = Instrument_Serif({
   variable: '--font-display',
   display: 'swap',
 });
+
+// Every page is rendered per request so Next can put the CSP nonce (set in
+// middleware.ts) on its scripts; a statically prerendered page has none, and an
+// enforced policy would block its scripts.
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Quittance — Invoice on Stellar. Keep the proof.',
@@ -34,6 +40,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${GeistSans.variable} ${instrumentSerif.variable}`}>
       <body className={`${GeistSans.className} antialiased`}>
+        <PreviewBanner />
         <Toaster position="top-right" richColors />
         {children}
         <Analytics />

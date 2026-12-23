@@ -1,4 +1,5 @@
 import { type ClassValue, clsx } from 'clsx';
+import { getPublicConfig } from './config';
 
 /**
  * Merge class names
@@ -85,7 +86,7 @@ export function getTimeRemaining(expiresAt: string | Date): string {
  * Generate share URL
  */
 export function getShareUrl(invoiceId: string): string {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  const baseUrl = getPublicConfig().appUrl;
   return `${baseUrl}/pay/${invoiceId}`;
 }
 

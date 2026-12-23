@@ -6,15 +6,17 @@
  * module has no runtime effect until Postgres is wired in.
  */
 import { Pool } from 'pg';
-import dotenv from 'dotenv';
+import { databaseSslOptions, getConfig } from './env';
 import logger from '../utils/log';
 import { requestShutdown } from '../lifecycle/runtime';
 
-dotenv.config();
+const config = getConfig();
 
 export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+  connectionString: config.databaseUrl,
+  // Production verifies the server certificate; supply DATABASE_SSL_CA when
+  // the database uses a private CA.
+  ssl: databaseSslOptions(config),
   max: 20,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 2000,

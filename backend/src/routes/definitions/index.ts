@@ -4,11 +4,13 @@
  * route exists without an entry here.
  */
 import type { RouteDefinition } from '../define-route';
+import * as assets from './assets';
 import * as auth from './auth';
 import * as invoices from './invoices';
+import * as recurring from './recurring';
 import * as system from './system';
 
-export { auth, invoices, system };
+export { assets, auth, invoices, recurring, system };
 
 function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
   return Object.values(module).filter(
@@ -21,4 +23,6 @@ export const allRouteDefinitions: readonly RouteDefinition[] = [
   ...definitionsOf(system),
   ...definitionsOf(auth),
   ...definitionsOf(invoices),
+  ...definitionsOf(assets),
+  ...definitionsOf(recurring),
 ];

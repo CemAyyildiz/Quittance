@@ -1,8 +1,11 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import cors from 'cors';
-import dotenv from 'dotenv';
+import { createHash, timingSafeEqual } from 'crypto';
 import { requestId } from './middleware/request-id';
+import { securityHeaders } from './middleware/security-headers';
+import { lookupIssuerDomain, IssuerDomainError } from './utils/stellar-toml';
+import { VERSION } from './generated/build-info';
 import { registerRoute } from './routes/define-route';
 import * as defs from './routes/definitions';
 import { backupInvoice } from './routes/definitions/invoices';
@@ -31,6 +34,7 @@ import {
   rateLimitIfEnabled,
   sellerCreateRateLimit,
   invoiceVerifyRateLimit,
+  rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
 import {
@@ -71,9 +75,12 @@ import {
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
+import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
+import { SorobanRpcClient } from './services/soroban-rpc-client';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
+import { getConfig } from './config/env';
 import { createSellerAuthRouter } from './routes/seller-auth';
 import { loadAuthConfig } from './services/auth.service';
 import invoiceEvents from './events/invoice-event-bus';
@@ -88,13 +95,12 @@ import {
   parseIdempotencyKey,
 } from './utils/idempotency';
 
-// Load environment variables
-dotenv.config();
+const config = getConfig();
 
 const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 const app: Application = express();
-const PORT = process.env.PORT || 3001;
+const PORT = config.port;
 
 // Behind a reverse proxy (deploy/vps/nginx-quittance-api.conf), set
 // TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
@@ -107,8 +113,8 @@ if (process.env.TRUST_PROXY) {
     raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
   );
 }
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
-const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
+const FRONTEND_URL = config.frontendUrl;
+const ALLOW_SIMULATE = config.allowSimulate;
 
 /** Map invoices through the DTO helper with the configured Stellar network. */
 function toInvoiceDTO(
@@ -118,7 +124,11 @@ function toInvoiceDTO(
   return mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK });
 }
 
+// Do not advertise the framework.
+app.disable('x-powered-by');
+
 // Middleware
+app.use(securityHeaders);
 app.use(cors({
   origin: FRONTEND_URL,
   credentials: true,
@@ -142,7 +152,7 @@ app.use('/api/auth', createSellerAuthRouter(authConfig));
 registerRoute(app, defs.system.getRoot, (req: Request, res: Response) => {
   res.json({
     name: 'Quittance API (MVP)',
-    version: '1.0.0',
+    version: VERSION,
     status: 'running',
     mode: 'in-memory',
     documentation: '/api/health',
@@ -189,10 +199,34 @@ registerRoute(app, defs.system.getHealth, (req: Request, res: Response) => {
     status: 'ok',
     timestamp: new Date().toISOString(),
     service: 'Quittance API',
+    version: VERSION,
     mode: 'MVP - In-Memory Storage (Dynamic Seller)',
     message: 'Each user uses their own wallet for payments',
     smtp: isSmtpConfigured(),
   });
+});
+
+// Verified-issuer lookup (stellar.toml), done here so the browser never has to
+// connect to arbitrary issuer domains. See utils/stellar-toml.ts.
+// Each lookup can reach Horizon and an issuer's web server, so it is limited
+// per client on top of the per-issuer cache.
+const issuerDomainLimiter = rateLimitStub({ windowMs: 60_000, maxRequests: 30 });
+registerRoute(app, defs.assets.getIssuerDomain, issuerDomainLimiter, async (req: Request, res: Response) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const issuer = stellarPublicKeySchema.safeParse(req.query.issuer);
+  if (!/^[A-Za-z0-9]{1,12}$/.test(code) || !issuer.success) {
+    return res.status(400).json({ success: false, error: 'Invalid code or issuer' });
+  }
+  try {
+    const domain = await lookupIssuerDomain(code, issuer.data, {
+      loadHomeDomain: async (address) => (await stellarService.loadAccount(address)).home_domain,
+    });
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({ success: true, data: { domain } });
+  } catch (error) {
+    const detail = error instanceof IssuerDomainError ? error.message : 'Lookup failed';
+    return res.status(502).json({ success: false, error: detail });
+  }
 });
 
 /** Builds the create-invoice response payload (shared by new creates and replays). */
@@ -1011,6 +1045,76 @@ registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Respon
     }
     logger.error('Anchor proof error', { err: error });
     return res.status(500).json({ success: false, error: error.message || 'Failed to anchor proof' });
+  }
+});
+
+// Recurring subscriptions: seller-scoped list of subscriptions and their
+// indexed charge history (each charge is a paid invoice linked to the sub).
+registerRoute(app, defs.recurring.listRecurringSubscriptions, async (req: Request, res: Response) => {
+  try {
+    const sellerPublicKey = req.query.sellerPublicKey;
+    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'sellerPublicKey query parameter is required',
+      });
+    }
+    const data = await recurringIndexingService.listSellerSubscriptions(sellerPublicKey);
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    logger.error('List recurring subscriptions error', errorFields(error));
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to list recurring subscriptions',
+    });
+  }
+});
+
+// Pull recurring charge events from Soroban RPC and index them into invoices.
+// Operator-only: the caller must present RECURRING_SYNC_TOKEN, and events are
+// read only from the configured RECURRING_CONTRACT_ID. The seller and payer of
+// each charge come from that contract's own event, which the seller authorized
+// on-chain when proposing the subscription.
+const MAX_RECURRING_SYNC_LIMIT = 200;
+function hasRecurringSyncToken(req: Request): boolean {
+  const expected = process.env.RECURRING_SYNC_TOKEN?.trim();
+  if (!expected) return false;
+  const given = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  const a = createHash('sha256').update(expected).digest();
+  const b = createHash('sha256').update(given).digest();
+  return given.length > 0 && timingSafeEqual(a, b);
+}
+
+registerRoute(app, defs.recurring.syncRecurringCharges, async (req: Request, res: Response) => {
+  try {
+    if (!hasRecurringSyncToken(req)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized' });
+    }
+    const contractId = process.env.RECURRING_CONTRACT_ID?.trim();
+    if (!contractId) {
+      return res.status(503).json({ success: false, error: 'RECURRING_CONTRACT_ID is not configured' });
+    }
+    const { startLedger, limit } = req.body ?? {};
+    if (!Number.isInteger(startLedger) || startLedger < 1) {
+      return res.status(400).json({ success: false, error: 'startLedger must be a positive integer' });
+    }
+    const pageLimit = limit === undefined ? 100 : limit;
+    if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > MAX_RECURRING_SYNC_LIMIT) {
+      return res.status(400).json({
+        success: false,
+        error: `limit must be an integer from 1 to ${MAX_RECURRING_SYNC_LIMIT}`,
+      });
+    }
+    const rpc = new SorobanRpcClient();
+    const service = new RecurringIndexingService(rpc);
+    const result = await service.syncFromRpc({ contractId, startLedger, limit: pageLimit });
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    logger.error('Sync recurring charges error', errorFields(error));
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to sync recurring charges',
+    });
   }
 });
 
@@ -1912,7 +2016,7 @@ app.use((req: Request, res: Response) => {
 // (never at import time), and skipped under test so supertest can import the
 // app without binding a port or starting jobs. startServer() owns the job
 // runner, readiness and graceful shutdown (issue #1279).
-if (process.env.NODE_ENV !== 'test') {
+if (!config.testMode && config.nodeEnv !== 'test') {
   // With Postgres, several API instances may serve one database: fan events
   // out between them so a stream on one instance sees changes made on another.
   const stopFanout = process.env.DATABASE_URL
@@ -1926,7 +2030,7 @@ if (process.env.NODE_ENV !== 'test') {
     : async () => undefined;
 
   // The outbox worker sends queued email in the background.
-  getEmailOutbox().start();
+  getEmailOutbox().start(config.email.workerIntervalMs);
 
   startServer(app, {
     port: PORT,

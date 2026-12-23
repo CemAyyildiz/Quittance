@@ -12,12 +12,14 @@ type MockInvoice = Invoice;
 
 /** Fills the server-computed DTO fields the demo rows do not spell out. */
 function mockInvoice(
-  fields: Omit<Invoice, 'network' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
     Partial<Invoice>,
 ): MockInvoice {
   const paid = fields.status === 'PAID';
   return {
     network: 'TESTNET',
+    // Mock invoices are never anchored; any 32-byte hex value will do.
+    invoiceKey: '0'.repeat(64),
     originalExpiresAt: fields.expiresAt,
     expiryExtended: false,
     payments: [],

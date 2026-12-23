@@ -111,6 +111,8 @@ export type ImportResult = {
 export type Invoice = {
   id: string;
   network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -191,6 +193,8 @@ export type InvoiceBackupImportRow = {
 export type InvoiceBackupRecord = {
   id: string;
   network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -299,6 +303,26 @@ export type Readiness = {
   };
 };
 
+export type RecurringCharge = {
+  invoiceId: string;
+  period: number;
+  amount: number;
+  assetCode: string;
+  payerPublicKey: string;
+  txHash: string;
+  ledger: number;
+  chargedAt?: string;
+  proof: string;
+};
+
+export type RecurringSubscription = {
+  subscriptionId: string;
+  sellerPublicKey: string;
+  chargeCount: number;
+  totalCharged: number;
+  charges: RecurringCharge[];
+};
+
 export type StatusHistoryEntry = {
   status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
@@ -349,72 +373,33 @@ export interface GetRootOperation {
   };
 }
 
-export type GetAuthChallengeQuery = {
-  /** Seller account (G...) that will sign the challenge. */
-  account?: string;
+export type GetIssuerDomainQuery = {
+  /** Asset code (1-12 letters or digits). */
+  code?: string;
+  /** Issuer account (G...). */
+  issuer?: string;
 };
-/** GET /api/auth/challenge: Get a SEP-10 style challenge transaction for a seller account */
-export type GetAuthChallengeResponse = {
-  /** Challenge transaction envelope (base64 XDR). */
-  transaction: string;
-  network_passphrase: string;
+/** GET /api/assets/issuer-domain: Look up an asset issuer's verified home domain (stellar.toml) */
+export type GetIssuerDomainResponse = {
+  success: true;
+  data: {
+    domain: string | null;
+  };
 };
-export interface GetAuthChallengeOperation {
+export interface GetIssuerDomainOperation {
   method: "get";
-  path: "/api/auth/challenge";
-  query: GetAuthChallengeQuery;
+  path: "/api/assets/issuer-domain";
+  query: GetIssuerDomainQuery;
   responses: {
     200: {
-      /** Challenge transaction envelope (base64 XDR). */
-      transaction: string;
-      network_passphrase: string;
+      success: true;
+      data: {
+        domain: string | null;
+      };
     };
     400: ErrorEnvelope;
     429: ErrorEnvelope;
-    503: ErrorEnvelope;
-  };
-}
-
-/** GET /api/auth/session: Return the seller account of the bearer session */
-export type GetAuthSessionResponse = {
-  account: string;
-};
-export interface GetAuthSessionOperation {
-  method: "get";
-  path: "/api/auth/session";
-  responses: {
-    200: {
-      account: string;
-    };
-    401: ErrorEnvelope;
-    503: ErrorEnvelope;
-  };
-}
-
-export type ExchangeAuthTokenBody = {
-  /** The challenge transaction signed by the seller (base64 XDR). */
-  transaction?: unknown;
-};
-/** POST /api/auth/token: Exchange a signed challenge for a seller session token */
-export type ExchangeAuthTokenResponse = {
-  token: string;
-  /** Expiry as Unix seconds. */
-  expiresAt: number;
-};
-export interface ExchangeAuthTokenOperation {
-  method: "post";
-  path: "/api/auth/token";
-  body: ExchangeAuthTokenBody;
-  responses: {
-    200: {
-      token: string;
-      /** Expiry as Unix seconds. */
-      expiresAt: number;
-    };
-    400: ErrorEnvelope;
-    401: ErrorEnvelope;
-    429: ErrorEnvelope;
-    503: ErrorEnvelope;
+    502: ErrorEnvelope;
   };
 }
 
@@ -1108,6 +1093,64 @@ export interface GetOpenApiDocumentOperation {
   };
 }
 
+export type ListRecurringSubscriptionsQuery = {
+  /** Seller whose subscriptions are listed. */
+  sellerPublicKey?: string;
+};
+/** GET /api/recurring/subscriptions: List a seller's recurring subscriptions and their indexed charges */
+export type ListRecurringSubscriptionsResponse = {
+  success: true;
+  data: RecurringSubscription[];
+};
+export interface ListRecurringSubscriptionsOperation {
+  method: "get";
+  path: "/api/recurring/subscriptions";
+  query: ListRecurringSubscriptionsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: RecurringSubscription[];
+    };
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type SyncRecurringChargesBody = {
+  /** First ledger to read (positive integer). */
+  startLedger?: unknown;
+  /** Events per page, 1 to 200 (default 100). */
+  limit?: unknown;
+};
+/** POST /api/recurring/sync: Index recurring charge events from Soroban RPC (operator only) */
+export type SyncRecurringChargesResponse = {
+  success: true;
+  data: {
+    created: number;
+    skipped: number;
+    fetched: number;
+  };
+};
+export interface SyncRecurringChargesOperation {
+  method: "post";
+  path: "/api/recurring/sync";
+  body: SyncRecurringChargesBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        created: number;
+        skipped: number;
+        fetched: number;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type GetStellarAccountQuery = {
   publicKey?: string;
 };
@@ -1144,9 +1187,7 @@ export interface GetMetricsOperation {
 /** Every operation by operationId. */
 export interface Operations {
   getRoot: GetRootOperation;
-  getAuthChallenge: GetAuthChallengeOperation;
-  getAuthSession: GetAuthSessionOperation;
-  exchangeAuthToken: ExchangeAuthTokenOperation;
+  getIssuerDomain: GetIssuerDomainOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;
   getHealthLive: GetHealthLiveOperation;
@@ -1174,6 +1215,8 @@ export interface Operations {
   markUncollectible: MarkUncollectibleOperation;
   verifyPayment: VerifyPaymentOperation;
   getOpenApiDocument: GetOpenApiDocumentOperation;
+  listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
+  syncRecurringCharges: SyncRecurringChargesOperation;
   getStellarAccount: GetStellarAccountOperation;
   getMetrics: GetMetricsOperation;
 }

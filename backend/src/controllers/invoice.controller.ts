@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import invoiceService from '../services/invoice.service';
 import stellarService from '../services/stellar.service';
 import { createInvoiceSchema } from '../utils/validation';
+import { getConfig } from '../config/env';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from '../utils/qrcode';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { toInvoiceDTO } from '../utils/invoice-dto';
@@ -15,7 +16,7 @@ class InvoiceController {
     try {
       const validatedData = createInvoiceSchema.parse(req.body);
       const invoice = await invoiceService.createInvoice(validatedData);
-      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+      const frontendUrl = getConfig().frontendUrl;
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
       const stellarQrCode = await generateStellarPaymentQR(
@@ -287,7 +288,7 @@ class InvoiceController {
         });
       }
 
-      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+      const frontendUrl = getConfig().frontendUrl;
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
 
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
