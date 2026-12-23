@@ -6,8 +6,8 @@ The constructor stores one admin. Only that admin can deny or allow an
 address, and the call must be authorized. A denied address is blocked both as
 an invoice issuer and as a payer. The admin cannot deny their own address.
 
-This crate is standalone. It is not a member of the contracts workspace and it
-is not called by the Quittance frontend or backend.
+This crate is part of the shared `contracts/` workspace and is not called by
+the Quittance frontend or backend.
 
 ## Public API
 

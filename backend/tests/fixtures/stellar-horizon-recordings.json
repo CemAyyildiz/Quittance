@@ -1,0 +1,3284 @@
+{
+  "native-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5NX-3UI0A240",
+      "memo_bytes": "SU5WLU1YWjVOWC0zVUkwQTI0MA==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GAU5WI4JZ4MH3T3TXXBFYZBEHFZMRCL5HKZCZ55VMWQ27KBVBBLROEKJ"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/108"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=463856472064"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=463856472064"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2"
+        }
+      },
+      "id": "b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2",
+      "paging_token": "463856472064",
+      "successful": true,
+      "hash": "b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2",
+      "ledger": 108,
+      "created_at": "2026-12-22T20:27:39Z",
+      "source_account": "GAU5WI4JZ4MH3T3TXXBFYZBEHFZMRCL5HKZCZ55VMWQ27KBVBBLROEKJ",
+      "source_account_sequence": "455266533377",
+      "fee_account": "GAU5WI4JZ4MH3T3TXXBFYZBEHFZMRCL5HKZCZ55VMWQ27KBVBBLROEKJ",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAAAp2yOJzxh9z3O9wlxkJDlyyIl9OrIs97Vloa+oNQhXFwAAAGQAAABqAAAAAQAAAAEAAAAAAAAAAAAAAABrKt3uAAAAAQAAABNJTlYtTVhaNU5YLTNVSTBBMjQwAAAAAAEAAAAAAAAAAQAAAADrBq1d+mqR2geMQJhLvRQzQt4nT1EBOoGHkTjty1EndgAAAAAAAAAAB3NZQAAAAAAAAAABNQhXFwAAAEDrosHntiaMcveZ5qXppH9QtB/kmPF/5NTmKv/ZJUlwMBZvzvtndWeujSIt3NTwkz0rAPKowPDhNX4qx0NNwg0E",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAGwAAAAAAAAAACnbI4nPGH3Pc73CXGQkOXLIiX06siz3tWWhr6g1CFcXAAAAF0h255wAAABqAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAGwAAAAAAAAAACnbI4nPGH3Pc73CXGQkOXLIiX06siz3tWWhr6g1CFcXAAAAF0h255wAAABqAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAbAAAAABrKt07AAAAAAAAAAEAAAAAAAAABAAAAAMAAABsAAAAAAAAAAAp2yOJzxh9z3O9wlxkJDlyyIl9OrIs97Vloa+oNQhXFwAAABdIduecAAAAagAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAGwAAAAAayrdOwAAAAAAAAABAAAAbAAAAAAAAAAAKdsjic8Yfc9zvcJcZCQ5csiJfTqyLPe1ZaGvqDUIVxcAAAAXQQOOXAAAAGoAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAABsAAAAAGsq3TsAAAAAAAAAAwAAAGgAAAAAAAAAAOsGrV36apHaB4xAmEu9FDNC3idPUQE6gYeROO3LUSd2AAAAF0h26AAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAGwAAAAAAAAAAOsGrV36apHaB4xAmEu9FDNC3idPUQE6gYeROO3LUSd2AAAAF0/qQUAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAABqAAAAAAAAAAAp2yOJzxh9z3O9wlxkJDlyyIl9OrIs97Vloa+oNQhXFwAAABdIdugAAAAAagAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAABsAAAAAAAAAAAp2yOJzxh9z3O9wlxkJDlyyIl9OrIs97Vloa+oNQhXFwAAABdIduecAAAAagAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "66LB57YmjHL3meal6aR/ULQf5Jjxf+TU5ir/2SVJcDAWb877Z3Vnro0iLdzU8JM9KwDyqMDw4TV+KsdDTcINBA=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971438"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2/operations?cursor=463856472065&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2/operations?cursor=463856472065&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/463856472065"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/463856472065/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=463856472065"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=463856472065"
+              }
+            },
+            "id": "463856472065",
+            "paging_token": "463856472065",
+            "transaction_successful": true,
+            "source_account": "GAU5WI4JZ4MH3T3TXXBFYZBEHFZMRCL5HKZCZ55VMWQ27KBVBBLROEKJ",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:27:39Z",
+            "transaction_hash": "b7bf323482c6c5646fa8629344d8d249b73c741025e7ab56ec381bb7dc5e18b2",
+            "asset_type": "native",
+            "from": "GAU5WI4JZ4MH3T3TXXBFYZBEHFZMRCL5HKZCZ55VMWQ27KBVBBLROEKJ",
+            "to": "GDVQNLK57JVJDWQHRRAJQS55CQZUFXRHJ5IQCOUBQ6ITR3OLKETXMYKU",
+            "amount": "12.5000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "credit-asset-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5O7-OLE5JWAP",
+      "memo_bytes": "SU5WLU1YWjVPNy1PTEU1SldBUA==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GCDD6NEEHEKABGMSSZCJZH3YLP3NYL3EDCIUIPG4GMH7R7OVR4BVCIW6"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/121"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=519691046912"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=519691046912"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1"
+        }
+      },
+      "id": "855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1",
+      "paging_token": "519691046912",
+      "successful": true,
+      "hash": "855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1",
+      "ledger": 121,
+      "created_at": "2026-12-22T20:27:52Z",
+      "source_account": "GCDD6NEEHEKABGMSSZCJZH3YLP3NYL3EDCIUIPG4GMH7R7OVR4BVCIW6",
+      "source_account_sequence": "481036337154",
+      "fee_account": "GCDD6NEEHEKABGMSSZCJZH3YLP3NYL3EDCIUIPG4GMH7R7OVR4BVCIW6",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAACGPzSEORQAmZKWRJyfeFv23C9kGJFEPNwzD/j91Y8DUQAAAGQAAABwAAAAAgAAAAEAAAAAAAAAAAAAAABrKt37AAAAAQAAABNJTlYtTVhaNU83LU9MRTVKV0FQAAAAAAEAAAAAAAAAAQAAAACIxAL2RPOtVZPrLhrt5Hga+RVmFWngHxUzekEN6779uAAAAAFRVVNEAAAAAGrThbFz2cmpJywT6VFqfWtAA2kYEUpb+jf8pdekKTk6AAAAAATEtAAAAAAAAAAAAdWPA1EAAABAP8O54hHvkzPXeEOcrQMettUsVn2Z0hvAdq2dnlGONdjuJvW/ED9jazlKPHBilcscsvW4scHKPm209B1Tdx8XCw==",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAHkAAAAAAAAAAIY/NIQ5FACZkpZEnJ94W/bcL2QYkUQ83DMP+P3VjwNRAAAAF0h25zgAAABwAAAAAQAAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAdAAAAABrKt1DAAAAAAAAAAEAAAB5AAAAAAAAAACGPzSEORQAmZKWRJyfeFv23C9kGJFEPNwzD/j91Y8DUQAAABdIduc4AAAAcAAAAAIAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAHkAAAAAayrdSAAAAAAAAAABAAAAAAAAAAQAAAADAAAAdwAAAAEAAAAAhj80hDkUAJmSlkScn3hb9twvZBiRRDzcMw/4/dWPA1EAAAABUVVTRAAAAABq04Wxc9nJqScsE+lRan1rQANpGBFKW/o3/KXXpCk5OgAAAAJUC+QAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAABAAAAeQAAAAEAAAAAhj80hDkUAJmSlkScn3hb9twvZBiRRDzcMw/4/dWPA1EAAAABUVVTRAAAAABq04Wxc9nJqScsE+lRan1rQANpGBFKW/o3/KXXpCk5OgAAAAJPRzAAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAADAAAAdQAAAAEAAAAAiMQC9kTzrVWT6y4a7eR4GvkVZhVp4B8VM3pBDeu+/bgAAAABUVVTRAAAAABq04Wxc9nJqScsE+lRan1rQANpGBFKW/o3/KXXpCk5OgAAAAJUC+QAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAABAAAAeQAAAAEAAAAAiMQC9kTzrVWT6y4a7eR4GvkVZhVp4B8VM3pBDeu+/bgAAAABUVVTRAAAAABq04Wxc9nJqScsE+lRan1rQANpGBFKW/o3/KXXpCk5OgAAAAJY0JgAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "fee_meta_xdr": "AAAAAgAAAAMAAAB0AAAAAAAAAACGPzSEORQAmZKWRJyfeFv23C9kGJFEPNwzD/j91Y8DUQAAABdIduecAAAAcAAAAAEAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAHQAAAAAayrdQwAAAAAAAAABAAAAeQAAAAAAAAAAhj80hDkUAJmSlkScn3hb9twvZBiRRDzcMw/4/dWPA1EAAAAXSHbnOAAAAHAAAAABAAAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAB0AAAAAGsq3UMAAAAA",
+      "memo_type": "text",
+      "signatures": [
+        "P8O54hHvkzPXeEOcrQMettUsVn2Z0hvAdq2dnlGONdjuJvW/ED9jazlKPHBilcscsvW4scHKPm209B1Tdx8XCw=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971451"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1/operations?cursor=519691046913&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1/operations?cursor=519691046913&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/519691046913"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/519691046913/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=519691046913"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=519691046913"
+              }
+            },
+            "id": "519691046913",
+            "paging_token": "519691046913",
+            "transaction_successful": true,
+            "source_account": "GCDD6NEEHEKABGMSSZCJZH3YLP3NYL3EDCIUIPG4GMH7R7OVR4BVCIW6",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:27:52Z",
+            "transaction_hash": "855aaace2d012eaafea7dbe50a5bb7abf2c00e1efcf2ea7eefe7727404ca2dc1",
+            "asset_type": "credit_alphanum4",
+            "asset_code": "QUSD",
+            "asset_issuer": "GBVNHBNROPM4TKJHFQJ6SULKPVVUAA3JDAIUUW72G76KLV5EFE4TU6DV",
+            "from": "GCDD6NEEHEKABGMSSZCJZH3YLP3NYL3EDCIUIPG4GMH7R7OVR4BVCIW6",
+            "to": "GCEMIAXWITZ22VMT5MXBV3PEPANPSFLGCVU6AHYVGN5ECDPLX363Q7JA",
+            "amount": "8.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_code": "string",
+              "asset_issuer": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "partial-payment-first": {
+    "transaction": {
+      "memo": "INV-MXZ5OD-7QVZ1YN7",
+      "memo_bytes": "SU5WLU1YWjVPRC03UVZaMVlONw==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/128"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=549755817984"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=549755817984"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641"
+        }
+      },
+      "id": "e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641",
+      "paging_token": "549755817984",
+      "successful": true,
+      "hash": "e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641",
+      "ledger": 128,
+      "created_at": "2026-12-22T20:27:59Z",
+      "source_account": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+      "source_account_sequence": "536870912001",
+      "fee_account": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAAGQAAAB9AAAAAQAAAAEAAAAAAAAAAAAAAABrKt4CAAAAAQAAABNJTlYtTVhaNU9ELTdRVloxWU43AAAAAAEAAAAAAAAAAQAAAACbx5x6xvNz/EO5Qk4reOSZa2fhv61JTeYLazU0H9AjIwAAAAAAAAAAAmJaAAAAAAAAAAABYNcM0wAAAECrSBfLbKgW3ahgXEBcq2uSSai0CxTcaCDUgrgJ2dJXzddE60QtziuLnsOzH8qWGmY589O57vmu3eE2J1EqnWIB",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAIAAAAAAAAAAAGGaNZmkCA+VlaH7cCKN+x760YqVBhyiY7Kgdllg1wzTAAAAF0h255wAAAB9AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAIAAAAAAAAAAAGGaNZmkCA+VlaH7cCKN+x760YqVBhyiY7Kgdllg1wzTAAAAF0h255wAAAB9AAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAgAAAAABrKt1PAAAAAAAAAAEAAAAAAAAABAAAAAMAAACAAAAAAAAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAABdIduecAAAAfQAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAIAAAAAAayrdTwAAAAAAAAABAAAAgAAAAAAAAAAAYZo1maQID5WVoftwIo37HvrRipUGHKJjsqB2WWDXDNMAAAAXRhSNnAAAAH0AAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACAAAAAAGsq3U8AAAAAAAAAAwAAAHsAAAAAAAAAAJvHnHrG83P8Q7lCTit45JlrZ+G/rUlN5gtrNTQf0CMjAAAAF0h26AAAAAB7AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAIAAAAAAAAAAAJvHnHrG83P8Q7lCTit45JlrZ+G/rUlN5gtrNTQf0CMjAAAAF0rZQgAAAAB7AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAAB9AAAAAAAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAABdIdugAAAAAfQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAACAAAAAAAAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAABdIduecAAAAfQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "q0gXy2yoFt2oYFxAXKtrkkmotAsU3Ggg1IK4CdnSV83XROtELc4ri57Dsx/KlhpmOfPTue75rt3hNidRKp1iAQ=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971458"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641/operations?cursor=549755817985&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641/operations?cursor=549755817985&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/549755817985"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/549755817985/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=549755817985"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=549755817985"
+              }
+            },
+            "id": "549755817985",
+            "paging_token": "549755817985",
+            "transaction_successful": true,
+            "source_account": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:27:59Z",
+            "transaction_hash": "e7c81fec708345cb31dcf81d4f56164326c81d4572648c9b69975cdc2971b641",
+            "asset_type": "native",
+            "from": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+            "to": "GCN4PHD2Y3ZXH7CDXFBE4K3Y4SMWWZ7BX6WUSTPGBNVTKNA72ARSG6FE",
+            "amount": "4.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "partial-payment-second": {
+    "transaction": {
+      "memo": "INV-MXZ5OD-7QVZ1YN7",
+      "memo_bytes": "SU5WLU1YWjVPRC03UVZaMVlONw==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/129"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=554050785280"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=554050785280"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b"
+        }
+      },
+      "id": "7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b",
+      "paging_token": "554050785280",
+      "successful": true,
+      "hash": "7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b",
+      "ledger": 129,
+      "created_at": "2026-12-22T20:28:00Z",
+      "source_account": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+      "source_account_sequence": "536870912002",
+      "fee_account": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAAGQAAAB9AAAAAgAAAAEAAAAAAAAAAAAAAABrKt4EAAAAAQAAABNJTlYtTVhaNU9ELTdRVloxWU43AAAAAAEAAAAAAAAAAQAAAACbx5x6xvNz/EO5Qk4reOSZa2fhv61JTeYLazU0H9AjIwAAAAAAAAAAA5OHAAAAAAAAAAABYNcM0wAAAEBwMPIrFpdjvoTE0qrh4uq1gnO2EIPgfXtZej0IDA3nOclmOHz0C0NfEAMPnXS8mPH6M92x+7DrXtrQ/yhXpYwE",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAIEAAAAAAAAAAGGaNZmkCA+VlaH7cCKN+x760YqVBhyiY7Kgdllg1wzTAAAAF0YUjTgAAAB9AAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAgAAAAABrKt1PAAAAAAAAAAEAAACBAAAAAAAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAABdGFI04AAAAfQAAAAIAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAIEAAAAAayrdUAAAAAAAAAABAAAAAAAAAAQAAAADAAAAgQAAAAAAAAAAYZo1maQID5WVoftwIo37HvrRipUGHKJjsqB2WWDXDNMAAAAXRhSNOAAAAH0AAAACAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACBAAAAAGsq3VAAAAAAAAAAAQAAAIEAAAAAAAAAAGGaNZmkCA+VlaH7cCKN+x760YqVBhyiY7Kgdllg1wzTAAAAF0KBBjgAAAB9AAAAAgAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAgQAAAABrKt1QAAAAAAAAAAMAAACAAAAAAAAAAACbx5x6xvNz/EO5Qk4reOSZa2fhv61JTeYLazU0H9AjIwAAABdK2UIAAAAAewAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAACBAAAAAAAAAACbx5x6xvNz/EO5Qk4reOSZa2fhv61JTeYLazU0H9AjIwAAABdObMkAAAAAewAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACAAAAAAAAAAABhmjWZpAgPlZWh+3Aijfse+tGKlQYcomOyoHZZYNcM0wAAABdGFI2cAAAAfQAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAIAAAAAAayrdTwAAAAAAAAABAAAAgQAAAAAAAAAAYZo1maQID5WVoftwIo37HvrRipUGHKJjsqB2WWDXDNMAAAAXRhSNOAAAAH0AAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACAAAAAAGsq3U8AAAAA",
+      "memo_type": "text",
+      "signatures": [
+        "cDDyKxaXY76ExNKq4eLqtYJzthCD4H17WXo9CAwN5znJZjh89AtDXxADD510vJjx+jPdsfuw617a0P8oV6WMBA=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971460"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b/operations?cursor=554050785281&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b/operations?cursor=554050785281&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/554050785281"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/554050785281/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=554050785281"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=554050785281"
+              }
+            },
+            "id": "554050785281",
+            "paging_token": "554050785281",
+            "transaction_successful": true,
+            "source_account": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:00Z",
+            "transaction_hash": "7bd6bcc4e6e663a82743d36f0a00abf653196a1013709d7d685db2761130859b",
+            "asset_type": "native",
+            "from": "GBQZUNMZUQEA7FMVUH5XAIUN7MPPVUMKSUDBZITDWKQHMWLA24GNGE2M",
+            "to": "GCN4PHD2Y3ZXH7CDXFBE4K3Y4SMWWZ7BX6WUSTPGBNVTKNA72ARSG6FE",
+            "amount": "6.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "fee-bump-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5OJ-D7I3KV8S",
+      "memo_bytes": "SU5WLU1YWjVPSi1EN0kzS1Y4Uw==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GDMYLO55VRXF4ZGJWRRPWXOS2WAM63WWHK6UNCGAB7WZEIABKHEAIDOK"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/137"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=588410523648"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=588410523648"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8"
+        }
+      },
+      "id": "bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8",
+      "paging_token": "588410523648",
+      "successful": true,
+      "hash": "bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8",
+      "ledger": 137,
+      "created_at": "2026-12-22T20:28:08Z",
+      "source_account": "GDMYLO55VRXF4ZGJWRRPWXOS2WAM63WWHK6UNCGAB7WZEIABKHEAIDOK",
+      "source_account_sequence": "571230650369",
+      "fee_account": "GCF2MPWBL72WR436ZWR5CF2FFPMGNJIJSSBJAF4GJFGXMQYUC24UPI4I",
+      "fee_charged": "200",
+      "max_fee": "200",
+      "operation_count": 1,
+      "envelope_xdr": "AAAABQAAAACLpj7BX/Vo837No9EXRSvYZqUJlIKQF4ZJTXZDFBa5RwAAAAAAAADIAAAAAgAAAADZhbu9rG5eZMm0Yvtd0tWAz27WOr1GiMAP7ZIgAVHIBAAAAGQAAACFAAAAAQAAAAEAAAAAAAAAAAAAAABrKt4LAAAAAQAAABNJTlYtTVhaNU9KLUQ3STNLVjhTAAAAAAEAAAAAAAAAAQAAAADCaJeKE8bCToxU/Lu/D5ejjUnv3z23jexibcE+7TNXtwAAAAAAAAAAAcnDgAAAAAAAAAABAVHIBAAAAEBC46+QWHtRxdlmkfj8b2hu8lEDx99s96LrxDN6RhUhZqi8jyfJyFb31OcTKBhiyhif4HOcoTlinQbaxA2s8okNAAAAAAAAAAEUFrlHAAAAQNGPs8x9zusP9wPp476FGVFKfV4Jee+5XtHv2ISJQGQMRozT9WYge17vZTDr/vjjWP7AWcrd8Y3gVPfBP8HjNwY=",
+      "result_xdr": "AAAAAAAAAMgAAAABEFxd46uodG7VaxtPIxoBC23YEPmXWc4d3GUwH2XwIZwAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAAEAAAAAwAAAIkAAAAAAAAAAIumPsFf9Wjzfs2j0RdFK9hmpQmUgpAXhklNdkMUFrlHAAAAF0h25zgAAACHAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAIkAAAAAAAAAAIumPsFf9Wjzfs2j0RdFK9hmpQmUgpAXhklNdkMUFrlHAAAAF0h25zgAAACHAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAwAAAIUAAAAAAAAAANmFu72sbl5kybRi+13S1YDPbtY6vUaIwA/tkiABUcgEAAAAF0h26AAAAACFAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAIkAAAAAAAAAANmFu72sbl5kybRi+13S1YDPbtY6vUaIwA/tkiABUcgEAAAAF0h26AAAAACFAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAiQAAAABrKt1YAAAAAAAAAAEAAAAAAAAABAAAAAMAAACJAAAAAAAAAADZhbu9rG5eZMm0Yvtd0tWAz27WOr1GiMAP7ZIgAVHIBAAAABdIdugAAAAAhQAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAIkAAAAAayrdWAAAAAAAAAABAAAAiQAAAAAAAAAA2YW7vaxuXmTJtGL7XdLVgM9u1jq9RojAD+2SIAFRyAQAAAAXRq0kgAAAAIUAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACJAAAAAGsq3VgAAAAAAAAAAwAAAIMAAAAAAAAAAMJol4oTxsJOjFT8u78Pl6ONSe/fPbeN7GJtwT7tM1e3AAAAF0h26AAAAACDAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAIkAAAAAAAAAAMJol4oTxsJOjFT8u78Pl6ONSe/fPbeN7GJtwT7tM1e3AAAAF0pAq4AAAACDAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACHAAAAAAAAAACLpj7BX/Vo837No9EXRSvYZqUJlIKQF4ZJTXZDFBa5RwAAABdIdugAAAAAhwAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAACJAAAAAAAAAACLpj7BX/Vo837No9EXRSvYZqUJlIKQF4ZJTXZDFBa5RwAAABdIduc4AAAAhwAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "0Y+zzH3O6w/3A+njvoUZUUp9Xgl577le0e/YhIlAZAxGjNP1ZiB7Xu9lMOv++ONY/sBZyt3xjeBU98E/weM3Bg=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971467"
+        }
+      },
+      "fee_bump_transaction": {
+        "hash": "bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8",
+        "signatures": [
+          "0Y+zzH3O6w/3A+njvoUZUUp9Xgl577le0e/YhIlAZAxGjNP1ZiB7Xu9lMOv++ONY/sBZyt3xjeBU98E/weM3Bg=="
+        ]
+      },
+      "inner_transaction": {
+        "hash": "105c5de3aba8746ed56b1b4f231a010b6dd810f99759ce1ddc65301f65f0219c",
+        "signatures": [
+          "QuOvkFh7UcXZZpH4/G9obvJRA8ffbPei68QzekYVIWaovI8nychW99TnEygYYsoYn+BznKE5Yp0G2sQNrPKJDQ=="
+        ],
+        "max_fee": "100"
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8/operations?cursor=588410523649&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8/operations?cursor=588410523649&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/588410523649"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/588410523649/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=588410523649"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=588410523649"
+              }
+            },
+            "id": "588410523649",
+            "paging_token": "588410523649",
+            "transaction_successful": true,
+            "source_account": "GDMYLO55VRXF4ZGJWRRPWXOS2WAM63WWHK6UNCGAB7WZEIABKHEAIDOK",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:08Z",
+            "transaction_hash": "bede538320035c134db07eeae6c59fdd27b94a834ce6fc99fa4ded58eab92aa8",
+            "asset_type": "native",
+            "from": "GDMYLO55VRXF4ZGJWRRPWXOS2WAM63WWHK6UNCGAB7WZEIABKHEAIDOK",
+            "to": "GDBGRF4KCPDMETUMKT6LXPYPS6RY2SPP3463PDPMMJW4CPXNGNL3P44I",
+            "amount": "3.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_bump_transaction": {
+          "hash": "string",
+          "signatures": [
+            "string"
+          ]
+        },
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "inner_transaction": {
+          "hash": "string",
+          "max_fee": "string",
+          "signatures": [
+            "string"
+          ]
+        },
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "muxed-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5OP-RJQ40Z4T",
+      "memo_bytes": "SU5WLU1YWjVPUC1SSlE0MFo0VA==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GDIP3SG3SYXT4SJCFVLLXWHJL3FEVKKBXO2KROX2O2MAJK4MZ62HCKDF"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/144"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=618475294720"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=618475294720"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f"
+        }
+      },
+      "id": "7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f",
+      "paging_token": "618475294720",
+      "successful": true,
+      "hash": "7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f",
+      "ledger": 144,
+      "created_at": "2026-12-22T20:28:15Z",
+      "source_account": "GDIP3SG3SYXT4SJCFVLLXWHJL3FEVKKBXO2KROX2O2MAJK4MZ62HCKDF",
+      "source_account_sequence": "605590388737",
+      "fee_account": "GDIP3SG3SYXT4SJCFVLLXWHJL3FEVKKBXO2KROX2O2MAJK4MZ62HCKDF",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAADQ/cjbli8+SSItVrvY6V7KSqlBu7Souvp2mASrjM+0cQAAAGQAAACNAAAAAQAAAAEAAAAAAAAAAAAAAABrKt4SAAAAAQAAABNJTlYtTVhaNU9QLVJKUTQwWjRUAAAAAAEAAAAAAAAAAQAAAQAAAAAAAAAAf32Xewzb7yt+lhs96pCFyv7vm+pOM2qUJzxeL5JKov1/AAAAAAAAAAABMS0AAAAAAAAAAAGMz7RxAAAAQMH+TKjV2M1drBd0QwW7L8XZ2ygHuJslyFt/ZLObaZqoPhH+Kok6yNT1rQWwZ8G5Z0yqIiXS6W2eENOjpfM7gwk=",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAJAAAAAAAAAAAND9yNuWLz5JIi1Wu9jpXspKqUG7tKi6+naYBKuMz7RxAAAAF0h255wAAACNAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAJAAAAAAAAAAAND9yNuWLz5JIi1Wu9jpXspKqUG7tKi6+naYBKuMz7RxAAAAF0h255wAAACNAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAkAAAAABrKt1fAAAAAAAAAAEAAAAAAAAABAAAAAMAAACQAAAAAAAAAADQ/cjbli8+SSItVrvY6V7KSqlBu7Souvp2mASrjM+0cQAAABdIduecAAAAjQAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAJAAAAAAayrdXwAAAAAAAAABAAAAkAAAAAAAAAAA0P3I25YvPkkiLVa72OleykqpQbu0qLr6dpgEq4zPtHEAAAAXR0W6nAAAAI0AAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACQAAAAAGsq3V8AAAAAAAAAAwAAAIsAAAAAAAAAAH2Xewzb7yt+lhs96pCFyv7vm+pOM2qUJzxeL5JKov1/AAAAF0h26AAAAACLAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAJAAAAAAAAAAAH2Xewzb7yt+lhs96pCFyv7vm+pOM2qUJzxeL5JKov1/AAAAF0moFQAAAACLAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACNAAAAAAAAAADQ/cjbli8+SSItVrvY6V7KSqlBu7Souvp2mASrjM+0cQAAABdIdugAAAAAjQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAACQAAAAAAAAAADQ/cjbli8+SSItVrvY6V7KSqlBu7Souvp2mASrjM+0cQAAABdIduecAAAAjQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "wf5MqNXYzV2sF3RDBbsvxdnbKAe4myXIW39ks5tpmqg+Ef4qiTrI1PWtBbBnwblnTKoiJdLpbZ4Q06Ol8zuDCQ=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971474"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f/operations?cursor=618475294721&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f/operations?cursor=618475294721&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/618475294721"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/618475294721/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=618475294721"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=618475294721"
+              }
+            },
+            "id": "618475294721",
+            "paging_token": "618475294721",
+            "transaction_successful": true,
+            "source_account": "GDIP3SG3SYXT4SJCFVLLXWHJL3FEVKKBXO2KROX2O2MAJK4MZ62HCKDF",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:15Z",
+            "transaction_hash": "7ca26f9ba8c178144f5e021dfe062ce9f542f0ada7ddc60f159b9fa688ae880f",
+            "asset_type": "native",
+            "from": "GDIP3SG3SYXT4SJCFVLLXWHJL3FEVKKBXO2KROX2O2MAJK4MZ62HCKDF",
+            "to": "GB6ZO6YM3PXSW7UWDM66VEEFZL7O7G7KJYZWVFBHHRPC7ESKUL6X6MLD",
+            "to_muxed": "MB6ZO6YM3PXSW7UWDM66VEEFZL7O7G7KJYZWVFBHHRPC7ESKUL6X6AAAAAAAAAAAP6POS",
+            "to_muxed_id": "127",
+            "amount": "2.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "to_muxed": "string",
+              "to_muxed_id": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "wrong-memo-payment": {
+    "transaction": {
+      "memo": "not-the-invoice-memo",
+      "memo_bytes": "bm90LXRoZS1pbnZvaWNlLW1lbW8=",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GA733MWIJA645K757ZE42PXMSUDKA5RHVPISJKIRGRLIQU4LJDFNWSCA"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/150"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=644245098496"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=644245098496"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87"
+        }
+      },
+      "id": "434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87",
+      "paging_token": "644245098496",
+      "successful": true,
+      "hash": "434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87",
+      "ledger": 150,
+      "created_at": "2026-12-22T20:28:21Z",
+      "source_account": "GA733MWIJA645K757ZE42PXMSUDKA5RHVPISJKIRGRLIQU4LJDFNWSCA",
+      "source_account_sequence": "639950127105",
+      "fee_account": "GA733MWIJA645K757ZE42PXMSUDKA5RHVPISJKIRGRLIQU4LJDFNWSCA",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAAA/vbLISD3Oq/3+Sc0+7JUGoHYnq9EkqRE0VohTi0jK2wAAAGQAAACVAAAAAQAAAAEAAAAAAAAAAAAAAABrKt4YAAAAAQAAABRub3QtdGhlLWludm9pY2UtbWVtbwAAAAEAAAAAAAAAAQAAAAC4wFsby91aW3O5GVhh48Py82H6q19yEZyUzrLjywap6gAAAAAAAAAAATEtAAAAAAAAAAABi0jK2wAAAEDaEhcTnMv9LADqidXTxo6OrfqKUal5gcJ3CqJ/3TuwbhCUOpd+pX3wOKVzzDDcjsdbXPwV++SUsDhlyCu7uPYG",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAJYAAAAAAAAAAD+9sshIPc6r/f5JzT7slQagdier0SSpETRWiFOLSMrbAAAAF0h255wAAACVAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAJYAAAAAAAAAAD+9sshIPc6r/f5JzT7slQagdier0SSpETRWiFOLSMrbAAAAF0h255wAAACVAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAlgAAAABrKt1lAAAAAAAAAAEAAAAAAAAABAAAAAMAAACWAAAAAAAAAAA/vbLISD3Oq/3+Sc0+7JUGoHYnq9EkqRE0VohTi0jK2wAAABdIduecAAAAlQAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAJYAAAAAayrdZQAAAAAAAAABAAAAlgAAAAAAAAAAP72yyEg9zqv9/knNPuyVBqB2J6vRJKkRNFaIU4tIytsAAAAXR0W6nAAAAJUAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACWAAAAAGsq3WUAAAAAAAAAAwAAAJIAAAAAAAAAALjAWxvL3Vpbc7kZWGHjw/LzYfqrX3IRnJTOsuPLBqnqAAAAF0h26AAAAACSAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAJYAAAAAAAAAALjAWxvL3Vpbc7kZWGHjw/LzYfqrX3IRnJTOsuPLBqnqAAAAF0moFQAAAACSAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACVAAAAAAAAAAA/vbLISD3Oq/3+Sc0+7JUGoHYnq9EkqRE0VohTi0jK2wAAABdIdugAAAAAlQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAACWAAAAAAAAAAA/vbLISD3Oq/3+Sc0+7JUGoHYnq9EkqRE0VohTi0jK2wAAABdIduecAAAAlQAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "2hIXE5zL/SwA6onV08aOjq36ilGpeYHCdwqif907sG4QlDqXfqV98Dilc8ww3I7HW1z8FfvklLA4Zcgru7j2Bg=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971480"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87/operations?cursor=644245098497&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87/operations?cursor=644245098497&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/644245098497"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/644245098497/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=644245098497"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=644245098497"
+              }
+            },
+            "id": "644245098497",
+            "paging_token": "644245098497",
+            "transaction_successful": true,
+            "source_account": "GA733MWIJA645K757ZE42PXMSUDKA5RHVPISJKIRGRLIQU4LJDFNWSCA",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:21Z",
+            "transaction_hash": "434dc226a7f15f0634f2ffffb9e1d7711ebfb534bf8d4a80e527b880cb25af87",
+            "asset_type": "native",
+            "from": "GA733MWIJA645K757ZE42PXMSUDKA5RHVPISJKIRGRLIQU4LJDFNWSCA",
+            "to": "GC4MAWY3ZPOVUW3TXEMVQYPDYPZPGYP2VNPXEEM4STHLFY6LA2U6UL4Z",
+            "amount": "2.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "wrong-asset-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5P7-8RERLSWB",
+      "memo_bytes": "SU5WLU1YWjVQNy04UkVSTFNXQg==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/166"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=712964575232"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=712964575232"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813"
+        }
+      },
+      "id": "b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813",
+      "paging_token": "712964575232",
+      "successful": true,
+      "hash": "b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813",
+      "ledger": 166,
+      "created_at": "2026-12-22T20:28:37Z",
+      "source_account": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+      "source_account_sequence": "661424963586",
+      "fee_account": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAADmnaOC1i055rpttO+CvvmF+KNzLdk2MO3amCqa7ZPHoQAAAGQAAACaAAAAAgAAAAEAAAAAAAAAAAAAAABrKt4pAAAAAQAAABNJTlYtTVhaNVA3LThSRVJMU1dCAAAAAAEAAAAAAAAAAQAAAACFVETAhftgrtDNIpRqsJqucwmuxBRAY4pijWCPsnCFsAAAAAFRVVNUAAAAAPfHxQdlVhXa35z1IAMv6dBjDK6P/ksJ+g50/+orqWhxAAAAAAExLQAAAAAAAAAAAe2Tx6EAAABAoFOKmchbjzAcc6Dl7HE5E2FIYeqpN+0Ud079Xa0Jm/GKgvsDFgPGuK/hnrFiHBiIvluhLk2VIGBxXtkO1I7KDQ==",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAKYAAAAAAAAAAOado4LWLTnmum2074K++YX4o3Mt2TYw7dqYKprtk8ehAAAAF0h25zgAAACaAAAAAQAAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAowAAAABrKt1yAAAAAAAAAAEAAACmAAAAAAAAAADmnaOC1i055rpttO+CvvmF+KNzLdk2MO3amCqa7ZPHoQAAABdIduc4AAAAmgAAAAIAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAKYAAAAAayrddQAAAAAAAAABAAAAAAAAAAQAAAADAAAApQAAAAEAAAAA5p2jgtYtOea6bbTvgr75hfijcy3ZNjDt2pgqmu2Tx6EAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJUC+QAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAABAAAApgAAAAEAAAAA5p2jgtYtOea6bbTvgr75hfijcy3ZNjDt2pgqmu2Tx6EAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJS2rcAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAADAAAApAAAAAEAAAAAhVREwIX7YK7QzSKUarCarnMJrsQUQGOKYo1gj7JwhbAAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJUC+QAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAABAAAApgAAAAEAAAAAhVREwIX7YK7QzSKUarCarnMJrsQUQGOKYo1gj7JwhbAAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJVPREAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACjAAAAAAAAAADmnaOC1i055rpttO+CvvmF+KNzLdk2MO3amCqa7ZPHoQAAABdIduecAAAAmgAAAAEAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAKMAAAAAayrdcgAAAAAAAAABAAAApgAAAAAAAAAA5p2jgtYtOea6bbTvgr75hfijcy3ZNjDt2pgqmu2Tx6EAAAAXSHbnOAAAAJoAAAABAAAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACjAAAAAGsq3XIAAAAA",
+      "memo_type": "text",
+      "signatures": [
+        "oFOKmchbjzAcc6Dl7HE5E2FIYeqpN+0Ud079Xa0Jm/GKgvsDFgPGuK/hnrFiHBiIvluhLk2VIGBxXtkO1I7KDQ=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971497"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813/operations?cursor=712964575233&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813/operations?cursor=712964575233&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/712964575233"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/712964575233/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=712964575233"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=712964575233"
+              }
+            },
+            "id": "712964575233",
+            "paging_token": "712964575233",
+            "transaction_successful": true,
+            "source_account": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:37Z",
+            "transaction_hash": "b2b24c9832fc71389a8c11d858c01fb319821705aaad8135eaff60069c7a6813",
+            "asset_type": "credit_alphanum4",
+            "asset_code": "QUST",
+            "asset_issuer": "GD34PRIHMVLBLWW7TT2SAAZP5HIGGDFOR77EWCP2BZ2P72RLVFUHDXWU",
+            "from": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+            "to": "GCCVIRGAQX5WBLWQZURJI2VQTKXHGCNOYQKEAY4KMKGWBD5SOCC3ACT6",
+            "amount": "2.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_code": "string",
+              "asset_issuer": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "wrong-issuer-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5P8-VNEF9FFE",
+      "memo_bytes": "SU5WLU1YWjVQOC1WTkVGOUZGRQ==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/168"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=721554509824"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=721554509824"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e"
+        }
+      },
+      "id": "9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e",
+      "paging_token": "721554509824",
+      "successful": true,
+      "hash": "9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e",
+      "ledger": 168,
+      "created_at": "2026-12-22T20:28:39Z",
+      "source_account": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+      "source_account_sequence": "661424963587",
+      "fee_account": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAADmnaOC1i055rpttO+CvvmF+KNzLdk2MO3amCqa7ZPHoQAAAGQAAACaAAAAAwAAAAEAAAAAAAAAAAAAAABrKt4qAAAAAQAAABNJTlYtTVhaNVA4LVZORUY5RkZFAAAAAAEAAAAAAAAAAQAAAACFVETAhftgrtDNIpRqsJqucwmuxBRAY4pijWCPsnCFsAAAAAFRVVNUAAAAAPfHxQdlVhXa35z1IAMv6dBjDK6P/ksJ+g50/+orqWhxAAAAAAExLQAAAAAAAAAAAe2Tx6EAAABArs4lhIYhT/mENQYrHtNAGOkrHIpYeADT5Sl/8OErfqhfLP2bqFWiiPoM+lyqF9jLuo/2vAoYTTdsbgpQ+ctOAQ==",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAKgAAAAAAAAAAOado4LWLTnmum2074K++YX4o3Mt2TYw7dqYKprtk8ehAAAAF0h25tQAAACaAAAAAgAAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAApgAAAABrKt11AAAAAAAAAAEAAACoAAAAAAAAAADmnaOC1i055rpttO+CvvmF+KNzLdk2MO3amCqa7ZPHoQAAABdIdubUAAAAmgAAAAMAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAKgAAAAAayrddwAAAAAAAAABAAAAAAAAAAQAAAADAAAApgAAAAEAAAAA5p2jgtYtOea6bbTvgr75hfijcy3ZNjDt2pgqmu2Tx6EAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJS2rcAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAABAAAAqAAAAAEAAAAA5p2jgtYtOea6bbTvgr75hfijcy3ZNjDt2pgqmu2Tx6EAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJRqYoAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAADAAAApgAAAAEAAAAAhVREwIX7YK7QzSKUarCarnMJrsQUQGOKYo1gj7JwhbAAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJVPREAAAAJGE5yoAAAAAABAAAAAAAAAAAAAAABAAAAqAAAAAEAAAAAhVREwIX7YK7QzSKUarCarnMJrsQUQGOKYo1gj7JwhbAAAAABUVVTVAAAAAD3x8UHZVYV2t+c9SADL+nQYwyuj/5LCfoOdP/qK6locQAAAAJWbj4AAAAJGE5yoAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACmAAAAAAAAAADmnaOC1i055rpttO+CvvmF+KNzLdk2MO3amCqa7ZPHoQAAABdIduc4AAAAmgAAAAIAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAKYAAAAAayrddQAAAAAAAAABAAAAqAAAAAAAAAAA5p2jgtYtOea6bbTvgr75hfijcy3ZNjDt2pgqmu2Tx6EAAAAXSHbm1AAAAJoAAAACAAAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAACmAAAAAGsq3XUAAAAA",
+      "memo_type": "text",
+      "signatures": [
+        "rs4lhIYhT/mENQYrHtNAGOkrHIpYeADT5Sl/8OErfqhfLP2bqFWiiPoM+lyqF9jLuo/2vAoYTTdsbgpQ+ctOAQ=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971498"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e/operations?cursor=721554509825&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e/operations?cursor=721554509825&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/721554509825"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/721554509825/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=721554509825"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=721554509825"
+              }
+            },
+            "id": "721554509825",
+            "paging_token": "721554509825",
+            "transaction_successful": true,
+            "source_account": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:39Z",
+            "transaction_hash": "9a919bf48ef951400909ccdb535d0b710075d432f022f45e3674fb9363465d0e",
+            "asset_type": "credit_alphanum4",
+            "asset_code": "QUST",
+            "asset_issuer": "GD34PRIHMVLBLWW7TT2SAAZP5HIGGDFOR77EWCP2BZ2P72RLVFUHDXWU",
+            "from": "GDTJ3I4C2YWTTZV2NW2O7AV67GC7RI3TFXMTMMHN3KMCVGXNSPD2DMVY",
+            "to": "GCCVIRGAQX5WBLWQZURJI2VQTKXHGCNOYQKEAY4KMKGWBD5SOCC3ACT6",
+            "amount": "2.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_code": "string",
+              "asset_issuer": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "self-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5PA-A2WSEHKO",
+      "memo_bytes": "SU5WLU1YWjVQQS1BMldTRUhLTw==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GDBCGKDOC4N5ZWXWCT4YEQSYPEYK76R2G3BNXDWODHTLNUUZUVKNKXPU"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/172"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=738734379008"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=738734379008"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76"
+        }
+      },
+      "id": "60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76",
+      "paging_token": "738734379008",
+      "successful": true,
+      "hash": "60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76",
+      "ledger": 172,
+      "created_at": "2026-12-22T20:28:43Z",
+      "source_account": "GDBCGKDOC4N5ZWXWCT4YEQSYPEYK76R2G3BNXDWODHTLNUUZUVKNKXPU",
+      "source_account_sequence": "730144440321",
+      "fee_account": "GDBCGKDOC4N5ZWXWCT4YEQSYPEYK76R2G3BNXDWODHTLNUUZUVKNKXPU",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAADCIyhuFxvc2vYU+YJCWHkwr/o6NsLbjs4Z5rbSmaVU1QAAAGQAAACqAAAAAQAAAAEAAAAAAAAAAAAAAABrKt4uAAAAAQAAABNJTlYtTVhaNVBBLUEyV1NFSEtPAAAAAAEAAAAAAAAAAQAAAADCIyhuFxvc2vYU+YJCWHkwr/o6NsLbjs4Z5rbSmaVU1QAAAAAAAAAAAJiWgAAAAAAAAAABmaVU1QAAAEDs9M7RtHFJIKr2R/3qVzApOSilpCDuaYvl1d4ct1Q9iqNy57x1NoQmYXN3D0gPC9RszXPqfCwUyrXyauMrbDIM",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAKwAAAAAAAAAAMIjKG4XG9za9hT5gkJYeTCv+jo2wtuOzhnmttKZpVTVAAAAF0h255wAAACqAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAKwAAAAAAAAAAMIjKG4XG9za9hT5gkJYeTCv+jo2wtuOzhnmttKZpVTVAAAAF0h255wAAACqAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAArAAAAABrKt17AAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACqAAAAAAAAAADCIyhuFxvc2vYU+YJCWHkwr/o6NsLbjs4Z5rbSmaVU1QAAABdIdugAAAAAqgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAACsAAAAAAAAAADCIyhuFxvc2vYU+YJCWHkwr/o6NsLbjs4Z5rbSmaVU1QAAABdIduecAAAAqgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "7PTO0bRxSSCq9kf96lcwKTkopaQg7mmL5dXeHLdUPYqjcue8dTaEJmFzdw9IDwvUbM1z6nwsFMq18mrjK2wyDA=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971502"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76/operations?cursor=738734379009&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76/operations?cursor=738734379009&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/738734379009"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/738734379009/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=738734379009"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=738734379009"
+              }
+            },
+            "id": "738734379009",
+            "paging_token": "738734379009",
+            "transaction_successful": true,
+            "source_account": "GDBCGKDOC4N5ZWXWCT4YEQSYPEYK76R2G3BNXDWODHTLNUUZUVKNKXPU",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:43Z",
+            "transaction_hash": "60ca3e8669a01a18c1faadfaf52c55f7bd5778cedab874536b0e0a453a06fb76",
+            "asset_type": "native",
+            "from": "GDBCGKDOC4N5ZWXWCT4YEQSYPEYK76R2G3BNXDWODHTLNUUZUVKNKXPU",
+            "to": "GDBCGKDOC4N5ZWXWCT4YEQSYPEYK76R2G3BNXDWODHTLNUUZUVKNKXPU",
+            "amount": "1.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "post-expiry-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5PF-CYABSNRX",
+      "memo_bytes": "SU5WLU1YWjVQRi1DWUFCU05SWA==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GDPCHE3FIKWMY7P3PY4ZHZTZH2XMVGRTNUMAU7G4UMRNYZYZLLJGJHSV"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/188"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=807453855744"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=807453855744"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad"
+        }
+      },
+      "id": "b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad",
+      "paging_token": "807453855744",
+      "successful": true,
+      "hash": "b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad",
+      "ledger": 188,
+      "created_at": "2026-12-22T20:28:59Z",
+      "source_account": "GDPCHE3FIKWMY7P3PY4ZHZTZH2XMVGRTNUMAU7G4UMRNYZYZLLJGJHSV",
+      "source_account_sequence": "755914244097",
+      "fee_account": "GDPCHE3FIKWMY7P3PY4ZHZTZH2XMVGRTNUMAU7G4UMRNYZYZLLJGJHSV",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAADeI5NlQqzMfft+OZPmeT6uypozbRgKfNyjItxnGVrSZAAAAGQAAACwAAAAAQAAAAEAAAAAAAAAAAAAAABrKt4+AAAAAQAAABNJTlYtTVhaNVBGLUNZQUJTTlJYAAAAAAEAAAAAAAAAAQAAAACvZkA4kqCp0E4gRYSqLOW4q3wmITyQaVKArYVoYoJ7gAAAAAAAAAAAAJiWgAAAAAAAAAABGVrSZAAAAEDxqqDdCZWcn8OUA+6n0maZ1TVUWZkfwdDoPwuB4xDGhpjuyCetg167vNpGQnwI7ct5YIc5LZSPLdR5BfwPZyUO",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAALwAAAAAAAAAAN4jk2VCrMx9+345k+Z5Pq7KmjNtGAp83KMi3GcZWtJkAAAAF0h255wAAACwAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAALwAAAAAAAAAAN4jk2VCrMx9+345k+Z5Pq7KmjNtGAp83KMi3GcZWtJkAAAAF0h255wAAACwAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAvAAAAABrKt2LAAAAAAAAAAEAAAAAAAAABAAAAAMAAAC8AAAAAAAAAADeI5NlQqzMfft+OZPmeT6uypozbRgKfNyjItxnGVrSZAAAABdIduecAAAAsAAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAALwAAAAAayrdiwAAAAAAAAABAAAAvAAAAAAAAAAA3iOTZUKszH37fjmT5nk+rsqaM20YCnzcoyLcZxla0mQAAAAXR95RHAAAALAAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAC8AAAAAGsq3YsAAAAAAAAAAwAAAK4AAAAAAAAAAK9mQDiSoKnQTiBFhKos5birfCYhPJBpUoCthWhignuAAAAAF0h26AAAAACuAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAALwAAAAAAAAAAK9mQDiSoKnQTiBFhKos5birfCYhPJBpUoCthWhignuAAAAAF0kPfoAAAACuAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAACwAAAAAAAAAADeI5NlQqzMfft+OZPmeT6uypozbRgKfNyjItxnGVrSZAAAABdIdugAAAAAsAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAAC8AAAAAAAAAADeI5NlQqzMfft+OZPmeT6uypozbRgKfNyjItxnGVrSZAAAABdIduecAAAAsAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "8aqg3QmVnJ/DlAPup9JmmdU1VFmZH8HQ6D8LgeMQxoaY7sgnrYNeu7zaRkJ8CO3LeWCHOS2Ujy3UeQX8D2clDg=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971518"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad/operations?cursor=807453855745&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad/operations?cursor=807453855745&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/807453855745"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/807453855745/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=807453855745"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=807453855745"
+              }
+            },
+            "id": "807453855745",
+            "paging_token": "807453855745",
+            "transaction_successful": true,
+            "source_account": "GDPCHE3FIKWMY7P3PY4ZHZTZH2XMVGRTNUMAU7G4UMRNYZYZLLJGJHSV",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:28:59Z",
+            "transaction_hash": "b6a2aaa1f7d3b3b51e19fdf4e6e9397f44eb1e50e53aca1da5bc66c1d710cdad",
+            "asset_type": "native",
+            "from": "GDPCHE3FIKWMY7P3PY4ZHZTZH2XMVGRTNUMAU7G4UMRNYZYZLLJGJHSV",
+            "to": "GCXWMQBYSKQKTUCOEBCYJKRM4W4KW7BGEE6JA2KSQCWYK2DCQJ5YADJ6",
+            "amount": "1.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "hash-reuse-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5PS-DHAOTF6K",
+      "memo_bytes": "SU5WLU1YWjVQUy1ESEFPVEY2Sw==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GAIXAVSK3HT4GS244UY67YJD7BBWN5CC3KHF54OU6262DQNF7NDO3IO6"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/194"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=833223659520"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=833223659520"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834"
+        }
+      },
+      "id": "cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834",
+      "paging_token": "833223659520",
+      "successful": true,
+      "hash": "cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834",
+      "ledger": 194,
+      "created_at": "2026-12-22T20:29:05Z",
+      "source_account": "GAIXAVSK3HT4GS244UY67YJD7BBWN5CC3KHF54OU6262DQNF7NDO3IO6",
+      "source_account_sequence": "824633720833",
+      "fee_account": "GAIXAVSK3HT4GS244UY67YJD7BBWN5CC3KHF54OU6262DQNF7NDO3IO6",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAAARcFZK2efDS1zlMe/hI/hDZvRC2o5e8dT2vaHBpftG7QAAAGQAAADAAAAAAQAAAAEAAAAAAAAAAAAAAABrKt5EAAAAAQAAABNJTlYtTVhaNVBTLURIQU9URjZLAAAAAAEAAAAAAAAAAQAAAAAFZrMyo3AgsyY23MzhruTeNOwFbiWeXu604HnISG9p6QAAAAAAAAAAAJiWgAAAAAAAAAABpftG7QAAAEA1uGBXVVR2wbQDQRPkwfZZ6Q0wKkBtVq7HV2jXQAE3q7jAjm2mXAWVrEr05/5TH66l+FTi8bgPmhFetsI5U9kD",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAMIAAAAAAAAAABFwVkrZ58NLXOUx7+Ej+ENm9ELajl7x1Pa9ocGl+0btAAAAF0h255wAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAMIAAAAAAAAAABFwVkrZ58NLXOUx7+Ej+ENm9ELajl7x1Pa9ocGl+0btAAAAF0h255wAAADAAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAwgAAAABrKt2RAAAAAAAAAAEAAAAAAAAABAAAAAMAAADCAAAAAAAAAAARcFZK2efDS1zlMe/hI/hDZvRC2o5e8dT2vaHBpftG7QAAABdIduecAAAAwAAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAMIAAAAAayrdkQAAAAAAAAABAAAAwgAAAAAAAAAAEXBWStnnw0tc5THv4SP4Q2b0QtqOXvHU9r2hwaX7Ru0AAAAXR95RHAAAAMAAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAADCAAAAAGsq3ZEAAAAAAAAAAwAAAL4AAAAAAAAAAAVmszKjcCCzJjbczOGu5N407AVuJZ5e7rTgechIb2npAAAAF0h26AAAAAC+AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAMIAAAAAAAAAAAVmszKjcCCzJjbczOGu5N407AVuJZ5e7rTgechIb2npAAAAF0kPfoAAAAC+AAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAADAAAAAAAAAAAARcFZK2efDS1zlMe/hI/hDZvRC2o5e8dT2vaHBpftG7QAAABdIdugAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAADCAAAAAAAAAAARcFZK2efDS1zlMe/hI/hDZvRC2o5e8dT2vaHBpftG7QAAABdIduecAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "NbhgV1VUdsG0A0ET5MH2WekNMCpAbVaux1do10ABN6u4wI5tplwFlaxK9Of+Ux+upfhU4vG4D5oRXrbCOVPZAw=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971524"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834/operations?cursor=833223659521&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834/operations?cursor=833223659521&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/833223659521"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/833223659521/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=833223659521"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=833223659521"
+              }
+            },
+            "id": "833223659521",
+            "paging_token": "833223659521",
+            "transaction_successful": true,
+            "source_account": "GAIXAVSK3HT4GS244UY67YJD7BBWN5CC3KHF54OU6262DQNF7NDO3IO6",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:29:05Z",
+            "transaction_hash": "cee633e6e1a634114b212fda8329fb4f655bdf41e52ca965e81bb475b0e80834",
+            "asset_type": "native",
+            "from": "GAIXAVSK3HT4GS244UY67YJD7BBWN5CC3KHF54OU6262DQNF7NDO3IO6",
+            "to": "GACWNMZSUNYCBMZGG3OMZYNO4TPDJ3AFNYSZ4XXOWTQHTSCIN5U6SUDF",
+            "amount": "1.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "monitor-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5PW-0YFZZWM9",
+      "memo_bytes": "SU5WLU1YWjVQVy0wWUZaWldNOQ==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GD2ABDYU5U3FSFXCPPD3DLTKVC44YCFTBMENPHO7LXY5ZXMMQFDNJWF3"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/200"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=858993463296"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=858993463296"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e"
+        }
+      },
+      "id": "d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e",
+      "paging_token": "858993463296",
+      "successful": true,
+      "hash": "d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e",
+      "ledger": 200,
+      "created_at": "2026-12-22T20:29:11Z",
+      "source_account": "GD2ABDYU5U3FSFXCPPD3DLTKVC44YCFTBMENPHO7LXY5ZXMMQFDNJWF3",
+      "source_account_sequence": "850403524609",
+      "fee_account": "GD2ABDYU5U3FSFXCPPD3DLTKVC44YCFTBMENPHO7LXY5ZXMMQFDNJWF3",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAAD0AI8U7TZZFuJ7x7Guaqi5zAizCwjXnd9d8dzdjIFG1AAAAGQAAADGAAAAAQAAAAEAAAAAAAAAAAAAAABrKt5KAAAAAQAAABNJTlYtTVhaNVBXLTBZRlpaV005AAAAAAEAAAAAAAAAAQAAAAD2/iU5PWY4OFS1InjbVNZ4xwtn6fSc8K2ijp1mNiJD2QAAAAAAAAAAAvrwgAAAAAAAAAABjIFG1AAAAEBfzF4PQikGlYLtfjNiyyu2+HdPtaixEUIkz4CkcTFczIUhqFcESCMiXbYQfq4UENGo39m9MZ85K55/nhYck7IA",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAMgAAAAAAAAAAPQAjxTtNlkW4nvHsa5qqLnMCLMLCNed313x3N2MgUbUAAAAF0h255wAAADGAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAMgAAAAAAAAAAPQAjxTtNlkW4nvHsa5qqLnMCLMLCNed313x3N2MgUbUAAAAF0h255wAAADGAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAyAAAAABrKt2XAAAAAAAAAAEAAAAAAAAABAAAAAMAAADIAAAAAAAAAAD0AI8U7TZZFuJ7x7Guaqi5zAizCwjXnd9d8dzdjIFG1AAAABdIduecAAAAxgAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAMgAAAAAayrdlwAAAAAAAAABAAAAyAAAAAAAAAAA9ACPFO02WRbie8exrmqoucwIswsI153fXfHc3YyBRtQAAAAXRXv3HAAAAMYAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAADIAAAAAGsq3ZcAAAAAAAAAAwAAAMQAAAAAAAAAAPb+JTk9Zjg4VLUieNtU1njHC2fp9JzwraKOnWY2IkPZAAAAF0h26AAAAADEAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAMgAAAAAAAAAAPb+JTk9Zjg4VLUieNtU1njHC2fp9JzwraKOnWY2IkPZAAAAF0tx2IAAAADEAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAADGAAAAAAAAAAD0AI8U7TZZFuJ7x7Guaqi5zAizCwjXnd9d8dzdjIFG1AAAABdIdugAAAAAxgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAADIAAAAAAAAAAD0AI8U7TZZFuJ7x7Guaqi5zAizCwjXnd9d8dzdjIFG1AAAABdIduecAAAAxgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "X8xeD0IpBpWC7X4zYssrtvh3T7WosRFCJM+ApHExXMyFIahXBEgjIl22EH6uFBDRqN/ZvTGfOSuef54WHJOyAA=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971530"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e/operations?cursor=858993463297&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e/operations?cursor=858993463297&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/858993463297"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/858993463297/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=858993463297"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=858993463297"
+              }
+            },
+            "id": "858993463297",
+            "paging_token": "858993463297",
+            "transaction_successful": true,
+            "source_account": "GD2ABDYU5U3FSFXCPPD3DLTKVC44YCFTBMENPHO7LXY5ZXMMQFDNJWF3",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:29:11Z",
+            "transaction_hash": "d5c5085d7fa2a29138d39fba87a096513e03248905f76c52243bea5cbf95d22e",
+            "asset_type": "native",
+            "from": "GD2ABDYU5U3FSFXCPPD3DLTKVC44YCFTBMENPHO7LXY5ZXMMQFDNJWF3",
+            "to": "GD3P4JJZHVTDQOCUWURHRW2U2Z4MOC3H5H2JZ4FNUKHJ2ZRWEJB5SD7S",
+            "amount": "5.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "refund-payment": {
+    "transaction": {
+      "memo": "INV-MXZ5Q1-N90SR2H0",
+      "memo_bytes": "SU5WLU1YWjVRMS1OOTBTUjJIMA==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GBDQ7NTKAOCLBPLPPZZUYKPEDKOTF7VFDAY7LZZ3IEAEHZBVU6ACIJOQ"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/206"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=884763267072"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=884763267072"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96"
+        }
+      },
+      "id": "20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96",
+      "paging_token": "884763267072",
+      "successful": true,
+      "hash": "20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96",
+      "ledger": 206,
+      "created_at": "2026-12-22T20:29:17Z",
+      "source_account": "GBDQ7NTKAOCLBPLPPZZUYKPEDKOTF7VFDAY7LZZ3IEAEHZBVU6ACIJOQ",
+      "source_account_sequence": "876173328385",
+      "fee_account": "GBDQ7NTKAOCLBPLPPZZUYKPEDKOTF7VFDAY7LZZ3IEAEHZBVU6ACIJOQ",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAABHD7ZqA4SwvW9+c0wp5BqdMv6lGDH15ztBAEPkNaeAJAAAAGQAAADMAAAAAQAAAAEAAAAAAAAAAAAAAABrKt5QAAAAAQAAABNJTlYtTVhaNVExLU45MFNSMkgwAAAAAAEAAAAAAAAAAQAAAAA3jScPc5dzAKp+rcQdVonbtVkr962yqYPa18cDTFNQ4gAAAAAAAAAAAvrwgAAAAAAAAAABNaeAJAAAAEA4fLQozzO4MPtsPez/7dsBPCqm8F+2ML5E+6ljDvx+66l53N9mZMPDtsUloZwqavVilPXq9fh6eZJLb5N6OW4D",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAM4AAAAAAAAAAEcPtmoDhLC9b35zTCnkGp0y/qUYMfXnO0EAQ+Q1p4AkAAAAF0h255wAAADMAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAM4AAAAAAAAAAEcPtmoDhLC9b35zTCnkGp0y/qUYMfXnO0EAQ+Q1p4AkAAAAF0h255wAAADMAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAzgAAAABrKt2dAAAAAAAAAAEAAAAAAAAABAAAAAMAAADOAAAAAAAAAABHD7ZqA4SwvW9+c0wp5BqdMv6lGDH15ztBAEPkNaeAJAAAABdIduecAAAAzAAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAM4AAAAAayrdnQAAAAAAAAABAAAAzgAAAAAAAAAARw+2agOEsL1vfnNMKeQanTL+pRgx9ec7QQBD5DWngCQAAAAXRXv3HAAAAMwAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAADOAAAAAGsq3Z0AAAAAAAAAAwAAAMoAAAAAAAAAADeNJw9zl3MAqn6txB1Widu1WSv3rbKpg9rXxwNMU1DiAAAAF0h26AAAAADKAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAM4AAAAAAAAAADeNJw9zl3MAqn6txB1Widu1WSv3rbKpg9rXxwNMU1DiAAAAF0tx2IAAAADKAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "fee_meta_xdr": "AAAAAgAAAAMAAADMAAAAAAAAAABHD7ZqA4SwvW9+c0wp5BqdMv6lGDH15ztBAEPkNaeAJAAAABdIdugAAAAAzAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAADOAAAAAAAAAABHD7ZqA4SwvW9+c0wp5BqdMv6lGDH15ztBAEPkNaeAJAAAABdIduecAAAAzAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "OHy0KM8zuDD7bD3s/+3bATwqpvBftjC+RPupYw78fuupedzfZmTDw7bFJaGcKmr1YpT16vX4enmSS2+TejluAw=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971536"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96/operations?cursor=884763267073&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96/operations?cursor=884763267073&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/884763267073"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/884763267073/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=884763267073"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=884763267073"
+              }
+            },
+            "id": "884763267073",
+            "paging_token": "884763267073",
+            "transaction_successful": true,
+            "source_account": "GBDQ7NTKAOCLBPLPPZZUYKPEDKOTF7VFDAY7LZZ3IEAEHZBVU6ACIJOQ",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:29:17Z",
+            "transaction_hash": "20304af0bf52765beb71c2b0fb98740fec2d973cd181a26ab3520e143ce72f96",
+            "asset_type": "native",
+            "from": "GBDQ7NTKAOCLBPLPPZZUYKPEDKOTF7VFDAY7LZZ3IEAEHZBVU6ACIJOQ",
+            "to": "GA3Y2JYPOOLXGAFKP2W4IHKWRHN3KWJL66W3FKMD3LL4OA2MKNIOF4OB",
+            "amount": "5.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  },
+  "refund-transaction": {
+    "transaction": {
+      "memo": "INV-MXZ5Q1-N90SR2H0",
+      "memo_bytes": "SU5WLU1YWjVRMS1OOTBTUjJIMA==",
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f"
+        },
+        "account": {
+          "href": "http://127.0.0.1:8000/accounts/GA3Y2JYPOOLXGAFKP2W4IHKWRHN3KWJL66W3FKMD3LL4OA2MKNIOF4OB"
+        },
+        "ledger": {
+          "href": "http://127.0.0.1:8000/ledgers/207"
+        },
+        "operations": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f/operations{?cursor,limit,order}",
+          "templated": true
+        },
+        "effects": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f/effects{?cursor,limit,order}",
+          "templated": true
+        },
+        "precedes": {
+          "href": "http://127.0.0.1:8000/transactions?order=asc&cursor=889058234368"
+        },
+        "succeeds": {
+          "href": "http://127.0.0.1:8000/transactions?order=desc&cursor=889058234368"
+        },
+        "transaction": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f"
+        }
+      },
+      "id": "c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f",
+      "paging_token": "889058234368",
+      "successful": true,
+      "hash": "c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f",
+      "ledger": 207,
+      "created_at": "2026-12-22T20:29:18Z",
+      "source_account": "GA3Y2JYPOOLXGAFKP2W4IHKWRHN3KWJL66W3FKMD3LL4OA2MKNIOF4OB",
+      "source_account_sequence": "867583393793",
+      "fee_account": "GA3Y2JYPOOLXGAFKP2W4IHKWRHN3KWJL66W3FKMD3LL4OA2MKNIOF4OB",
+      "fee_charged": "100",
+      "max_fee": "100",
+      "operation_count": 1,
+      "envelope_xdr": "AAAAAgAAAAA3jScPc5dzAKp+rcQdVonbtVkr962yqYPa18cDTFNQ4gAAAGQAAADKAAAAAQAAAAEAAAAAAAAAAAAAAABrKt5SAAAAAQAAABNJTlYtTVhaNVExLU45MFNSMkgwAAAAAAEAAAAAAAAAAQAAAABHD7ZqA4SwvW9+c0wp5BqdMv6lGDH15ztBAEPkNaeAJAAAAAAAAAAAAvrwgAAAAAAAAAABTFNQ4gAAAEAc5dXoRP/i7Om5m/FENTAEcC0g+goUqTUCERr2yXGxZO9j9TJrqrkKMOWCxotkNuUWMKLytLVnTmNb/8ec2kcF",
+      "result_xdr": "AAAAAAAAAGQAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAA=",
+      "result_meta_xdr": "AAAABAAAAAAAAAACAAAAAwAAAM8AAAAAAAAAADeNJw9zl3MAqn6txB1Widu1WSv3rbKpg9rXxwNMU1DiAAAAF0tx2BwAAADKAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAQAAAM8AAAAAAAAAADeNJw9zl3MAqn6txB1Widu1WSv3rbKpg9rXxwNMU1DiAAAAF0tx2BwAAADKAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAzwAAAABrKt2eAAAAAAAAAAEAAAAAAAAABAAAAAMAAADPAAAAAAAAAAA3jScPc5dzAKp+rcQdVonbtVkr962yqYPa18cDTFNQ4gAAABdLcdgcAAAAygAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAM8AAAAAayrdngAAAAAAAAABAAAAzwAAAAAAAAAAN40nD3OXcwCqfq3EHVaJ27VZK/etsqmD2tfHA0xTUOIAAAAXSHbnnAAAAMoAAAABAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAwAAAAAAAADPAAAAAGsq3Z4AAAAAAAAAAwAAAM4AAAAAAAAAAEcPtmoDhLC9b35zTCnkGp0y/qUYMfXnO0EAQ+Q1p4AkAAAAF0V79xwAAADMAAAAAQAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAzgAAAABrKt2dAAAAAAAAAAEAAADPAAAAAAAAAABHD7ZqA4SwvW9+c0wp5BqdMv6lGDH15ztBAEPkNaeAJAAAABdIduecAAAAzAAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAAAM4AAAAAayrdnQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "fee_meta_xdr": "AAAAAgAAAAMAAADOAAAAAAAAAAA3jScPc5dzAKp+rcQdVonbtVkr962yqYPa18cDTFNQ4gAAABdLcdiAAAAAygAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAEAAADPAAAAAAAAAAA3jScPc5dzAKp+rcQdVonbtVkr962yqYPa18cDTFNQ4gAAABdLcdgcAAAAygAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "memo_type": "text",
+      "signatures": [
+        "HOXV6ET/4uzpuZvxRDUwBHAtIPoKFKk1AhEa9slxsWTvY/Uya6q5CjDlgsaLZDblFjCi8rS1Z05jW//HnNpHBQ=="
+      ],
+      "preconditions": {
+        "timebounds": {
+          "min_time": "0",
+          "max_time": "1797971538"
+        }
+      }
+    },
+    "operations": {
+      "_links": {
+        "self": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f/operations?cursor=&limit=200&order=asc"
+        },
+        "next": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f/operations?cursor=889058234369&limit=200&order=asc"
+        },
+        "prev": {
+          "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f/operations?cursor=889058234369&limit=200&order=desc"
+        }
+      },
+      "_embedded": {
+        "records": [
+          {
+            "_links": {
+              "self": {
+                "href": "http://127.0.0.1:8000/operations/889058234369"
+              },
+              "transaction": {
+                "href": "http://127.0.0.1:8000/transactions/c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f"
+              },
+              "effects": {
+                "href": "http://127.0.0.1:8000/operations/889058234369/effects"
+              },
+              "succeeds": {
+                "href": "http://127.0.0.1:8000/effects?order=desc&cursor=889058234369"
+              },
+              "precedes": {
+                "href": "http://127.0.0.1:8000/effects?order=asc&cursor=889058234369"
+              }
+            },
+            "id": "889058234369",
+            "paging_token": "889058234369",
+            "transaction_successful": true,
+            "source_account": "GA3Y2JYPOOLXGAFKP2W4IHKWRHN3KWJL66W3FKMD3LL4OA2MKNIOF4OB",
+            "type": "payment",
+            "type_i": 1,
+            "created_at": "2026-12-22T20:29:18Z",
+            "transaction_hash": "c1842ac6975f6ba2e1ee1d49a53070d5ee402d7efb3fa73bbed9339c3aa4886f",
+            "asset_type": "native",
+            "from": "GA3Y2JYPOOLXGAFKP2W4IHKWRHN3KWJL66W3FKMD3LL4OA2MKNIOF4OB",
+            "to": "GBDQ7NTKAOCLBPLPPZZUYKPEDKOTF7VFDAY7LZZ3IEAEHZBVU6ACIJOQ",
+            "amount": "5.0000000"
+          }
+        ]
+      }
+    },
+    "shape": {
+      "operations": {
+        "_embedded": {
+          "records": [
+            {
+              "_links": {
+                "effects": {
+                  "href": "string"
+                },
+                "precedes": {
+                  "href": "string"
+                },
+                "self": {
+                  "href": "string"
+                },
+                "succeeds": {
+                  "href": "string"
+                },
+                "transaction": {
+                  "href": "string"
+                }
+              },
+              "amount": "string",
+              "asset_type": "string",
+              "created_at": "string",
+              "from": "string",
+              "id": "string",
+              "paging_token": "string",
+              "source_account": "string",
+              "to": "string",
+              "transaction_hash": "string",
+              "transaction_successful": "boolean",
+              "type": "string",
+              "type_i": "number"
+            }
+          ]
+        },
+        "_links": {
+          "next": {
+            "href": "string"
+          },
+          "prev": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          }
+        }
+      },
+      "transaction": {
+        "_links": {
+          "account": {
+            "href": "string"
+          },
+          "effects": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "ledger": {
+            "href": "string"
+          },
+          "operations": {
+            "href": "string",
+            "templated": "boolean"
+          },
+          "precedes": {
+            "href": "string"
+          },
+          "self": {
+            "href": "string"
+          },
+          "succeeds": {
+            "href": "string"
+          },
+          "transaction": {
+            "href": "string"
+          }
+        },
+        "created_at": "string",
+        "envelope_xdr": "string",
+        "fee_account": "string",
+        "fee_charged": "string",
+        "fee_meta_xdr": "string",
+        "hash": "string",
+        "id": "string",
+        "ledger": "number",
+        "max_fee": "string",
+        "memo": "string",
+        "memo_bytes": "string",
+        "memo_type": "string",
+        "operation_count": "number",
+        "paging_token": "string",
+        "preconditions": {
+          "timebounds": {
+            "max_time": "string",
+            "min_time": "string"
+          }
+        },
+        "result_meta_xdr": "string",
+        "result_xdr": "string",
+        "signatures": [
+          "string"
+        ],
+        "source_account": "string",
+        "source_account_sequence": "string",
+        "successful": "boolean"
+      }
+    }
+  }
+}

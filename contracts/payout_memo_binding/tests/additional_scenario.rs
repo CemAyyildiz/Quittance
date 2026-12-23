@@ -4,8 +4,11 @@
 //! on Stellar, such as contract storage round-trips, multiple destinations,
 //! and batch validation workflows.
 
-use payout_memo_binding::{matches_required_memo, memo_binding_satisfied, encode_expected_memo, decode_expected_memo, MemoBindingError};
-use soroban_sdk::{Env, Symbol, symbol_short};
+use payout_memo_binding::{
+    decode_expected_memo, encode_expected_memo, matches_required_memo, memo_binding_satisfied,
+    MemoBindingError,
+};
+use soroban_sdk::{symbol_short, Env, Symbol};
 
 #[test]
 fn contract_storage_roundtrip_encode_decode() {
@@ -32,7 +35,9 @@ fn multiple_payouts_batch_validation() {
     let dest_c_memo = Some(Symbol::new(&env, "INV_C"));
 
     // All payments have correct memos
-    assert!(matches_required_memo(&env, dest_a_memo.clone(), Some(Symbol::new(&env, "INV_A"))).is_ok());
+    assert!(
+        matches_required_memo(&env, dest_a_memo.clone(), Some(Symbol::new(&env, "INV_A"))).is_ok()
+    );
     assert!(matches_required_memo(&env, dest_b_memo, None).is_ok());
     assert!(matches_required_memo(&env, dest_c_memo, Some(Symbol::new(&env, "INV_C"))).is_ok());
 
@@ -54,13 +59,33 @@ fn client_side_prevalidation_before_submitting() {
     let user_enters_none: Option<Symbol> = None;
 
     // Pre-validation for destination requiring memo
-    assert!(memo_binding_satisfied(&env, dest_requires_memo.clone(), user_enters_correct.clone()));
-    assert!(!memo_binding_satisfied(&env, dest_requires_memo.clone(), user_enters_wrong.clone()));
-    assert!(!memo_binding_satisfied(&env, dest_requires_memo, user_enters_none.clone()));
+    assert!(memo_binding_satisfied(
+        &env,
+        dest_requires_memo.clone(),
+        user_enters_correct.clone()
+    ));
+    assert!(!memo_binding_satisfied(
+        &env,
+        dest_requires_memo.clone(),
+        user_enters_wrong.clone()
+    ));
+    assert!(!memo_binding_satisfied(
+        &env,
+        dest_requires_memo,
+        user_enters_none.clone()
+    ));
 
     // Pre-validation for destination not requiring memo
-    assert!(memo_binding_satisfied(&env, dest_no_memo.clone(), user_enters_correct));
-    assert!(memo_binding_satisfied(&env, dest_no_memo.clone(), user_enters_wrong));
+    assert!(memo_binding_satisfied(
+        &env,
+        dest_no_memo.clone(),
+        user_enters_correct
+    ));
+    assert!(memo_binding_satisfied(
+        &env,
+        dest_no_memo.clone(),
+        user_enters_wrong
+    ));
     assert!(memo_binding_satisfied(&env, dest_no_memo, user_enters_none));
 }
 
@@ -74,7 +99,9 @@ fn server_side_webhook_validation() {
     let destination_requirements: std::collections::HashMap<String, Option<Symbol>> = [
         ("GABC123...".to_string(), Some(Symbol::new(&env, "INV_789"))),
         ("GDEF456...".to_string(), None),
-    ].into_iter().collect();
+    ]
+    .into_iter()
+    .collect();
 
     // Incoming payment notification
     let incoming_payment = ("GABC123...".to_string(), Some(Symbol::new(&env, "INV_789")));
@@ -110,8 +137,12 @@ fn memo_requirement_change_detection() {
     );
 
     // Payment with new memo - invalid under old (extra allowed but not expected), valid under new
-    assert!(matches_required_memo(&env, old_requirement, Some(Symbol::new(&env, "INV_NEW"))).is_ok());
-    assert!(matches_required_memo(&env, new_requirement, Some(Symbol::new(&env, "INV_NEW"))).is_ok());
+    assert!(
+        matches_required_memo(&env, old_requirement, Some(Symbol::new(&env, "INV_NEW"))).is_ok()
+    );
+    assert!(
+        matches_required_memo(&env, new_requirement, Some(Symbol::new(&env, "INV_NEW"))).is_ok()
+    );
 }
 
 #[test]
@@ -123,7 +154,11 @@ fn idempotent_validation() {
 
     for _ in 0..100 {
         assert!(matches_required_memo(&env, expected.clone(), provided.clone()).is_ok());
-        assert!(memo_binding_satisfied(&env, expected.clone(), provided.clone()));
+        assert!(memo_binding_satisfied(
+            &env,
+            expected.clone(),
+            provided.clone()
+        ));
     }
 }
 
@@ -149,12 +184,18 @@ fn cross_destination_isolation() {
     let dest_b_memo = Some(Symbol::new(&env, "INV_B"));
 
     // Valid for A
-    assert!(matches_required_memo(&env, dest_a_memo.clone(), Some(Symbol::new(&env, "INV_A"))).is_ok());
+    assert!(
+        matches_required_memo(&env, dest_a_memo.clone(), Some(Symbol::new(&env, "INV_A"))).is_ok()
+    );
     // Invalid for B (wrong memo)
-    assert!(matches_required_memo(&env, dest_b_memo.clone(), Some(Symbol::new(&env, "INV_A"))).is_err());
+    assert!(
+        matches_required_memo(&env, dest_b_memo.clone(), Some(Symbol::new(&env, "INV_A"))).is_err()
+    );
 
     // Valid for B
-    assert!(matches_required_memo(&env, dest_b_memo.clone(), Some(Symbol::new(&env, "INV_B"))).is_ok());
+    assert!(
+        matches_required_memo(&env, dest_b_memo.clone(), Some(Symbol::new(&env, "INV_B"))).is_ok()
+    );
     // Invalid for A (wrong memo)
     assert!(matches_required_memo(&env, dest_a_memo, Some(Symbol::new(&env, "INV_B"))).is_err());
 }

@@ -68,9 +68,6 @@ export default function PaymentPage() {
   const id = params.id as string;
 
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
-  const [streamActive, setStreamActive] = useState(false);
-  const [streamError, setStreamError] = useState(false);
-  const [tabVisible, setTabVisible] = useState(true);
   const verifiedRef = useRef(false);
   // The connected wallet comes from the single wallet store (#1264), not
   // local page state, so an extension account switch is seen here too.
@@ -153,7 +150,9 @@ export default function PaymentPage() {
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
-  const remainingAmount = invoice?.remainingAmount ?? invoice?.amount?.toString();
+  const remainingAmount = invoice?.remainingAmount ?? (typeof invoice?.amount === 'number'
+    ? invoice.amount.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 7 })
+    : invoice?.amount);
   // What the payer still owes while the invoice is open. A fully unpaid
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
@@ -165,13 +164,36 @@ export default function PaymentPage() {
       : (remainingAmount ?? '0');
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setTabVisible(document.visibilityState === 'visible');
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () =>
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, []);
+    invoiceStatusRef.current = invoice?.status ?? null;
+  }, [invoice?.status]);
+
+  // A pushed or polled copy of this invoice. The server settles payments
+  // itself (its Horizon monitor or a verify), so the page only listens.
+  const applyLiveInvoice = (next: any) => {
+    if (!next || next.id !== id) return;
+    if (
+      invoiceStatusRef.current === 'PENDING' &&
+      next.status === 'PAID' &&
+      !verifiedRef.current
+    ) {
+      toast.success('Payment confirmed!');
+    }
+    invoiceStatusRef.current = next.status;
+    setInvoice(next);
+  };
+
+  // Live updates while the invoice can still change for the payer. Falls
+  // back to slow polling only when the event stream cannot be opened.
+  const { status: liveStatus } = useInvoiceEvents({
+    url: invoiceEventsUrl(id),
+    enabled: invoice?.status === 'PENDING',
+    onSnapshot: (snapshot) => applyLiveInvoice(snapshot?.invoice),
+    onEvent: (event) => applyLiveInvoice(event.invoice),
+    poll: async () => {
+      const result = await invoiceApi.getById(id);
+      applyLiveInvoice(result.data);
+    },
+  });
 
   useEffect(() => {
     if (!invoice || invoice.assetCode === 'XLM' || !invoice.assetIssuer) {
@@ -491,10 +513,17 @@ export default function PaymentPage() {
                     text={invoice.sellerPublicKey}
                     label="Copy"
                     ariaLabel="Copy seller address"
+                    onCopy={(success) => setCopyFailedFor(success ? null : invoice.sellerPublicKey)}
                     data-testid="copy-seller-address"
                     className="text-xs px-2 py-1"
                   />
                 </div>
+                {copyFailedFor && copyFailedFor === invoice.sellerPublicKey && (
+                  <p role="alert" className="mt-2 text-sm text-blue-900">
+                    Copy failed. Select the full seller address manually:
+                    <span className="block select-all break-all font-mono">{invoice.sellerPublicKey}</span>
+                  </p>
+                )}
               </div>
 
               <div className="border-b pb-4">
@@ -560,9 +589,9 @@ export default function PaymentPage() {
                   <p className="text-red-700">This invoice has expired.</p>
                 </div>
               )}
-              {streamError && (
+              {invoice.status === 'PENDING' && liveStatus === 'fallback' && (
                 <p className="text-sm text-amber-700" role="status">
-                  Live payment connection dropped. Checking for payment
+                  Live updates are unavailable. Checking for payment
                   periodically.
                 </p>
               )}
@@ -662,13 +691,15 @@ export default function PaymentPage() {
                       {payableAmount}
                       <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
-                    <button
-                      onClick={() => copyInfo(payableAmount, 'Amount')}
+                    <CopyButton
+                      text={String(payableAmount)}
+                      ariaLabel="Copy amount"
+                      iconOnly
                       className="p-2 hover:bg-gray-200 rounded transition"
-                      aria-label="Copy amount"
-                    >
-                      <Copy className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                      onCopy={(ok) => {
+                        if (!ok) toast.error('Could not copy amount');
+                      }}
+                    />
                   </div>
                 </div>
 

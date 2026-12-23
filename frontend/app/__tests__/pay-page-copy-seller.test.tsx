@@ -16,6 +16,8 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getById: vi.fn(),
     getPaymentInfo: vi.fn(),
@@ -111,6 +113,10 @@ describe('Pay page copy full seller address (#1166)', () => {
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(DESTINATION);
     });
+    expect(await screen.findByRole('alert')).toHaveTextContent(DESTINATION);
+    writeText.mockResolvedValueOnce(undefined);
+    fireEvent.click(screen.getByTestId('copy-seller-address'));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(shortEl).toBeVisible();
     expect(shortEl).toHaveTextContent('GC4VWBK5...7VYLU6FL');
   });

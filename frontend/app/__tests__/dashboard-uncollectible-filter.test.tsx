@@ -9,6 +9,8 @@ import { useWalletAddress, useWalletStatus } from '@/lib/store';
 const SELLER = 'GSELLERFIXTURE';
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),

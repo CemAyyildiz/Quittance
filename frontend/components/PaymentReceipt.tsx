@@ -7,7 +7,7 @@ import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 import { Check, Download, ExternalLink, FileText, Mail } from 'lucide-react';
 import AssetLogo from './AssetLogo';
-import { openInvoicePDF, shareInvoiceByEmail } from '@/lib/export';
+import { openInvoicePDF, proofPdfCustomerEmail, shareInvoiceByEmail } from '@/lib/export';
 import { toast } from 'sonner';
 import CopyButton from './CopyButton';
 
@@ -26,6 +26,7 @@ export default function PaymentReceipt({
 }: PaymentReceiptProps) {
   const paymentHash = invoice.paymentTxHash;
   const [spend, setSpend] = useState<Awaited<ReturnType<typeof getPathPaymentSpend>>>(null);
+  const [includeEmail, setIncludeEmail] = useState(false);
   useEffect(() => {
     setSpend(null);
     if (invoice.status !== 'PAID' || typeof paymentHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(paymentHash)) return;
@@ -43,9 +44,15 @@ export default function PaymentReceipt({
     typeof userWallet === 'string' &&
     userWallet.toLowerCase() === String(invoice.sellerPublicKey ?? '').toLowerCase();
 
+  const customerEmail = proofPdfCustomerEmail(invoice.customerEmail);
+  const canOptInCustomerEmail =
+    showPrivateContacts && showProofActions && Boolean(customerEmail);
+
   const handleDownloadPDF = () => {
     if (!isSellerWallet) return;
-    openInvoicePDF(invoice as any);
+    openInvoicePDF(invoice as any, {
+      includeCustomerEmail: canOptInCustomerEmail && includeEmail,
+    });
     toast.success('Opening payment proof');
   };
 
@@ -242,6 +249,19 @@ Stellar Blockchain Payment System
       </div>
 
       <div className="border-t pt-6 space-y-3 print:hidden">
+        {canOptInCustomerEmail && (
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              name="includeCustomerEmail"
+              checked={includeEmail}
+              onChange={(event) => setIncludeEmail(event.target.checked)}
+              disabled={!isSellerWallet}
+            />
+            Include customer email in this PDF
+          </label>
+        )}
+
         {showProofActions && invoice.status === 'PAID' && (
           <button
             onClick={handleDownloadPDF}

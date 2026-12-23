@@ -14,6 +14,8 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getById: vi.fn(),
     getPaymentInfo: vi.fn(),

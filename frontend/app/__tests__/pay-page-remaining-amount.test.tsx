@@ -14,6 +14,8 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getById: vi.fn(),
     getPaymentInfo: vi.fn(),
@@ -76,6 +78,15 @@ function mockInvoice(invoice: typeof partialInvoice) {
 describe('PaymentPage remaining amount', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('copies the precise unpaid decimal without grouping, units or memo', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    mockInvoice({ ...partialInvoice, amount: '1239.0000001', remainingAmount: '1234.0000001' });
+    render(<PaymentPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy amount' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('1234.0000001'));
   });
 
   it('shows only the unpaid remainder on a partially paid invoice', async () => {

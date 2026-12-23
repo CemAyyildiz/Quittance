@@ -121,7 +121,7 @@ export interface ReceiptFields {
 }
 
 export interface CanonicalProofInvoice {
-  id: string;
+  id?: string;
   paymentTxHash?: string;
   paymentLedger?: number;
   /** Ledger sequence as stored on the invoice by `markAsPaid`. */
@@ -129,10 +129,10 @@ export interface CanonicalProofInvoice {
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   payerPublicKey?: string;
-  amount: number;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
-  memo: string;
+  memo?: string;
 }
 
 const MAX_I64_STROOPS = 9223372036854775807n;

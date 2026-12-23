@@ -447,6 +447,7 @@ export default function PaymentButton({
           verifying ||
           settled ||
           disabled ||
+          networkMismatch ||
           (timeBounds !== undefined && !timeBounds.ok)
         }
         aria-busy={loading}

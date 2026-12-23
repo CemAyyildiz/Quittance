@@ -10,6 +10,8 @@ import { downloadAllInvoicesCSV, downloadPaidInvoiceCSV } from '@/lib/export';
 const SELLER = 'GSELLER';
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
