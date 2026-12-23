@@ -236,7 +236,7 @@ Each row = **one commit**. You create the commits; agent supplies the message.
 1. Postgres + dynamic `sellerPublicKey` (align full server)  
 2. Per-seller payment monitor  
 3. SMTP / Gmail API (still optional send)  
-4. Server-side PDF  
+4. Server-side PDF (done: `GET /api/invoices/:id/proof.pdf`, issue #1262)  
 5. CI  
 6. Wire or remove Redis/Bull  
 
