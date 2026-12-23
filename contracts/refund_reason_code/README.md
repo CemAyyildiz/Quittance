@@ -8,9 +8,8 @@ This crate is a **self-contained learning/utility contract** in the same family
 as `contracts/quittance_receipt_hash`, `contracts/destination_guard`, and
 `contracts/auth_one_address`. It is not wired into the frontend, backend, or any
 other contract in this repo. It ships and is tested entirely on its own, matching
-how most existing crates under `contracts/` are structured (standalone
-`Cargo.toml` with its own `[workspace]` table, not a member of the root
-workspace).
+how the crates under `contracts/` are maintained together in the shared
+workspace.
 
 ## What it does
 
@@ -141,9 +140,8 @@ The suites in `tests/` cover:
   the set, re-recording the same reason is rejected too, repeated retries never
   change the record, and a failed change on one refund does not touch another.
 
-This crate declares its own `[workspace]`, so it is deliberately **not** listed
-in `contracts/Cargo.toml`'s workspace `members`. Building it never disturbs the
-other contracts in the repo.
+This crate is listed in `contracts/Cargo.toml` and participates in the shared
+workspace checks.
 
 ## Out of scope
 

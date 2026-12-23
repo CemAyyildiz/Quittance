@@ -44,6 +44,20 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+/**
+ * Server-sent event stream URLs (see useInvoiceEvents). Null under the mock
+ * API, which has no streams: the hook then falls back to slow polling.
+ */
+export function invoiceEventsUrl(invoiceId: string): string | null {
+  if (USE_MOCK_API || !invoiceId) return null;
+  return `${API_URL}/invoices/${encodeURIComponent(invoiceId)}/events`;
+}
+
+export function sellerEventsUrl(sellerPublicKey: string | null | undefined): string | null {
+  if (USE_MOCK_API || !sellerPublicKey) return null;
+  return `${API_URL}/events?sellerPublicKey=${encodeURIComponent(sellerPublicKey)}`;
+}
+
 export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
   const response = await api.post('/invoices/import', invoices, { params: { sellerPublicKey } });
   return response.data as { success: true; data: { imported: number; skippedIds: string[] } };

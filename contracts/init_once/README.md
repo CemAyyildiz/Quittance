@@ -9,7 +9,7 @@ methods for inspecting the initialization state.
 Build the contract from the repository's `contracts/` directory:
 
 ```sh
-cargo build --target wasm32-unknown-unknown --release --package init_once
+cargo build --target wasm32v1-none --release --package init_once
 ```
 
 Deploy the resulting WASM with the Soroban CLI and pass the administrator's
@@ -17,7 +17,7 @@ Stellar address to the constructor:
 
 ```sh
 soroban contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/init_once.wasm \
+  --wasm target/wasm32v1-none/release/init_once.wasm \
   --network testnet \
   --source-account ADMIN_SECRET_KEY \
   -- --admin ADMIN_ADDRESS

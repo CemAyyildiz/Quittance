@@ -104,16 +104,13 @@ mod tests {
     use super::*;
 
     /// A valid 64-char hex string (lowercase).
-    const VALID_LOWER: &str =
-        "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    const VALID_LOWER: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
     /// A valid 64-char hex string (uppercase).
-    const VALID_UPPER: &str =
-        "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+    const VALID_UPPER: &str = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
 
     /// A valid 64-char hex string (mixed case).
-    const VALID_MIXED: &str =
-        "AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789";
+    const VALID_MIXED: &str = "AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789";
 
     /// A valid 64-char hex string using only digit characters.
     const VALID_DIGITS_ONLY: &str =
@@ -319,12 +316,10 @@ mod mixed_case_hex_acceptance {
     use super::*;
 
     /// All-lowercase 64-char hex digest.
-    const ALL_LOWER: &str =
-        "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    const ALL_LOWER: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
     /// All-uppercase 64-char hex digest.
-    const ALL_UPPER: &str =
-        "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+    const ALL_UPPER: &str = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
 
     /// Genuinely alternating-case 64-char hex digest (`aA` repeated 32×).
     const ALTERNATING_CASE: &str =

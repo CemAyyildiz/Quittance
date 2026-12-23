@@ -125,11 +125,7 @@ impl InvoiceTotalCap {
     /// positive. The call fails with [`CapError::CapExceeded`] when the new
     /// total would be greater than the configured cap, leaving the stored
     /// total unchanged.
-    pub fn record_invoice(
-        env: Env,
-        seller: Address,
-        amount: i128,
-    ) -> Result<i128, CapError> {
+    pub fn record_invoice(env: Env, seller: Address, amount: i128) -> Result<i128, CapError> {
         if !is_valid_amount(amount) {
             return Err(CapError::InvalidAmount);
         }
