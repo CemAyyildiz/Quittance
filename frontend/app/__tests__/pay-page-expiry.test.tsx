@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
+import { renderWithTestCache } from './test-query-provider';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
@@ -70,7 +71,9 @@ function mockInvoice(overrides: Record<string, unknown> = {}) {
 }
 
 async function renderPayPage() {
-  render(<PaymentPage />);
+  // Fresh query cache per render (#1265), so a previous test's invoice
+  // never leaks into this one.
+  renderWithTestCache(<PaymentPage />);
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();

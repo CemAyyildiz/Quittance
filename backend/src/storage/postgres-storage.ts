@@ -86,7 +86,7 @@ export class PostgresStorage {
   // Create invoice
   async createInvoice(data: Partial<Invoice>): Promise<Invoice> {
     await this.ensureSchema();
-    return this.insertInvoice(pool, data);
+    return this.insertInvoice(this.db, data);
   }
 
   /**

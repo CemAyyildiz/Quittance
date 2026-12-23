@@ -49,8 +49,6 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [dismissedMismatch, setDismissedMismatch] = useState<string | null>(null);
   const [streamState, setStreamState] = useState<StreamState>('idle');
-  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
-  const [networkMismatch, setNetworkMismatch] = useState(false);
   const reportedWalletRef = useRef<string | null>(null);
 
   const connected = status === 'connected' && publicKey !== null;
@@ -88,6 +86,16 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
       paymentMonitor.stopMonitoring(publicKey);
     };
   }, [connected, publicKey, refreshBalances]);
+
+  // Connection state of the shared payments stream, for the bell's tooltip.
+  useEffect(() => {
+    if (!publicKey) {
+      setStreamState('idle');
+      return;
+    }
+    setStreamState(paymentMonitor.getState(publicKey));
+    return paymentMonitor.onStateChange(publicKey, setStreamState);
+  }, [publicKey]);
 
   const handleConnect = async () => {
     const key = await connect();

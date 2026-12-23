@@ -116,6 +116,13 @@ export interface InvoiceApi {
     id: string,
     sellerPublicKey: string,
   ): Promise<ApiEnvelope<Invoice>>;
+  sendEmail(
+    id: string,
+    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ): Promise<{
+    success: true;
+    data: { messageId: string; template: string; status: string; duplicate: boolean };
+  }>;
   extendExpiry(
     id: string,
     data: { sellerPublicKey: string; expiresAt: string },

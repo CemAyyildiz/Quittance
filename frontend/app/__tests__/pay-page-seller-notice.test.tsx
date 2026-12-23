@@ -35,6 +35,8 @@ vi.mock('@/lib/stellar', () => ({
     .fn()
     .mockResolvedValue([{ assetCode: 'XLM', balance: '10.0000000' }]),
   requestWalletAccess: vi.fn().mockResolvedValue(true),
+  // Shared account stream (#1260): no live payments in these tests.
+  getAccountStreams: () => ({ subscribe: () => () => undefined }),
   server: {
     payments: () => ({
       forAccount: () => ({

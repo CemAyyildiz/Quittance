@@ -45,6 +45,8 @@ vi.mock('@/lib/payment-monitor', () => ({
     isMonitoring: vi.fn(() => false),
     startMonitoring: vi.fn(),
     stopMonitoring: vi.fn(),
+    getState: vi.fn(() => 'idle'),
+    onStateChange: vi.fn(() => () => undefined),
   },
 }));
 

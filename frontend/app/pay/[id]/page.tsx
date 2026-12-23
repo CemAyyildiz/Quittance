@@ -142,7 +142,6 @@ export default function PaymentPage() {
     }
     previousStatusRef.current = status;
   }, [invoice?.status]);
-
   // A pending invoice whose countdown has reached zero is expired on this page
   // even if the server sweep has not flipped status yet. Paid invoices never
   // receive an expiry timestamp, so they do not show this state.
@@ -240,7 +239,7 @@ export default function PaymentPage() {
       active = false;
       closeStream();
     };
-  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible, queryClient, verifyPaymentAsync]);
+  }, [invoice?.status, invoice?.sellerPublicKey, invoice?.memo, id, tabVisible, queryClient, verifyPaymentAsync, countdownExpired]);
 
   const handlePaymentSuccess = async () => {
     verifiedRef.current = true;
