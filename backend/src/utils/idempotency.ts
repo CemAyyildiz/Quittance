@@ -11,6 +11,7 @@
 
 import { amountToStroops } from './amount-compare';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
+import { BoundedMap } from './bounded-map';
 
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 export const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
@@ -57,7 +58,7 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
 }
 
 /**
- * Validates the raw header value. A missing header is allowed (no key);
+ * Validates the raw header value. A missing header is allowed (no key);;
  * an empty key or one longer than 128 characters is rejected.
  */
 export function parseIdempotencyKey(raw: unknown): IdempotencyKeyParseResult {
@@ -90,19 +91,23 @@ interface InFlightEntry {
   fingerprint?: string;
 }
 
-const completed = new Map<string, CompletedEntry>();
-const inFlight = new Map<string, InFlightEntry>();
+// BoundedMap with TTL and max size prevents unbounded growth from many
+// distinct idempotency keys per seller. Evicts by age when at capacity.
+const now = Date.now;
+const completed = new BoundedMap<string, CompletedEntry>(500, DEFAULT_TTL_MS, now);
+const inFlight = new BoundedMap<string, InFlightEntry>(100, DEFAULT_TTL_MS, now);
 
 function scopeOf(sellerPublicKey: string, key: string): string {
   return JSON.stringify([sellerPublicKey, key]);
 }
 
+/**
+ * Sweeps expired entries from the BoundedMap. Kept for backward compatibility
+ * with existing callers, but BoundedMap handles eviction automatically.
+ */
 function sweepExpired(now: number): void {
-  for (const [scope, entry] of completed.entries()) {
-    if (entry.expiresAt <= now) {
-      completed.delete(scope);
-    }
-  }
+  // BoundedMap evicts oldest entries automatically; this is a no-op for the
+  // bounded version but kept for API compatibility.
 }
 
 /** Clears every remembered key (for tests). */

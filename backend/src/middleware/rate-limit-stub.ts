@@ -36,12 +36,14 @@
 import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
+import { BoundedMap } from '../utils/bounded-map';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
 interface RateLimitEntry {
   count: number;
   resetAt: number;
+  timestamp: number;
 }
 
 export interface RateLimitOptions {
@@ -53,23 +55,13 @@ export interface RateLimitOptions {
 
 // ── In-memory store ─────────────────────────────────────────────────────────
 
-const store = new Map<string, RateLimitEntry>();
+const now = Date.now;
+const store = new BoundedMap<string, RateLimitEntry>(1000, 60_000, now);
 
 /** Clears all rate-limit counters (for tests). */
 export function clearRateLimitStore(): void {
   store.clear();
 }
-
-/** Periodic cleanup of expired entries so the store doesn't leak memory. */
-const CLEANUP_INTERVAL_MS = 60_000; // every 60 s
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of store.entries()) {
-    if (now > entry.resetAt) {
-      store.delete(key);
-    }
-  }
-}, CLEANUP_INTERVAL_MS).unref(); // .unref() so the timer doesn't prevent process exit
 
 // ── Shared consume helper ───────────────────────────────────────────────────
 
@@ -86,9 +78,9 @@ function consumeRateLimit(
   const now = Date.now();
   let entry = store.get(clientKey);
 
-  if (!entry || now > entry.resetAt) {
+  if (!entry || now > entry.timestamp + windowMs) {
     const resetAt = now + windowMs;
-    store.set(clientKey, { count: 1, resetAt });
+    store.set(clientKey, { count: 1, timestamp: now, resetAt });
     setHeaders(res, maxRequests, maxRequests - 1, resetAt);
     return true;
   }
