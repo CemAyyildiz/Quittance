@@ -4,6 +4,8 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import logger, { errorFields } from './utils/log';
+import { requestLogging } from './middleware/request-logging';
+import { metricsHandler } from './utils/metrics';
 import {
   createInvoiceSchema,
   memoByteLengthSchema,
@@ -103,11 +105,10 @@ app.use(express.urlencoded({ extended: true }));
 app.use(rateLimitIfEnabled());
 app.use(requestId);
 
-// Request logging
-app.use((req: Request, res: Response, next: NextFunction) => {
-  console.log(`${new Date().toISOString()} - ${req.method} ${req.path}`);
-  next();
-});
+// Request logging + HTTP metrics (one structured line per request, on completion)
+app.use(requestLogging);
+// Prometheus metrics; 404 unless METRICS_TOKEN is set (see deploy/vps/README.md)
+app.get('/metrics', metricsHandler);
 
 // Root endpoint
 app.get('/', (req: Request, res: Response) => {
@@ -361,7 +362,7 @@ app.get('/api/invoices/stats', async (req: Request, res: Response) => {
       data: stats,
     });
   } catch (error: any) {
-    console.error('Get stats error:', error);
+    logger.error('Get stats error', { err: error });
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to get statistics',
@@ -418,7 +419,7 @@ app.get('/api/invoices/export', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'private, no-store');
     return res.status(200).send(JSON.stringify(backup));
   } catch (error: any) {
-    console.error('Invoice JSON export error:', error);
+    logger.error('Invoice JSON export error', { err: error });
     return res.status(500).json({
       success: false,
       error: error.message || 'Failed to export invoice backup',
@@ -456,7 +457,7 @@ app.get('/api/invoices/:id', async (req: Request, res: Response) => {
       data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
     });
   } catch (error: any) {
-    console.error('Get invoice error:', error);
+    logger.error('Get invoice error', { err: error });
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to get invoice',
@@ -612,7 +613,7 @@ app.get('/api/invoices', async (req: Request, res: Response) => {
         error: error.message,
       });
     }
-    console.error('Get invoices error:', error);
+    logger.error('Get invoices error', { err: error });
     const statusCode = error?.status === 400 ? 400 : 500;
     res.status(statusCode).json({
       success: false,
@@ -646,7 +647,7 @@ app.get('/api/invoices/:id/history', async (req: Request, res: Response) => {
     const history = await invoiceService.getStatusHistory(id);
     return res.json({ success: true, data: history.map(toStatusHistoryDTO) });
   } catch (error: any) {
-    console.error('Get status history error:', error);
+    logger.error('Get status history error', { err: error });
     return res.status(500).json({
       success: false,
       error: error.message || 'Failed to get status history',
@@ -799,7 +800,7 @@ app.post('/api/invoices/:id/partial-payment', async (req: Request, res: Response
     const updated = await invoiceService.recordPartialPayment(id, txHash);
     return res.json({ success: true, data: toInvoiceDTO(updated) });
   } catch (error: any) {
-    console.error('Record partial payment error:', error);
+    logger.error('Record partial payment error', { err: error });
     return res.status(400).json({
       success: false,
       error: error.message || 'Failed to record partial payment',
@@ -838,7 +839,7 @@ app.get('/api/invoices/:id/proof-digest', async (req: Request, res: Response) =>
       },
     });
   } catch (error: any) {
-    console.error('Get proof digest error:', error);
+    logger.error('Get proof digest error', { err: error });
     return res.status(500).json({ success: false, error: error.message || 'Failed to compute digest' });
   }
 });
@@ -888,7 +889,7 @@ app.post('/api/invoices/:id/anchor/prepare', async (req: Request, res: Response)
       },
     });
   } catch (error: any) {
-    console.error('Prepare anchor error:', error);
+    logger.error('Prepare anchor error', { err: error });
     return res.status(500).json({ success: false, error: error.message || 'Failed to prepare anchor' });
   }
 });
@@ -970,7 +971,7 @@ app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
         error: error.message,
       });
     }
-    console.error('Anchor proof error:', error);
+    logger.error('Anchor proof error', { err: error });
     return res.status(500).json({ success: false, error: error.message || 'Failed to anchor proof' });
   }
 });
@@ -1017,7 +1018,7 @@ app.get('/api/invoices/:id/payment-info', async (req: Request, res: Response) =>
       },
     });
   } catch (error: any) {
-    console.error('Get payment info error:', error);
+    logger.error('Get payment info error', { err: error });
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to get payment info',
@@ -1096,7 +1097,7 @@ app.post('/api/invoices/:id/cancel', async (req: Request, res: Response) => {
       data: toInvoiceDTO(invoice),
     });
   } catch (error: any) {
-    console.error('Cancel invoice error:', error);
+    logger.error('Cancel invoice error', { err: error });
     const status = typeof error.status === 'number' ? error.status : 400;
     res.status(status).json({
       success: false,
@@ -1169,7 +1170,7 @@ app.post('/api/invoices/:id/send', async (req: Request, res: Response) => {
       message: 'Invoice sent successfully',
     });
   } catch (error: any) {
-    console.error('Send invoice error:', error);
+    logger.error('Send invoice error', { err: error });
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to send invoice',
@@ -1206,7 +1207,7 @@ app.post('/api/invoices/:id/extend-expiry', async (req: Request, res: Response) 
       data: toInvoiceDTO(invoice),
     });
   } catch (error: any) {
-    console.error('Extend invoice expiry error:', error);
+    logger.error('Extend invoice expiry error', { err: error });
     const status = typeof error.status === 'number' ? error.status : 400;
     res.status(status).json({
       success: false,
@@ -1591,7 +1592,7 @@ app.post('/api/invoices/:id/refund', async (req: Request, res: Response) => {
     );
     return res.json({ success: true, data: toInvoiceDTO(updated), message: 'Refund verified on Stellar' });
   } catch (error: any) {
-    console.error('Refund verification error:', error);
+    logger.error('Refund verification error', { err: error });
     return res.status(typeof error.status === 'number' ? error.status : 500).json({
       success: false,
       code: error.code ?? 'REFUND_VERIFY_FAILED',
@@ -1645,7 +1646,7 @@ app.post('/api/invoices/:id/simulate-payment', async (req: Request, res: Respons
       message: 'Payment simulated successfully',
     });
   } catch (error: any) {
-    console.error('Simulate payment error:', error);
+    logger.error('Simulate payment error', { err: error });
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to simulate payment',
@@ -1753,7 +1754,7 @@ async function handleInvoiceCsvExport(req: Request, res: Response) {
     );
     res.send('\uFEFF' + csv);
   } catch (error: any) {
-    console.error('Export CSV error:', error);
+    logger.error('Export CSV error', { err: error });
     res.status(500).json({ success: false, error: error.message || 'Failed to export CSV' });
   }
 }
@@ -1791,15 +1792,13 @@ if (process.env.NODE_ENV !== 'test') {
   startMvpPaymentMonitor(invoiceService, stellarService);
 
   app.listen(PORT, () => {
-    console.log('\n🚀 Quittance Backend (MVP Mode)');
-    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-    console.log(`✅ Server running on port ${PORT}`);
-    console.log(`📍 API: http://localhost:${PORT}/api`);
-    console.log(`🏥 Health: http://localhost:${PORT}/api/health`);
-    console.log(`💾 Storage: In-Memory (No Database)`);
-    console.log(`💰 Dynamic Seller: Each user uses their own wallet!`);
-    console.log(`🌐 Frontend: ${FRONTEND_URL}`);
-    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    logger.info('Quittance backend (MVP mode) listening', {
+      port: Number(PORT),
+      api: `http://localhost:${PORT}/api`,
+      health: `http://localhost:${PORT}/api/health`,
+      storage: 'in-memory',
+      frontend: FRONTEND_URL,
+    });
   });
 }
 
