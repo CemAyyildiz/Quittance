@@ -1204,6 +1204,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "quittance-invoice-key"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1422,6 +1429,7 @@ dependencies = [
 name = "settlement-batch-id"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 

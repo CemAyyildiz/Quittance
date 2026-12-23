@@ -7,8 +7,10 @@
 //! SHA-256, so the same fields produce the same digest on and off chain.
 //!
 //! The write side is the [`QuittanceAnchor`] Soroban contract: a wallet calls
-//! its `anchor` entry point to persist the invoice id and canonical digest in
-//! instance storage. It is not wired into the Next.js or Express MVP demos in
+//! its `anchor` entry point to persist the invoice id, its fixed-width 32-byte
+//! invoice key (from `contracts/invoice_key`) and the canonical digest in
+//! instance storage. The key is also the event topic so logs can filter by a
+//! fixed-width topic. It is not wired into the Next.js or Express MVP demos in
 //! this PR.
 
 #![no_std]

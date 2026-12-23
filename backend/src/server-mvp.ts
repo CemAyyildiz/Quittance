@@ -63,6 +63,7 @@ import {
   getAnchorContractId,
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
+import { configuredInvoiceKey } from './utils/invoice-key';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured, sendEmail, generateInvoiceEmail } from './utils/smtp';
 import { STELLAR_NETWORK } from './config/stellar';
@@ -943,6 +944,7 @@ app.post('/api/invoices/:id/anchor', async (req: Request, res: Response) => {
       sellerPublicKey,
       contractId,
       invoiceId: invoice.id,
+      invoiceKey: configuredInvoiceKey(invoice.id),
       digest,
     });
     if (!check.ok) {

@@ -1,12 +1,10 @@
 //! Failure and error-case tests for `settlement-batch-id`.
-//!
-//! These cover the ways the contract can refuse to start a batch, and the
-//! guarantee that a refused batch leaves no trace behind.
 
 mod common;
 
+use common::invoice_key;
 use settlement_batch_id::BatchError;
-use soroban_sdk::{symbol_short, vec};
+use soroban_sdk::vec;
 
 #[test]
 fn the_error_discriminants_are_stable() {
@@ -55,7 +53,7 @@ fn an_empty_batch_is_rejected() {
 #[test]
 fn a_zero_max_size_is_rejected() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1")];
+    let invoices = vec![&env, invoice_key(&env, "INV1")];
 
     assert_eq!(
         client.try_start_batch(&invoices, &0),
@@ -68,9 +66,9 @@ fn more_invoices_than_the_cap_are_rejected() {
     let (env, client) = common::setup();
     let invoices = vec![
         &env,
-        symbol_short!("INV1"),
-        symbol_short!("INV2"),
-        symbol_short!("INV3"),
+        invoice_key(&env, "INV1"),
+        invoice_key(&env, "INV2"),
+        invoice_key(&env, "INV3"),
     ];
 
     assert_eq!(
@@ -82,7 +80,8 @@ fn more_invoices_than_the_cap_are_rejected() {
 #[test]
 fn a_duplicated_invoice_is_rejected() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV1")];
+    let duplicate = invoice_key(&env, "INV1");
+    let invoices = vec![&env, duplicate.clone(), duplicate];
 
     assert_eq!(
         client.try_start_batch(&invoices, &5),
@@ -93,7 +92,8 @@ fn a_duplicated_invoice_is_rejected() {
 #[test]
 fn a_rejected_batch_is_not_stored() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV1")];
+    let duplicate = invoice_key(&env, "INV1");
+    let invoices = vec![&env, duplicate.clone(), duplicate];
 
     let _ = client.try_start_batch(&invoices, &5);
 

@@ -26,6 +26,7 @@ vi.mock('../src/services/stellar.service', () => ({
 const { default: app } = await import('../src/server-mvp');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { computeCanonicalDigest } = await import('../src/utils/canonical-proof');
+const { configuredInvoiceKey } = await import('../src/utils/invoice-key');
 
 let server: Server;
 let baseUrl: string;
@@ -47,8 +48,11 @@ function seedPaidInvoice() {
   return memoryStorage.markAsPaid(invoice.id, 'e'.repeat(64), PAYER, { ledger: 42 })!;
 }
 
-function anchorReceipt(overrides: { source?: string; invoiceId?: string; digest?: string } = {}) {
+function anchorReceipt(
+  overrides: { source?: string; invoiceId?: string; invoiceKey?: string; digest?: string } = {},
+) {
   const invoiceId = overrides.invoiceId;
+  const invoiceKey = overrides.invoiceKey ?? configuredInvoiceKey(invoiceId!);
   const digest = overrides.digest;
   return {
     transaction: { successful: true, source_account: overrides.source ?? SELLER },
@@ -61,6 +65,7 @@ function anchorReceipt(overrides: { source?: string; invoiceId?: string; digest?
             function_name: 'anchor',
             args: [
               StellarSdk.nativeToScVal(invoiceId, { type: 'string' }).toXDR('base64'),
+              StellarSdk.nativeToScVal(Buffer.from(invoiceKey, 'hex'), { type: 'bytes' }).toXDR('base64'),
               StellarSdk.nativeToScVal(Buffer.from(digest!, 'hex'), { type: 'bytes' }).toXDR('base64'),
             ],
           },

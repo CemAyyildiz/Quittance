@@ -170,7 +170,12 @@ export default function InvoiceDetailPage() {
         throw new Error('Receipt anchoring contract is not configured');
       }
 
-      const txHash = await submitAnchorTransaction(contractId, id, digest);
+      const txHash = await submitAnchorTransaction(
+        contractId,
+        id,
+        digest,
+        invoice.invoiceKey ?? undefined,
+      );
       const result = await invoiceApi.anchorProof(id, {
         digest,
         txHash,

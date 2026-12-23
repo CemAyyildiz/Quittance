@@ -3,7 +3,7 @@
 //! adjacent fields.
 
 use quittance_receipt_hash::{
-    compute, compute_hex, Asset, DomainSeparator, ReceiptFields, ReceiptFieldsBuilder,
+    compute, compute_hex, Asset, DomainSeparator, ReceiptFieldsBuilder,
 };
 
 fn basic() -> ReceiptFieldsBuilder {

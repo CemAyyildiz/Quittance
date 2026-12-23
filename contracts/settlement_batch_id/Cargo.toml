@@ -19,3 +19,4 @@ soroban-sdk = "25.0.0"
 
 [dev-dependencies]
 soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

@@ -1,6 +1,6 @@
 # settlement-batch-id
 
-Groups multiple invoice ids under one settlement batch id, with a maximum batch size.
+Groups multiple invoice keys under one settlement batch id, with a maximum batch size.
 
 This crate is a self-contained Soroban primitive. A settlement run settles several invoices
 together; this contract records which invoices belong to which batch and enforces the cap on
@@ -8,33 +8,39 @@ how many invoices a single batch may hold.
 
 The crate is **not** wired into the frontend, backend, or any other contract in this repo. It
 ships and is tested entirely on its own, matching how most existing crates under `contracts/`
-are structured (standalone `Cargo.toml`, not a member of the root workspace).
+are structured (standalone `Cargo.toml`, not a member of the root workspace). It shares the
+32-byte invoice key definition with `contracts/invoice_key` and uses versioned storage keys
+(`DataKey::BatchV2`, `DataKey::BatchCountV2`) so legacy Symbol-keyed entries cannot collide
+with the new layout.
 
 ## What it does
 
 | Function | Signature | Meaning |
 |----------|-----------|---------|
-| `start_batch` | `fn(Env, Vec<Symbol>, u32) -> Result<Symbol, BatchError>` | Group invoice ids into a batch and return the batch id. |
-| `batch_invoices` | `fn(Env, Symbol) -> Vec<Symbol>` | Read the invoices grouped under a batch (empty when unknown). |
+| `start_batch` | `fn(Env, Vec<BytesN<32>>, u32) -> Result<Symbol, BatchError>` | Group invoice keys into a batch and return the batch id. |
+| `batch_invoices` | `fn(Env, Symbol) -> Vec<BytesN<32>>` | Read the invoice keys grouped under a batch (empty when unknown). |
 | `batch_size` | `fn(Env, Symbol) -> u32` | Read the invoice count of a batch (0 when unknown). |
-| `is_in_batch` | `fn(Env, Symbol, Symbol) -> bool` | Whether an invoice is grouped under a batch. |
+| `is_in_batch` | `fn(Env, Symbol, BytesN<32>) -> bool` | Whether an invoice key is grouped under a batch. |
 | `total_batches` | `fn(Env) -> u32` | How many distinct batches have been started. |
 
 ### Example
 
 ```rust
 use settlement_batch_id::{SettlementBatchId, SettlementBatchIdClient};
-use soroban_sdk::{symbol_short, vec, Env};
+use soroban_sdk::{vec, BytesN, Env};
 
 let env = Env::default();
 env.mock_all_auths();
 let contract_id = env.register(SettlementBatchId, ());
 let client = SettlementBatchIdClient::new(&env, &contract_id);
 
-let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV2")];
+// 32-byte invoice keys come from contracts/invoice_key.
+let first = BytesN::from_array(&env, &[0x11; 32]);
+let second = BytesN::from_array(&env, &[0x22; 32]);
+let invoices = vec![&env, first.clone(), second.clone()];
 let batch_id = client.start_batch(&invoices, &5);
 
-assert!(client.is_in_batch(&batch_id, &symbol_short!("INV1")));
+assert!(client.is_in_batch(&batch_id, &first));
 assert_eq!(client.batch_size(&batch_id), 2);
 ```
 
@@ -49,9 +55,10 @@ assert_eq!(client.batch_size(&batch_id), 2);
 
 The batch id is derived from the batch contents, not from a counter:
 
-1. The invoice ids are sorted, so the order they are supplied in does not matter.
-2. They are joined with a `|` separator, which cannot occur inside a `Symbol`, so
-   `["A", "BC"]` and `["AB", "C"]` hash differently.
+1. The 32-byte invoice keys are sorted in ascending lexicographic order of their raw unsigned
+   bytes (byte 0 first).
+2. Each sorted key is written in full followed by a `|` separator, so key boundaries are
+   unambiguous: `["A", "BC"]` and `["AB", "C"]` hash differently.
 3. The joined bytes are hashed with SHA-256, and the first 16 hex characters of the digest are
    rendered as the id, prefixed with `B` — for example `B3f8a1c0d2e4b5a6`.
 

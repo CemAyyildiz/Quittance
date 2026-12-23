@@ -51,6 +51,7 @@ that compile for both on-chain (Soroban) and off-chain (backend) use.
 | `status_transitions` | Validate invoice status transitions for the Quittance protocol |
 | `invoice_claim` | Domain-separated SHA-256 invoice claim hash (seller + amount + memo + expiry) |
 | `proof_meta` | Pack/unpack proof metadata struct (amount, asset code, memo, tx hash bytes) |
+| `invoice_key` | Shared 32-byte invoice key derivation (SHA-256 over domain, network id and UTF-8 invoice id) |
 
 ### Soroban SDK-dependent helpers (rlib)
 
@@ -64,6 +65,53 @@ that compile for both on-chain (Soroban) and off-chain (backend) use.
 | `error_codes` | Shared Soroban contract error codes with stable numeric values |
 | `usdc_testnet_issuer` | USDC testnet issuer address constant |
 | `quittance_receipt_hash` | Receipt hash helper for Quittance payments |
+
+## Invoice key derivation
+
+The shared rlib crate `contracts/invoice_key` (package `quittance-invoice-key`)
+defines one on-chain identity for an invoice: a 32-byte key computed as
+
+```text
+SHA256(
+    u32_be(len(DOMAIN))     || DOMAIN bytes ||
+    u32_be(len(network_id)) || network_id UTF-8 ||
+    u32_be(len(invoice_id)) || invoice_id UTF-8
+)
+```
+
+- `DOMAIN` is `Quittance/InvoiceKey/v1`.
+- `network_id` is the canonical Stellar network passphrase (testnet:
+  `Test SDF Network ; September 2015`; public:
+  `Public Global Stellar Network ; September 2015`), so the same invoice id on
+testnet and public yields different keys.
+- `invoice_id` is the exact UTF-8 invoice id string. No case folding or
+  normalisation is applied, so upper-case and lower-case UUID text hash
+differently; non-UUID ids from imported backups are accepted as raw UTF-8.
+
+On-chain callers use `invoice_key_from_env!` (expands with the caller's
+`soroban-sdk` version, so SDK 25 and SDK 27 crates compile against the shared
+crate) or `InvoiceKey::derive` for pure Rust. The TypeScript mirrors
+`backend/src/utils/invoice-key.ts` and `frontend/lib/invoiceKey.ts` produce the
+same bytes and all implementations are checked against the shared fixture
+`contracts/invoice_key/fixtures/invoice_key_vectors.tsv`.
+
+Crates using the shared key:
+
+| Crate | Use |
+|---|---|
+| `dispute_flag` | `PaymentV2(BytesN<32>)` storage keys and public API |
+| `invoice_status_history` | `HistoryV2(BytesN<32>)` storage keys and public API |
+| `issuer_rotation` | `IssuerV2` / `RotatedV2` storage keys and public API |
+| `settlement_batch_id` | batch invoices are `BytesN<32>` keys, sorted lexicographically by raw unsigned byte order |
+| `payer_allowlist_per_invoice` | `AllowlistV2(BytesN<32>)` storage keys and public API |
+| `quittance_receipt_hash` | anchor accepts the key alongside the id string, keys storage by `AnchorV2(BytesN<32>)` and emits the key as a fixed-width event topic |
+
+Each migrated crate keeps the legacy storage-key enum variant beside the new
+`V2` variant so old Symbol/String-keyed layouts cannot collide with the new
+keys. The backend invoice DTO exposes `invoiceKey` (hex) for every invoice.
+`invoice_id_format_validator` only validates the fixed display format
+(`INV<10 digits><2 digit checksum>`); it does not define the on-chain identity
+and does not use `invoice_key`.
 
 ## Prerequisites
 

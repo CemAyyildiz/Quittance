@@ -49,16 +49,19 @@ function scValHex(value: StellarSdk.xdr.ScVal | undefined): string | undefined {
 }
 
 /**
- * True when `operations` contains the `anchor(invoice_id, digest)` invocation
- * for `contractId` with exactly the expected arguments.
+ * True when `operations` contains the
+ * `anchor(invoice_id, invoice_key, digest)` invocation for `contractId` with
+ * exactly the expected arguments.
  */
 export function anchorOperationMatches(input: {
   operations: any[];
   contractId: string;
   invoiceId: string;
+  invoiceKey: string;
   digest: string;
 }): AnchorTransactionCheck {
   const expectedDigest = input.digest.trim().toLowerCase();
+  const expectedKey = input.invoiceKey.trim().toLowerCase();
 
   for (const operation of input.operations ?? []) {
     if (operation?.type !== 'invoke_host_function') continue;
@@ -77,7 +80,10 @@ export function anchorOperationMatches(input: {
     const invoiceId = scValString(decodeArg(args[0]));
     if (invoiceId !== input.invoiceId) continue;
 
-    const digest = scValHex(decodeArg(args[1]));
+    const invoiceKey = scValHex(decodeArg(args[1]));
+    if (invoiceKey !== expectedKey) continue;
+
+    const digest = scValHex(decodeArg(args[2]));
     if (digest !== expectedDigest) continue;
 
     return { ok: true };
@@ -90,7 +96,8 @@ export function anchorOperationMatches(input: {
  * Validate a Horizon transaction receipt as the anchor for this invoice.
  *
  * The transaction must be successful, sourced by the owning seller's wallet,
- * and contain the expected `anchor(invoice_id, digest)` contract call.
+ * and contain the expected `anchor(invoice_id, invoice_key, digest)` contract
+ * call.
  */
 export function verifyAnchorTransaction(input: {
   transaction: any;
@@ -98,6 +105,7 @@ export function verifyAnchorTransaction(input: {
   sellerPublicKey: string;
   contractId: string;
   invoiceId: string;
+  invoiceKey: string;
   digest: string;
 }): AnchorTransactionCheck {
   const { transaction } = input;
@@ -114,6 +122,7 @@ export function verifyAnchorTransaction(input: {
     operations: input.operations,
     contractId: input.contractId,
     invoiceId: input.invoiceId,
+    invoiceKey: input.invoiceKey,
     digest: input.digest,
   });
 

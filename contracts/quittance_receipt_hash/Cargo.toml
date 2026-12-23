@@ -27,6 +27,7 @@ soroban-sdk = { version = "25.0.0", features = ["alloc"] }
 
 [dev-dependencies]
 soroban-sdk = { version = "25.0.0", features = ["alloc", "testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }
 
 [profile.release]
 opt-level = "z"

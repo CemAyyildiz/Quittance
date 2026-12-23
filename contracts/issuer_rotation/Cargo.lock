@@ -928,6 +928,7 @@ checksum = "8e04e2fd2b8188ea827b32ef11de88377086d690286ab35747ef7f9bf3ccb590"
 name = "issuer-rotation"
 version = "0.1.0"
 dependencies = [
+ "quittance-invoice-key",
  "soroban-sdk",
 ]
 
@@ -1208,6 +1209,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "quittance-invoice-key"
+version = "0.1.0"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

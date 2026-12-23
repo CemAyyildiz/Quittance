@@ -177,24 +177,30 @@ The integration tests in `tests/` cover:
 ## On-chain anchoring
 
 The same crate also defines the Soroban contract that writes the record for a
-paid invoice (`src/anchor.rs`): the invoice id plus the canonical 32-byte
-digest. [`QuittanceAnchor`] exposes:
+paid invoice (`src/anchor.rs`): the invoice id, its fixed-width 32-byte invoice
+key (derived by `contracts/invoice_key`) and the canonical 32-byte digest.
+[`QuittanceAnchor`] exposes:
 
 ```text
-anchor(env, seller: Address, invoice_id: String, digest: Bytes) -> Result<(), AnchorError>
-get_anchor(env, invoice_id: String) -> Option<ReceiptAnchor>
+anchor(env, seller: Address, invoice_id: String, invoice_key: BytesN<32>, digest: Bytes) -> Result<(), AnchorError>
+get_anchor(env, invoice_key: BytesN<32>) -> Option<ReceiptAnchor>
 ```
 
 The seller's address authorizes the `anchor` host-function call — the backend
-never holds a signing key. The digest must be exactly 32 bytes, and a second
-anchor for the same invoice is rejected with `AnchorError::AlreadyAnchored`.
-The record is written to Soroban **instance storage** keyed by invoice id, with
-its TTL extended to roughly 90 days on every write and read, so it persists
-beyond the invocation that created it. The backend recomputes the digest and
-checks the paid invoice before the wallet is asked to sign (rejecting unpaid
-invoices and mismatched digests off chain, where it can see invoice state), and
-stores the anchoring transaction hash on the invoice; the payer's proof page is
-unaffected.
+never holds a signing key. The invoice key is passed alongside the id string so
+the `anchor` event uses the fixed-width 32-byte key as its second topic
+(`(Symbol("anchor"), invoice_key)`), letting log filters subscribe to one
+invoice without parsing strings. The digest must be exactly 32 bytes, and a
+second anchor for the same invoice key is rejected with
+`AnchorError::AlreadyAnchored`. The record is written to Soroban **instance
+storage** keyed by the invoice key in the versioned `DataKey::AnchorV2` slot;
+the legacy `Anchor(String)` slot stays in the enum so old and new layouts
+cannot collide. TTL is extended to roughly 90 days on every write and read, so
+the anchor persists beyond the invocation that created it. The backend
+recomputes the digest and checks the paid invoice before the wallet is asked to
+sign (rejecting unpaid invoices and mismatched digests off chain, where it can
+see invoice state), and stores the anchoring transaction hash on the invoice;
+the payer's proof page is unaffected.
 
 ## Out of scope (this PR)
 

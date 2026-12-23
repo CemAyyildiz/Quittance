@@ -1,6 +1,6 @@
+use super::invoice_key;
 use crate::{InvoiceStatusHistory, InvoiceStatusHistoryClient, Status, Transition};
 use soroban_sdk::{
-    symbol_short,
     testutils::{Address as _, Ledger as _},
     Address, Env,
 };
@@ -12,7 +12,7 @@ fn appends_and_returns_transitions_in_order() {
     let contract_id = env.register(InvoiceStatusHistory, (admin,));
     let client = InvoiceStatusHistoryClient::new(&env, &contract_id);
     env.mock_all_auths();
-    let invoice = symbol_short!("INV1");
+    let invoice = invoice_key(&env, "INV1");
     env.ledger().set_timestamp(100);
     client.append(&invoice, &Status::Pending, &Status::Paid);
     env.ledger().set_timestamp(101);
