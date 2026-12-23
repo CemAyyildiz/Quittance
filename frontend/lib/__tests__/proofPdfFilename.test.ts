@@ -1,5 +1,12 @@
-import { describe, it, expect } from 'vitest';
-import { buildProofPdfFilename } from '../export';
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('@/lib/api', () => ({
+  invoiceApi: { downloadProofPdf: vi.fn(), createProofLink: vi.fn() },
+  apiAbsoluteUrl: (path: string) => path,
+}));
+
+import { invoiceApi } from '@/lib/api';
+import { buildProofPdfFilename, openInvoicePDF } from '../export';
 
 describe('buildProofPdfFilename', () => {
   const fixture = {
@@ -47,5 +54,21 @@ describe('buildProofPdfFilename', () => {
     });
     expect(name).toContain(fixture.id);
     expect(name).not.toContain(fixture.customerEmail);
+  });
+
+  it('names the server-rendered download with the same convention', async () => {
+    vi.mocked(invoiceApi.downloadProofPdf).mockResolvedValue(new Blob(['%PDF-']));
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    const clicked: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this.download);
+    });
+
+    await openInvoicePDF(fixture as any, { sellerPublicKey: fixture.sellerPublicKey });
+
+    expect(clicked).toEqual([buildProofPdfFilename(fixture)]);
+    expect(clicked[0]).toBe('invoice-proof-INV-2026-0042-2026-01-15.pdf');
+    click.mockRestore();
   });
 });

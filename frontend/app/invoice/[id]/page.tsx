@@ -16,7 +16,7 @@ import StatusHistory, { type StatusHistoryRow } from '@/components/StatusHistory
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
-import { openInvoicePDF } from '@/lib/export';
+import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
@@ -108,10 +108,26 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  const handleDownloadProof = () => {
+  const handleDownloadProof = async () => {
     if (!isSeller) return;
-    openInvoicePDF(invoice);
-    toast.success(t('ui.opening.payment.proof.d46465'));
+    try {
+      await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
+      toast.success(t('ui.payment.proof.downloaded'));
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
+  };
+
+  const handleCopyProofLink = async () => {
+    if (!isSeller) return;
+    try {
+      const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
+      if (await copyToClipboard(url)) {
+        toast.success(t('ui.proof.link.copied', { expiresAt: formatUtc(expiresAt) }));
+      }
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
   };
 
   const handleRefund = async () => {
@@ -406,6 +422,19 @@ export default function InvoiceDetailPage() {
                   >
                     <Download className="w-5 h-5" aria-hidden="true" />
                     {t('ui.download.proof.869ab2')}
+                  </button>
+                )}
+
+                {invoice.status === 'PAID' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={handleCopyProofLink}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                    aria-label={t('ui.copy.proof.link.payer')}
+                    title={t('ui.copy.proof.link.payer.title')}
+                  >
+                    <Copy className="w-5 h-5" aria-hidden="true" />
+                    {t('ui.copy.proof.link.payer')}
                   </button>
                 )}
 

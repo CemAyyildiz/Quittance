@@ -9,7 +9,12 @@ import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 import { Check, Download, ExternalLink, FileText, Mail } from 'lucide-react';
 import AssetLogo from './AssetLogo';
-import { openInvoicePDF, proofPdfCustomerEmail, shareInvoiceByEmail } from '@/lib/export';
+import {
+  openInvoicePDF,
+  proofDownloadErrorMessage,
+  proofPdfCustomerEmail,
+  shareInvoiceByEmail,
+} from '@/lib/export';
 import { toast } from 'sonner';
 import CopyButton from './CopyButton';
 
@@ -50,12 +55,17 @@ export default function PaymentReceipt({
   const canOptInCustomerEmail =
     showPrivateContacts && showProofActions && Boolean(customerEmail);
 
-  const handleDownloadPDF = () => {
+  const handleDownloadPDF = async () => {
     if (!isSellerWallet) return;
-    openInvoicePDF(invoice as any, {
-      includeCustomerEmail: canOptInCustomerEmail && includeEmail,
-    });
-    toast.success(t('ui.opening.payment.proof.d46465'));
+    try {
+      await openInvoicePDF(invoice as any, {
+        sellerPublicKey: invoice.sellerPublicKey,
+        includeCustomerEmail: canOptInCustomerEmail && includeEmail,
+      });
+      toast.success(t('ui.payment.proof.downloaded'));
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
   };
 
   const handleEmailProof = () => {

@@ -182,6 +182,23 @@ export const mockInvoiceApi = {
     return { success: true, data: { invoiceId: _id, digest: '', contractId: null } };
   },
 
+  // Proof PDFs are rendered by the API server; the mock cannot produce one.
+  downloadProofPdf: async (
+    _id: string,
+    _access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
+  ): Promise<Blob> => {
+    await delay(200);
+    throw new Error('Proof PDFs are rendered by the API server; they are not available in mock mode');
+  },
+
+  createProofLink: async (
+    _id: string,
+    _data: { sellerPublicKey?: string; ttlSeconds?: number } = {},
+  ): Promise<{ success: true; data: { token: string; path: string; url?: string; expiresAt: string } }> => {
+    await delay(200);
+    throw new Error('Proof PDFs are rendered by the API server; they are not available in mock mode');
+  },
+
   prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
     await delay(200);
     return { success: true, data: { invoiceId: id, digest, contractId: null } };
