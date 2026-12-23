@@ -24,6 +24,33 @@ export class HorizonUnavailableError extends Error {
   }
 }
 
+/** Horizon rejected a paging cursor because it predates the node's retained history (HTTP 410). */
+export class CursorBeforeHistoryError extends Error {
+  public readonly code = 'BEFORE_HISTORY' as const;
+  public readonly status = 410 as const;
+
+  constructor(
+    public readonly account: string,
+    public readonly cursor: string,
+    cause?: unknown,
+  ) {
+    super(`Cursor ${cursor} for account ${account} is older than Horizon retained history`);
+    this.name = 'CursorBeforeHistoryError';
+    this.cause = cause;
+  }
+}
+
+export function isBeforeHistoryError(error: unknown): boolean {
+  if (error instanceof CursorBeforeHistoryError) return true;
+  if (!error || typeof error !== 'object') return false;
+  const err = error as Record<string, any>;
+  const status = err.response?.status ?? err.status;
+  if (status === 410) return true;
+  const type = String(err.response?.data?.type ?? err.data?.type ?? err.code ?? '');
+  const message = String(err.message ?? '');
+  return /before_history|before history|410/i.test(`${type} ${message}`);
+}
+
 /**
  * Decide whether a set of Horizon balances includes an exact (code, issuer)
  * trustline. Kept pure so the wrong-issuer and missing-line cases are directly
@@ -61,9 +88,15 @@ export function sellerAssetReadinessFromBalances(
 
 export interface PaymentRecord {
   id: string;
+  /** Horizon paging token for cursor resumption. */
+  pagingToken?: string;
+  /** Horizon operation type (e.g. 'payment', 'path_payment_strict_receive', 'create_account'). */
+  type?: string;
   txHash: string;
   from: string;
   to: string;
+  toMuxed?: string;
+  toMuxedId?: string;
   amount: string;
   assetCode: string;
   assetIssuer?: string;
@@ -71,6 +104,85 @@ export interface PaymentRecord {
   memoType?: string;
   ledger: number;
   createdAt: string;
+  /** Whether the parent transaction succeeded on ledger. */
+  successful?: boolean;
+}
+
+export interface PaymentPage {
+  records: PaymentRecord[];
+  /** Paging token of the final record in the Horizon page (even if non-payment operations were filtered or kept). */
+  lastPagingToken?: string;
+  /** True when Horizon returned a full page and more records may exist after `lastPagingToken`. */
+  hasMore: boolean;
+}
+
+export interface PaymentPageOptions {
+  cursor?: string;
+  limit?: number;
+  order?: 'asc' | 'desc';
+}
+
+export interface StreamAccountPaymentsOptions {
+  cursor?: string;
+  onRecord: (record: PaymentRecord) => void | Promise<void>;
+  onError?: (error: Error) => void;
+}
+
+function getEmbeddedTransaction(record: any): Record<string, any> | undefined {
+  if (record && typeof record.transaction === 'object' && record.transaction !== null) {
+    return record.transaction;
+  }
+  if (record?._embedded && typeof record._embedded.transaction === 'object' && record._embedded.transaction !== null) {
+    return record._embedded.transaction;
+  }
+  return undefined;
+}
+
+/**
+ * Convert one raw Horizon payment/operation record (with `join=transactions`)
+ * into a `PaymentRecord` without issuing any secondary Horizon HTTP request.
+ */
+export function mapHorizonPaymentRecord(record: any): PaymentRecord {
+  const embeddedTx = getEmbeddedTransaction(record);
+  const isNative = record.asset_type === 'native';
+  const ledger = Number(
+    embeddedTx?.ledger ??
+    embeddedTx?.ledger_attr ??
+    record.ledger_attr ??
+    record.ledger ??
+    0,
+  );
+  const successful =
+    embeddedTx?.successful !== undefined
+      ? Boolean(embeddedTx.successful)
+      : record.transaction_successful !== undefined
+        ? Boolean(record.transaction_successful)
+        : true;
+
+  return {
+    id: String(record.id ?? ''),
+    pagingToken: record.paging_token ? String(record.paging_token) : undefined,
+    type: record.type ? String(record.type) : undefined,
+    txHash: String(record.transaction_hash ?? embeddedTx?.hash ?? ''),
+    from: String(record.from ?? record.source_account ?? ''),
+    to: String(record.to ?? ''),
+    toMuxed: record.to_muxed ? String(record.to_muxed) : undefined,
+    toMuxedId:
+      record.to_muxed_id !== undefined && record.to_muxed_id !== null
+        ? String(record.to_muxed_id)
+        : undefined,
+    amount: String(record.amount ?? '0'),
+    assetCode: isNative ? 'XLM' : String(record.asset_code ?? 'UNKNOWN'),
+    assetIssuer: isNative ? undefined : (record.asset_issuer ? String(record.asset_issuer) : undefined),
+    memo: embeddedTx?.memo !== undefined && embeddedTx?.memo !== null ? String(embeddedTx.memo) : undefined,
+    memoType:
+      embeddedTx?.memo_type !== undefined && embeddedTx?.memo_type !== null
+        ? String(embeddedTx.memo_type)
+        : undefined,
+    ledger,
+    createdAt: String(record.created_at ?? embeddedTx?.created_at ?? ''),
+    successful,
+  };
 }
 
 /** Result of a short Horizon reachability probe used by /health/detail. */
@@ -233,96 +345,174 @@ class StellarService {
   }
 
   /**
-   * Stream payments for a specific account
+   * Fetch one cursor-paginated page of account payments with parent transactions
+   * embedded (`join=transactions`), avoiding per-record transaction requests.
    */
-  streamPayments(
+  async getPaymentsPage(
     publicKey: string,
-    onPayment: (payment: PaymentRecord) => void,
-    onError?: (error: Error) => void
-  ) {
-    console.log(`🔄 Starting payment stream for account: ${publicKey}`);
+    options: PaymentPageOptions = {},
+  ): Promise<PaymentPage> {
+    const limit = Math.min(Math.max(options.limit ?? 200, 1), 200);
+    const order = options.order ?? 'asc';
+    const cursor = options.cursor;
 
-    const closeHandler = server
+    try {
+      let builder = server
+        .payments()
+        .forAccount(publicKey)
+        .join('transactions')
+        .order(order)
+        .limit(limit);
+
+      if (cursor !== undefined) {
+        builder = builder.cursor(cursor);
+      }
+
+      const response = await builder.call();
+      const rawRecords = Array.isArray(response.records) ? response.records : [];
+      const records = rawRecords.map((raw: any) => mapHorizonPaymentRecord(raw));
+      const lastRaw = rawRecords[rawRecords.length - 1] as any;
+      const lastPagingToken = lastRaw?.paging_token ? String(lastRaw.paging_token) : undefined;
+
+      return {
+        records,
+        lastPagingToken,
+        hasMore: rawRecords.length >= limit,
+      };
+    } catch (error: any) {
+      if (cursor !== undefined && isBeforeHistoryError(error)) {
+        throw new CursorBeforeHistoryError(publicKey, cursor, error);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Derive an initial Horizon paging token for a newly watched account from its
+   * oldest pending invoice's creation time, never from `now`.
+   *
+   * Pages backward in descending order until finding the newest operation at or
+   * before `since` so forward ingestion from that token never misses payments
+   * sent after the invoice was created. Returns `'0'` if no earlier operation
+   * exists in Horizon history.
+   */
+  async findInitialCursor(
+    publicKey: string,
+    since: Date,
+    maxPages: number = 10,
+    pageLimit: number = 200,
+  ): Promise<string> {
+    const sinceMs = since.getTime();
+    let cursor: string | undefined;
+
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      const page = await this.getPaymentsPage(publicKey, {
+        cursor,
+        limit: pageLimit,
+        order: 'desc',
+      });
+
+      if (page.records.length === 0) {
+        return '0';
+      }
+
+      for (const record of page.records) {
+        const recordMs = Date.parse(record.createdAt);
+        if (Number.isFinite(recordMs) && recordMs <= sinceMs && record.pagingToken) {
+          return record.pagingToken;
+        }
+      }
+
+      if (!page.hasMore || !page.lastPagingToken) {
+        return '0';
+      }
+      cursor = page.lastPagingToken;
+    }
+
+    // Account has more than maxPages * pageLimit operations since `since`:
+    // start from the oldest token we reached so we catch up forward safely.
+    return cursor ?? '0';
+  }
+
+  /**
+   * Stream account payments forward from a persisted paging token with parent
+   * transactions embedded (`join=transactions`).
+   */
+  streamAccountPayments(
+    publicKey: string,
+    options: StreamAccountPaymentsOptions,
+  ): () => void {
+    let builder = server
       .payments()
       .forAccount(publicKey)
-      .cursor('now')
-      .stream({
-        onmessage: async (record: any) => {
-          try {
-            if (record.type === 'payment' && record.to === publicKey) {
-              // Get transaction to retrieve memo
-              const transaction = await server.transactions().transaction(record.transaction_hash).call();
+      .join('transactions');
 
-              const payment: PaymentRecord = {
-                id: record.id,
-                txHash: record.transaction_hash,
-                from: record.from,
-                to: record.to,
-                amount: record.amount,
-                assetCode: record.asset_type === 'native' ? 'XLM' : (record.asset_code ?? 'UNKNOWN'),
-                assetIssuer: record.asset_issuer,
-                memo: transaction.memo || undefined,
-                memoType: transaction.memo_type || undefined,
-                ledger: Number(record.ledger ?? 0),
-                createdAt: record.created_at,
-              };
+    if (options.cursor !== undefined) {
+      builder = builder.cursor(options.cursor);
+    }
 
-              console.log('📥 Payment received:', payment);
-              onPayment(payment);
-            }
-          } catch (error: any) {
-            console.error('Error processing payment:', error);
-            if (onError) onError(error);
-          }
-        },
-        onerror: (error: any) => {
-          console.error('❌ Payment stream error:', error);
-          if (onError) onError(error);
-        },
-      });
+    const closeHandler = builder.stream({
+      onmessage: (rawRecord: any) => {
+        try {
+          const payment = mapHorizonPaymentRecord(rawRecord);
+          void Promise.resolve(options.onRecord(payment)).catch((error: any) => {
+            options.onError?.(error instanceof Error ? error : new Error(String(error)));
+          });
+        } catch (error: any) {
+          options.onError?.(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
+      onerror: (error: any) => {
+        const err =
+          options.cursor !== undefined && isBeforeHistoryError(error)
+            ? new CursorBeforeHistoryError(publicKey, options.cursor, error)
+            : error instanceof Error
+              ? error
+              : new Error(String(error ?? 'Payment stream error'));
+        options.onError?.(err);
+      },
+    });
 
     return closeHandler;
   }
 
   /**
-   * Get recent payments for an account
+   * Stream payments for a specific account (legacy helper; prefers embedded transactions).
+   */
+  streamPayments(
+    publicKey: string,
+    onPayment: (payment: PaymentRecord) => void,
+    onError?: (error: Error) => void,
+    cursor: string = 'now',
+  ) {
+    console.log(`🔄 Starting payment stream for account: ${publicKey}`);
+
+    return this.streamAccountPayments(publicKey, {
+      cursor,
+      onRecord: (payment) => {
+        if (payment.type === 'payment' && payment.to === publicKey) {
+          console.log('📥 Payment received:', payment);
+          onPayment(payment);
+        }
+      },
+      onError: (error) => {
+        console.error('❌ Payment stream error:', error);
+        if (onError) onError(error);
+      },
+    });
+  }
+
+  /**
+   * Get recent payments for an account (uses join=transactions to avoid N+1 transaction calls).
    */
   async getRecentPayments(publicKey: string, limit: number = 10): Promise<PaymentRecord[]> {
     try {
-      const payments = await server
-        .payments()
-        .forAccount(publicKey)
-        .order('desc')
-        .limit(limit)
-        .call();
+      const page = await this.getPaymentsPage(publicKey, {
+        limit,
+        order: 'desc',
+      });
 
-      const paymentRecords: PaymentRecord[] = [];
-
-      for (const record of payments.records) {
-        if (record.type === 'payment') {
-          const transaction = await server.transactions().transaction(record.transaction_hash).call();
-
-          paymentRecords.push({
-            id: record.id,
-            txHash: record.transaction_hash,
-            from: record.from,
-            to: record.to,
-            amount: record.amount,
-            assetCode: record.asset_type === 'native' ? 'XLM' : (record.asset_code ?? 'UNKNOWN'),
-            assetIssuer: record.asset_issuer,
-            memo: transaction.memo || undefined,
-            memoType: transaction.memo_type || undefined,
-            ledger: Number(
-              (record as unknown as { ledger_attr?: unknown }).ledger_attr ??
-              (record as unknown as { ledger?: unknown }).ledger ??
-              0
-            ),
-            createdAt: record.created_at,
-          });
-        }
-      }
-
-      return paymentRecords;
+      return page.records.filter((record) => record.type === 'payment');
     } catch (error: any) {
       console.error('Error fetching recent payments:', error);
       throw new Error(`Failed to fetch payments: ${error.message}`);

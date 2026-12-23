@@ -4,6 +4,11 @@
 import memoryStorage from './memory-storage';
 import type { StatusEvent, StatusEventStatus } from './memory-storage';
 import postgresStorage from './postgres-storage';
+import {
+  memoryIngestCursorStore,
+  postgresIngestCursorStore,
+  type IngestCursorStore,
+} from './ingest-cursor-store';
 import { pool } from '../config/database';
 
 export interface InvoiceStore {
@@ -53,6 +58,7 @@ export interface InvoiceStore {
 }
 
 let storageInstance: InvoiceStore | null = null;
+let cursorStoreInstance: IngestCursorStore | null = null;
 
 /**
  * Get the appropriate storage implementation
@@ -90,8 +96,27 @@ export async function getStorage(): Promise<InvoiceStore> {
 }
 
 /**
+ * Get the cursor store matching the active persistence backend
+ * (Postgres `ingest_cursors` when DATABASE_URL is set, in-memory otherwise).
+ */
+export async function getIngestCursorStore(): Promise<IngestCursorStore> {
+  if (cursorStoreInstance) {
+    return cursorStoreInstance;
+  }
+
+  // Ensure the active storage backend (and Postgres connectivity) is validated first.
+  const storage = await getStorage();
+  cursorStoreInstance =
+    storage === postgresStorage
+      ? postgresIngestCursorStore
+      : memoryIngestCursorStore;
+  return cursorStoreInstance;
+}
+
+/**
  * Reset storage instance (for testing)
  */
 export function resetStorage() {
   storageInstance = null;
+  cursorStoreInstance = null;
 }

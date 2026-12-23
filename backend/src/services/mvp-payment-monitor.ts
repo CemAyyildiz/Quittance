@@ -1,110 +1,82 @@
-import { assertInvoiceSettleable, runExpirySweep } from '../utils/invoice-expiry';
-import { verifyInvoicePayment } from '../utils/verify-invoice-payment';
-import { amountsMatch } from '../utils/amount-compare';
-import type { PaymentRecord } from './stellar.service';
+import {
+  DEFAULT_POLL_INTERVAL_MS,
+  PaymentIngester,
+  registerActivePaymentIngester,
+  type PaymentIngesterFeed,
+  type PaymentIngesterOptions,
+  type PaymentIngesterStore,
+} from './payment-ingester';
+import { getIngestCursorStore } from '../storage/storage-factory';
+import {
+  MemoryIngestCursorStore,
+  type IngestCursorStore,
+} from '../storage/ingest-cursor-store';
 
-export interface MvpPaymentStore {
-  markExpiredInvoices(): Promise<number> | number;
-  getPendingInvoices(): any[];
-  getInvoiceByTxHash(txHash: string): Promise<any | null> | any | null;
-  markAsPaid(
-    invoiceId: string,
-    txHash: string,
-    payerPublicKey: string,
-    ledgerSeq?: number,
-    paidAt?: Date,
-  ): Promise<any>;
-}
+export type MvpPaymentStore = PaymentIngesterStore;
+export type MvpPaymentFeed = PaymentIngesterFeed;
 
-export interface MvpPaymentFeed {
-  getRecentPayments(publicKey: string, limit?: number): Promise<PaymentRecord[]>;
-}
-
-export const MVP_PAYMENT_POLL_INTERVAL_MS = 5_000;
+export const MVP_PAYMENT_POLL_INTERVAL_MS = DEFAULT_POLL_INTERVAL_MS;
 
 export async function runMvpPaymentMonitorPass(
   store: MvpPaymentStore,
   feed: MvpPaymentFeed,
   now: number = Date.now(),
   limit: number = 50,
+  cursorStore?: IngestCursorStore,
 ): Promise<void> {
-  await runExpirySweep(store);
-
-  const pending = store.getPendingInvoices();
-  const sellers = new Map<string, any[]>();
-  for (const invoice of pending) {
-    const settleable = assertInvoiceSettleable(invoice, now);
-    if (!settleable.ok) continue;
-    const invoices = sellers.get(invoice.sellerPublicKey) ?? [];
-    invoices.push(invoice);
-    sellers.set(invoice.sellerPublicKey, invoices);
-  }
-
-  for (const [sellerPublicKey, invoices] of sellers) {
-    let payments: PaymentRecord[];
-    try {
-      payments = await feed.getRecentPayments(sellerPublicKey, limit);
-    } catch (error) {
-      console.error(`Horizon payment poll failed for seller ${sellerPublicKey}:`, error);
-      continue;
-    }
-
-    for (const payment of payments) {
-      if (payment.to !== sellerPublicKey) continue;
-
-      for (const invoice of invoices) {
-        if (invoice.status !== 'PENDING') continue;
-        if (!assertInvoiceSettleable(invoice, now).ok) continue;
-        if (await store.getInvoiceByTxHash(payment.txHash)) continue;
-        if (!amountsMatch(payment.amount, invoice.amount)) continue;
-
-        const result = verifyInvoicePayment({
-          txMemo: payment.memo,
-          // Horizon always reports a memo type; a record without one cannot
-          // prove its memo is text, so it is treated as no memo at all.
-          txMemoType: payment.memoType ?? 'none',
-          invoiceMemo: invoice.memo,
-          paymentTo: payment.to,
-          invoiceSellerPublicKey: invoice.sellerPublicKey,
-          paymentSource: payment.from,
-          paymentAmount: payment.amount,
-          invoiceAmount: invoice.amount,
-          paymentAsset: payment.assetCode,
-          invoiceAssetCode: invoice.assetCode,
-          paymentAssetIssuer: payment.assetIssuer,
-          invoiceAssetIssuer: invoice.assetIssuer,
-          paymentIsNative: payment.assetCode === 'XLM' && !payment.assetIssuer,
-        });
-
-        if (!result.ok) continue;
-        if (!Number.isFinite(payment.ledger) || payment.ledger <= 0) continue;
-
-        await store.markAsPaid(
-          invoice.id,
-          payment.txHash,
-          payment.from,
-          payment.ledger,
-          payment.createdAt ? new Date(payment.createdAt) : undefined,
-        );
-        console.log('Payment auto-confirmed:', {
-          invoiceId: invoice.id,
-          txHash: payment.txHash,
-          payerPublicKey: payment.from,
-        });
-      }
-    }
-  }
+  const ingester = new PaymentIngester(store, feed, {
+    cursorStore: cursorStore ?? new MemoryIngestCursorStore(),
+    pageLimit: limit,
+    enableStreaming: false,
+    now: () => now,
+  });
+  await ingester.runPass(now);
 }
 
+/**
+ * Start the cursor-based payment ingester for the MVP server.
+ *
+ * Keeps the single `startMvpPaymentMonitor(invoiceService, stellarService)`
+ * entry point in `backend/src/server-mvp.ts` while delegating all ingestion,
+ * cursor persistence, live streaming, and fallback polling to `PaymentIngester`.
+ */
 export function startMvpPaymentMonitor(
   store: MvpPaymentStore,
   feed: MvpPaymentFeed,
   intervalMs: number = MVP_PAYMENT_POLL_INTERVAL_MS,
+  options: Omit<PaymentIngesterOptions, 'pollIntervalMs'> = {},
 ): () => void {
-  void runMvpPaymentMonitorPass(store, feed);
-  const timer = setInterval(() => {
-    void runMvpPaymentMonitorPass(store, feed);
-  }, intervalMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  let ingester: PaymentIngester | null = null;
+  let stopped = false;
+
+  const startWithStore = (cursorStore: IngestCursorStore) => {
+    if (stopped) return;
+    ingester = new PaymentIngester(store, feed, {
+      ...options,
+      cursorStore,
+      pollIntervalMs: intervalMs,
+    });
+    registerActivePaymentIngester(ingester);
+    ingester.start();
+  };
+
+  if (options.cursorStore) {
+    startWithStore(options.cursorStore);
+  } else {
+    void getIngestCursorStore()
+      .then((cursorStore) => startWithStore(cursorStore))
+      .catch((error) => {
+        console.error('Failed to initialize ingest cursor store, falling back to memory:', error);
+        startWithStore(new MemoryIngestCursorStore());
+      });
+  }
+
+  return () => {
+    stopped = true;
+    if (ingester) {
+      ingester.stop();
+      registerActivePaymentIngester(null);
+      ingester = null;
+    }
+  };
 }

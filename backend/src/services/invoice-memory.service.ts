@@ -16,6 +16,7 @@ import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
+import { notifyPaymentIngester } from './payment-ingester';
 
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave
@@ -112,6 +113,7 @@ class InvoiceMemoryService {
     });
 
     console.log('✅ Invoice created:', invoice.id);
+    notifyPaymentIngester();
     return invoice;
   }
 
@@ -201,6 +203,7 @@ class InvoiceMemoryService {
     console.log('✅ Invoice marked as paid:', invoiceId);
 
     queueInvoicePaidWebhook(invoice);
+    notifyPaymentIngester();
 
     return invoice;
   }
@@ -218,6 +221,7 @@ class InvoiceMemoryService {
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
       queueInvoicePaidWebhook(invoice);
+      notifyPaymentIngester();
     }
     return invoice;
   }
@@ -360,7 +364,9 @@ class InvoiceMemoryService {
       });
     }
 
-    return storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    const updated = await storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    notifyPaymentIngester();
+    return updated;
   }
 
   /** Mark a pending invoice as uncollectible for its owning seller. */
@@ -380,7 +386,9 @@ class InvoiceMemoryService {
       });
     }
 
-    return storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    const updated = await storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    notifyPaymentIngester();
+    return updated;
   }
 
   /**
@@ -420,6 +428,7 @@ class InvoiceMemoryService {
 
     const updated = await storage.updateInvoice(invoiceId, updates);
     console.log('✅ Invoice expiry extended:', invoiceId);
+    notifyPaymentIngester();
     return updated;
   }
 
@@ -548,7 +557,11 @@ class InvoiceMemoryService {
    */
   async markExpiredInvoices(): Promise<number> {
     const storage = await getStorage();
-    return storage.markExpiredInvoices();
+    const count = await storage.markExpiredInvoices();
+    if (count > 0) {
+      notifyPaymentIngester();
+    }
+    return count;
   }
 
   /**

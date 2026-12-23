@@ -68,6 +68,13 @@ CREATE TABLE IF NOT EXISTS payment_events (
   created_at TIMESTAMP DEFAULT NOW()
 );
 
+-- Persisted Horizon paging tokens per watched seller account
+CREATE TABLE IF NOT EXISTS ingest_cursors (
+  account VARCHAR(56) PRIMARY KEY,
+  paging_token VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_invoices_seller ON invoices(seller_public_key);
 CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
