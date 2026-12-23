@@ -3,8 +3,9 @@
 import { FormEvent, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { getPublicConfig } from '@/lib/config';
 
-const FEEDBACK_EMAIL = process.env.NEXT_PUBLIC_FEEDBACK_EMAIL?.trim();
+const FEEDBACK_EMAIL = getPublicConfig().feedbackEmail || undefined;
 const GITHUB_FEEDBACK_URL =
   'https://github.com/CemAyyildiz/Quittance/issues/new?labels=feedback&title=User%20feedback';
 

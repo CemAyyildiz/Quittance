@@ -3,6 +3,7 @@ import { Instrument_Serif } from 'next/font/google';
 import { GeistSans } from 'geist/font/sans';
 import { Analytics } from '@vercel/analytics/react';
 import { Toaster } from 'sonner';
+import PreviewBanner from '@/components/PreviewBanner';
 import './globals.css';
 
 const instrumentSerif = Instrument_Serif({
@@ -34,6 +35,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${GeistSans.variable} ${instrumentSerif.variable}`}>
       <body className={`${GeistSans.className} antialiased`}>
+        <PreviewBanner />
         <Toaster position="top-right" richColors />
         {children}
         <Analytics />
