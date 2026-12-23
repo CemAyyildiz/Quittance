@@ -181,7 +181,7 @@ describe('PaymentPage SEP-7 handoff', () => {
     renderWithTestCache(<PaymentPage />);
 
     const openControl = await screen.findByRole('link', {
-      name: /open sep-7 payment uri/i,
+      name: /open in stellar wallet/i,
     });
 
     expect(openControl).toHaveAttribute(
@@ -209,7 +209,7 @@ describe('PaymentPage SEP-7 handoff', () => {
     renderWithTestCache(<PaymentPage />);
 
     const openControl = await screen.findByRole('link', {
-      name: /open sep-7 payment uri/i,
+      name: /open in stellar wallet/i,
     });
     expect(openControl.getAttribute('href')).toContain(`destination=${muxed}`);
     expect(screen.getByText(muxed)).toBeInTheDocument();
@@ -220,7 +220,7 @@ describe('PaymentPage SEP-7 handoff', () => {
     renderWithTestCache(<PaymentPage />);
 
     const openControl = await screen.findByRole('link', {
-      name: /open sep-7 payment uri/i,
+      name: /open in stellar wallet/i,
     });
 
     expect(openControl).toHaveAttribute(

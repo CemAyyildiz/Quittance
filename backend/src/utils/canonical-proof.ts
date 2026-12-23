@@ -19,6 +19,7 @@ import { createHash } from 'crypto';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 
 import { NETWORK_PASSPHRASE } from '../config/stellar';
+import { getConfig } from '../config/env';
 import { amountToStroops } from './amount-compare';
 
 /** Explicit scheme identifier published wherever the receipt digest appears. */
@@ -374,6 +375,5 @@ export function canonicalDigestMatches(
 
 /** Configured Soroban contract id the seller calls to write the anchor. */
 export function getAnchorContractId(): string | undefined {
-  const id = process.env.RECEIPT_ANCHOR_CONTRACT_ID || process.env.ANCHOR_CONTRACT_ID;
-  return id && id.trim() !== '' ? id.trim() : undefined;
+  return getConfig().anchorContractId;
 }

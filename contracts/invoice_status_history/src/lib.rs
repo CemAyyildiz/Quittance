@@ -7,10 +7,10 @@ mod types;
 
 pub use types::{Error, Status, Transition};
 
-use soroban_sdk::{contract, contractimpl, Address, Env, Symbol, Vec};
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env, Vec};
 use types::DataKey;
 
-/// Records an authorized audit trail, separately for each invoice ID.
+/// Records an authorized audit trail, separately for each invoice key.
 #[contract]
 pub struct InvoiceStatusHistory;
 
@@ -26,7 +26,12 @@ impl InvoiceStatusHistory {
     /// The configured writer must authorize the call. The first entry may
     /// start at any status; later entries must continue from the last `to`.
     /// This log does not impose invoice lifecycle rules on the caller.
-    pub fn append(env: Env, invoice_id: Symbol, from: Status, to: Status) -> Result<(), Error> {
+    pub fn append(
+        env: Env,
+        invoice_key: BytesN<32>,
+        from: Status,
+        to: Status,
+    ) -> Result<(), Error> {
         let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
         admin.require_auth();
 
@@ -34,7 +39,7 @@ impl InvoiceStatusHistory {
             return Err(Error::UnchangedStatus);
         }
 
-        let history = storage::load(&env, &invoice_id);
+        let history = storage::load(&env, &invoice_key);
         if !history.is_empty() && history.get(history.len() - 1).unwrap().to != from {
             return Err(Error::DisconnectedTransition);
         }
@@ -44,13 +49,13 @@ impl InvoiceStatusHistory {
             to,
             at: env.ledger().timestamp(),
         };
-        storage::append(&env, &invoice_id, entry, history);
+        storage::append(&env, &invoice_key, entry, history);
         Ok(())
     }
 
     /// Return the complete stored history in append order, or an empty vector.
-    pub fn history_of(env: Env, invoice_id: Symbol) -> Vec<Transition> {
-        storage::load(&env, &invoice_id)
+    pub fn history_of(env: Env, invoice_key: BytesN<32>) -> Vec<Transition> {
+        storage::load(&env, &invoice_key)
     }
 }
 

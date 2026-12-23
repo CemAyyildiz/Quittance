@@ -11,6 +11,8 @@
  * `InvoiceMemoryService.createInvoiceBatch`, not here.
  */
 
+import { getConfig } from '../config/env';
+
 export type BatchGuardErrorCode =
   | 'EmptyBatch'
   | 'CountExceeded'
@@ -86,29 +88,23 @@ const MAX_AMOUNT_UNITS = 1_000_000_000n;
 const STROOPS_PER_UNIT = 10_000_000n;
 
 /**
- * Batch limits from the environment, read per request so operators (and
- * tests) can change them without a rebuild:
+ * Batch limits from the typed config (#1318/#1266):
  * - `INVOICE_BATCH_MAX_COUNT` (default 100)
  * - `INVOICE_BATCH_MAX_TOTAL_STROOPS` (default: maxCount × the per-invoice
- *   amount cap, i.e. no extra total limit unless an operator sets one)
+ *   amount cap, i.e. no extra total limit unless an operator sets one;
+ *   a non-numeric value falls back to that default rather than disabling
+ *   the limit)
  * - `INVOICE_BATCH_MAX_BODY_BYTES` (default 512 KiB)
- *
- * Invalid values fall back to the defaults rather than disabling a limit.
  */
-export function batchConfigFromEnv(env: NodeJS.ProcessEnv = process.env): BatchConfig {
-  const parsedCount = Number(env.INVOICE_BATCH_MAX_COUNT);
-  const maxCount =
-    Number.isInteger(parsedCount) && parsedCount > 0 ? parsedCount : DEFAULT_BATCH_MAX_COUNT;
+export function batchConfigFromEnv(): BatchConfig {
+  const config = getConfig();
+  const maxCount = config.invoiceBatchMaxCount;
 
   let maxTotalStroops = BigInt(maxCount) * MAX_AMOUNT_UNITS * STROOPS_PER_UNIT;
-  const rawTotal = env.INVOICE_BATCH_MAX_TOTAL_STROOPS;
+  const rawTotal = config.invoiceBatchMaxTotalStroops;
   if (rawTotal !== undefined && /^\d+$/.test(rawTotal.trim())) {
     maxTotalStroops = BigInt(rawTotal.trim());
   }
 
-  const parsedBytes = Number(env.INVOICE_BATCH_MAX_BODY_BYTES);
-  const maxBodyBytes =
-    Number.isInteger(parsedBytes) && parsedBytes > 0 ? parsedBytes : 512 * 1024;
-
-  return { maxCount, maxTotalStroops, maxBodyBytes };
+  return { maxCount, maxTotalStroops, maxBodyBytes: config.invoiceBatchMaxBodyBytes };
 }

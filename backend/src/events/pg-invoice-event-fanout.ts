@@ -20,6 +20,7 @@
 import { Client, type Notification } from 'pg';
 import type { InvoiceEvent, InvoiceEventBus, InvoiceEventType, InvoiceLike } from './invoice-event-bus';
 import { INVOICE_EVENT_TYPES } from './invoice-event-bus';
+import logger, { errorFields } from '../utils/log';
 
 export const INVOICE_EVENT_CHANNEL = 'quittance_invoice_events';
 
@@ -89,7 +90,7 @@ export function startPgInvoiceEventFanout(deps: PgFanoutDeps): () => Promise<voi
   bus.setRemotePublisher((event) => {
     deps
       .notify('SELECT pg_notify($1, $2)', [channel, encodeFanoutMessage(event)])
-      .catch((error) => console.error('Invoice event NOTIFY failed:', error));
+      .catch((error) => logger.error('Invoice event NOTIFY failed', errorFields(error)));
   });
 
   const onNotification = (notification: Notification) => {
@@ -102,7 +103,7 @@ export function startPgInvoiceEventFanout(deps: PgFanoutDeps): () => Promise<voi
         if (!invoice || stopped) return;
         bus.publish(message.type, invoice, { origin: message.origin, at: new Date(message.at) });
       })
-      .catch((error) => console.error('Invoice event fan-in failed:', error));
+      .catch((error) => logger.error('Invoice event fan-in failed', errorFields(error)));
   };
 
   const scheduleReconnect = () => {
@@ -122,7 +123,7 @@ export function startPgInvoiceEventFanout(deps: PgFanoutDeps): () => Promise<voi
       : new Client({ connectionString: deps.connectionString, ssl: deps.ssl });
     client = next;
     const lost = (error?: unknown) => {
-      if (error) console.error('Invoice event LISTEN connection lost:', error);
+      if (error) logger.error('Invoice event LISTEN connection lost', errorFields(error));
       next.removeAllListeners();
       if (client === next) client = null;
       void next.end().catch(() => undefined);

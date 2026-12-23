@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useRef, useState } from 'react';
 import { invoiceApi } from '@/lib/api';
 import { toast } from 'sonner';
@@ -359,7 +361,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
 
     if (!userWallet) {
       setSubmitError('Connect your wallet first');
-      toast.error('Connect your wallet first');
+      toast.error(t('ui.connect.your.wallet.first.2a6654'));
       return;
     }
 
@@ -466,10 +468,10 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         setRememberedAssetCode(chosenAsset.code);
       } catch (error) {
         console.warn('Could not remember invoice asset:', error);
-        toast.warning('Invoice created, but this asset could not be remembered in this browser');
+        toast.warning(t('ui.invoice.created.but.this.asset.could.not.be.reme.8960ee'));
       }
 
-      toast.success('Invoice created');
+      toast.success(t('ui.invoice.created.d0a024'));
       onSuccess?.(result.data);
       try {
         if (typeof window !== 'undefined' && userWallet) {
@@ -510,7 +512,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
 
   const clearRememberedAsset = () => {
     if (!discardRememberedAsset()) {
-      toast.error('Could not clear the remembered asset from this browser');
+      toast.error(t('ui.could.not.clear.the.remembered.asset.from.this.b.345425'));
       return;
     }
     setRememberedAssetCode(null);
@@ -526,7 +528,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
       )}
       {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
       <div>
-        <label className="label" htmlFor="invoice-amount">Invoice Amount *</label>
+        <label className="label" htmlFor="invoice-amount">{t('ui.invoice.amount.000471')}</label>
         <div className="flex gap-3 flex-col sm:flex-row sm:items-end">
           <input
             id="invoice-amount"
@@ -543,12 +545,12 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
             aria-describedby={amountError ? amountErrorId : undefined}
           />
           <div className="relative">
-            <label className="label" htmlFor="invoice-asset">Asset</label>
+            <label className="label" htmlFor="invoice-asset">{t('ui.asset.4426af')}</label>
             <select
               id="invoice-asset"
               value={assetCode}
               onChange={(e) => setAssetCode(e.target.value)}
-              className="input w-full sm:w-40 text-sm font-semibold pl-12 pr-3 appearance-none cursor-pointer"
+              className="input w-full sm:w-40 text-sm font-semibold ps-12 pe-3 appearance-none cursor-pointer"
             >
               {STELLAR_ASSETS.map((asset) => (
                 <option key={asset.code} value={asset.code}>
@@ -565,7 +567,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
                 onClick={clearRememberedAsset}
                 className="mt-1 block text-xs text-cyan-700 underline underline-offset-2"
               >
-                Clear remembered asset
+                {t('ui.clear.remembered.asset.346c05')}
               </button>
             )}
           </div>
@@ -578,9 +580,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         {selectedAsset?.issuer && (
           <div className="text-xs text-gray-500 mt-2 break-all">
             <p>
-              {selectedAsset.code} payments require a {selectedAsset.code} trustline in the
-              payer&apos;s Freighter wallet (testnet issuer {selectedAsset.issuer}). XLM needs no
-              setup.
+              {t('invoiceForm.trustlineNote', { code: selectedAsset.code, issuer: selectedAsset.issuer })}
             </p>
             {trustlineWarning && (
               <p className="text-amber-600 font-semibold mt-1">{trustlineWarning}</p>
@@ -601,7 +601,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
                 onChange={(e) => setAcknowledgedWarning(e.target.checked)}
                 aria-label={`I understand the seller has no ${assetCode} trustline`}
               />
-              <span>I understand and want to create the invoice anyway (or add the trustline first).</span>
+              <span>{t('ui.i.understand.and.want.to.create.the.invoice.anyw.000e41')}</span>
             </label>
           </div>
         )}
@@ -609,13 +609,13 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
 
       <div>
         <label className="label" htmlFor="seller-muxed-address">
-          Muxed payment address (optional)
+          {t('ui.muxed.payment.address.optional.e6bc12')}
         </label>
         <input
           id="seller-muxed-address"
           type="text"
           className={`input text-sm ${muxedAddressError ? 'border-red-500' : ''}`}
-          placeholder="M... address for this invoice"
+          placeholder={t('ui.m.address.for.this.invoice.5a86b5')}
           value={muxedAddress}
           onChange={(e) => {
             setMuxedAddress(e.target.value);
@@ -630,16 +630,16 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
           </p>
         )}
         <p className="text-xs text-gray-500 mt-1">
-          The payment address must belong to your connected wallet.
+          {t('ui.the.payment.address.must.belong.to.your.connecte.b5fdf2')}
         </p>
       </div>
 
       <div>
-        <label className="label" htmlFor="invoice-description">Description</label>
+        <label className="label" htmlFor="invoice-description">{t('ui.description.55f8eb')}</label>
         <textarea
           id="invoice-description"
           className="input min-h-[80px] resize-none text-sm"
-          placeholder="What is this invoice for?"
+          placeholder={t('ui.what.is.this.invoice.for.a3f231')}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           maxLength={500}
@@ -648,14 +648,14 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
 
       <div>
         <label className="label" htmlFor="invoice-memo">
-          Memo (optional)
+          {t('ui.memo.optional.40c6ae')}
         </label>
         <input
           id="invoice-memo"
           ref={memoInput}
           type="text"
           className={`input text-sm ${memoTooLong ? 'border-red-500' : ''}`}
-          placeholder="Payment reference, e.g. INV-2026"
+          placeholder={t('ui.payment.reference.e.g.inv.2026.3a0580')}
           value={memo}
           onChange={(e) => setMemo(e.target.value)}
           aria-invalid={memoTooLong}
@@ -678,13 +678,13 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
 
       <div>
         <label className="label" htmlFor="invoice-seller-name">
-          Your display name (optional)
+          {t('ui.your.display.name.optional.7d6f47')}
         </label>
         <input
           id="invoice-seller-name"
           type="text"
           className="input text-sm"
-          placeholder="Your name or business"
+          placeholder={t('ui.your.name.or.business.2f5c0f')}
           value={sellerName}
           onChange={(e) => setSellerName(e.target.value)}
           maxLength={80}
@@ -693,7 +693,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
 
       <div>
         <label className="label" htmlFor="invoice-expiry">
-          Expiry (optional)
+          {t('ui.expiry.optional.728bac')}
         </label>
         <input
           id="invoice-expiry"
@@ -710,18 +710,18 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
           </p>
         ) : (
           <p id="expiry-hint" className="text-xs text-gray-500 mt-1">
-            Must be in the future. Leave empty to use the seven-day default.
+            {t('ui.must.be.in.the.future.leave.empty.to.use.the.sev.33b61f')}
           </p>
         )}
       </div>
 
       <div>
-        <label className="label" htmlFor="invoice-client-name">Client name (optional)</label>
+        <label className="label" htmlFor="invoice-client-name">{t('ui.client.name.optional.5d9fa3')}</label>
         <input
           id="invoice-client-name"
           type="text"
           className="input text-sm"
-          placeholder="Client or company name"
+          placeholder={t('ui.client.or.company.name.72b53d')}
           value={customerName}
           onChange={(e) => setCustomerName(e.target.value)}
           maxLength={80}
@@ -729,13 +729,13 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
       </div>
 
       <div>
-        <label className="label" htmlFor="invoice-client-email">Client email (optional)</label>
+        <label className="label" htmlFor="invoice-client-email">{t('ui.client.email.optional.b3d576')}</label>
         <input
           id="invoice-client-email"
           ref={emailInput}
           type="email"
           className={`input text-sm ${emailError ? 'border-red-500' : ''}`}
-          placeholder="client@example.com — for sending the invoice"
+          placeholder={t('ui.client.example.com.for.sending.the.invoice.ac9429')}
           value={customerEmail}
           onChange={(e) => handleEmailChange(e.target.value)}
           maxLength={255}
@@ -748,7 +748,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
           </p>
         ) : (
           <p className="text-xs text-gray-500 mt-1">
-            Used only to send the invoice or payment proof. Not required to create an invoice.
+            {t('ui.used.only.to.send.the.invoice.or.payment.proof.n.de9327')}
           </p>
         )}
       </div>
@@ -762,7 +762,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         {loading ? (
           <>
             <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-            Creating...
+            {t('ui.creating.28ea76')}
           </>
         ) : (
           'Create Invoice'

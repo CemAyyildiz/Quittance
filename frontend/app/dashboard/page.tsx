@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
@@ -126,7 +128,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (listQuery.error && !listQuery.data) {
-      toast.error('Failed to load data');
+      toast.error(t('ui.failed.to.load.data.220884'));
     }
   }, [listQuery.error, listQuery.data]);
 
@@ -239,7 +241,7 @@ export default function DashboardPage() {
       }
     } catch (error) {
       console.error('Invoice CSV export failed:', error);
-      toast.error('Failed to export invoices');
+      toast.error(t('ui.failed.to.export.invoices.9c6e56'));
     } finally {
       setExporting(null);
       setIncludeCustomerEmailInCsv(false);
@@ -283,7 +285,7 @@ export default function DashboardPage() {
       URL.revokeObjectURL(url);
       toast.success(`Backed up ${backup.length} invoices`);
     } catch {
-      toast.error('Failed to export invoice backup');
+      toast.error(t('ui.failed.to.export.invoice.backup.6b9e2a'));
     } finally {
       setExporting(null);
     }
@@ -312,11 +314,11 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-logo-pattern relative">
       <div className="accent-blob accent-blob-1"></div>
       <div className="accent-blob accent-blob-2"></div>
-      <header className="fixed top-0 left-0 right-0 z-50 premium-header border-b border-gray-200">
+      <header className="fixed top-0 start-0 end-0 z-50 premium-header border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link href="/" className="font-display text-xl tracking-tight text-[var(--ink)] hover:opacity-80 transition-opacity">
-              Quittance
+              {t('ui.quittance.4488b8')}
             </Link>
             <NetworkBadge />
           </div>
@@ -327,12 +329,18 @@ export default function DashboardPage() {
               <UserProfile userWallet={publicKey} />
             )}
             <Link
+              href="/recurring"
+              className="btn btn-outline hidden sm:inline-flex items-center gap-2"
+            >
+              {t('recurring.nav')}
+            </Link>
+            <Link
               href="/"
               className="btn btn-primary flex items-center gap-2"
-              aria-label="New Invoice"
+              aria-label={t('ui.new.invoice.878bae')}
             >
               <Plus className="w-5 h-5" aria-hidden="true" />
-              <span className="hidden sm:inline">New Invoice</span>
+              <span className="hidden sm:inline">{t('ui.new.invoice.878bae')}</span>
             </Link>
           </div>
         </div>
@@ -351,9 +359,9 @@ export default function DashboardPage() {
         ) : !connected || !publicKey ? (
           <div className="card text-center py-16 max-w-lg mx-auto">
             <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">Connect your wallet</h2>
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">{t('ui.connect.your.wallet.3fc6ec')}</h2>
             <p className="text-gray-600 mb-6">
-              Dashboard shows only invoices for your connected Freighter wallet.
+              {t('ui.dashboard.shows.only.invoices.for.your.connected.fc0373')}
             </p>
             <div className="flex justify-center">
               <WalletConnect />
@@ -372,7 +380,7 @@ export default function DashboardPage() {
                   : 'text-gray-600 hover:bg-gray-100'
               }`}
             >
-              Invoices
+              {t('ui.invoices.35f8f3')}
             </button>
             <button
               onClick={() => setViewMode('transactions')}
@@ -383,7 +391,7 @@ export default function DashboardPage() {
                   : 'text-gray-600 hover:bg-gray-100'
               }`}
             >
-              Transactions
+              {t('ui.transactions.1e3281')}
             </button>
           </div>
         )}
@@ -404,7 +412,7 @@ export default function DashboardPage() {
                   <FileText className="w-6 h-6 text-blue-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-gray-600">Total Invoices</p>
+                  <p className="text-sm text-gray-600">{t('ui.total.invoices.af62f0')}</p>
                   <p className="text-2xl font-bold text-gray-900">
                     {stats.total_invoices || 0}
                   </p>
@@ -418,7 +426,7 @@ export default function DashboardPage() {
                   <TrendingUp className="w-6 h-6 text-green-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-gray-600">Paid</p>
+                  <p className="text-sm text-gray-600">{t('ui.paid.dc9d45')}</p>
                   <p className="text-2xl font-bold text-gray-900">
                     {stats.paid_invoices || 0}
                   </p>
@@ -432,7 +440,7 @@ export default function DashboardPage() {
                   <FileText className="w-6 h-6 text-yellow-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-gray-600">Pending</p>
+                  <p className="text-sm text-gray-600">{t('ui.pending.96f608')}</p>
                   <p className="text-2xl font-bold text-gray-900">
                     {stats.pending_invoices || 0}
                   </p>
@@ -446,7 +454,7 @@ export default function DashboardPage() {
                   <DollarSign className="w-6 h-6 text-cyan-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-gray-600">Revenue</p>
+                  <p className="text-sm text-gray-600">{t('ui.revenue.35cf82')}</p>
                   <p className="text-2xl font-bold text-gray-900">
                     {Number(stats.total_revenue || 0).toFixed(2)}
                   </p>
@@ -463,19 +471,19 @@ export default function DashboardPage() {
 
             <div className="flex gap-3 mb-4">
               <div className="card flex-1 mb-0">
-                <label htmlFor="invoice-search" className="label">Search invoices</label>
+                <label htmlFor="invoice-search" className="label">{t('ui.search.invoices.0e6f44')}</label>
                 <input
                   id="invoice-search"
                   type="text"
-                  placeholder="Search invoices..."
-                  aria-label="Search invoices"
+                  placeholder={t('ui.search.invoices.6ff16b')}
+                  aria-label={t('ui.search.invoices.0e6f44')}
                   className="input w-full"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                 />
                 {searchInput.trim().length === 1 && (
                   <p className="text-xs text-gray-500 mt-1">
-                    Type at least 2 characters to search.
+                    {t('ui.type.at.least.2.characters.to.search.10e629')}
                   </p>
                 )}
               </div>
@@ -486,15 +494,15 @@ export default function DashboardPage() {
                   onChange={(event) => setIncludeCustomerEmailInCsv(event.target.checked)}
                   disabled={exporting !== null}
                 />
-                Include customer emails in this CSV
+                {t('dashboard.includeCustomerEmailsCsv')}
               </label>
               <button
                 type="button"
                 onClick={() => void handleExportCSV('paid')}
                 disabled={exporting !== null}
                 className="btn btn-primary flex items-center gap-2 whitespace-nowrap"
-                title="Export paid invoices"
-                aria-label="Export paid CSV"
+                title={t('ui.export.paid.invoices.5b858d')}
+                aria-label={t('ui.export.paid.csv.6aca69')}
               >
                 <Download className="w-5 h-5" aria-hidden="true" />
                 <span className="hidden sm:inline">{exporting === 'paid' ? 'Exporting…' : 'Export Paid CSV'}</span>
@@ -504,8 +512,8 @@ export default function DashboardPage() {
                 onClick={() => void handleExportCSV('all')}
                 disabled={exporting !== null}
                 className="btn btn-outline flex items-center gap-2 whitespace-nowrap"
-                title="Export all invoices"
-                aria-label="Export all CSV"
+                title={t('ui.export.all.invoices.ff5a5d')}
+                aria-label={t('ui.export.all.csv.5ee32a')}
               >
                 <Download className="w-5 h-5" aria-hidden="true" />
                 <span className="hidden sm:inline">{exporting === 'all' ? 'Exporting…' : 'Export All CSV'}</span>
@@ -522,7 +530,7 @@ export default function DashboardPage() {
                 ref={importInput}
                 type="file"
                 accept=".json,application/json"
-                aria-label="Import invoice JSON backup"
+                aria-label={t('ui.import.invoice.json.backup.1a8eea')}
                 disabled={importing}
                 onChange={(event) => handleImportJSON(event.target.files?.[0])}
                 className="sr-only"
@@ -556,33 +564,33 @@ export default function DashboardPage() {
 
             <div className="card mb-6 grid grid-cols-1 gap-4 sm:grid-cols-4">
               <label className="text-sm font-medium text-gray-700">
-                Asset code
+                {t('ui.asset.code.1a5357')}
                 <input
                   type="text"
                   value={assetCode}
                   onChange={(event) => setAssetCode(event.target.value.trim().toUpperCase())}
-                  placeholder="Any asset"
-                  aria-label="Filter by asset code"
+                  placeholder={t('ui.any.asset.bc9d46')}
+                  aria-label={t('ui.filter.by.asset.code.5dffc4')}
                   className="input mt-1 w-full"
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created from (UTC)
+                {t('ui.created.from.utc.50b514')}
                 <input
                   type="date"
                   value={createdFrom}
                   onChange={(event) => setCreatedFrom(event.target.value)}
-                  aria-label="Created from (UTC)"
+                  aria-label={t('ui.created.from.utc.50b514')}
                   className="input mt-1 w-full"
                 />
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Created to (UTC)
+                {t('ui.created.to.utc.c6517e')}
                 <input
                   type="date"
                   value={createdTo}
                   onChange={(event) => setCreatedTo(event.target.value)}
-                  aria-label="Created to (UTC)"
+                  aria-label={t('ui.created.to.utc.c6517e')}
                   className="input mt-1 w-full"
                 />
               </label>
@@ -592,7 +600,7 @@ export default function DashboardPage() {
                   onClick={clearFilters}
                   className="btn btn-outline self-end"
                 >
-                  Clear filters
+                  {t('ui.clear.filters.412226')}
                 </button>
               )}
             </div>
@@ -601,10 +609,10 @@ export default function DashboardPage() {
               <div className="card py-10" role="status" aria-live="polite" aria-busy="true">
                 <div className="text-center mb-8">
                   <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                    Loading invoices
+                    {t('ui.loading.invoices.41b5e9')}
                   </h3>
                   <p className="text-gray-600">
-                    Fetching invoices for your connected wallet.
+                    {t('ui.fetching.invoices.for.your.connected.wallet.bb97b0')}
                   </p>
                 </div>
                 <div
@@ -631,10 +639,10 @@ export default function DashboardPage() {
               <div className="card text-center py-12" role="alert">
                 <AlertCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
                 <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                  We couldn&apos;t load your invoices
+                  {t('ui.we.couldn.t.load.your.invoices.14c9d5')}
                 </h3>
                 <p className="text-gray-600 mb-6">
-                  Check your connection and try again. Your invoice data has not been changed.
+                  {t('ui.check.your.connection.and.try.again.your.invoice.a727d1')}
                 </p>
                 <button
                   type="button"
@@ -642,7 +650,7 @@ export default function DashboardPage() {
                   className="btn btn-primary inline-flex items-center gap-2"
                 >
                   <RefreshCw className="w-5 h-5" aria-hidden="true" />
-                  Try again
+                  {t('ui.try.again.042c86')}
                 </button>
               </div>
             ) : invoices.length === 0 ? (
@@ -659,7 +667,7 @@ export default function DashboardPage() {
                 {!hasActiveFilters && (
                   <Link href="/" className="btn btn-primary inline-flex items-center gap-2">
                     <Plus className="w-5 h-5" aria-hidden="true" />
-                    Create invoice
+                    {t('ui.create.invoice.a0567c')}
                   </Link>
                 )}
               </div>
@@ -686,7 +694,7 @@ export default function DashboardPage() {
                           >
                             <span className="inline-flex items-center gap-2 font-medium">
                               <BellRing className="h-4 w-4" aria-hidden="true" />
-                              Expires within 24 hours
+                              {t('ui.expires.within.24.hours.b55f5b')}
                             </span>
                             {reminder.mailto && (
                               <a
@@ -694,7 +702,7 @@ export default function DashboardPage() {
                                 className="font-semibold underline underline-offset-2"
                                 aria-label={`Remind ${invoice.customerEmail} about invoice ${invoice.id}`}
                               >
-                                Remind
+                                {t('ui.remind.a9a83f')}
                               </a>
                             )}
                           </div>
@@ -713,9 +721,9 @@ export default function DashboardPage() {
                 onClick={handlePreviousPage}
                 disabled={pageIndex === 0 || loading}
                 className="btn inline-flex items-center gap-2"
-                aria-label="Previous page"
+                aria-label={t('ui.previous.page.81f547')}
               >
-                Previous
+                {t('ui.previous.50f942')}
               </button>
               <span className="text-sm text-gray-600" aria-live="polite">
                 Page {pageIndex + 1}
@@ -725,9 +733,9 @@ export default function DashboardPage() {
                 onClick={handleNextPage}
                 disabled={!nextCursor || loading}
                 className="btn btn-primary inline-flex items-center gap-2"
-                aria-label="Next page"
+                aria-label={t('ui.next.page.4bfc19')}
               >
-                Next
+                {t('ui.next.bc9819')}
               </button>
             </div>
           </>

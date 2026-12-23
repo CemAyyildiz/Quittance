@@ -1,10 +1,15 @@
-use soroban_sdk::{contracterror, contracttype, Address, Symbol};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, Symbol};
 
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
     Resolver,
+    /// Legacy v1 key: Symbol invoice id. Retained so v2 keys cannot collide
+    /// with entries written under the old layout.
+    #[allow(dead_code)]
     Payment(Symbol),
+    /// v2 key: 32-byte invoice key derived from domain, network id and id.
+    PaymentV2(BytesN<32>),
 }
 
 #[contracttype]

@@ -1,24 +1,22 @@
 import axios from 'axios';
 import { mockInvoiceApi, mockStellarApi, mockHealthCheck } from './mock-api';
 import { isMockEnabled } from './api-config';
+import { getPublicConfig } from './config';
+import type * as Api from './generated/api-types';
 import type {
-  AnchorPrepareResult,
-  ApiEnvelope,
-  BatchCreateResult,
-  CreateInvoiceResult,
-  DuplicateInvoiceResult,
-  Invoice,
-  InvoiceHistoryEntry,
-  InvoiceListParams,
-  InvoiceStats,
-  PaymentInfo,
-  ProofDigestResult,
-} from './queries/types';
+  HealthCheck,
+  ImportInvoiceBackupResponse,
+  InvoiceApi,
+  ListInvoicesParams,
+  StellarApi,
+} from './api-contract';
+
+export type * from './api-contract';
 
 // Mock API is for local development only.
 // Production/demo must use the real API (default when unset).
 const USE_MOCK_API = isMockEnabled();
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+const API_URL = getPublicConfig().apiUrl;
 
 const api = axios.create({
   baseURL: API_URL,
@@ -26,6 +24,26 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+/**
+ * The response body for a successful call. Non-2xx responses reject (axios
+ * default) with `error.response.data` typed as `Api.ErrorEnvelope`.
+ */
+async function data<T>(request: Promise<{ data: unknown }>): Promise<T> {
+  // The generated types describe exactly what the backend contract test
+  // validates, so this is the one place the client trusts the wire format.
+  return (await request).data as T;
+}
+
+/** Path params are always encoded so an id can never change the route. */
+const invoicePath = (id: string, suffix = '') => `/invoices/${encodeURIComponent(id)}${suffix}`;
+
+export async function importInvoiceBackup(
+  sellerPublicKey: string,
+  invoices: Api.ImportInvoicesBody | unknown,
+): Promise<ImportInvoiceBackupResponse> {
+  return data(api.post('/invoices/import', invoices, { params: { sellerPublicKey } }));
+}
 
 /**
  * Server-sent event stream URLs (see useInvoiceEvents). Null under the mock
@@ -41,11 +59,6 @@ export function sellerEventsUrl(sellerPublicKey: string | null | undefined): str
   return `${API_URL}/events?sellerPublicKey=${encodeURIComponent(sellerPublicKey)}`;
 }
 
-export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
-  const response = await api.post('/invoices/import', invoices, { params: { sellerPublicKey } });
-  return response.data as { success: true; data: { imported: number; skippedIds: string[] } };
-}
-
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -53,6 +66,7 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
 /** Absolute URL for an API path such as `/api/invoices/x/proof.pdf?token=...`. */
 export function apiAbsoluteUrl(path: string): string {
   const base = /^https?:\/\//i.test(API_URL)
@@ -61,196 +75,54 @@ export function apiAbsoluteUrl(path: string): string {
   return new URL(path, base).toString();
 }
 
-export interface CreateInvoiceInput {
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
-  assetCode?: string;
-  assetIssuer?: string;
-  description?: string;
-  memo?: string;
-  customerName?: string;
-  customerEmail?: string;
-  expiresInDays?: number;
-  expiresAt?: string;
-  sellerPublicKey?: string;
-  sellerName?: string;
-  sellerEmail?: string;
-  acknowledgeNoTrustline?: boolean;
-}
-
-/**
- * The typed invoice API (#1265). There is no generated client in this
- * repo, so the shapes in `lib/queries/types.ts` mirror the backend DTO;
- * the real and mock implementations both satisfy this interface, which
- * is what lets mock mode run through the same query hooks. Read methods
- * accept an `AbortSignal` so the query cache can cancel superseded
- * requests for real, not just ignore their responses.
- */
-export interface InvoiceApi {
-  create(
-    data: CreateInvoiceInput,
-    options?: { idempotencyKey?: string },
-  ): Promise<ApiEnvelope<CreateInvoiceResult>>;
-  /** Atomic batch create (#1266): every row or none, in input order. */
-  createBatch(
-    sellerPublicKey: string,
-    invoices: CreateInvoiceInput[],
-    options?: { idempotencyKey?: string },
-  ): Promise<ApiEnvelope<BatchCreateResult>>;
-  getById(
-    id: string,
-    sellerPublicKey?: string,
-    options?: { signal?: AbortSignal },
-  ): Promise<ApiEnvelope<Invoice>>;
-  getAll(
-    params?: InvoiceListParams & { sellerPublicKey?: string },
-    options?: { signal?: AbortSignal },
-  ): Promise<ApiEnvelope<Invoice[]>>;
-  getPaymentInfo(
-    id: string,
-    options?: { signal?: AbortSignal },
-  ): Promise<ApiEnvelope<PaymentInfo>>;
-  getHistory(
-    id: string,
-    sellerPublicKey?: string,
-    options?: { signal?: AbortSignal },
-  ): Promise<ApiEnvelope<InvoiceHistoryEntry[]>>;
-  getProofDigest(
-    id: string,
-    sellerPublicKey: string,
-  ): Promise<ApiEnvelope<ProofDigestResult>>;
-  /** Server-rendered proof PDF (#1262): owning seller key or signed token. */
-  downloadProofPdf(
-    id: string,
-    access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
-  ): Promise<Blob>;
-  /** Signed, expiring link to the proof PDF for the payer. */
-  createProofLink(
-    id: string,
-    data?: { sellerPublicKey?: string; ttlSeconds?: number },
-  ): Promise<{
-    success: true;
-    data: { token: string; path: string; url?: string; expiresAt: string };
-  }>;
-  prepareAnchorProof(
-    id: string,
-    digest: string,
-    sellerPublicKey: string,
-    scheme?: string,
-  ): Promise<ApiEnvelope<AnchorPrepareResult>>;
-  anchorProof(
-    id: string,
-    payload: { digest: string; scheme?: string; txHash: string; sellerPublicKey: string },
-  ): Promise<ApiEnvelope<Invoice>>;
-  cancel(id: string, sellerPublicKey: string): Promise<ApiEnvelope<Invoice>>;
-  duplicate(
-    id: string,
-    data: { sellerPublicKey: string; copyCustomerEmail?: boolean },
-  ): Promise<ApiEnvelope<DuplicateInvoiceResult>>;
-  markUncollectible(
-    id: string,
-    sellerPublicKey: string,
-  ): Promise<ApiEnvelope<Invoice>>;
-  sendEmail(
-    id: string,
-    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
-  ): Promise<{
-    success: true;
-    data: { messageId: string; template: string; status: string; duplicate: boolean };
-  }>;
-  extendExpiry(
-    id: string,
-    data: { sellerPublicKey: string; expiresAt: string },
-  ): Promise<ApiEnvelope<Invoice>>;
-  refund(
-    id: string,
-    data: { sellerPublicKey: string; refundTxHash: string },
-  ): Promise<ApiEnvelope<Invoice>>;
-  verify(
-    id: string,
-    txHash: string,
-    payerInfo?: { payerName?: string; payerEmail?: string },
-  ): Promise<ApiEnvelope<Invoice>>;
-  getStats(
-    sellerPublicKey?: string,
-    options?: { signal?: AbortSignal },
-  ): Promise<ApiEnvelope<InvoiceStats[]>>;
-}
-
 const realInvoiceApi: InvoiceApi = {
-  create: async (data, options) => {
+  create: (body, options) =>
     // A key per submit attempt lets the backend return the original invoice
     // if the same submit reaches it twice.
-    const response = await api.post('/invoices', data, {
+    data(api.post('/invoices', body, {
       headers: options?.idempotencyKey
         ? { 'Idempotency-Key': options.idempotencyKey }
         : undefined,
-    });
-    return response.data;
-  },
+    })),
 
-  createBatch: async (sellerPublicKey, invoices, options) => {
-    const response = await api.post(
-      '/invoices/batch',
-      { sellerPublicKey, invoices },
-      {
-        headers: options?.idempotencyKey
-          ? { 'Idempotency-Key': options.idempotencyKey }
-          : undefined,
-      },
-    );
-    return response.data;
-  },
+  // Atomic batch create (#1266): every row or none, weighted rate-limit
+  // cost and idempotent under the same key, like the single create.
+  createBatch: (sellerPublicKey, invoices, options) =>
+    data(api.post('/invoices/batch', { sellerPublicKey, invoices }, {
+      headers: options?.idempotencyKey
+        ? { 'Idempotency-Key': options.idempotencyKey }
+        : undefined,
+    })),
 
-  getById: async (id, sellerPublicKey, options) => {
-    const response = await api.get(`/invoices/${id}`, {
+  getById: (id, sellerPublicKey, options) =>
+    data(api.get(invoicePath(id), {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
       signal: options?.signal,
-    });
-    return response.data;
-  },
+    })),
 
-  getAll: async (params, options) => {
-    const response = await api.get('/invoices', {
-      params,
-      signal: options?.signal,
-    });
-    return response.data;
-  },
+  getAll: (params?: ListInvoicesParams, options?: { signal?: AbortSignal }) =>
+    data(api.get('/invoices', { params, signal: options?.signal })),
 
-  getPaymentInfo: async (id, options) => {
-    const response = await api.get(`/invoices/${id}/payment-info`, {
-      signal: options?.signal,
-    });
-    return response.data;
-  },
+  getPaymentInfo: (id, options) =>
+    data(api.get(invoicePath(id, '/payment-info'), { signal: options?.signal })),
 
   // Seller-only append-only status trail (the payer page never calls this).
-  getHistory: async (id, sellerPublicKey, options) => {
-    const response = await api.get(`/invoices/${id}/history`, {
+  getHistory: (id, sellerPublicKey, options) =>
+    data(api.get(invoicePath(id, '/history'), {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
       signal: options?.signal,
-    });
-    return response.data;
-  },
+    })),
 
   // Unified receipt digest (scheme quittance-receipt-v1) the seller writes
   // on chain — the same value the invoice DTO publishes as receiptDigest.
-  getProofDigest: async (id, sellerPublicKey) => {
-    const response = await api.get(`/invoices/${id}/proof-digest`, {
-      params: { sellerPublicKey },
-    });
-    return response.data;
-  },
+  getProofDigest: (id, sellerPublicKey) =>
+    data(api.get(invoicePath(id, '/proof-digest'), { params: { sellerPublicKey } })),
 
   /**
    * The server-rendered proof PDF (paid or refunded invoices): the owning
    * seller passes their key, anyone else a signed token from createProofLink.
    */
-  downloadProofPdf: async (
-    id: string,
-    access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
-  ): Promise<Blob> => {
+  downloadProofPdf: async (id, access) => {
     const params =
       'token' in access
         ? { token: access.token }
@@ -258,134 +130,78 @@ const realInvoiceApi: InvoiceApi = {
             sellerPublicKey: access.sellerPublicKey,
             ...(access.includeCustomerEmail ? { includeCustomerEmail: 'true' } : {}),
           };
-    const response = await api.get(`/invoices/${id}/proof.pdf`, { params, responseType: 'blob' });
+    const response = await api.get(invoicePath(id, '/proof.pdf'), { params, responseType: 'blob' });
     return response.data as Blob;
   },
 
   /** A signed, expiring link to the proof PDF. */
-  createProofLink: async (id: string, data: { sellerPublicKey?: string; ttlSeconds?: number } = {}) => {
-    const response = await api.post(`/invoices/${id}/proof-link`, data);
-    return response.data as {
-      success: true;
-      data: { token: string; path: string; url?: string; expiresAt: string };
-    };
-  },
+  createProofLink: (id, body = {}) => data(api.post(invoicePath(id, '/proof-link'), body)),
 
-  prepareAnchorProof: async (id, digest, sellerPublicKey, scheme) => {
-    const response = await api.post(`/invoices/${id}/anchor/prepare`, {
-      digest,
-      scheme,
-      sellerPublicKey,
-    });
-    return response.data;
-  },
+  prepareAnchorProof: (id, digest, sellerPublicKey, scheme) =>
+    data(api.post(invoicePath(id, '/anchor/prepare'), { digest, scheme, sellerPublicKey } satisfies Api.PrepareAnchorBody)),
 
-  anchorProof: async (id, payload) => {
-    const response = await api.post(`/invoices/${id}/anchor`, payload);
-    return response.data;
-  },
+  anchorProof: (id, payload) => data(api.post(invoicePath(id, '/anchor'), payload)),
 
-  cancel: async (id, sellerPublicKey) => {
-    const response = await api.post(`/invoices/${id}/cancel`, {
-      sellerPublicKey,
-    });
-    return response.data;
-  },
+  cancel: (id, sellerPublicKey) =>
+    data(api.post(invoicePath(id, '/cancel'), { sellerPublicKey } satisfies Api.CancelInvoiceBody)),
 
-  duplicate: async (id, data) => {
-    const response = await api.post(`/invoices/${id}/duplicate`, data);
-    return response.data;
-  },
+  duplicate: (id, body) => data(api.post(invoicePath(id, '/duplicate'), body)),
 
-  markUncollectible: async (id, sellerPublicKey) => {
-    const response = await api.post(`/invoices/${id}/uncollectible`, { sellerPublicKey });
-    return response.data;
-  },
+  markUncollectible: (id, sellerPublicKey) =>
+    data(api.post(invoicePath(id, '/uncollectible'), { sellerPublicKey } satisfies Api.MarkUncollectibleBody)),
 
   /**
    * Queue an email for this invoice (202 with the message id). Fails with
    * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
    * fall back to a mailto: link.
    */
-  sendEmail: async (
-    id: string,
-    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
-  ) => {
-    const response = await api.post(`/invoices/${id}/send`, data);
-    return response.data as {
-      success: true;
-      data: { messageId: string; template: string; status: string; duplicate: boolean };
-    };
-  },
+  sendEmail: (id, body) => data(api.post(invoicePath(id, '/send'), body)),
 
-  extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {
-    const response = await api.post(`/invoices/${id}/extend-expiry`, data);
-    return response.data;
-  },
+  extendExpiry: (id, body) => data(api.post(invoicePath(id, '/extend-expiry'), body)),
 
-  refund: async (id, data) => {
-    const response = await api.post(`/invoices/${id}/refund`, data);
-    return response.data;
-  },
+  refund: (id, body) => data(api.post(invoicePath(id, '/refund'), body)),
 
-  verify: async (id, txHash, payerInfo) => {
-    const response = await api.post(`/invoices/${id}/verify`, {
-      txHash,
-      ...payerInfo,
-    });
-    return response.data;
-  },
+  verify: (id, txHash, payerInfo) =>
+    data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
 
-  getStats: async (sellerPublicKey, options) => {
-    const response = await api.get('/invoices/stats', {
+  // Map transaction hashes to this seller's invoices (#1270).
+  lookupInvoices: (sellerPublicKey, txHashes) =>
+    data(api.post('/invoices/lookup', { sellerPublicKey, txHashes } satisfies Api.LookupInvoicesBody)),
+
+  getStats: (sellerPublicKey, options) =>
+    data(api.get('/invoices/stats', {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
       signal: options?.signal,
-    });
-    return response.data;
-  },
+    })),
 };
 
-export const invoiceApi: InvoiceApi = USE_MOCK_API
-  ? // The mock mirrors the real response shapes (see lib/mock-api.ts).
-    (mockInvoiceApi as unknown as InvoiceApi)
-  : realInvoiceApi;
+export const invoiceApi: InvoiceApi = USE_MOCK_API ? mockInvoiceApi : realInvoiceApi;
+
+const realStellarApi: StellarApi = {
+  getAccount: (publicKey) => data(api.get('/stellar/account', { params: { publicKey } })),
+  // Not served by the MVP backend (no route definition); kept for API parity with the mock.
+  getPayments: (publicKey, limit) => data(api.get('/stellar/payments', { params: { publicKey, limit } })),
+  getTransaction: (hash) => data(api.get(`/stellar/transaction/${encodeURIComponent(hash)}`)),
+  verifyPayment: (txHash, memo, amount) =>
+    data(api.post('/stellar/verify-payment', { txHash, memo, amount })),
+};
 
 // Stellar APIs
-export const stellarApi = USE_MOCK_API ? mockStellarApi : {
-  getAccount: async (publicKey?: string) => {
-    const response = await api.get('/stellar/account', {
-      params: { publicKey },
-    });
-    return response.data;
-  },
+export const stellarApi: StellarApi = USE_MOCK_API ? mockStellarApi : realStellarApi;
 
-  getPayments: async (publicKey?: string, limit?: number) => {
-    const response = await api.get('/stellar/payments', {
-      params: { publicKey, limit },
-    });
-    return response.data;
-  },
-
-  getTransaction: async (hash: string) => {
-    const response = await api.get(`/stellar/transaction/${hash}`);
-    return response.data;
-  },
-
-  verifyPayment: async (txHash: string, memo: string, amount: string) => {
-    const response = await api.post('/stellar/verify-payment', {
-      txHash,
-      memo,
-      amount,
+// Recurring subscriptions (contract charge history indexed by the backend)
+export const recurringApi = {
+  getSubscriptions: async (sellerPublicKey: string) => {
+    const response = await api.get('/recurring/subscriptions', {
+      params: { sellerPublicKey },
     });
     return response.data;
   },
 };
 
 // Health check
-export const healthCheck = USE_MOCK_API ? mockHealthCheck : async () => {
-  const response = await api.get('/health');
-  return response.data;
-};
+export const healthCheck: HealthCheck = USE_MOCK_API
+  ? mockHealthCheck
+  : () => data(api.get('/health'));
 
 export default api;
-

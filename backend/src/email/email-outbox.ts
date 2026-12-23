@@ -21,6 +21,7 @@
  * the customer gets a receipt with the proof link (if the seller enabled it).
  */
 
+import { getConfig } from '../config/env';
 import { createHash } from 'crypto';
 import { renderEmail, type EmailTemplate, type TemplateInvoice } from './email-templates';
 import { buildUnsubscribeUrl, normalizeEmail, verifyUnsubscribeToken } from './unsubscribe';
@@ -34,6 +35,7 @@ import {
   type OutboxStore,
   type OutboxTrigger,
 } from './outbox-store';
+import logger, { errorFields } from '../utils/log';
 
 /** The invoice fields the outbox reads. */
 export interface OutboxInvoice extends TemplateInvoice {
@@ -124,25 +126,20 @@ const AUDIENCE: Record<EmailTemplate, OutboxAudience> = {
 /** Templates only meaningful while the invoice is unpaid. */
 const PENDING_TEMPLATES: EmailTemplate[] = ['invoice_issued', 'payment_reminder'];
 
-function envInt(name: string, fallback: number): number {
-  const raw = Number(process.env[name]);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
-}
-
 export function defaultOutboxConfig(): EmailOutboxConfig {
-  const port = process.env.PORT || 3001;
+  const config = getConfig();
   return {
-    frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
-    apiUrl: process.env.API_PUBLIC_URL || `http://localhost:${port}`,
-    maxAttempts: envInt('EMAIL_MAX_ATTEMPTS', 6),
-    baseDelayMs: envInt('EMAIL_RETRY_BASE_MS', 30_000),
-    maxDelayMs: envInt('EMAIL_RETRY_MAX_MS', 60 * 60_000),
-    leaseMs: envInt('EMAIL_LEASE_MS', 2 * 60_000),
-    batchSize: envInt('EMAIL_BATCH_SIZE', 10),
-    reminderLeadMs: envInt('EMAIL_REMINDER_LEAD_MS', 24 * 60 * 60_000),
-    perInvoiceLimit: envInt('EMAIL_PER_INVOICE_LIMIT', 8),
-    perSellerLimit: envInt('EMAIL_PER_SELLER_LIMIT', 200),
-    limitWindowMs: envInt('EMAIL_LIMIT_WINDOW_MS', 24 * 60 * 60_000),
+    frontendUrl: config.frontendUrl,
+    apiUrl: config.apiPublicUrl,
+    maxAttempts: config.email.maxAttempts,
+    baseDelayMs: config.email.baseDelayMs,
+    maxDelayMs: config.email.maxDelayMs,
+    leaseMs: config.email.leaseMs,
+    batchSize: config.email.batchSize,
+    reminderLeadMs: config.email.reminderLeadMs,
+    perInvoiceLimit: config.email.perInvoiceLimit,
+    perSellerLimit: config.email.perSellerLimit,
+    limitWindowMs: config.email.limitWindowMs,
   };
 }
 
@@ -336,7 +333,7 @@ export class EmailOutbox {
       try {
         await this.enqueue(invoice, template, 'automatic');
       } catch (error) {
-        console.warn(`Automatic ${template} email skipped for ${invoice.id}:`, (error as Error).message);
+        logger.warn(`Automatic ${template} email skipped for ${invoice.id}`, errorFields(error));
       }
     }
   }
@@ -358,7 +355,7 @@ export class EmailOutbox {
     );
     if (issued && this.isConfigured()) {
       await this.scheduleReminder(invoice).catch((error) =>
-        console.warn(`Reminder not rescheduled for ${invoice.id}:`, (error as Error).message),
+        logger.warn(`Reminder not rescheduled for ${invoice.id}`, errorFields(error)),
       );
     }
   }
@@ -438,7 +435,7 @@ export class EmailOutbox {
         try {
           await this.deliver(message);
         } catch (error) {
-          console.error(`Email ${message.id} could not be processed:`, error);
+          logger.error(`Email ${message.id} could not be processed`, errorFields(error));
         }
         handled += 1;
       }
@@ -536,7 +533,7 @@ export class EmailOutbox {
     try {
       await this.deps.recordSent?.(message.invoiceId, message.template, sentAt);
     } catch (error) {
-      console.warn(`Could not record email ${message.id} in status history:`, error);
+      logger.warn(`Could not record email ${message.id} in status history`, errorFields(error));
     }
   }
 
@@ -544,15 +541,15 @@ export class EmailOutbox {
   private kick(): void {
     if (!this.timer || this.stopped) return;
     setImmediate(() => {
-      void this.runOnce().catch((error) => console.error('Email outbox pass failed:', error));
+      void this.runOnce().catch((error) => logger.error('Email outbox pass failed', errorFields(error)));
     });
   }
 
-  start(intervalMs = envInt('EMAIL_WORKER_INTERVAL_MS', 5_000)): void {
+  start(intervalMs = getConfig().email.workerIntervalMs): void {
     if (this.timer) return;
     this.stopped = false;
     this.timer = setInterval(() => {
-      void this.runOnce().catch((error) => console.error('Email outbox pass failed:', error));
+      void this.runOnce().catch((error) => logger.error('Email outbox pass failed', errorFields(error)));
     }, intervalMs);
     this.timer.unref?.();
   }

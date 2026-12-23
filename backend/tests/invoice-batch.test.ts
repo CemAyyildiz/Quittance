@@ -27,6 +27,14 @@ const { default: memoryStorage } = await import('../src/storage/memory-storage')
 const { clearRateLimitStore } = await import('../src/middleware/rate-limit-stub');
 const { clearIdempotencyStore } = await import('../src/utils/idempotency');
 const { validateBatchGuard } = await import('../src/utils/batch-create-guard');
+const { setConfigForTests } = await import('../src/config/env');
+
+// Batch limits come from the typed config (#1318), cached at load: tests
+// set them through setConfigForTests instead of mutating process.env.
+const BASE_TEST_CONFIG = {
+  SELLER_RATE_LIMIT_MAX: '10',
+  SELLER_RATE_LIMIT_WINDOW_MS: '60000',
+};
 
 let server: Server;
 let baseUrl: string;
@@ -58,8 +66,7 @@ beforeEach(async () => {
   memoryStorage.clear();
   clearRateLimitStore();
   clearIdempotencyStore();
-  delete process.env.INVOICE_BATCH_MAX_TOTAL_STROOPS;
-  delete process.env.INVOICE_BATCH_MAX_BODY_BYTES;
+  setConfigForTests(BASE_TEST_CONFIG);
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => resolve());
   });
@@ -200,7 +207,7 @@ describe('POST /api/invoices/batch', () => {
   });
 
   it('rejects an oversize body from its size before parsing rows', async () => {
-    process.env.INVOICE_BATCH_MAX_BODY_BYTES = '200';
+    setConfigForTests({ ...BASE_TEST_CONFIG, INVOICE_BATCH_MAX_BODY_BYTES: '200' });
     const res = await post(
       '/api/invoices/batch',
       batch([row({ description: 'x'.repeat(300) })]),
@@ -212,7 +219,7 @@ describe('POST /api/invoices/batch', () => {
 
   it('enforces the configured maximum total from the guard', async () => {
     // 15 XLM in stroops; the batch below totals 20.
-    process.env.INVOICE_BATCH_MAX_TOTAL_STROOPS = '150000000';
+    setConfigForTests({ ...BASE_TEST_CONFIG, INVOICE_BATCH_MAX_TOTAL_STROOPS: '150000000' });
     const res = await post('/api/invoices/batch', batch([row(), row()]));
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('TotalExceeded');

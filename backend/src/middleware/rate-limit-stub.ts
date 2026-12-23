@@ -37,6 +37,9 @@ import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
 import { batchConfigFromEnv } from '../utils/batch-create-guard';
+import { getConfig } from '../config/env';
+import { BoundedMap } from '../utils/bounded-map';
+import logger from '../utils/log';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -54,23 +57,15 @@ export interface RateLimitOptions {
 
 // ── In-memory store ─────────────────────────────────────────────────────────
 
-const store = new Map<string, RateLimitEntry>();
+// Each entry lives until its own window ends, so a long window is never cut
+// short. The cap bounds memory when many distinct clients arrive; at the cap
+// expired counters go first, then the oldest.
+const store = new BoundedMap<string, RateLimitEntry>(getConfig().rateLimitMaxKeys, 60_000);
 
 /** Clears all rate-limit counters (for tests). */
 export function clearRateLimitStore(): void {
   store.clear();
 }
-
-/** Periodic cleanup of expired entries so the store doesn't leak memory. */
-const CLEANUP_INTERVAL_MS = 60_000; // every 60 s
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of store.entries()) {
-    if (now > entry.resetAt) {
-      store.delete(key);
-    }
-  }
-}, CLEANUP_INTERVAL_MS).unref(); // .unref() so the timer doesn't prevent process exit
 
 // ── Shared consume helper ───────────────────────────────────────────────────
 
@@ -92,14 +87,12 @@ function consumeRateLimit(
 
   if (!entry || now > entry.resetAt) {
     entry = { count: 0, resetAt: now + windowMs };
-    store.set(clientKey, entry);
+    store.set(clientKey, entry, entry.resetAt);
   }
 
   if (entry.count + cost > maxRequests) {
     const retryAfter = Math.ceil((entry.resetAt - now) / 1000);
-    console.warn(
-      `[rate-limit] ${clientKey} exceeded limit (${entry.count}+${cost}/${maxRequests})`,
-    );
+    logger.warn('Rate limit exceeded', { client: clientKey, count: entry.count, cost, limit: maxRequests });
 
     res.set('Retry-After', String(retryAfter));
     setHeaders(res, maxRequests, Math.max(0, maxRequests - entry.count), entry.resetAt);
@@ -121,16 +114,14 @@ function resolveSellerLimitOptions(options: RateLimitOptions = {}): {
   windowMs: number;
   maxRequests: number;
 } {
-  const windowMs =
-    options.windowMs ??
-    Number(process.env.SELLER_RATE_LIMIT_WINDOW_MS || 60_000);
-  const maxRequests =
-    options.maxRequests ?? Number(process.env.SELLER_RATE_LIMIT_MAX || 60);
+  const config = getConfig();
+  const windowMs = options.windowMs ?? config.sellerRateLimitWindowMs;
+  const maxRequests = options.maxRequests ?? config.sellerRateLimitMax;
   return { windowMs, maxRequests };
 }
 
 function sellerLimitsEnabled(): boolean {
-  return process.env.SELLER_RATE_LIMIT_ENABLED !== 'false';
+  return getConfig().sellerRateLimitEnabled;
 }
 
 // ── Middleware factory ───────────────────────────────────────────────────────
@@ -164,13 +155,13 @@ export function rateLimitStub(options: RateLimitOptions = {}) {
  * demo UX unchanged by default.
  */
 export function rateLimitIfEnabled(options?: RateLimitOptions) {
-  const enabled = process.env.RATE_LIMIT_ENABLED === 'true';
+  const enabled = getConfig().rateLimitEnabled;
 
   if (!enabled) {
     return (_req: Request, _res: Response, next: NextFunction): void => next();
   }
 
-  console.log('[rate-limit] Rate limiting enabled (in-memory stub)');
+  logger.info('Rate limiting enabled (in-memory stub)');
   return rateLimitStub(options);
 }
 

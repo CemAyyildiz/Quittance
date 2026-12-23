@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Download, FileUp } from 'lucide-react';
+import { t } from '@/lib/i18n/format';
 import { useWalletAddress } from '@/lib/store';
 import { useCreateInvoiceBatch } from '@/lib/queries/invoice-queries';
 import type { BatchCreatedInvoice, BatchRowError } from '@/lib/queries/types';
@@ -228,21 +229,19 @@ export default function BatchInvoiceUpload({ sellerPublicKey: sellerProp }: Batc
   );
 
   return (
-    <section className="card mb-6" aria-label="Create invoices from CSV">
+    <section className="card mb-6" aria-label={t('batch.title')}>
       <h3 className="text-lg font-semibold text-gray-900 mb-2">
-        Create invoices from CSV
+        {t('batch.title')}
       </h3>
       <p className="text-sm text-gray-600 mb-4">
-        Upload a CSV with one invoice per row (up to {MAX_BATCH_ROWS}). Map the
-        columns, fix or exclude any invalid rows, then submit — the batch is
-        created all at once or not at all.
+        {t('batch.intro', { max: MAX_BATCH_ROWS })}
       </p>
 
       <input
         ref={fileInput}
         type="file"
         accept=".csv,text/csv"
-        aria-label="Choose CSV file"
+        aria-label={t('batch.chooseFile')}
         className="sr-only"
         onChange={(event) => void handleFile(event.target.files?.[0])}
       />
@@ -252,7 +251,7 @@ export default function BatchInvoiceUpload({ sellerPublicKey: sellerProp }: Batc
         onClick={() => fileInput.current?.click()}
       >
         <FileUp className="w-5 h-5" aria-hidden="true" />
-        Choose CSV file
+        {t('batch.chooseFile')}
       </button>
       {fileName && <span className="ml-3 text-sm text-gray-600">{fileName}</span>}
 
@@ -281,7 +280,7 @@ export default function BatchInvoiceUpload({ sellerPublicKey: sellerProp }: Batc
                     )
                   }
                 >
-                  <option value={-1}>Not mapped</option>
+                  <option value={-1}>{t('batch.notMapped')}</option>
                   {parsed.headers.map((header, column) => (
                     <option key={column} value={column}>
                       {header}
@@ -302,8 +301,8 @@ export default function BatchInvoiceUpload({ sellerPublicKey: sellerProp }: Batc
             <table className="w-full text-sm">
               <thead>
                 <tr>
-                  <th className="text-left p-2">Include</th>
-                  <th className="text-left p-2">Row</th>
+                  <th className="text-left p-2">{t('batch.include')}</th>
+                  <th className="text-left p-2">{t('batch.row')}</th>
                   {mappedFields.map(({ field, label }) => (
                     <th key={field} className="text-left p-2">
                       {label}
@@ -407,7 +406,7 @@ export default function BatchInvoiceUpload({ sellerPublicKey: sellerProp }: Batc
             onClick={handleDownload}
           >
             <Download className="w-5 h-5" aria-hidden="true" />
-            Download created invoices CSV
+            {t('batch.downloadCreated')}
           </button>
         </div>
       )}

@@ -107,7 +107,8 @@ export function useInvoiceList(
         // this seller's key, whatever the API returned.
         invoices: result.data.filter((invoice) => invoice?.sellerPublicKey === sellerAddress),
         nextCursor: result.pagination?.nextCursor,
-        total: result.pagination?.total,
+        // `total` is mock-only; the real cursor pagination does not report it.
+        total: (result.pagination as { total?: number } | undefined)?.total,
         limit: result.pagination?.limit,
       };
     },

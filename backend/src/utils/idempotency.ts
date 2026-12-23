@@ -11,6 +11,8 @@
 
 import { amountToStroops } from './amount-compare';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
+import { BoundedMap } from './bounded-map';
+import { getConfig } from '../config/env';
 
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 export const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
@@ -99,20 +101,17 @@ interface InFlightEntry {
   fingerprint?: string;
 }
 
-const completed = new Map<string, CompletedEntry>();
+// Completed keys are bounded so many distinct keys cannot grow memory without
+// limit; each lives until its own TTL and, at the cap, the oldest goes first.
+// In-flight entries stay in a plain Map: evicting one would let a retry
+// create a second invoice. They are removed as soon as the create settles.
+const completed = new BoundedMap<string, CompletedEntry>(getConfig().idempotencyMaxKeys, DEFAULT_TTL_MS);
 const inFlight = new Map<string, InFlightEntry>();
 
 function scopeOf(sellerPublicKey: string, key: string): string {
   return JSON.stringify([sellerPublicKey, key]);
 }
 
-function sweepExpired(now: number): void {
-  for (const [scope, entry] of completed.entries()) {
-    if (entry.expiresAt <= now) {
-      completed.delete(scope);
-    }
-  }
-}
 
 /** Clears every remembered key (for tests). */
 export function clearIdempotencyStore(): void {
@@ -136,9 +135,6 @@ export async function createOnce<T extends { id: string }>(
   fingerprint?: string,
 ): Promise<{ invoice: T; replayed: boolean }> {
   const scope = scopeOf(sellerPublicKey, key);
-  const now = Date.now();
-  sweepExpired(now);
-
   const done = completed.get(scope);
   if (done) {
     const existing = await lookup(done.invoiceId);
@@ -177,11 +173,8 @@ export async function createOnce<T extends { id: string }>(
   inFlight.set(scope, { promise: attempt, fingerprint });
   try {
     const invoice = await attempt;
-    completed.set(scope, {
-      invoiceId: invoice.id,
-      expiresAt: Date.now() + ttlMs,
-      fingerprint,
-    });
+    const expiresAt = Date.now() + ttlMs;
+    completed.set(scope, { invoiceId: invoice.id, expiresAt, fingerprint }, expiresAt);
     return { invoice, replayed: false };
   } finally {
     inFlight.delete(scope);
@@ -246,7 +239,6 @@ export async function createBatchOnce<T extends { id: string }>(
   fingerprint?: string,
 ): Promise<{ invoices: T[]; replayed: boolean }> {
   const scope = scopeOf(sellerPublicKey, `batch:${key}`);
-  sweepExpired(Date.now());
 
   const done = completed.get(scope);
   if (done?.invoiceIds) {
@@ -293,12 +285,17 @@ export async function createBatchOnce<T extends { id: string }>(
   inFlight.set(scope, { promise: attempt, fingerprint });
   try {
     const invoices = await attempt;
-    completed.set(scope, {
-      invoiceId: invoices[0]?.id ?? '',
-      invoiceIds: invoices.map((invoice) => invoice.id),
-      expiresAt: Date.now() + ttlMs,
-      fingerprint,
-    });
+    const expiresAt = Date.now() + ttlMs;
+    completed.set(
+      scope,
+      {
+        invoiceId: invoices[0]?.id ?? '',
+        invoiceIds: invoices.map((invoice) => invoice.id),
+        expiresAt,
+        fingerprint,
+      },
+      expiresAt,
+    );
     return { invoices, replayed: false };
   } finally {
     inFlight.delete(scope);

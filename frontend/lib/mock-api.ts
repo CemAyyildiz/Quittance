@@ -1,6 +1,8 @@
 // Mock API - for testing the UI without a backend
 
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import type { HealthCheck, Invoice, InvoiceApi, InvoiceStats, ListInvoicesParams, StellarApi } from '@/lib/api-contract';
+import type { CreateInvoiceBatchResponse, ListInvoicesResponse } from '@/lib/generated/api-types';
 
 const delay = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -23,30 +25,40 @@ const delay = (ms: number, signal?: AbortSignal) =>
     );
   });
 
-type MockInvoice = {
-  id: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
-  assetCode: string;
-  assetIssuer?: string;
-  description: string;
-  customerName: string;
-  customerEmail?: string;
-  status: string;
-  memo: string;
-  sellerPublicKey: string;
-  createdAt: string;
-  paidAt?: string;
-  expiresAt: string;
-  paymentTxHash?: string;
-  payerPublicKey?: string;
-  refundTxHash?: string;
-  refundedAt?: string;
-};
+// The mock is typed against the generated backend contract (InvoiceApi), so
+// any drift from the real API's shapes fails `tsc` (issue #1280).
+type MockInvoice = Invoice;
+
+/** Fills the server-computed DTO fields the demo rows do not spell out. */
+function mockInvoice(
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
+    Partial<Invoice>,
+): MockInvoice {
+  const paid = fields.status === 'PAID';
+  return {
+    network: 'TESTNET',
+    // Mock invoices are never anchored; any 32-byte hex value will do.
+    invoiceKey: '0'.repeat(64),
+    originalExpiresAt: fields.expiresAt,
+    expiryExtended: false,
+    payments: [],
+    receivedAmount: paid ? String(fields.amount) : '0',
+    remainingAmount: paid ? '0' : String(fields.amount),
+    lineItems: [{ label: fields.description || 'Item', quantity: 1, unitPrice: fields.amount }],
+    ...fields,
+  };
+}
+
+const MOCK_QR =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+function notFound(): never {
+  throw new Error('Invoice not found');
+}
 
 // Mock invoice data
 const mockInvoices: MockInvoice[] = [
-  {
+  mockInvoice({
     id: '1',
     amount: 100.50,
     assetCode: 'XLM',
@@ -62,8 +74,8 @@ const mockInvoices: MockInvoice[] = [
     expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(),
     paymentTxHash: 'abc123def456ghi789',
     payerPublicKey: 'GXYZ789EXAMPLE123',
-  },
-  {
+  }),
+  mockInvoice({
     id: '2',
     amount: 250.00,
     assetCode: 'XLM',
@@ -75,8 +87,8 @@ const mockInvoices: MockInvoice[] = [
     sellerPublicKey: 'GABC123EXAMPLE456',
     createdAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
     expiresAt: new Date(Date.now() + 6 * 24 * 60 * 60 * 1000).toISOString(),
-  },
-  {
+  }),
+  mockInvoice({
     id: '3',
     amount: 75.25,
     assetCode: 'XLM',
@@ -88,8 +100,8 @@ const mockInvoices: MockInvoice[] = [
     sellerPublicKey: 'GABC123EXAMPLE456',
     createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
     expiresAt: new Date(Date.now() + 6.8 * 24 * 60 * 60 * 1000).toISOString(),
-  },
-  {
+  }),
+  mockInvoice({
     id: '4',
     amount: 500.00,
     assetCode: 'USDC',
@@ -101,34 +113,54 @@ const mockInvoices: MockInvoice[] = [
     sellerPublicKey: 'GABC123EXAMPLE456',
     createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
     expiresAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-  },
+  }),
 ];
+
+/**
+ * InvoiceApi plus one mock-only extra: list pagination also reports `total`
+ * (the real API has cursor pagination without a total). Being a subtype of
+ * InvoiceApi, it is still checked against every generated shape.
+ */
+type MockInvoiceApi = Omit<InvoiceApi, 'getAll'> & {
+  getAll(
+    params?: ListInvoicesParams,
+    options?: { signal?: AbortSignal },
+  ): Promise<ListInvoicesResponse & { pagination: ListInvoicesResponse['pagination'] & { total: number } }>;
+};
 
 /** Completed mock batches by `${seller}|${key}`, for idempotent replay. */
 const mockBatchIdempotency = new Map<
   string,
-  { fingerprint: string; result: { success: true; data: any } }
+  { fingerprint: string; result: CreateInvoiceBatchResponse }
 >();
 
-export const mockInvoiceApi = {
-  create: async (data: any, _options?: { idempotencyKey?: string }) => {
+export const mockInvoiceApi: MockInvoiceApi = {
+  lookupInvoices: async (_sellerPublicKey, _txHashes) => ({ success: true as const, data: {} }),
+  create: async (data, _options) => {
     await delay(1000); // Simulate network delay
-    
-    const newInvoice = {
+
+    const amount = typeof data.amount === 'number' ? data.amount : Number(String(data.amount).replace(',', '.'));
+    const newInvoice = mockInvoice({
       id: Math.random().toString(36).substr(2, 9),
-      ...data,
-      status: 'PENDING',
-      memo: `INV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
-      sellerPublicKey: 'GABC123EXAMPLE456789',
+      amount,
+      lineItems: data.lineItems,
+      assetCode: data.assetCode || 'XLM',
       assetIssuer: data.assetIssuer,
+      description: data.description,
+      customerName: data.customerName,
+      customerEmail: data.customerEmail,
+      sellerName: data.sellerName,
+      status: 'PENDING',
+      memo: data.memo || `INV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
+      sellerPublicKey: data.sellerPublicKey,
       createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + (data.expiresInDays || 7) * 24 * 60 * 60 * 1000).toISOString(),
-    };
+      expiresAt: data.expiresAt ?? new Date(Date.now() + (data.expiresInDays || 7) * 24 * 60 * 60 * 1000).toISOString(),
+    });
 
     mockInvoices.unshift(newInvoice);
 
     const paymentUrl = `${window.location.origin}/pay/${newInvoice.id}`;
-    const qrCode = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const qrCode = MOCK_QR;
     const stellarPaymentUri = buildStellarPaymentUri(
       newInvoice.sellerPublicKey,
       newInvoice.amount.toString(),
@@ -138,7 +170,7 @@ export const mockInvoiceApi = {
     );
 
     return {
-      success: true,
+      success: true as const,
       data: {
         invoice: newInvoice,
         paymentUrl,
@@ -156,11 +188,7 @@ export const mockInvoiceApi = {
    * idempotent replay under the same key (a different batch under the
    * same key is a conflict). Errors carry `rowErrors` like the API body.
    */
-  createBatch: async (
-    sellerPublicKey: string,
-    invoices: any[],
-    options?: { idempotencyKey?: string },
-  ) => {
+  createBatch: async (sellerPublicKey, invoices, options) => {
     await delay(500);
     const fingerprint = JSON.stringify(invoices);
     const scope = options?.idempotencyKey
@@ -185,7 +213,7 @@ export const mockInvoiceApi = {
     const claimed = new Set<string>();
     const rowErrors: Array<{ index: number; fields: Record<string, string[]> }> = [];
 
-    invoices.forEach((row: any, index: number) => {
+    invoices.forEach((row, index: number) => {
       const fields: Record<string, string[]> = {};
       if (row.sellerPublicKey && row.sellerPublicKey !== sellerPublicKey) {
         fields.sellerPublicKey = ['Invoice seller must match the batch seller account.'];
@@ -217,7 +245,7 @@ export const mockInvoiceApi = {
 
     const origin =
       typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-    const created = invoices.map((row: any, index: number) => {
+    const created = invoices.map((row, index: number) => {
       let memo = row.memo;
       if (!memo) {
         do {
@@ -228,7 +256,7 @@ export const mockInvoiceApi = {
         } while (pendingMemos.has(memo) || claimed.has(memo));
         claimed.add(memo);
       }
-      const invoice: MockInvoice = {
+      const invoice: MockInvoice = mockInvoice({
         id: Math.random().toString(36).slice(2, 11),
         amount: Number(row.amount),
         assetCode: (row.assetCode || 'XLM').toUpperCase(),
@@ -244,7 +272,7 @@ export const mockInvoiceApi = {
         expiresAt:
           row.expiresAt ||
           new Date(Date.now() + (row.expiresInDays || 7) * 24 * 60 * 60 * 1000).toISOString(),
-      };
+      });
       return {
         invoice,
         paymentUrl: `${origin}/pay/${invoice.id}`,
@@ -273,19 +301,11 @@ export const mockInvoiceApi = {
 
   getById: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
     await delay(500, options?.signal);
-    const invoice = mockInvoices.find(inv => inv.id === id);
-    
-    if (!invoice) {
-      throw new Error('Invoice not found');
-    }
-
-    return {
-      success: true,
-      data: invoice,
-    };
+    const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
+    return { success: true as const, data: invoice };
   },
 
-  getAll: async (params?: any, options?: { signal?: AbortSignal }) => {
+  getAll: async (params?: ListInvoicesParams, options?: { signal?: AbortSignal }) => {
     await delay(700, options?.signal);
     let filtered = [...mockInvoices];
 
@@ -301,7 +321,7 @@ export const mockInvoiceApi = {
     const page = filtered.slice(start, start + limit);
 
     return {
-      success: true,
+      success: true as const,
       data: page,
       pagination: {
         limit,
@@ -316,16 +336,16 @@ export const mockInvoiceApi = {
     await delay(200, options?.signal);
     const invoice = mockInvoices.find((inv) => inv.id === id);
     return {
-      success: true,
+      success: true as const,
       data: invoice
-        ? [{ status: 'CREATED', at: invoice.createdAt }]
+        ? [{ status: 'CREATED' as const, at: invoice.createdAt }]
         : [],
     };
   },
 
   getProofDigest: async (_id: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true, data: { invoiceId: _id, digest: '', contractId: null } };
+    return { success: true as const, data: { invoiceId: _id, scheme: 'quittance-receipt-v1' as const, digest: '', contractId: null } };
   },
 
   // Proof PDFs are rendered by the API server; the mock cannot produce one.
@@ -345,36 +365,33 @@ export const mockInvoiceApi = {
     throw new Error('Proof PDFs are rendered by the API server; they are not available in mock mode');
   },
 
-  prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
+  prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string, _scheme?: string) => {
     await delay(200);
-    return { success: true, data: { invoiceId: id, digest, contractId: null } };
+    return { success: true as const, data: { invoiceId: id, scheme: 'quittance-receipt-v1' as const, digest, contractId: null } };
   },
 
-  anchorProof: async (_id: string, _payload: any) => {
+  anchorProof: async (id, _payload) => {
     await delay(200);
-    return { success: true, data: {} };
+    // The real endpoint returns the anchored invoice (the mock returned {}).
+    return { success: true as const, data: mockInvoices.find((inv) => inv.id === id) ?? notFound() };
   },
 
   getPaymentInfo: async (id: string, options?: { signal?: AbortSignal }) => {
     await delay(500, options?.signal);
-    const invoice = mockInvoices.find(inv => inv.id === id);
-    
-    if (!invoice) {
-      throw new Error('Invoice not found');
-    }
+    const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
 
     const paymentUrl = `${window.location.origin}/pay/${invoice.id}`;
-    const qrCode = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const qrCode = MOCK_QR;
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerPublicKey,
       invoice.amount.toString(),
       invoice.assetCode,
       invoice.memo,
-      (invoice as any).assetIssuer
+      invoice.assetIssuer
     );
 
     return {
-      success: true,
+      success: true as const,
       data: {
         paymentUrl,
         qrCode,
@@ -394,7 +411,7 @@ export const mockInvoiceApi = {
     }
 
     if (invoice.status === 'CANCELLED') {
-      return { success: true, data: invoice };
+      return { success: true as const, data: invoice };
     }
     if (invoice.status !== 'PENDING') {
       throw new Error('Only a pending invoice can be voided');
@@ -402,10 +419,7 @@ export const mockInvoiceApi = {
 
     invoice.status = 'CANCELLED';
 
-    return {
-      success: true,
-      data: invoice,
-    };
+    return { success: true as const, data: invoice };
   },
 
   duplicate: async (
@@ -442,9 +456,23 @@ export const mockInvoiceApi = {
       duplicate.assetIssuer,
     );
     return {
-      success: true,
+      success: true as const,
       data: { invoice: duplicate, paymentUrl, stellarPaymentUri },
     };
+  },
+
+  // Was missing from the mock entirely (drift caught by typing it as InvoiceApi).
+  extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {
+    await delay(500);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice || invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Only the owning seller can extend this invoice');
+    }
+    if (invoice.expiryExtended) throw new Error('Invoice expiry can only be extended once');
+    invoice.expiresAt = data.expiresAt;
+    invoice.expiryExtended = true;
+    if (invoice.status === 'EXPIRED') invoice.status = 'PENDING';
+    return { success: true as const, data: invoice };
   },
 
   // The mock has no mail server: behave like a server without SMTP so the UI
@@ -470,20 +498,7 @@ export const mockInvoiceApi = {
     }
 
     invoice.status = 'UNCOLLECTIBLE';
-    return { success: true, data: invoice };
-  },
-
-  extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {
-    await delay(500);
-    const invoice = mockInvoices.find((inv) => inv.id === id);
-    if (!invoice || invoice.sellerPublicKey !== data.sellerPublicKey) {
-      throw new Error('Only the owning seller can extend this invoice');
-    }
-    if (invoice.status !== 'PENDING') {
-      throw new Error('Only a pending invoice can be extended');
-    }
-    invoice.expiresAt = data.expiresAt;
-    return { success: true, data: invoice };
+    return { success: true as const, data: invoice };
   },
 
   refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
@@ -495,51 +510,45 @@ export const mockInvoiceApi = {
     invoice.status = 'REFUNDED';
     invoice.refundTxHash = data.refundTxHash;
     invoice.refundedAt = new Date().toISOString();
-    return { success: true, data: invoice };
+    return { success: true as const, data: invoice, message: 'Refund verified on Stellar' };
   },
 
   verify: async (id: string, txHash: string) => {
     await delay(1000);
-    const invoice = mockInvoices.find(inv => inv.id === id);
-    
-    if (invoice) {
-      invoice.status = 'PAID';
-      invoice.paymentTxHash = txHash;
-      invoice.paidAt = new Date().toISOString();
-    }
+    const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
+    invoice.status = 'PAID';
+    invoice.paymentTxHash = txHash;
+    invoice.paidAt = new Date().toISOString();
+    invoice.receivedAmount = String(invoice.amount);
+    invoice.remainingAmount = '0';
 
-    return {
-      success: true,
-      data: invoice,
-    };
+    return { success: true as const, data: invoice, message: 'Payment verified on Stellar' };
   },
 
   getStats: async (_sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
     await delay(500, options?.signal);
     
-    const stats = {
+    const stats: InvoiceStats = {
       total_invoices: mockInvoices.length,
       paid_invoices: mockInvoices.filter(inv => inv.status === 'PAID').length,
       pending_invoices: mockInvoices.filter(inv => inv.status === 'PENDING').length,
       expired_invoices: mockInvoices.filter(inv => inv.status === 'EXPIRED').length,
+      uncollectible_invoices: mockInvoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
       total_revenue: mockInvoices
         .filter(inv => inv.status === 'PAID')
         .reduce((sum, inv) => sum + inv.amount, 0),
       asset_code: 'XLM',
     };
 
-    return {
-      success: true,
-      data: [stats],
-    };
+    return { success: true as const, data: [stats] };
   },
 };
 
-export const mockStellarApi = {
+export const mockStellarApi: StellarApi = {
   getAccount: async (publicKey?: string) => {
     await delay(500);
     return {
-      success: true,
+      success: true as const,
       data: {
         publicKey: publicKey || 'GABC123EXAMPLE456',
         balances: [
@@ -589,7 +598,7 @@ export const mockStellarApi = {
   },
 };
 
-export const mockHealthCheck = async () => {
+export const mockHealthCheck: HealthCheck = async () => {
   await delay(200);
   return {
     status: 'ok (MOCK MODE)',
