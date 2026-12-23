@@ -36,6 +36,7 @@ describe('toInvoiceDTO', () => {
 
     expect(result).toEqual({
       id: 'inv-001',
+      network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
       lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
@@ -122,6 +123,7 @@ describe('toInvoiceDTO', () => {
 
     expect(result).toEqual({
       id: 'inv-001',
+      network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
       lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
@@ -156,6 +158,7 @@ describe('toInvoiceDTO', () => {
 
     expect(result).toEqual({
       id: 'inv-001',
+      network: 'TESTNET',
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
       lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
@@ -212,6 +215,7 @@ describe('toInvoiceDTO', () => {
       'ledger',
       'lineItems',
       'memo',
+      'network',
       'originalExpiresAt',
       'paidAt',
       'payerPublicKey',
@@ -252,6 +256,21 @@ describe('toInvoiceDTO', () => {
 
     expect(result.sellerEmail).toBe('seller@example.com');
     expect(result.customerEmail).toBe('alice@example.com');
+  });
+
+  it('reports the verification network for the same payment hash on either network', () => {
+    const invoice = makeInvoice({
+      status: 'PAID',
+      paymentTxHash: 'a'.repeat(64),
+      payerPublicKey: 'GPAYER',
+    });
+    const testnet = toInvoiceDTO(invoice, { network: 'TESTNET' });
+    const publicNetwork = toInvoiceDTO(invoice, { network: 'PUBLIC' });
+
+    expect(testnet.network).toBe('TESTNET');
+    expect(publicNetwork.network).toBe('PUBLIC');
+    expect(testnet.proofCanonical?.split('\n')[0]).toBe(testnet.network);
+    expect(publicNetwork.proofCanonical?.split('\n')[0]).toBe(publicNetwork.network);
   });
 
   it('normalizes supported invoice number fields', () => {

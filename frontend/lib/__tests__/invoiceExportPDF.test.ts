@@ -1,7 +1,7 @@
 /**
  * Tests for invoice PDF export (issue #989)
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { openInvoicePDF, generateInvoicePDF } from '../export';
 
 // Mock html2pdf.js
@@ -17,6 +17,7 @@ vi.mock('html2pdf.js', () => ({
 describe('Invoice PDF Export (Issue #989)', () => {
   const paidInvoice = {
     id: 'test-invoice-123',
+    network: 'TESTNET',
     amount: 100.50,
     assetCode: 'XLM',
     memo: 'TEST-MEMO-001',
@@ -61,6 +62,38 @@ describe('Invoice PDF Export (Issue #989)', () => {
 
     document.body.appendChild = vi.fn();
     document.body.removeChild = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('uses the invoice verification network for the label and explorer link', () => {
+    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'PUBLIC');
+    const testnetPdf = generateInvoicePDF(paidInvoice);
+    expect(testnetPdf).toContain(
+      '<tr><td>Network</td><td style="font-size: 11px;">TESTNET</td></tr>',
+    );
+    expect(testnetPdf).toContain('/explorer/testnet/tx/');
+    expect(testnetPdf).not.toContain('/explorer/public/tx/');
+
+    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'TESTNET');
+    const publicPdf = generateInvoicePDF({ ...paidInvoice, network: 'PUBLIC' });
+    expect(publicPdf).toContain(
+      '<tr><td>Network</td><td style="font-size: 11px;">PUBLIC</td></tr>',
+    );
+    expect(publicPdf).toContain('/explorer/public/tx/');
+    expect(publicPdf).not.toContain('/explorer/testnet/tx/');
+  });
+
+  it('does not guess a network from the hash when the invoice omits it', () => {
+    vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'PUBLIC');
+    const { network: _network, ...invoiceWithoutNetwork } = paidInvoice;
+    const pdf = generateInvoicePDF(invoiceWithoutNetwork);
+
+    expect(pdf).toContain('<tr><td>Network</td><td style="font-size: 11px;">Unknown</td></tr>');
+    expect(pdf).not.toContain('/explorer/testnet/tx/');
+    expect(pdf).not.toContain('/explorer/public/tx/');
   });
 
   it('should only allow PDF generation for paid invoices', async () => {
