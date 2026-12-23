@@ -678,7 +678,7 @@ export default function PaymentPage() {
                       <StroopAmount amount={payableAmount} className="ml-2 font-normal text-gray-500" />
                     </code>
                     <CopyButton
-                      text={String(payableAmount).replace(',', '.')}
+                      text={String(payableAmount)}
                       ariaLabel="Copy amount"
                       iconOnly
                       className="p-2 hover:bg-gray-200 rounded transition"
