@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'http';
 import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
 import { bearer } from './helpers/auth';
+import { recordedPayment } from './stellar-horizon-fixtures';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';

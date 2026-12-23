@@ -115,7 +115,7 @@ function mountPathFromRegExp(regexp: RegExp | undefined): string {
   if (!regexp) return '';
   const match = /^\^(.*?)\/\?\(\?=/.exec(regexp.source);
   if (!match) return '';
-  return match[1].replace(/\\\//g, '/');
+  return match[1].replace(/\\\//g, '/').replace(/\\$/, '');
 }
 
 /** Walk the Express router stack and list every registered route. */

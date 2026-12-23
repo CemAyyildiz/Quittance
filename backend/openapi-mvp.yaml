@@ -493,6 +493,62 @@ paths:
         "404":
           description: Invoice not found or not owned by the session seller
 
+  /api/invoices/{id}/events:
+    get:
+      summary: Stream changes to one invoice (server-sent events)
+      operationId: streamInvoiceEvents
+      security: []
+      x-error-codes: [INVOICE_NOT_FOUND, TOO_MANY_CLIENT_STREAMS, TOO_MANY_STREAMS, SHUTTING_DOWN, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Invoice not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/events:
+    get:
+      summary: Stream changes to all of a seller's invoices (server-sent events)
+      operationId: streamSellerEvents
+      security: [{ sellerSession: [] }]
+      x-error-codes: [UNAUTHORIZED, TOO_MANY_CLIENT_STREAMS, TOO_MANY_STREAMS, SHUTTING_DOWN, INTERNAL_ERROR]
+      tags:
+        - Invoices
+      parameters:
+        - name: sellerPublicKey
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/invoices/{id}/payment-info:
     get:
       summary: Get payment info for an invoice
@@ -965,6 +1021,9 @@ components:
             - INVALID_TEMPLATE
             - INVALID_PREFERENCES
             - RATE_LIMITED
+            - TOO_MANY_CLIENT_STREAMS
+            - TOO_MANY_STREAMS
+            - SHUTTING_DOWN
             - UNAUTHORIZED
             - ENDPOINT_NOT_FOUND
             - INTERNAL_ERROR

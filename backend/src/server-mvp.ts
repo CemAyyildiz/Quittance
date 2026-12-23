@@ -63,19 +63,35 @@ import { createInvoiceBackup } from './utils/invoice-backup';
 import { isSmtpConfigured } from './utils/smtp';
 import { getEmailOutbox, type EmailTemplate } from './email';
 import { STELLAR_NETWORK } from './config/stellar';
+import invoiceEvents from './events/invoice-event-bus';
+import { createInvoiceEventRouter } from './events/invoice-event-stream';
+import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
+import { pool } from './config/database';
 import {
   IDEMPOTENCY_KEY_HEADER,
   buildIdempotencyFingerprint,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
-import { assertRoutePolicyCoverage, registerRoute } from './http/authorize';
+import { authorize, assertRoutePolicyCoverage, registerRoute } from './http/authorize';
 
 // Load environment variables
 dotenv.config();
 
 const app: Application = express();
 const PORT = process.env.PORT || 3001;
+
+// Behind a reverse proxy (deploy/vps/nginx-quittance-api.conf), set
+// TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
+// rather than the proxy's. Per-client limits (rate limits, event-stream
+// connection caps) are keyed on it.
+if (process.env.TRUST_PROXY) {
+  const raw = process.env.TRUST_PROXY;
+  app.set(
+    'trust proxy',
+    raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
+  );
+}
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';
 const ALLOW_SIMULATE = process.env.ALLOW_SIMULATE === 'true';
 
@@ -121,6 +137,31 @@ registerRoute(app, 'getRoot', (_req: Request, res: Response) => {
     smtp: isSmtpConfigured(),
   });
 });
+
+// Server-sent invoice events (issue #1259): GET /api/invoices/:id/events
+// (public DTO fields only) and GET /api/events (one seller's invoices).
+// Both routes use the shared policy table: public for one invoice, seller-any
+// for the seller stream (the session supplies the seller public key).
+const { router: invoiceEventRouter, hub: invoiceEventHub } = createInvoiceEventRouter<Invoice>({
+  bus: invoiceEvents,
+  getInvoice: (id) => invoiceService.getInvoiceById(id),
+  expireIfDue: (invoice) => invoiceService.expireIfDue(invoice),
+  toPublicDTO: (invoice) => toInvoiceDTO(invoice),
+  toSellerDTO: (invoice) => toInvoiceDTO(invoice, { includePrivateContacts: true }),
+  getSellerSnapshot: async (seller) => ({
+    stats: (await invoiceService.getInvoiceStats(seller))[0] ?? {},
+  }),
+  authenticateSeller: (req) => req.sellerPublicKey ?? null,
+});
+app.use(
+  '/api',
+  (req, res, next) => {
+    const policy = req.path === '/events' ? 'seller-any' : 'public';
+    return authorize(policy)(req, res, next);
+  },
+  invoiceEventRouter,
+);
+export { invoiceEventHub };
 
 // Health check
 registerRoute(app, 'healthCheck', (_req: Request, res: Response) => {
@@ -333,8 +374,7 @@ registerRoute(app, 'importInvoices', (req: Request, res: Response) => {
 // it returned "Invoice not found".
 // Get stats (scoped to the session seller)
 registerRoute(app, 'getInvoiceStats', async (req: Request, res: Response) => {
-  await runExpirySweep(invoiceService);
-
+  // Stats count a past-due PENDING invoice as expired by themselves.
   const stats = await invoiceService.getInvoiceStats(req.sellerPublicKey!);
 
   res.json({
@@ -346,8 +386,6 @@ registerRoute(app, 'getInvoiceStats', async (req: Request, res: Response) => {
 // Register static export routes before `/api/invoices/:id` so their paths are
 // not treated as invoice IDs.
 registerRoute(app, 'exportInvoices', async (req: Request, res: Response) => {
-  await runExpirySweep(invoiceService);
-
   const sellerPublicKey = req.sellerPublicKey!;
   const includeCustomerEmail = req.query.includeCustomerEmail;
   if (
@@ -388,7 +426,6 @@ function csvEscapeBackend(value: unknown): string {
 }
 
 async function handleInvoiceCsvExport(req: Request, res: Response) {
-  await runExpirySweep(invoiceService);
   const sellerPublicKey = req.sellerPublicKey!;
   const { status } = req.query;
 
@@ -460,12 +497,11 @@ registerRoute(app, 'listInvoicesCsv', handleInvoiceCsvExport);
 
 // Get invoice by ID
 registerRoute(app, 'getInvoiceById', async (req: Request, res: Response) => {
-  // Swept on read as well as on the timer, so a lookup one second after
-  // expiry cannot report a stale PENDING while waiting for the next sweep.
-  await runExpirySweep(invoiceService);
-
+  // Only this invoice is expired on read (if it is past due), so a lookup
+  // one second after expiry cannot report a stale PENDING while waiting
+  // for the timer; the expiry is also published to its event stream.
   const { id } = req.params;
-  const invoice = await invoiceService.getInvoiceById(id);
+  const invoice = await invoiceService.expireIfDue(await invoiceService.getInvoiceById(id));
 
   if (!invoice) {
     throw new AppError(VerifyErrorCode.INVOICE_NOT_FOUND);
@@ -491,8 +527,7 @@ registerRoute(app, 'getInvoiceById', async (req: Request, res: Response) => {
 
 // Get all invoices (scoped to the session seller)
 registerRoute(app, 'listInvoices', async (req: Request, res: Response) => {
-  await runExpirySweep(invoiceService);
-
+  // getInvoicesBySeller expires the seller's past-due invoices itself.
   const {
     status,
     assetCode,
@@ -1123,7 +1158,9 @@ registerRoute(
 
       // A payment must carry a ledger sequence; otherwise we would store
       // Number(undefined) and mark the invoice paid without a real anchor.
-      const ledgerSequence = Number(transaction?.ledger_sequence);
+      const ledgerSequence = Number(
+        transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+      );
       if (!Number.isFinite(ledgerSequence) || ledgerSequence <= 0) {
         throw new AppError(VerifyErrorCode.MISSING_LEDGER_SEQUENCE);
       }
@@ -1274,7 +1311,9 @@ registerRoute(app, 'refundInvoice', async (req: Request, res: Response) => {
   const refundSource = paymentOp.source_account ?? paymentOp.from;
   const opIsNative = paymentOp.asset_type === 'native';
   const opAsset = opIsNative ? 'XLM' : paymentOp.asset_code;
-  const ledger = Number(transaction?.ledger_sequence);
+  const ledger = Number(
+    transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
+  );
   const valid =
     transaction.memo === invoice.memo &&
     refundSource === sellerPublicKey &&
@@ -1368,7 +1407,19 @@ if (process.env.NODE_ENV !== 'test') {
   startExpirySweep(invoiceService);
   startMvpPaymentMonitor(invoiceService, stellarService);
 
-  app.listen(PORT, () => {
+  // With Postgres, several API instances may serve one database: fan events
+  // out between them so a stream on one instance sees changes made on another.
+  const stopFanout = process.env.DATABASE_URL
+    ? startPgInvoiceEventFanout({
+        bus: invoiceEvents,
+        connectionString: process.env.DATABASE_URL,
+        ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+        notify: (sql, params) => pool.query(sql, params),
+        loadInvoice: (id) => invoiceService.getInvoiceById(id),
+      })
+    : async () => undefined;
+
+  const server = app.listen(PORT, () => {
     /* eslint-disable no-console */
     console.log('\n🚀 Quittance Backend (MVP Mode)');
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -1381,6 +1432,23 @@ if (process.env.NODE_ENV !== 'test') {
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     /* eslint-enable no-console */
   });
+
+  // Event streams never end on their own, so server.close() would wait on
+  // them forever: end them first (browsers reconnect, to another instance if
+  // there is one), then stop accepting requests.
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    // eslint-disable-next-line no-console
+    console.log(`${signal} received, closing event streams and server`);
+    invoiceEventHub.closeAll();
+    void stopFanout();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 export default app;

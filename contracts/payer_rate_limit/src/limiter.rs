@@ -31,7 +31,13 @@ impl PayerRateLimiter {
     /// A `window` of `0` only counts attempts recorded exactly at
     /// `ledger`. A payer with no recorded attempts is never rate limited,
     /// regardless of `max_attempts`.
-    pub fn is_rate_limited(&self, payer: &str, ledger: u32, window: u32, max_attempts: u32) -> bool {
+    pub fn is_rate_limited(
+        &self,
+        payer: &str,
+        ledger: u32,
+        window: u32,
+        max_attempts: u32,
+    ) -> bool {
         self.attempts_in_window(payer, ledger, window) >= max_attempts
     }
 

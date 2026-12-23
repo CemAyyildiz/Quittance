@@ -256,6 +256,12 @@ export const API_ERROR_REGISTRY = Object.freeze({
 
   // --- Routing / server -----------------------------------------------
   RATE_LIMITED: { status: 429, message: 'Too many requests. Please try again later.' },
+  TOO_MANY_CLIENT_STREAMS: {
+    status: 429,
+    message: 'Too many open event streams from this client',
+  },
+  TOO_MANY_STREAMS: { status: 503, message: 'Too many open event streams' },
+  SHUTTING_DOWN: { status: 503, message: 'Server is shutting down' },
   UNAUTHORIZED: { status: 401, message: 'Authentication required' },
   ENDPOINT_NOT_FOUND: { status: 404, message: 'Endpoint not found' },
   INTERNAL_ERROR: { status: 500, message: 'Internal server error' },

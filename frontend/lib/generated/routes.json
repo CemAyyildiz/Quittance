@@ -5,6 +5,16 @@
       "path": "/",
       "policy": "public"
     },
+    "streamInvoiceEvents": {
+      "method": "GET",
+      "path": "/api/invoices/:id/events",
+      "policy": "public"
+    },
+    "streamSellerEvents": {
+      "method": "GET",
+      "path": "/api/events",
+      "policy": "seller-any"
+    },
     "healthCheck": {
       "method": "GET",
       "path": "/api/health",

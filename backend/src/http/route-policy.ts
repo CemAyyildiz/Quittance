@@ -20,6 +20,8 @@ export interface RouteDefinition {
 
 export const ROUTE_POLICIES: readonly RouteDefinition[] = Object.freeze([
   { id: 'getRoot', method: 'GET', path: '/', policy: 'public', budget: 120 },
+  { id: 'streamInvoiceEvents', method: 'GET', path: '/api/invoices/:id/events', policy: 'public', budget: 30 },
+  { id: 'streamSellerEvents', method: 'GET', path: '/api/events', policy: 'seller-any', budget: 30 },
   { id: 'healthCheck', method: 'GET', path: '/api/health', policy: 'public', budget: 120 },
   { id: 'healthCheckDetail', method: 'GET', path: '/api/health/detail', policy: 'public', budget: 120 },
   { id: 'createInvoice', method: 'POST', path: '/api/invoices', policy: 'seller-any', budget: 60 },

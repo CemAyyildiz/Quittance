@@ -108,7 +108,7 @@ fn overlapping_ranges_across_sellers_remain_distinct() {
 fn clearing_via_update_and_checking_fresh_seller() {
     let (env, client) = common::setup();
     let alice = Address::generate(&env);
-    let bob = Address::generate(&env);  // never sets a range
+    let bob = Address::generate(&env); // never sets a range
 
     client.set_range(&alice, &500, &1_000);
 
