@@ -403,6 +403,75 @@ export interface GetIssuerDomainOperation {
   };
 }
 
+export type GetAuthChallengeQuery = {
+  /** Seller account (G...) that will sign the challenge. */
+  account?: string;
+};
+/** GET /api/auth/challenge: Get a SEP-10 style challenge transaction for a seller account */
+export type GetAuthChallengeResponse = {
+  /** Challenge transaction envelope (base64 XDR). */
+  transaction: string;
+  network_passphrase: string;
+};
+export interface GetAuthChallengeOperation {
+  method: "get";
+  path: "/api/auth/challenge";
+  query: GetAuthChallengeQuery;
+  responses: {
+    200: {
+      /** Challenge transaction envelope (base64 XDR). */
+      transaction: string;
+      network_passphrase: string;
+    };
+    400: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+/** GET /api/auth/session: Return the seller account of the bearer session */
+export type GetAuthSessionResponse = {
+  account: string;
+};
+export interface GetAuthSessionOperation {
+  method: "get";
+  path: "/api/auth/session";
+  responses: {
+    200: {
+      account: string;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ExchangeAuthTokenBody = {
+  /** The challenge transaction signed by the seller (base64 XDR). */
+  transaction?: unknown;
+};
+/** POST /api/auth/token: Exchange a signed challenge for a seller session token */
+export type ExchangeAuthTokenResponse = {
+  token: string;
+  /** Expiry as Unix seconds. */
+  expiresAt: number;
+};
+export interface ExchangeAuthTokenOperation {
+  method: "post";
+  path: "/api/auth/token";
+  body: ExchangeAuthTokenBody;
+  responses: {
+    200: {
+      token: string;
+      /** Expiry as Unix seconds. */
+      expiresAt: number;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/health: Liveness check */
 export type GetHealthResponse = HealthStatus;
 export interface GetHealthOperation {
@@ -1188,6 +1257,9 @@ export interface GetMetricsOperation {
 export interface Operations {
   getRoot: GetRootOperation;
   getIssuerDomain: GetIssuerDomainOperation;
+  getAuthChallenge: GetAuthChallengeOperation;
+  getAuthSession: GetAuthSessionOperation;
+  exchangeAuthToken: ExchangeAuthTokenOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;
   getHealthLive: GetHealthLiveOperation;
