@@ -36,6 +36,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
+import logger from '../utils/log';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -97,9 +98,7 @@ function consumeRateLimit(
 
   if (entry.count > maxRequests) {
     const retryAfter = Math.ceil((entry.resetAt - now) / 1000);
-    console.warn(
-      `[rate-limit] ${clientKey} exceeded limit (${entry.count}/${maxRequests})`,
-    );
+    logger.warn('Rate limit exceeded', { client: clientKey, count: entry.count, limit: maxRequests });
 
     res.set('Retry-After', String(retryAfter));
     setHeaders(res, maxRequests, 0, entry.resetAt);
@@ -169,7 +168,7 @@ export function rateLimitIfEnabled(options?: RateLimitOptions) {
     return (_req: Request, _res: Response, next: NextFunction): void => next();
   }
 
-  console.log('[rate-limit] Rate limiting enabled (in-memory stub)');
+  logger.info('Rate limiting enabled (in-memory stub)');
   return rateLimitStub(options);
 }
 

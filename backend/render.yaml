@@ -10,10 +10,17 @@ services:
     plan: free
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
-    healthCheckPath: /api/health
+    # Readiness, not liveness: 503 until storage/network/Horizon are OK and
+    # again while draining, so Render only routes traffic to ready instances.
+    healthCheckPath: /api/health/ready
+    # Render waits this long after SIGTERM before SIGKILL; keep it above the
+    # app's drain deadline (QUITTANCE_SHUTDOWN_DEADLINE_MS below).
+    maxShutdownDelaySeconds: 35
     envVars:
       - key: NODE_ENV
         value: production
+      - key: QUITTANCE_SHUTDOWN_DEADLINE_MS
+        value: "25000"
       - key: STELLAR_NETWORK
         value: TESTNET
       - key: STELLAR_HORIZON_URL
