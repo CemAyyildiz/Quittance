@@ -1,0 +1,994 @@
+/* eslint-disable */
+// GENERATED FILE - do not edit. Source: backend/openapi.json
+// Regenerate with `cd backend && npm run openapi:generate`.
+
+// ---- Components ----
+
+export type AnchorDigest = {
+  invoiceId: string;
+  digest: string;
+  contractId: string | null;
+};
+
+export type CreateInvoiceRequest = {
+  amount: string | number;
+  lineItems?: Array<{
+    label: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+  assetCode?: string;
+  assetIssuer?: string;
+  description?: string;
+  customerName?: string;
+  customerEmail?: string;
+  sellerName?: string;
+  sellerEmail?: string;
+  expiresInDays?: number;
+  expiresAt?: string;
+  sellerPublicKey: string;
+  memo?: string;
+};
+
+export type CreateInvoiceResult = {
+  invoice: Invoice;
+  paymentUrl: string;
+  stellarPaymentUri: string;
+  /** PNG data URL of the payment page link. */
+  qrCode: string;
+  /** PNG data URL of the SEP-7 payment URI. */
+  stellarQrCode: string;
+};
+
+export type DuplicateInvoiceResult = {
+  invoice: Invoice;
+  paymentUrl: string;
+  stellarPaymentUri: string;
+};
+
+export type ErrorEnvelope = {
+  success: false;
+  /** Stable machine-readable error code. */
+  code: string;
+  /** Human-readable message. */
+  error: string;
+  /** Correlation id, also sent as the x-request-id header. */
+  requestId: string;
+  /** Per-field messages, present when code is VALIDATION_FAILED. */
+  fields?: Record<string, string[]>;
+  reason?: string;
+  /** Seconds to wait, present on 429. */
+  retryAfter?: number;
+  [key: string]: unknown;
+};
+
+export type HealthDetail = {
+  status: "ok" | "error";
+  message?: string;
+  service: string;
+  version: string;
+  network: string;
+  networkStatus: string;
+  horizonStatus: string;
+  environment: string;
+  uptime: {
+    seconds: number;
+    human: string;
+  };
+  timestamp: string;
+  endpoints: {
+    health: string;
+    detail: string;
+  };
+  latestLedger?: number;
+};
+
+export type HealthStatus = {
+  status: string;
+  timestamp: string;
+  service: string;
+  mode: string;
+  message: string;
+  smtp: boolean;
+};
+
+export type ImportResult = {
+  imported: number;
+  skippedIds: string[];
+};
+
+export type Invoice = {
+  id: string;
+  network: "TESTNET" | "PUBLIC";
+  invoiceNumber?: string;
+  sellerPublicKey: string;
+  sellerMuxedAddress?: string;
+  sellerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  sellerEmail?: string;
+  amount: number;
+  lineItems?: LineItem[];
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  description?: string;
+  customerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  customerEmail?: string;
+  status: InvoiceStatus;
+  paymentTxHash?: string;
+  payerPublicKey?: string;
+  ledger?: number;
+  createdAt: string;
+  paidAt?: string;
+  refundTxHash?: string;
+  refundedAt?: string;
+  refundLedger?: number;
+  expiresAt: string;
+  originalExpiresAt: string;
+  expiryExtended: boolean;
+  payments: InvoicePayment[];
+  receivedAmount: string;
+  remainingAmount: string;
+  /** Hex SHA-256 of proofCanonical; only set when the invoice is paid. */
+  proofDigest?: string;
+  /** Canonical proof string; only set when the invoice is paid. */
+  proofCanonical?: string;
+};
+
+export type InvoiceBackupImportRow = {
+  id: string;
+  sellerPublicKey: string;
+  sellerName?: string;
+  sellerMuxedAddress?: string;
+  amount: number;
+  lineItems?: Array<{
+    label: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  description?: string;
+  customerName?: string;
+  customerEmail?: string;
+  status: "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+  paymentTxHash?: string;
+  payerPublicKey?: string;
+  ledger?: number;
+  refundTxHash?: string;
+  refundedAt?: string;
+  refundLedger?: number;
+  anchoringTxHash?: string;
+  payments?: Array<{
+    txHash: string;
+    amount: string;
+    payerPublicKey: string;
+    ledger: number;
+    paidAt: string;
+  }>;
+  receivedAmount?: string;
+  createdAt: string;
+  paidAt?: string;
+  expiresAt: string;
+  originalExpiresAt?: string;
+  expiryExtended?: boolean;
+};
+
+/** Invoice as saved in a backup. customerEmail is present only with includeCustomerEmail=true. */
+export type InvoiceBackupRecord = {
+  id: string;
+  network: "TESTNET" | "PUBLIC";
+  invoiceNumber?: string;
+  sellerPublicKey: string;
+  sellerMuxedAddress?: string;
+  sellerName?: string;
+  amount: number;
+  lineItems?: LineItem[];
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  description?: string;
+  customerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  customerEmail?: string;
+  status: InvoiceStatus;
+  paymentTxHash?: string;
+  payerPublicKey?: string;
+  ledger?: number;
+  createdAt: string;
+  paidAt?: string;
+  refundTxHash?: string;
+  refundedAt?: string;
+  refundLedger?: number;
+  expiresAt: string;
+  originalExpiresAt: string;
+  expiryExtended: boolean;
+  payments: InvoicePayment[];
+  receivedAmount: string;
+  remainingAmount: string;
+};
+
+export type InvoicePayment = {
+  txHash: string;
+  amount: string;
+  payerPublicKey: string;
+  ledger: number;
+  paidAt: string;
+};
+
+export type InvoiceStats = {
+  total_invoices: number;
+  paid_invoices: number;
+  pending_invoices: number;
+  expired_invoices: number;
+  uncollectible_invoices?: number;
+  total_revenue: number;
+  asset_code: string;
+};
+
+export type InvoiceStatus = "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+
+export type LineItem = {
+  label: string;
+  quantity: number;
+  unitPrice: number;
+};
+
+export type Pagination = {
+  limit: number;
+  nextCursor?: string;
+};
+
+export type PaymentInfo = {
+  paymentUrl: string;
+  stellarPaymentUri: string;
+  qrCode: string;
+  stellarQrCode: string;
+  invoice: Invoice;
+};
+
+export type StatusHistoryEntry = {
+  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
+  at: string;
+  txHash?: string;
+};
+
+export type StellarAccount = {
+  publicKey: string;
+  balances: Array<{
+    assetCode: string;
+    balance: string;
+  }>;
+  sequence: string;
+  subentryCount: number;
+};
+
+// ---- Operations ----
+
+/** GET /: Service banner */
+export type GetRootResponse = {
+  name: string;
+  version: string;
+  status: string;
+  mode: string;
+  documentation: string;
+  smtp: boolean;
+};
+export interface GetRootOperation {
+  method: "get";
+  path: "/";
+  responses: {
+    200: {
+      name: string;
+      version: string;
+      status: string;
+      mode: string;
+      documentation: string;
+      smtp: boolean;
+    };
+  };
+}
+
+/** GET /api/health: Liveness check */
+export type GetHealthResponse = HealthStatus;
+export interface GetHealthOperation {
+  method: "get";
+  path: "/api/health";
+  responses: {
+    200: HealthStatus;
+  };
+}
+
+/** GET /api/health/detail: Detailed health including a Horizon probe */
+export type GetHealthDetailResponse = HealthDetail;
+export interface GetHealthDetailOperation {
+  method: "get";
+  path: "/api/health/detail";
+  responses: {
+    200: HealthDetail;
+    503: HealthDetail;
+  };
+}
+
+export type ListInvoicesQuery = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  /** PENDING, PAID, EXPIRED or CANCELLED (case-insensitive). */
+  status?: string;
+  assetCode?: string;
+  /** YYYY-MM-DD (start of day, UTC) or an ISO date-time with Z or an offset. */
+  createdFrom?: string;
+  /** YYYY-MM-DD (end of day, UTC) or an ISO date-time with Z or an offset. */
+  createdTo?: string;
+  cursor?: string;
+  /** At least 2 characters after trimming. */
+  search?: string;
+  /** Integer 1-100 (default 50; larger values are clamped, invalid values use the default). */
+  limit?: string;
+  /** Ignored by cursor pagination; accepted for compatibility. */
+  offset?: string;
+};
+/** GET /api/invoices: List a seller's invoices (cursor pagination) */
+export type ListInvoicesResponse = {
+  success: true;
+  data: Invoice[];
+  pagination: Pagination;
+};
+export interface ListInvoicesOperation {
+  method: "get";
+  path: "/api/invoices";
+  query: ListInvoicesQuery;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice[];
+      pagination: Pagination;
+    };
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type CreateInvoiceBody = CreateInvoiceRequest;
+/** POST /api/invoices: Create an invoice */
+export type CreateInvoiceResponse = {
+  success: true;
+  data: CreateInvoiceResult;
+};
+export interface CreateInvoiceOperation {
+  method: "post";
+  path: "/api/invoices";
+  body: CreateInvoiceBody;
+  responses: {
+    201: {
+      success: true;
+      data: CreateInvoiceResult;
+    };
+    400: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ExportInvoicesCsvAliasQuery = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  /** "paid" (default) or "all", case-insensitive. */
+  status?: string;
+};
+/** GET /api/invoices/csv: Download invoices as CSV (alias of /api/invoices/export.csv) */
+export type ExportInvoicesCsvAliasResponse = string;
+export interface ExportInvoicesCsvAliasOperation {
+  method: "get";
+  path: "/api/invoices/csv";
+  query: ExportInvoicesCsvAliasQuery;
+  responses: {
+    200: string;
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type ExportInvoicesQuery = {
+  sellerPublicKey: string;
+  includeCustomerEmail?: "true" | "false";
+};
+/** GET /api/invoices/export: Download a JSON backup of the seller's invoices */
+export type ExportInvoicesResponse = InvoiceBackupRecord[];
+export interface ExportInvoicesOperation {
+  method: "get";
+  path: "/api/invoices/export";
+  query: ExportInvoicesQuery;
+  responses: {
+    200: InvoiceBackupRecord[];
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type ExportInvoicesCsvQuery = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  /** "paid" (default) or "all", case-insensitive. */
+  status?: string;
+};
+/** GET /api/invoices/export.csv: Download invoices as CSV */
+export type ExportInvoicesCsvResponse = string;
+export interface ExportInvoicesCsvOperation {
+  method: "get";
+  path: "/api/invoices/export.csv";
+  query: ExportInvoicesCsvQuery;
+  responses: {
+    200: string;
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type ImportInvoicesQuery = {
+  sellerPublicKey: string;
+};
+export type ImportInvoicesBody = InvoiceBackupImportRow[];
+/** POST /api/invoices/import: Import a JSON invoice backup */
+export type ImportInvoicesResponse = {
+  success: true;
+  data: ImportResult;
+};
+export interface ImportInvoicesOperation {
+  method: "post";
+  path: "/api/invoices/import";
+  query: ImportInvoicesQuery;
+  body: ImportInvoicesBody;
+  responses: {
+    200: {
+      success: true;
+      data: ImportResult;
+    };
+    400: ErrorEnvelope;
+  };
+}
+
+export type GetInvoiceStatsQuery = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+};
+/** GET /api/invoices/stats: Invoice statistics for a seller */
+export type GetInvoiceStatsResponse = {
+  success: true;
+  data: InvoiceStats[];
+};
+export interface GetInvoiceStatsOperation {
+  method: "get";
+  path: "/api/invoices/stats";
+  query: GetInvoiceStatsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: InvoiceStats[];
+    };
+    400: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type GetInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type GetInvoiceQuery = {
+  /** Pass the seller key to receive owner-only fields. */
+  sellerPublicKey?: string;
+};
+/** GET /api/invoices/{id}: Get an invoice */
+export type GetInvoiceResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface GetInvoiceOperation {
+  method: "get";
+  path: "/api/invoices/{id}";
+  params: GetInvoiceParams;
+  query: GetInvoiceQuery;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type AnchorInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type AnchorInvoiceBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  txHash: string;
+  digest: string;
+};
+/** POST /api/invoices/{id}/anchor: Record a confirmed on-chain anchor transaction */
+export type AnchorInvoiceResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface AnchorInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/anchor";
+  params: AnchorInvoiceParams;
+  body: AnchorInvoiceBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type PrepareAnchorParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type PrepareAnchorBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  /** Hex SHA-256 digest from proof-digest. */
+  digest: string;
+};
+/** POST /api/invoices/{id}/anchor/prepare: Check a digest before the wallet signs the anchor transaction */
+export type PrepareAnchorResponse = {
+  success: true;
+  data: AnchorDigest;
+};
+export interface PrepareAnchorOperation {
+  method: "post";
+  path: "/api/invoices/{id}/anchor/prepare";
+  params: PrepareAnchorParams;
+  body: PrepareAnchorBody;
+  responses: {
+    200: {
+      success: true;
+      data: AnchorDigest;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type CancelInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type CancelInvoiceBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+};
+/** POST /api/invoices/{id}/cancel: Void a pending invoice (owner only; idempotent) */
+export type CancelInvoiceResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface CancelInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/cancel";
+  params: CancelInvoiceParams;
+  body: CancelInvoiceBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+  };
+}
+
+export type DuplicateInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type DuplicateInvoiceBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  copyCustomerEmail?: boolean;
+};
+/** POST /api/invoices/{id}/duplicate: Duplicate an invoice as a new pending invoice (owner only) */
+export type DuplicateInvoiceResponse = {
+  success: true;
+  data: DuplicateInvoiceResult;
+};
+export interface DuplicateInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/duplicate";
+  params: DuplicateInvoiceParams;
+  body: DuplicateInvoiceBody;
+  responses: {
+    201: {
+      success: true;
+      data: DuplicateInvoiceResult;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+  };
+}
+
+export type ExtendInvoiceExpiryParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type ExtendInvoiceExpiryBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  /** New expiry; must be later than the current one. */
+  expiresAt: string;
+};
+/** POST /api/invoices/{id}/extend-expiry: Extend an unpaid invoice's expiry once (owner only) */
+export type ExtendInvoiceExpiryResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface ExtendInvoiceExpiryOperation {
+  method: "post";
+  path: "/api/invoices/{id}/extend-expiry";
+  params: ExtendInvoiceExpiryParams;
+  body: ExtendInvoiceExpiryBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+  };
+}
+
+export type GetInvoiceHistoryParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type GetInvoiceHistoryQuery = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+};
+/** GET /api/invoices/{id}/history: Append-only status history (owning seller only) */
+export type GetInvoiceHistoryResponse = {
+  success: true;
+  data: StatusHistoryEntry[];
+};
+export interface GetInvoiceHistoryOperation {
+  method: "get";
+  path: "/api/invoices/{id}/history";
+  params: GetInvoiceHistoryParams;
+  query: GetInvoiceHistoryQuery;
+  responses: {
+    200: {
+      success: true;
+      data: StatusHistoryEntry[];
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type RecordPartialPaymentParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type RecordPartialPaymentBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  /** 64-character hex transaction hash. */
+  txHash: string;
+};
+/** POST /api/invoices/{id}/partial-payment: Record a confirmed partial payment (owning seller only) */
+export type RecordPartialPaymentResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface RecordPartialPaymentOperation {
+  method: "post";
+  path: "/api/invoices/{id}/partial-payment";
+  params: RecordPartialPaymentParams;
+  body: RecordPartialPaymentBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+  };
+}
+
+export type GetPaymentInfoParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** GET /api/invoices/{id}/payment-info: Payment link, QR codes and SEP-7 URI for an invoice (public) */
+export type GetPaymentInfoResponse = {
+  success: true;
+  data: PaymentInfo;
+};
+export interface GetPaymentInfoOperation {
+  method: "get";
+  path: "/api/invoices/{id}/payment-info";
+  params: GetPaymentInfoParams;
+  responses: {
+    200: {
+      success: true;
+      data: PaymentInfo;
+    };
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type GetProofDigestParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type GetProofDigestQuery = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+};
+/** GET /api/invoices/{id}/proof-digest: Canonical digest the seller anchors on chain (paid invoices, owner only) */
+export type GetProofDigestResponse = {
+  success: true;
+  data: AnchorDigest;
+};
+export interface GetProofDigestOperation {
+  method: "get";
+  path: "/api/invoices/{id}/proof-digest";
+  params: GetProofDigestParams;
+  query: GetProofDigestQuery;
+  responses: {
+    200: {
+      success: true;
+      data: AnchorDigest;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type RefundInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type RefundInvoiceBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+  refundTxHash: string;
+};
+/** POST /api/invoices/{id}/refund: Record an on-chain refund of a paid invoice (owner only) */
+export type RefundInvoiceResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+};
+export interface RefundInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/refund";
+  params: RefundInvoiceParams;
+  body: RefundInvoiceBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type SendInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/invoices/{id}/send: Email the invoice to its customer (SMTP) */
+export type SendInvoiceResponse = {
+  success: true;
+  message: string;
+};
+export interface SendInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/send";
+  params: SendInvoiceParams;
+  responses: {
+    200: {
+      success: true;
+      message: string;
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type SimulatePaymentParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/invoices/{id}/simulate-payment: Mark an invoice paid without a transaction (ALLOW_SIMULATE=true only) */
+export type SimulatePaymentResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+};
+export interface SimulatePaymentOperation {
+  method: "post";
+  path: "/api/invoices/{id}/simulate-payment";
+  params: SimulatePaymentParams;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+export type MarkUncollectibleParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type MarkUncollectibleBody = {
+  /** Stellar public key (G...) of the seller. */
+  sellerPublicKey: string;
+};
+/** POST /api/invoices/{id}/uncollectible: Mark an invoice uncollectible (owner only; idempotent) */
+export type MarkUncollectibleResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface MarkUncollectibleOperation {
+  method: "post";
+  path: "/api/invoices/{id}/uncollectible";
+  params: MarkUncollectibleParams;
+  body: MarkUncollectibleBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+  };
+}
+
+export type VerifyPaymentParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type VerifyPaymentBody = {
+  /** 64-character hex transaction hash. */
+  txHash: string;
+  /** TESTNET or PUBLIC as reported by the wallet. */
+  network?: string;
+  networkPassphrase?: string;
+  payerName?: string;
+  payerEmail?: string;
+};
+/** POST /api/invoices/{id}/verify: Verify a Stellar payment for an invoice */
+export type VerifyPaymentResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+};
+export interface VerifyPaymentOperation {
+  method: "post";
+  path: "/api/invoices/{id}/verify";
+  params: VerifyPaymentParams;
+  body: VerifyPaymentBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+  };
+}
+
+/** GET /api/openapi.json: This OpenAPI 3.1 document */
+export type GetOpenApiDocumentResponse = {
+  openapi: string;
+  info: Record<string, unknown>;
+  paths: Record<string, unknown>;
+  [key: string]: unknown;
+};
+export interface GetOpenApiDocumentOperation {
+  method: "get";
+  path: "/api/openapi.json";
+  responses: {
+    200: {
+      openapi: string;
+      info: Record<string, unknown>;
+      paths: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+  };
+}
+
+export type GetStellarAccountQuery = {
+  publicKey?: string;
+};
+/** GET /api/stellar/account: Mock Stellar account (MVP placeholder data) */
+export type GetStellarAccountResponse = {
+  success: true;
+  data: StellarAccount;
+};
+export interface GetStellarAccountOperation {
+  method: "get";
+  path: "/api/stellar/account";
+  query: GetStellarAccountQuery;
+  responses: {
+    200: {
+      success: true;
+      data: StellarAccount;
+    };
+    400: ErrorEnvelope;
+  };
+}
+
+/** Every operation by operationId. */
+export interface Operations {
+  getRoot: GetRootOperation;
+  getHealth: GetHealthOperation;
+  getHealthDetail: GetHealthDetailOperation;
+  listInvoices: ListInvoicesOperation;
+  createInvoice: CreateInvoiceOperation;
+  exportInvoicesCsvAlias: ExportInvoicesCsvAliasOperation;
+  exportInvoices: ExportInvoicesOperation;
+  exportInvoicesCsv: ExportInvoicesCsvOperation;
+  importInvoices: ImportInvoicesOperation;
+  getInvoiceStats: GetInvoiceStatsOperation;
+  getInvoice: GetInvoiceOperation;
+  anchorInvoice: AnchorInvoiceOperation;
+  prepareAnchor: PrepareAnchorOperation;
+  cancelInvoice: CancelInvoiceOperation;
+  duplicateInvoice: DuplicateInvoiceOperation;
+  extendInvoiceExpiry: ExtendInvoiceExpiryOperation;
+  getInvoiceHistory: GetInvoiceHistoryOperation;
+  recordPartialPayment: RecordPartialPaymentOperation;
+  getPaymentInfo: GetPaymentInfoOperation;
+  getProofDigest: GetProofDigestOperation;
+  refundInvoice: RefundInvoiceOperation;
+  sendInvoice: SendInvoiceOperation;
+  simulatePayment: SimulatePaymentOperation;
+  markUncollectible: MarkUncollectibleOperation;
+  verifyPayment: VerifyPaymentOperation;
+  getOpenApiDocument: GetOpenApiDocumentOperation;
+  getStellarAccount: GetStellarAccountOperation;
+}
