@@ -1,0 +1,18 @@
+[package]
+name = "invoice-escrow"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract that holds a token payment in escrow until release or refund."
+license.workspace = true
+repository = "https://github.com/CemAyyildiz/Quittance"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+confirmation-quorum = { path = "../confirmation_quorum" }

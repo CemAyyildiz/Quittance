@@ -29,6 +29,7 @@ members = [
   "invoice_category_registry",
   "invoice_claim",
   "invoice_currency_lock",
+  "invoice_escrow",
   "invoice_expiry_extend",
   "invoice_grace_fee_waiver",
   "invoice_id_format_validator",

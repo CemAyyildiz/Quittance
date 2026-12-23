@@ -1133,6 +1133,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "invoice-escrow"
+version = "0.1.0"
+dependencies = [
+ "confirmation-quorum",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "invoice-expiry-extend"
 version = "0.1.0"
 
