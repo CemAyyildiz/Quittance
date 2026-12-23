@@ -4,16 +4,14 @@ import { t } from '@/lib/i18n/format';
 
 import { useState, useEffect, useRef } from 'react';
 import {
-  checkWalletConnection,
-  requestWalletAccess,
-  getUserPublicKey,
-  getAccountBalance,
-  getConfiguredNetwork,
-  getNetworkMismatch,
-  getWalletNetwork,
-  type WalletNetwork,
-} from '@/lib/stellar';
-import { useWalletStore } from '@/lib/store';
+  useBalances,
+  useConfiguredNetwork,
+  useNetworkMismatch,
+  useWalletAddress,
+  useWalletNetwork,
+  useWalletStatus,
+  useWalletStore,
+} from '@/lib/store';
 import { paymentMonitor } from '@/lib/payment-monitor';
 import type { StreamState } from '@/lib/account-stream-manager';
 import { Wallet, LogOut, Loader2, ExternalLink, Bell, BellOff } from 'lucide-react';
@@ -34,63 +32,62 @@ interface WalletConnectProps {
   onConnectionFailure?: () => void;
 }
 
+/**
+ * Wallet button/menu backed entirely by the single wallet store (#1264):
+ * no local network polling, no remembered address/balance. While the store
+ * is still probing (`unknown`) it renders a neutral checking state.
+ */
 export default function WalletConnect({ onConnect, onConnectionFailure }: WalletConnectProps = {}) {
-  const [loading, setLoading] = useState(false);
+  const status = useWalletStatus();
+  const publicKey = useWalletAddress();
+  const balances = useBalances();
+  const walletNetwork = useWalletNetwork();
+  const configuredNetwork = useConfiguredNetwork();
+  const networkMismatch = useNetworkMismatch();
+  const connect = useWalletStore((state) => state.connect);
+  const disconnect = useWalletStore((state) => state.disconnect);
+  const refreshBalances = useWalletStore((state) => state.refreshBalances);
+
   const [monitoringActive, setMonitoringActive] = useState(false);
+  const [dismissedMismatch, setDismissedMismatch] = useState<string | null>(null);
   const [streamState, setStreamState] = useState<StreamState>('idle');
-  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
-  const [networkMismatch, setNetworkMismatch] = useState(false);
   const reportedWalletRef = useRef<string | null>(null);
-  const configuredNetwork = getConfiguredNetwork();
-  const { publicKey, balance, connected, setWallet, updateBalance, disconnect } = useWalletStore();
+
+  const connected = status === 'connected' && publicKey !== null;
+  const xlm = balances.find((entry) => entry.assetCode === 'XLM');
+  const balance = xlm ? Number.parseFloat(xlm.balance).toFixed(2) : null;
+  const mismatchKey = `${walletNetwork}:${configuredNetwork}`;
+  const showMismatch = networkMismatch && dismissedMismatch !== mismatchKey;
 
   useEffect(() => {
     if (!connected || !publicKey) {
       reportedWalletRef.current = null;
       return;
     }
-
     if (onConnect && reportedWalletRef.current !== publicKey) {
       reportedWalletRef.current = publicKey;
       onConnect(publicKey);
     }
   }, [connected, publicKey, onConnect]);
 
+  // Incoming-payment monitoring follows the connected account: an account
+  // switch stops the previous account's stream (effect cleanup) and starts
+  // the new one. A payment event triggers a deduplicated balance refresh.
   useEffect(() => {
-    let cancelled = false;
-    const recheckNetwork = async () => {
-      if (!connected || !publicKey) {
-        if (!cancelled) setNetworkMismatch(false);
-        return;
-      }
-      const wallet = await getWalletNetwork();
-      if (!cancelled) {
-        setWalletNetwork(wallet);
-        setNetworkMismatch(getNetworkMismatch(wallet, configuredNetwork));
-      }
-    };
-    void recheckNetwork();
-    const interval = window.setInterval(recheckNetwork, 500);
-    window.addEventListener('focus', recheckNetwork);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('focus', recheckNetwork);
-    };
-  }, [connected, publicKey, configuredNetwork]);
-
-  useEffect(() => {
-    if (connected && publicKey && !paymentMonitor.isMonitoring(publicKey)) {
-      paymentMonitor.startMonitoring(publicKey, () => loadBalance(publicKey));
-      setMonitoringActive(true);
+    if (!connected || !publicKey) {
+      setMonitoringActive(false);
+      return;
     }
-
+    if (!paymentMonitor.isMonitoring(publicKey)) {
+      paymentMonitor.startMonitoring(publicKey, () => {
+        void refreshBalances({ force: true });
+      });
+    }
+    setMonitoringActive(true);
     return () => {
-      if (publicKey) {
-        paymentMonitor.stopMonitoring(publicKey);
-      }
+      paymentMonitor.stopMonitoring(publicKey);
     };
-  }, [connected, publicKey]);
+  }, [connected, publicKey, refreshBalances]);
 
   // Connection state of the shared payments stream, for the bell's tooltip.
   useEffect(() => {
@@ -102,43 +99,15 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
     return paymentMonitor.onStateChange(publicKey, setStreamState);
   }, [publicKey]);
 
-  const loadBalance = async (key: string) => {
-    try {
-      const balances = await getAccountBalance(key);
-      const xlmBalance = balances.find((b) => b.assetCode === 'XLM');
-      const balanceStr = xlmBalance ? parseFloat(xlmBalance.balance).toFixed(2) : '0.00';
-      setWallet(key, balanceStr);
-    } catch (error: any) {
-      if (error.message?.includes('Not Found') || error.response?.status === 404) {
-        setWallet(key, '0.00');
-        toast.warning(t('ui.account.needs.funding.b95f83'));
-      }
-    }
-  };
-
   const handleConnect = async () => {
-    setLoading(true);
-    try {
-      const allowed = await requestWalletAccess();
-      if (allowed) {
-        const key = await getUserPublicKey();
-        if (key) {
-          await loadBalance(key);
-          reportedWalletRef.current = key;
-          toast.success(t('ui.wallet.connected.b67733'));
-          onConnect?.(key);
-        } else {
-          onConnectionFailure?.();
-        }
-      } else {
-        toast.error(t('ui.access.denied.64343a'));
-        onConnectionFailure?.();
-      }
-    } catch (error: any) {
+    const key = await connect();
+    if (key) {
+      reportedWalletRef.current = key;
+      toast.success(t('ui.wallet.connected.b67733'));
+      onConnect?.(key);
+    } else {
       toast.error(t('ui.failed.to.connect.install.freighter.wallet.239ae8'));
       onConnectionFailure?.();
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -153,13 +122,14 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
 
   const toggleMonitoring = () => {
     if (!publicKey) return;
-
     if (monitoringActive) {
       paymentMonitor.stopMonitoring(publicKey);
       setMonitoringActive(false);
       toast.info(t('ui.monitoring.paused.da15e4'));
     } else {
-      paymentMonitor.startMonitoring(publicKey, () => loadBalance(publicKey));
+      paymentMonitor.startMonitoring(publicKey, () => {
+        void refreshBalances({ force: true });
+      });
       setMonitoringActive(true);
     }
   };
@@ -172,14 +142,14 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
   if (connected && publicKey) {
     return (
       <div className="flex items-center gap-2">
-        {networkMismatch && (
+        {showMismatch && (
           <div role="alert" className="flex items-center gap-2 mb-2 px-3 py-2 bg-red-100 border border-red-200 rounded-lg text-sm text-red-800">
             <span>
               Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
             </span>
             <button
               type="button"
-              onClick={() => setNetworkMismatch(false)}
+              onClick={() => setDismissedMismatch(mismatchKey)}
               className="ms-2 text-red-600 hover:underline"
             >
               {t('ui.dismiss.70afe9')}
@@ -189,7 +159,9 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
         {/* Balance */}
         <div className="hidden md:flex flex-col items-end me-2">
           <span className="text-xs text-gray-500 font-medium">{t('ui.balance.90eef6')}</span>
-          <span className="text-sm font-semibold text-gray-900">{balance} XLM</span>
+          <span className="text-sm font-semibold text-gray-900">
+            {balance === null ? '—' : `${balance} XLM`}
+          </span>
         </div>
 
         {/* Address */}
@@ -239,18 +211,21 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
     );
   }
 
+  const checking = status === 'unknown' || status === 'connecting';
   return (
     <button
       onClick={handleConnect}
-      disabled={loading}
-      aria-busy={loading}
-      aria-label={t('ui.connect.wallet.234d7c')}
+      disabled={checking}
+      aria-busy={checking}
+      aria-label={checking ? undefined : t('ui.connect.wallet.234d7c')}
       className="btn btn-primary flex items-center gap-2"
     >
-      {loading ? (
+      {checking ? (
         <>
           <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-          <span className="hidden sm:inline">{t('ui.connecting.b98e3f')}</span>
+          <span className="hidden sm:inline">
+            {status === 'connecting' ? t('ui.connecting.b98e3f') : 'Checking wallet...'}
+          </span>
         </>
       ) : (
         <>

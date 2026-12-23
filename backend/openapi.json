@@ -603,6 +603,140 @@
         }
       }
     },
+    "/api/invoices/batch": {
+      "post": {
+        "operationId": "createInvoiceBatch",
+        "summary": "Create a batch of invoices atomically (all rows or none)",
+        "description": "Every row is validated like POST /api/invoices and must belong to the top-level sellerPublicKey (a row may omit it and inherit, or use a muxed address of the same base account). Any invalid row rejects the whole batch with per-row field errors in `rowErrors` and creates nothing. Counts as a weighted cost (one unit per row) against the seller-create limiter; with an Idempotency-Key header, a repeated submit of the same batch returns the original invoices. The body schema here is deliberately loose: row validation is the handler's, so failures keep the per-row error shape.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional client key that makes a double submit safe.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sellerPublicKey": {
+                    "description": "Stellar public key (G... or muxed M...) of the seller every row belongs to.",
+                    "example": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+                    "type": "string"
+                  },
+                  "invoices": {
+                    "description": "Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    }
+                  }
+                },
+                "additionalProperties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Batch created (or replayed), invoices in input order.",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "true when an Idempotency-Key replay returned the original batch.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BatchCreateResult"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invoices/csv": {
       "get": {
         "operationId": "exportInvoicesCsvAlias",
@@ -1218,6 +1352,10 @@
                   },
                   "digest": {
                     "type": "string"
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -1343,6 +1481,10 @@
                   "digest": {
                     "type": "string",
                     "description": "Hex SHA-256 digest from proof-digest."
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -3067,8 +3209,18 @@
           "invoiceId": {
             "type": "string"
           },
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
           "digest": {
             "type": "string"
+          },
+          "receiptDigest": {
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "$ref": "#/components/schemas/ReceiptFields"
           },
           "contractId": {
             "anyOf": [
@@ -3083,8 +3235,47 @@
         },
         "required": [
           "invoiceId",
+          "scheme",
           "digest",
           "contractId"
+        ],
+        "additionalProperties": false
+      },
+      "BatchCreateResult": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "invoices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "invoice": {
+                  "$ref": "#/components/schemas/Invoice"
+                },
+                "paymentUrl": {
+                  "type": "string"
+                },
+                "stellarPaymentUri": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "invoice",
+                "paymentUrl",
+                "stellarPaymentUri"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "count",
+          "invoices"
         ],
         "additionalProperties": false
       },
@@ -3593,12 +3784,20 @@
           "remainingAmount": {
             "type": "string"
           },
-          "proofDigest": {
-            "description": "Hex SHA-256 of proofCanonical; only set when the invoice is paid.",
+          "receiptDigest": {
+            "description": "Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment.",
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "description": "Inputs of receiptDigest, published so clients can recompute it.",
+            "$ref": "#/components/schemas/ReceiptFields"
+          },
+          "deprecatedLegacyProofDigest": {
+            "description": "Deprecated legacy string digest, kept one release; not what anchoring writes.",
             "type": "string"
           },
-          "proofCanonical": {
-            "description": "Canonical proof string; only set when the invoice is paid.",
+          "deprecatedLegacyProofCanonical": {
+            "description": "Canonical string of deprecatedLegacyProofDigest.",
             "type": "string"
           }
         },
@@ -4291,6 +4490,98 @@
           "status",
           "timestamp",
           "checks"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptDigest": {
+        "type": "object",
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
+          "hex": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme",
+          "hex"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptFields": {
+        "type": "object",
+        "properties": {
+          "networkPassphrase": {
+            "type": "string"
+          },
+          "paymentTxHash": {
+            "type": "string"
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sellerPublicKey": {
+            "type": "string"
+          },
+          "sellerIsBaseAccountForMuxedAddress": {
+            "type": "boolean"
+          },
+          "payerPublicKey": {
+            "type": "string"
+          },
+          "amountStroops": {
+            "type": "string"
+          },
+          "assetCode": {
+            "type": "string"
+          },
+          "assetIssuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoiceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "networkPassphrase",
+          "paymentTxHash",
+          "ledger",
+          "sellerPublicKey",
+          "sellerIsBaseAccountForMuxedAddress",
+          "payerPublicKey",
+          "amountStroops",
+          "assetCode",
+          "assetIssuer",
+          "memo",
+          "invoiceId"
         ],
         "additionalProperties": false
       },

@@ -6,8 +6,20 @@
 
 export type AnchorDigest = {
   invoiceId: string;
+  scheme: "quittance-receipt-v1";
   digest: string;
+  receiptDigest?: ReceiptDigest;
+  receiptFields?: ReceiptFields;
   contractId: string | null;
+};
+
+export type BatchCreateResult = {
+  count: number;
+  invoices: Array<{
+    invoice: Invoice;
+    paymentUrl: string;
+    stellarPaymentUri: string;
+  }>;
 };
 
 export type CreateInvoiceRequest = {
@@ -143,10 +155,14 @@ export type Invoice = {
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
-  /** Hex SHA-256 of proofCanonical; only set when the invoice is paid. */
-  proofDigest?: string;
-  /** Canonical proof string; only set when the invoice is paid. */
-  proofCanonical?: string;
+  /** Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment. */
+  receiptDigest?: ReceiptDigest;
+  /** Inputs of receiptDigest, published so clients can recompute it. */
+  receiptFields?: ReceiptFields;
+  /** Deprecated legacy string digest, kept one release; not what anchoring writes. */
+  deprecatedLegacyProofDigest?: string;
+  /** Canonical string of deprecatedLegacyProofDigest. */
+  deprecatedLegacyProofCanonical?: string;
 };
 
 export type InvoiceBackupImportRow = {
@@ -301,6 +317,25 @@ export type Readiness = {
     };
     horizonProbed: boolean;
   };
+};
+
+export type ReceiptDigest = {
+  scheme: "quittance-receipt-v1";
+  hex: string;
+};
+
+export type ReceiptFields = {
+  networkPassphrase: string;
+  paymentTxHash: string;
+  ledger: number;
+  sellerPublicKey: string;
+  sellerIsBaseAccountForMuxedAddress: boolean;
+  payerPublicKey: string;
+  amountStroops: string;
+  assetCode: string;
+  assetIssuer: string | null;
+  memo: string | null;
+  invoiceId: string | null;
 };
 
 export type RecurringCharge = {
@@ -512,6 +547,35 @@ export interface CreateInvoiceOperation {
   };
 }
 
+export type CreateInvoiceBatchBody = {
+  /** Stellar public key (G... or muxed M...) of the seller every row belongs to. */
+  sellerPublicKey?: string;
+  /** Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row. */
+  invoices?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+};
+/** POST /api/invoices/batch: Create a batch of invoices atomically (all rows or none) */
+export type CreateInvoiceBatchResponse = {
+  success: true;
+  data: BatchCreateResult;
+};
+export interface CreateInvoiceBatchOperation {
+  method: "post";
+  path: "/api/invoices/batch";
+  body: CreateInvoiceBatchBody;
+  responses: {
+    201: {
+      success: true;
+      data: BatchCreateResult;
+    };
+    400: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    501: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type ExportInvoicesCsvAliasQuery = {
   /** Stellar public key (G...) of the seller. */
   sellerPublicKey: string;
@@ -681,6 +745,8 @@ export type AnchorInvoiceBody = {
   sellerPublicKey: string;
   txHash: string;
   digest: string;
+  /** Receipt digest scheme; must be quittance-receipt-v1 when present. */
+  scheme?: string;
 };
 /** POST /api/invoices/{id}/anchor: Record a confirmed on-chain anchor transaction */
 export type AnchorInvoiceResponse = {
@@ -714,6 +780,8 @@ export type PrepareAnchorBody = {
   sellerPublicKey: string;
   /** Hex SHA-256 digest from proof-digest. */
   digest: string;
+  /** Receipt digest scheme; must be quittance-receipt-v1 when present. */
+  scheme?: string;
 };
 /** POST /api/invoices/{id}/anchor/prepare: Check a digest before the wallet signs the anchor transaction */
 export type PrepareAnchorResponse = {
@@ -1225,6 +1293,7 @@ export interface Operations {
   getHealthReady: GetHealthReadyOperation;
   listInvoices: ListInvoicesOperation;
   createInvoice: CreateInvoiceOperation;
+  createInvoiceBatch: CreateInvoiceBatchOperation;
   exportInvoicesCsvAlias: ExportInvoicesCsvAliasOperation;
   exportInvoices: ExportInvoicesOperation;
   exportInvoicesCsv: ExportInvoicesCsvOperation;

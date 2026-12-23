@@ -4,6 +4,7 @@ import { Instrument_Serif } from 'next/font/google';
 import { GeistSans } from 'geist/font/sans';
 import { Analytics } from '@vercel/analytics/react';
 import { Toaster } from 'sonner';
+import { QueryProvider } from '@/lib/queries/client';
 import MotionProvider from '@/components/MotionProvider';
 import { en } from '@/lib/i18n/en';
 import I18nProvider from '@/lib/i18n/I18nProvider';
@@ -47,7 +48,7 @@ export default function RootLayout({
         </a>
         <PreviewBanner />
         <Toaster position="top-right" richColors />
-        <I18nProvider><MotionProvider>{children}</MotionProvider></I18nProvider>
+        <I18nProvider><MotionProvider><QueryProvider>{children}</QueryProvider></MotionProvider></I18nProvider>
         <Analytics />
       </body>
     </html>

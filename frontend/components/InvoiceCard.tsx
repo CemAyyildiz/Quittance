@@ -13,8 +13,9 @@ import AssetLogo from './AssetLogo';
 import MemoChip from './MemoChip';
 import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '@/lib/export';
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
+import { useMarkUncollectible } from '@/lib/queries/invoice-queries';
+import { useWalletAddress } from '@/lib/store';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
 import {
   describeEmailDelivery,
   emailErrorMessage,
@@ -51,9 +52,12 @@ interface InvoiceCardProps {
 }
 
 export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
-  const { publicKey } = useWalletStore();
+  const publicKey = useWalletAddress();
   const [confirmUncollectible, setConfirmUncollectible] = useState(false);
-  const [markingUncollectible, setMarkingUncollectible] = useState(false);
+  // Optimistic mutation (#1265): the dashboard list/stats update
+  // immediately and roll back if the server rejects the change.
+  const markUncollectible = useMarkUncollectible();
+  const markingUncollectible = markUncollectible.isPending;
   const [emailing, setEmailing] = useState(false);
   const isSeller = Boolean(publicKey) && publicKey === invoice.sellerPublicKey;
   const emailStatus = describeEmailDelivery(invoice.emailDelivery, (iso) => formatDate(iso));
@@ -134,16 +138,16 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
       setConfirmUncollectible(false);
       return;
     }
-    setMarkingUncollectible(true);
     try {
-      await invoiceApi.markUncollectible(invoice.id, publicKey);
+      await markUncollectible.mutateAsync({
+        id: invoice.id,
+        sellerPublicKey: publicKey,
+      });
       toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
       setConfirmUncollectible(false);
       onUpdated?.();
     } catch {
       toast.error(t('ui.could.not.mark.invoice.uncollectible.188deb'));
-    } finally {
-      setMarkingUncollectible(false);
     }
   };
 

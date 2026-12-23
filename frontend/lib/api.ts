@@ -85,22 +85,36 @@ const realInvoiceApi: InvoiceApi = {
         : undefined,
     })),
 
-  getById: (id, sellerPublicKey) =>
+  // Atomic batch create (#1266): every row or none, weighted rate-limit
+  // cost and idempotent under the same key, like the single create.
+  createBatch: (sellerPublicKey, invoices, options) =>
+    data(api.post('/invoices/batch', { sellerPublicKey, invoices }, {
+      headers: options?.idempotencyKey
+        ? { 'Idempotency-Key': options.idempotencyKey }
+        : undefined,
+    })),
+
+  getById: (id, sellerPublicKey, options) =>
     data(api.get(invoicePath(id), {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
+      signal: options?.signal,
     })),
 
-  getAll: (params?: ListInvoicesParams) => data(api.get('/invoices', { params })),
+  getAll: (params?: ListInvoicesParams, options?: { signal?: AbortSignal }) =>
+    data(api.get('/invoices', { params, signal: options?.signal })),
 
-  getPaymentInfo: (id) => data(api.get(invoicePath(id, '/payment-info'))),
+  getPaymentInfo: (id, options) =>
+    data(api.get(invoicePath(id, '/payment-info'), { signal: options?.signal })),
 
   // Seller-only append-only status trail (the payer page never calls this).
-  getHistory: (id, sellerPublicKey) =>
+  getHistory: (id, sellerPublicKey, options) =>
     data(api.get(invoicePath(id, '/history'), {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
+      signal: options?.signal,
     })),
 
-  // Canonical digest for the receipt the seller writes on chain.
+  // Unified receipt digest (scheme quittance-receipt-v1) the seller writes
+  // on chain — the same value the invoice DTO publishes as receiptDigest.
   getProofDigest: (id, sellerPublicKey) =>
     data(api.get(invoicePath(id, '/proof-digest'), { params: { sellerPublicKey } })),
 
@@ -123,8 +137,8 @@ const realInvoiceApi: InvoiceApi = {
   /** A signed, expiring link to the proof PDF. */
   createProofLink: (id, body = {}) => data(api.post(invoicePath(id, '/proof-link'), body)),
 
-  prepareAnchorProof: (id, digest, sellerPublicKey) =>
-    data(api.post(invoicePath(id, '/anchor/prepare'), { digest, sellerPublicKey } satisfies Api.PrepareAnchorBody)),
+  prepareAnchorProof: (id, digest, sellerPublicKey, scheme) =>
+    data(api.post(invoicePath(id, '/anchor/prepare'), { digest, scheme, sellerPublicKey } satisfies Api.PrepareAnchorBody)),
 
   anchorProof: (id, payload) => data(api.post(invoicePath(id, '/anchor'), payload)),
 
@@ -154,9 +168,10 @@ const realInvoiceApi: InvoiceApi = {
   lookupInvoices: (sellerPublicKey, txHashes) =>
     data(api.post('/invoices/lookup', { sellerPublicKey, txHashes } satisfies Api.LookupInvoicesBody)),
 
-  getStats: (sellerPublicKey) =>
+  getStats: (sellerPublicKey, options) =>
     data(api.get('/invoices/stats', {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
+      signal: options?.signal,
     })),
 };
 

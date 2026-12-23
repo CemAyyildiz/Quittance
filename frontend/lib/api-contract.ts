@@ -31,12 +31,20 @@ export type ListInvoicesParams = Partial<Omit<Api.ListInvoicesQuery, 'limit' | '
 
 export interface InvoiceApi {
   create(data: CreateInvoiceInput, options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
-  getById(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceResponse>;
-  getAll(params?: ListInvoicesParams): Promise<Api.ListInvoicesResponse>;
-  getPaymentInfo(id: string): Promise<Api.GetPaymentInfoResponse>;
-  getHistory(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceHistoryResponse>;
+  /** Atomic batch create (#1266): every row or none, in input order. */
+  createBatch(
+    sellerPublicKey: string,
+    invoices: CreateInvoiceInput[],
+    options?: { idempotencyKey?: string },
+  ): Promise<Api.CreateInvoiceBatchResponse>;
+  // Read methods accept an AbortSignal so the query cache (#1265) can
+  // cancel superseded requests for real, not just ignore their responses.
+  getById(id: string, sellerPublicKey?: string, options?: { signal?: AbortSignal }): Promise<Api.GetInvoiceResponse>;
+  getAll(params?: ListInvoicesParams, options?: { signal?: AbortSignal }): Promise<Api.ListInvoicesResponse>;
+  getPaymentInfo(id: string, options?: { signal?: AbortSignal }): Promise<Api.GetPaymentInfoResponse>;
+  getHistory(id: string, sellerPublicKey?: string, options?: { signal?: AbortSignal }): Promise<Api.GetInvoiceHistoryResponse>;
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
-  prepareAnchorProof(id: string, digest: string, sellerPublicKey: string): Promise<Api.PrepareAnchorResponse>;
+  prepareAnchorProof(id: string, digest: string, sellerPublicKey: string, scheme?: string): Promise<Api.PrepareAnchorResponse>;
   anchorProof(id: string, payload: Api.AnchorInvoiceBody): Promise<Api.AnchorInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;
   duplicate(id: string, data: Api.DuplicateInvoiceBody): Promise<Api.DuplicateInvoiceResponse>;
@@ -56,7 +64,7 @@ export interface InvoiceApi {
     payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail'>,
   ): Promise<Api.VerifyPaymentResponse>;
   lookupInvoices(sellerPublicKey: string, txHashes: string[]): Promise<Api.LookupInvoicesResponse>;
-  getStats(sellerPublicKey?: string): Promise<Api.GetInvoiceStatsResponse>;
+  getStats(sellerPublicKey?: string, options?: { signal?: AbortSignal }): Promise<Api.GetInvoiceStatsResponse>;
 }
 
 /**

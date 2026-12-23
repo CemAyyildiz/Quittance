@@ -7,10 +7,18 @@ import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
+import BatchInvoiceUpload from '@/components/BatchInvoiceUpload';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
+import { useQueryClient } from '@/lib/queries/client';
+import {
+  invalidateSellerInvoiceQueries,
+  useInvoiceList,
+  useInvoiceStats,
+} from '@/lib/queries/invoice-queries';
+import type { Invoice } from '@/lib/queries/types';
 import NetworkBadge from '@/components/NetworkBadge';
 import Link from 'next/link';
 import {
@@ -32,11 +40,11 @@ const PAGE_SIZE = 50;
 const STATUS_FILTERS = ['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'];
 
 export default function DashboardPage() {
-  const { publicKey, connected } = useWalletStore();
-  const [invoices, setInvoices] = useState<any[]>([]);
-  const [stats, setStats] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const publicKey = useWalletAddress();
+  const walletStatus = useWalletStatus();
+  const connected = walletStatus === 'connected' && publicKey !== null;
+  const walletChecking = walletStatus === 'unknown' || walletStatus === 'connecting';
+  const queryClient = useQueryClient();
   const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
   const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -71,15 +79,10 @@ export default function DashboardPage() {
   const [searchInput, setSearchInput] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'invoices' | 'transactions'>('invoices');
-  const loadRequestId = useRef(0);
   const importInput = useRef<HTMLInputElement>(null);
   const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
   const [pageIndex, setPageIndex] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [paymentOrigin, setPaymentOrigin] = useState('');
-  // The wallet whose invoices the dashboard is currently allowed to show.
-  // In-flight responses for a previous Freighter account are dropped.
-  const activeSeller = useRef<string | null>(publicKey ?? null);
 
   useEffect(() => {
     setPaymentOrigin(window.location.origin);
@@ -89,104 +92,66 @@ export default function DashboardPage() {
     setIncludeCustomerEmailInCsv(false);
   }, [publicKey]);
 
-  const loadPage = useCallback(async (cursor?: string, silent = false) => {
-    if (!publicKey) return;
-    const sellerPublicKey = publicKey;
-    const requestId = ++loadRequestId.current;
-    try {
-      // Keep the invoice cards mounted during a live refresh so a
-      // confirmation dialog is not torn down before the seller can answer it.
-      if (!silent) {
-        setLoading(true);
-      }
-      setLoadError(false);
-      const [invoicesResult, statsResult] = await Promise.all([
-        invoiceApi.getAll({
-          status: filter === 'all' ? undefined : filter.toUpperCase(),
-          assetCode: assetCode || undefined,
-          createdFrom: createdFrom || undefined,
-          createdTo: createdTo || undefined,
-          limit: PAGE_SIZE,
-          sellerPublicKey: publicKey,
-          cursor,
-          search: searchQuery || undefined,
-        }),
-        invoiceApi.getStats(publicKey),
-      ]);
-      if (
-        requestId === loadRequestId.current &&
-        sellerPublicKey === activeSeller.current
-      ) {
-        setInvoices(
-          invoicesResult.data.filter(
-            (invoice: any) => invoice?.sellerPublicKey === sellerPublicKey,
-          ),
-        );
-        setStats(statsResult.data[0] || {});
-        setNextCursor(invoicesResult.pagination?.nextCursor);
-      }
-    } catch (error) {
-      if (
-        requestId === loadRequestId.current &&
-        sellerPublicKey === activeSeller.current
-      ) {
-        setLoadError(true);
-        toast.error(t('ui.failed.to.load.data.220884'));
-      }
-    } finally {
-      if (requestId === loadRequestId.current) {
-        setLoading(false);
-      }
-    }
-  }, [assetCode, createdFrom, createdTo, filter, publicKey, searchQuery]);
-
+  // A new seller, filter or search always starts from the first page.
+  // The query key carries seller + filters + cursor, so switching
+  // accounts or filters can never render the previous key's invoices,
+  // and returning to a viewed page renders instantly from cache.
   useEffect(() => {
-    activeSeller.current = publicKey;
-
-    if (!connected || !publicKey) {
-      loadRequestId.current += 1;
-      setInvoices([]);
-      setStats(null);
-      setLoading(false);
-      setLoadError(false);
-      setCursorStack([undefined]);
-      setPageIndex(0);
-      setNextCursor(undefined);
-      return;
-    }
-    // Switching Freighter accounts must not leave the previous wallet's
-    // invoices on screen: drop them and any in-flight response, then reload.
-    loadRequestId.current += 1;
-    setInvoices([]);
-    setStats(null);
-    setLoading(true);
-    setLoadError(false);
-    // A new seller, status filter or search always starts from the first page.
     setCursorStack([undefined]);
     setPageIndex(0);
-    setNextCursor(undefined);
-    loadPage(undefined);
-  }, [connected, publicKey, filter, loadPage]);
+  }, [publicKey, filter, assetCode, createdFrom, createdTo, searchQuery]);
 
-  // Live updates for every invoice of this seller. A change reloads the page
-  // being viewed (and the stats) once, coalescing bursts such as an expiry
+  const listQuery = useInvoiceList(
+    publicKey,
+    {
+      status: filter === 'all' ? undefined : filter.toUpperCase(),
+      assetCode: assetCode || undefined,
+      createdFrom: createdFrom || undefined,
+      createdTo: createdTo || undefined,
+      limit: PAGE_SIZE,
+      cursor: cursorStack[pageIndex],
+      search: searchQuery || undefined,
+    },
+    // Live changes arrive over the seller event stream below (with its
+    // slow-poll fallback); cached cards stay mounted while they refetch.
+    { enabled: connected },
+  );
+  const statsQuery = useInvoiceStats(publicKey, {
+    enabled: connected,
+  });
+
+  const invoices = listQuery.data?.invoices ?? [];
+  const stats = statsQuery.data ?? null;
+  const loading = listQuery.isLoading;
+  const loadError = listQuery.isError && !listQuery.data;
+  const nextCursor = listQuery.data?.nextCursor;
+
+  useEffect(() => {
+    if (listQuery.error && !listQuery.data) {
+      toast.error(t('ui.failed.to.load.data.220884'));
+    }
+  }, [listQuery.error, listQuery.data]);
+
+  // Live updates for every invoice of this seller. A change invalidates
+  // the cached list/stats once, coalescing bursts such as an expiry
   // sweep; slow polling is used only while the stream cannot be opened.
-  const currentCursor = useRef<string | undefined>(undefined);
-  currentCursor.current = cursorStack[pageIndex];
+  // Cached cards stay mounted during the refetch, so a confirmation
+  // dialog is not torn down before the seller can answer it.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleRefresh = useCallback(() => {
-    if (refreshTimer.current) return;
+    if (!publicKey || refreshTimer.current) return;
+    const sellerPublicKey = publicKey;
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
-      void loadPage(currentCursor.current, true);
+      void invalidateSellerInvoiceQueries(queryClient, sellerPublicKey);
     }, 250);
-  }, [loadPage]);
+  }, [publicKey, queryClient]);
   useEffect(
     () => () => {
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
       refreshTimer.current = null;
     },
-    [loadPage],
+    [],
   );
 
   useInvoiceEvents({
@@ -195,7 +160,7 @@ export default function DashboardPage() {
     // Also on (re)connect: anything that changed while disconnected is caught.
     onSnapshot: scheduleRefresh,
     onEvent: scheduleRefresh,
-    poll: () => loadPage(currentCursor.current, true),
+    poll: scheduleRefresh,
   });
 
   // Filter and search the invoices on the current page
@@ -216,20 +181,17 @@ export default function DashboardPage() {
       return stack;
     });
     setPageIndex(nextIndex);
-    loadPage(nextCursor);
   };
 
   const handlePreviousPage = () => {
     if (pageIndex === 0) return;
-    const previousIndex = pageIndex - 1;
-    setPageIndex(previousIndex);
-    loadPage(cursorStack[previousIndex]);
+    setPageIndex(pageIndex - 1);
   };
 
   const loadInvoicesForExport = async (status?: string) => {
     if (!publicKey) return [];
 
-    const exported: any[] = [];
+    const exported: Invoice[] = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
 
@@ -246,7 +208,7 @@ export default function DashboardPage() {
       }
 
       exported.push(
-        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === publicKey),
+        ...result.data.filter((invoice) => invoice?.sellerPublicKey === publicKey),
       );
 
       cursor = result.pagination?.nextCursor;
@@ -286,10 +248,6 @@ export default function DashboardPage() {
     }
   };
 
-  // Search and status filtering happen on the server, so the page's rows are
-  // already the filtered set.
-  const filteredInvoices = invoices;
-
   const hasActiveFilters =
     filter !== 'all' ||
     assetCode !== '' ||
@@ -310,7 +268,7 @@ export default function DashboardPage() {
     if (!publicKey) return;
     setExporting('json');
     try {
-      const backup: any[] = [];
+      const backup: Invoice[] = [];
       let cursor: string | undefined;
       do {
         const result = await invoiceApi.getAll({ sellerPublicKey: publicKey, limit: 100, cursor });
@@ -343,7 +301,7 @@ export default function DashboardPage() {
       toast.success(`Imported ${result.data.imported} invoices; skipped ${skipped} existing IDs`);
       setCursorStack([undefined]);
       setPageIndex(0);
-      await loadPage(undefined);
+      await invalidateSellerInvoiceQueries(queryClient, publicKey);
     } catch (error: any) {
       toast.error(error?.response?.data?.error || 'Invalid invoice backup');
     } finally {
@@ -368,9 +326,7 @@ export default function DashboardPage() {
             {!connected ? (
               <WalletConnect />
             ) : (
-              <UserProfile userWallet={publicKey} onDisconnect={() => {
-                window.location.reload();
-              }} />
+              <UserProfile userWallet={publicKey} />
             )}
             <Link
               href="/recurring"
@@ -392,7 +348,15 @@ export default function DashboardPage() {
 
       <div className="pt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 relative z-10">
-        {!connected || !publicKey ? (
+        {walletChecking ? (
+          <div className="card text-center py-16 max-w-lg mx-auto" role="status" aria-busy="true">
+            <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">Checking wallet…</h2>
+            <p className="text-gray-600 mb-6">
+              Reading your Freighter account before showing any invoices.
+            </p>
+          </div>
+        ) : !connected || !publicKey ? (
           <div className="card text-center py-16 max-w-lg mx-auto">
             <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
             <h2 className="text-2xl font-bold text-gray-900 mb-2">{t('ui.connect.your.wallet.3fc6ec')}</h2>
@@ -492,7 +456,7 @@ export default function DashboardPage() {
                 <div>
                   <p className="text-sm text-gray-600">{t('ui.revenue.35cf82')}</p>
                   <p className="text-2xl font-bold text-gray-900">
-                    {parseFloat(stats.total_revenue || 0).toFixed(2)}
+                    {Number(stats.total_revenue || 0).toFixed(2)}
                   </p>
                   <p className="text-xs text-gray-500">{stats.asset_code || 'XLM'}</p>
                 </div>
@@ -502,6 +466,8 @@ export default function DashboardPage() {
             )}
 
             <InvoiceBackupExport key={publicKey} sellerPublicKey={publicKey!} />
+
+            <BatchInvoiceUpload key={`batch-${publicKey}`} sellerPublicKey={publicKey!} />
 
             <div className="flex gap-3 mb-4">
               <div className="card flex-1 mb-0">
@@ -680,7 +646,7 @@ export default function DashboardPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => loadPage(cursorStack[pageIndex])}
+                  onClick={() => { void listQuery.refetch(); void statsQuery.refetch(); }}
                   className="btn btn-primary inline-flex items-center gap-2"
                 >
                   <RefreshCw className="w-5 h-5" aria-hidden="true" />
@@ -741,10 +707,7 @@ export default function DashboardPage() {
                             )}
                           </div>
                         )}
-                        <InvoiceCard
-                          invoice={invoice}
-                          onUpdated={() => loadPage(cursorStack[pageIndex])}
-                        />
+                        <InvoiceCard invoice={invoice} />
                       </div>
                     );
                   })}

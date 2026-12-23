@@ -16,9 +16,15 @@ import { metricsHandler } from './utils/metrics';
 import {
   createInvoiceSchema,
   memoByteLengthSchema,
+  parseAmount,
+  sellerAddressSchema,
   stellarPublicKeySchema,
   verifyTxHashSchema,
+  type CreateInvoiceInput,
 } from './utils/validation';
+import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
+import { batchConfigFromEnv, validateBatchGuard } from './utils/batch-create-guard';
+import { BatchInvoiceError, type BatchRowError } from './services/invoice-memory.service';
 import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
@@ -32,6 +38,7 @@ import stellarService, {
 } from './services/stellar.service';
 import {
   rateLimitIfEnabled,
+  sellerBatchCreateRateLimit,
   sellerCreateRateLimit,
   invoiceVerifyRateLimit,
   rateLimitStub,
@@ -69,8 +76,8 @@ import {
   AnchorError,
   AnchorErrorCode,
   canonicalDigestMatches,
-  computeCanonicalDigest,
   getAnchorContractId,
+  RECEIPT_DIGEST_SCHEME,
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { registerProofPdfRoutes } from './pdf/proof-routes';
@@ -88,7 +95,9 @@ import { pool } from './config/database';
 import {
   IDEMPOTENCY_KEY_HEADER,
   IdempotencyConflictError,
+  buildBatchIdempotencyFingerprint,
   buildIdempotencyFingerprint,
+  createBatchOnce,
   createOnce,
   parseIdempotencyKey,
 } from './utils/idempotency';
@@ -129,6 +138,27 @@ app.use(cors({
   origin: FRONTEND_URL,
   credentials: true,
 }));
+
+// Batch create (#1266) gets a body-size pre-check before any JSON parsing,
+// so a file with thousands of rows is rejected from its Content-Length
+// instead of being parsed into memory first. The batch parser then runs
+// with the same cap; the global parser below skips the already-parsed body.
+app.use('/api/invoices/batch', (req: Request, res: Response, next: NextFunction) => {
+  if (req.method !== 'POST') {
+    next();
+    return;
+  }
+  const { maxBodyBytes, maxCount } = batchConfigFromEnv();
+  const contentLength = Number(req.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBodyBytes) {
+    return res.status(413).json({
+      success: false,
+      code: 'BATCH_TOO_LARGE',
+      error: `Batch request body exceeds ${maxBodyBytes} bytes (maximum ${maxCount} invoices per batch).`,
+    });
+  }
+  return express.json({ limit: maxBodyBytes })(req, res, next);
+});
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -323,6 +353,189 @@ registerRoute(app, defs.invoices.createInvoice, sellerCreateRateLimit(), async (
       success: false,
       ...(isHttpError ? { code: error.code } : {}),
       error: error.message || 'Failed to create invoice',
+    });
+  }
+});
+
+/**
+ * Batch invoice create (#1266): all rows or none.
+ *
+ * There is no seller session token in this MVP (single create trusts the
+ * body's sellerPublicKey), so the closest equivalent is required here:
+ * a top-level `sellerPublicKey` naming the seller account, and every
+ * row's account must match it (a row may omit it and inherit, or use a
+ * muxed address of the same base account). Rows are validated with
+ * `createInvoiceSchema`; failures return per-row field errors and create
+ * nothing. Size/total rules mirror `contracts/batch_create_guard`.
+ * Counts as a weighted cost (one unit per row) against the seller-create
+ * limiter and is idempotent under `Idempotency-Key`.
+ */
+registerRoute(app, defs.invoices.createInvoiceBatch, sellerBatchCreateRateLimit(), async (req: Request, res: Response) => {
+  try {
+    const parsedKey = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER));
+    if (!parsedKey.ok) {
+      return res.status(400).json({ success: false, error: parsedKey.error });
+    }
+
+    const body = req.body as { sellerPublicKey?: unknown; invoices?: unknown } | null;
+    const seller = sellerAddressSchema.safeParse(body?.sellerPublicKey);
+    if (!seller.success) {
+      return res.status(400).json({
+        success: false,
+        error: 'sellerPublicKey is required and must be a valid Stellar public key',
+      });
+    }
+    if (!Array.isArray(body?.invoices)) {
+      return res.status(400).json({
+        success: false,
+        error: 'invoices must be an array of invoice inputs',
+      });
+    }
+
+    const rows = body.invoices as unknown[];
+    const config = batchConfigFromEnv();
+    // Count is checked before validating any row, so an oversize batch is
+    // rejected without per-row work (the body-size pre-check above runs
+    // before parsing at all).
+    if (rows.length === 0 || rows.length > config.maxCount) {
+      const guard = validateBatchGuard(
+        rows.map(() => 1n),
+        config.maxCount,
+        config.maxTotalStroops,
+      );
+      return res.status(400).json({
+        success: false,
+        code: guard.ok ? 'EmptyBatch' : guard.code,
+        error: guard.ok
+          ? 'Batch contains no invoice amounts.'
+          : `${guard.message} Maximum is ${config.maxCount} invoices per batch.`,
+        rowErrors: [],
+      });
+    }
+
+    const sellerBase = StrKey.isValidMed25519PublicKey(seller.data)
+      ? extractBaseAddress(seller.data)
+      : seller.data;
+    const validated: CreateInvoiceInput[] = [];
+    const rowErrors: BatchRowError[] = [];
+
+    rows.forEach((row, index) => {
+      const fields: Record<string, string[]> = {};
+      const input =
+        row && typeof row === 'object' && !Array.isArray(row)
+          ? { ...(row as Record<string, unknown>) }
+          : row;
+      if (input && typeof input === 'object') {
+        const rowSeller = (input as Record<string, unknown>).sellerPublicKey;
+        if (rowSeller === undefined || rowSeller === null || rowSeller === '') {
+          (input as Record<string, unknown>).sellerPublicKey = seller.data;
+        } else if (typeof rowSeller === 'string') {
+          const rowBase = StrKey.isValidMed25519PublicKey(rowSeller)
+            ? extractBaseAddress(rowSeller)
+            : rowSeller;
+          if (rowBase !== sellerBase) {
+            fields.sellerPublicKey = [
+              'Invoice seller must match the batch seller account.',
+            ];
+          }
+        }
+      }
+      const parsed = createInvoiceSchema.safeParse(input);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          const field = issue.path.length > 0 ? String(issue.path[0]) : '_row';
+          (fields[field] ??= []).push(issue.message);
+        }
+      }
+      if (Object.keys(fields).length > 0) {
+        rowErrors.push({ index, fields });
+      } else if (parsed.success) {
+        validated.push(parsed.data);
+      }
+    });
+
+    if (rowErrors.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'BATCH_VALIDATION_FAILED',
+        error: 'Some rows are invalid; no invoices were created.',
+        rowErrors,
+      });
+    }
+
+    const amountsStroops = validated.map(
+      (invoice) => parseAmount(invoice.amount)?.stroops ?? 0n,
+    );
+    const guard = validateBatchGuard(amountsStroops, config.maxCount, config.maxTotalStroops);
+    if (!guard.ok) {
+      return res.status(400).json({
+        success: false,
+        code: guard.code,
+        error: guard.message,
+        rowErrors: [],
+      });
+    }
+
+    let invoices: any[];
+    let replayed = false;
+    if (parsedKey.key) {
+      ({ invoices, replayed } = await createBatchOnce(
+        sellerBase,
+        parsedKey.key,
+        (invoiceId) => invoiceService.getInvoiceById(invoiceId),
+        () => invoiceService.createInvoiceBatch(validated),
+        undefined,
+        buildBatchIdempotencyFingerprint(validated),
+      ));
+    } else {
+      invoices = await invoiceService.createInvoiceBatch(validated);
+    }
+
+    if (replayed) {
+      res.set('Idempotent-Replayed', 'true');
+    }
+    logger.info('Invoice batch created', {
+      requestId: req.requestId,
+      invoiceId: null,
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        count: invoices.length,
+        invoices: invoices.map((invoice) => ({
+          invoice: toInvoiceDTO(invoice, { includePrivateContacts: true }),
+          paymentUrl: `${FRONTEND_URL}/pay/${invoice.id}`,
+          stellarPaymentUri: buildStellarPaymentUri(
+            invoice.sellerMuxedAddress || invoice.sellerPublicKey,
+            invoice.amount.toString(),
+            invoice.assetCode,
+            invoice.memo,
+            invoice.assetIssuer,
+          ),
+        })),
+      },
+    });
+  } catch (error: any) {
+    logger.error('Create invoice batch error', {
+      requestId: req.requestId,
+      invoiceId: null,
+      ...errorFields(error),
+    });
+    if (error instanceof BatchInvoiceError) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+        rowErrors: error.rowErrors,
+      });
+    }
+    const isHttpError =
+      error instanceof MemoError || error instanceof IdempotencyConflictError;
+    return res.status(isHttpError ? error.status : 400).json({
+      success: false,
+      ...(isHttpError ? { code: error.code } : {}),
+      error: error.message || 'Failed to create invoice batch',
     });
   }
 });
@@ -911,8 +1124,10 @@ registerRoute(app, defs.invoices.recordPartialPayment, async (req: Request, res:
   }
 });
 
-// Canonical digest the seller must write on chain. Offered only after payment
-// and only to the owning seller; the server never signs anything.
+// The unified receipt digest (scheme quittance-receipt-v1) the seller must
+// write on chain — the same value toInvoiceDTO publishes as receiptDigest.
+// Offered only after payment and only to the owning seller; the server
+// never signs anything.
 registerRoute(app, defs.invoices.getProofDigest, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
@@ -933,11 +1148,24 @@ registerRoute(app, defs.invoices.getProofDigest, async (req: Request, res: Respo
       });
     }
 
+    const dto = toInvoiceDTO(invoice);
+    if (!dto.receiptDigest || !dto.receiptFields) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.RECEIPT_DIGEST_UNAVAILABLE,
+        error:
+          'Receipt digest is unavailable for this invoice (missing ledger, payer, asset issuer, or valid payment hash)',
+      });
+    }
+
     return res.json({
       success: true,
       data: {
         invoiceId: invoice.id,
-        digest: computeCanonicalDigest(invoice),
+        scheme: dto.receiptDigest.scheme,
+        digest: dto.receiptDigest.hex,
+        receiptDigest: dto.receiptDigest,
+        receiptFields: dto.receiptFields,
         contractId: getAnchorContractId() ?? null,
       },
     });
@@ -955,7 +1183,7 @@ registerProofPdfRoutes(app, { getInvoice: (id) => invoiceService.getInvoiceById(
 registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { digest, sellerPublicKey } = req.body;
+    const { digest, scheme, sellerPublicKey } = req.body;
     const invoice = await invoiceService.getInvoiceById(id);
 
     if (!invoice) {
@@ -978,6 +1206,13 @@ registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Respon
         error: 'Invoice is already anchored',
       });
     }
+    if (scheme !== undefined && scheme !== RECEIPT_DIGEST_SCHEME) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.DIGEST_SCHEME_MISMATCH,
+        error: `Unsupported receipt digest scheme: ${scheme}`,
+      });
+    }
     if (!canonicalDigestMatches(invoice, digest)) {
       return res.status(400).json({
         success: false,
@@ -986,11 +1221,15 @@ registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Respon
       });
     }
 
+    const dto = toInvoiceDTO(invoice);
     return res.json({
       success: true,
       data: {
         invoiceId: invoice.id,
-        digest,
+        scheme: RECEIPT_DIGEST_SCHEME,
+        digest: dto.receiptDigest?.hex ?? digest,
+        receiptDigest: dto.receiptDigest,
+        receiptFields: dto.receiptFields,
         contractId: getAnchorContractId() ?? null,
       },
     });
@@ -1007,7 +1246,7 @@ registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Respon
 registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { digest, txHash, sellerPublicKey } = req.body ?? {};
+    const { digest, scheme, txHash, sellerPublicKey } = req.body ?? {};
 
     const invoice = await invoiceService.getInvoiceById(id);
     if (!invoice) {
@@ -1015,6 +1254,13 @@ registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Respon
     }
     if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
       return res.status(403).json({ success: false, error: 'Not the owning seller' });
+    }
+    if (scheme !== undefined && scheme !== RECEIPT_DIGEST_SCHEME) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.DIGEST_SCHEME_MISMATCH,
+        error: `Unsupported receipt digest scheme: ${scheme}`,
+      });
     }
     if (!txHash || !/^[0-9a-fA-F]{64}$/.test(txHash)) {
       return res.status(400).json({
@@ -2013,6 +2259,13 @@ async function handleInvoiceCsvExport(req: Request, res: Response) {
 
 // Error handling middleware
 app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+  if ((err as Error & { status?: number }).status === 413) {
+    return res.status(413).json({
+      success: false,
+      code: 'BATCH_TOO_LARGE',
+      error: 'Request body too large.',
+    });
+  }
   if ((err as Error & { status?: number }).status === 400) {
     return res.status(400).json({
       success: false,

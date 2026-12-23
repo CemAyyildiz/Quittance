@@ -13,6 +13,7 @@ import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
 import {
   AnchorDigest,
+  BatchCreateResult,
   CreateInvoiceRequest,
   CreateInvoiceResult,
   DuplicateInvoiceResult,
@@ -192,6 +193,37 @@ export const createInvoice = defineRoute({
     },
     ...errors(400, 409, 429),
     503: { description: 'No unique memo could be generated (MEMO_GENERATION_FAILED); retry.', schema: errors(503)[503].schema },
+  },
+});
+
+export const createInvoiceBatch = defineRoute({
+  method: 'post',
+  path: '/api/invoices/batch',
+  operationId: 'createInvoiceBatch',
+  summary: 'Create a batch of invoices atomically (all rows or none)',
+  description:
+    'Every row is validated like POST /api/invoices and must belong to the top-level sellerPublicKey (a row may omit it and inherit, or use a muxed address of the same base account). Any invalid row rejects the whole batch with per-row field errors in `rowErrors` and creates nothing. Counts as a weighted cost (one unit per row) against the seller-create limiter; with an Idempotency-Key header, a repeated submit of the same batch returns the original invoices. The body schema here is deliberately loose: row validation is the handler\'s, so failures keep the per-row error shape.',
+  tags: TAGS,
+  headers: {
+    'Idempotency-Key': { description: 'Optional client key that makes a double submit safe.' },
+  },
+  body: z.looseObject({
+    sellerPublicKey: z
+      .string()
+      .optional()
+      .meta({ description: 'Stellar public key (G... or muxed M...) of the seller every row belongs to.', example: EXAMPLE_SELLER }),
+    invoices: z
+      .array(z.record(z.string(), z.unknown()))
+      .optional()
+      .meta({ description: 'Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row.' }),
+  }),
+  responses: {
+    201: {
+      description: 'Batch created (or replayed), invoices in input order.',
+      schema: success(BatchCreateResult),
+      headers: { 'Idempotent-Replayed': 'true when an Idempotency-Key replay returned the original batch.' },
+    },
+    ...errors(400, 409, 429, 501, 503),
   },
 });
 
@@ -444,6 +476,7 @@ export const prepareAnchor = defineRoute({
   body: z.object({
     sellerPublicKey: sellerKeyParam,
     digest: z.string().meta({ description: 'Hex SHA-256 digest from proof-digest.' }),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [notOwningSeller('body'), digestMismatch],
   responses: {
@@ -463,6 +496,7 @@ export const anchorInvoice = defineRoute({
     sellerPublicKey: sellerKeyParam,
     txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
     digest: z.string(),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [
     notOwningSeller('body'),

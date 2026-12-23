@@ -139,6 +139,30 @@ export class MemoryStorage {
     return invoice;
   }
 
+  /**
+   * Insert a whole batch or none of it (#1266). The loop is synchronous,
+   * so no other request can observe a partial batch; if a row throws,
+   * the rows already inserted are removed from every index.
+   */
+  createInvoicesBatch(data: Partial<Invoice>[]): Invoice[] {
+    const created: Invoice[] = [];
+    try {
+      for (const row of data) {
+        created.push(this.createInvoice(row));
+      }
+      return created;
+    } catch (error) {
+      for (const invoice of created) {
+        this.invoices.delete(invoice.id);
+        if (this.invoicesByMemo.get(invoice.memo) === invoice.id) {
+          this.invoicesByMemo.delete(invoice.memo);
+        }
+        this.statusHistory.delete(invoice.id);
+      }
+      throw error;
+    }
+  }
+
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {

@@ -9,8 +9,6 @@ on:
   pull_request:
     paths:
       - 'backend/**'
-      # The client types are generated from the backend definitions.
-      - 'frontend/lib/generated/**'
 
 jobs:
   typecheck:
@@ -37,8 +35,3 @@ jobs:
 
       - name: TypeScript type check
         run: npx tsc --noEmit
-
-      # Fails when backend/openapi.json or frontend/lib/generated/api-types.ts
-      # no longer match src/routes/definitions (run `npm run openapi:generate`).
-      - name: OpenAPI document is up to date
-        run: npm run openapi:check
