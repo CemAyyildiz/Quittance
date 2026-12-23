@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import Link from 'next/link';
 import { useEffect } from 'react';
 
@@ -24,7 +26,7 @@ export default function ErrorPage({
             href="/"
             className="font-display text-2xl tracking-tight text-[var(--ink)]"
           >
-            Quittance
+            {t('ui.quittance.4488b8')}
           </Link>
         </div>
       </header>
@@ -33,22 +35,21 @@ export default function ErrorPage({
         <div className="max-w-xl">
           <div role="alert">
             <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--teal)]">
-              Something went wrong
+              {t('ui.something.went.wrong.8d886c')}
             </p>
             <h1 className="mt-4 font-display text-5xl leading-tight tracking-tight sm:text-7xl">
-              We could not load this page.
+              {t('ui.we.could.not.load.this.page.009820')}
             </h1>
             <p className="mt-6 max-w-md text-lg leading-relaxed text-[var(--muted)]">
-              Try loading it again. If the problem continues, return home and start from
-              there.
+              {t('ui.try.loading.it.again.if.the.problem.continues.re.1bf814')}
             </p>
           </div>
           <div className="mt-10 flex flex-wrap gap-3">
             <button type="button" onClick={reset} className="btn btn-primary px-7 py-3">
-              Try again
+              {t('ui.try.again.042c86')}
             </button>
             <Link href="/" className="btn btn-outline px-7 py-3">
-              Go to home
+              {t('ui.go.to.home.f36ae9')}
             </Link>
           </div>
         </div>

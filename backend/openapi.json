@@ -896,6 +896,112 @@
         }
       }
     },
+    "/api/invoices/lookup": {
+      "post": {
+        "operationId": "lookupInvoices",
+        "summary": "Map transaction hashes to the seller's own invoices",
+        "description": "Hashes that are malformed, unknown or belong to another seller are left out of the result. At most 100 hashes per request.",
+        "tags": [
+          "Invoices"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sellerPublicKey": {
+                    "type": "string",
+                    "description": "Seller whose invoices are searched.",
+                    "example": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+                  },
+                  "txHashes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Transaction hashes (64 hex characters).",
+                    "example": [
+                      "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889"
+                    ]
+                  }
+                },
+                "required": [
+                  "sellerPublicKey",
+                  "txHashes"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Matching invoices keyed by transaction hash.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "invoiceId": {
+                            "type": "string"
+                          },
+                          "invoiceNumber": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "invoiceId",
+                          "invoiceNumber"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invoices/stats": {
       "get": {
         "operationId": "getInvoiceStats",

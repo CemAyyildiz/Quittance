@@ -32,7 +32,7 @@
 const STROOPS_PER_UNIT = 10_000_000n;
 const MAX_STROOPS = 9_223_372_036_854_775_807n;
 
-export function formatStroops(stroops: bigint | number | string): string {
+export function formatStroops(stroops: bigint | number | string, locale: string = 'en-US'): string {
   let amount: bigint;
 
   if (typeof stroops === 'bigint') {
@@ -64,10 +64,12 @@ export function formatStroops(stroops: bigint | number | string): string {
   // `toLocaleString('en-US')` on bigint produces thousands-separated
   // output (e.g. "1,234") — the same convention that utils.ts
   // functions use via toLocaleString on Number values.
-  const formattedUnits = units.toLocaleString('en-US');
-  const formattedFraction = fraction.toString().padStart(7, '0');
+  const formattedUnits = units.toLocaleString(locale);
+  const formattedFraction = fraction.toString().padStart(7, "0");
+  const decimal = new Intl.NumberFormat(locale).formatToParts(1.1)
+    .find((part) => part.type === 'decimal')?.value ?? '.';
 
-  return `${negative ? '-' : ''}${formattedUnits}.${formattedFraction}`;
+  return `${negative ? "-" : ""}${formattedUnits}${decimal}${formattedFraction}`;
 }
 
 /**

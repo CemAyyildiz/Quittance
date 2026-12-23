@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useState } from 'react';
 import { getPathPaymentSpend } from '@/lib/stellar';
 import { formatAmount } from '@/lib/utils';
@@ -60,7 +62,7 @@ export default function PaymentReceipt({
         sellerPublicKey: invoice.sellerPublicKey,
         includeCustomerEmail: canOptInCustomerEmail && includeEmail,
       });
-      toast.success('Payment proof downloaded');
+      toast.success(t('ui.payment.proof.downloaded'));
     } catch (error) {
       toast.error(proofDownloadErrorMessage(error));
     }
@@ -69,7 +71,7 @@ export default function PaymentReceipt({
   const handleEmailProof = () => {
     if (!isSellerWallet || !showPrivateContacts) return;
     if (!invoice.customerEmail) {
-      toast.error('No client email on this invoice');
+      toast.error(t('ui.no.client.email.on.this.invoice.e50b41'));
       return;
     }
     shareInvoiceByEmail(invoice as any);
@@ -134,13 +136,13 @@ Stellar Blockchain Payment System
         <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
           <Check aria-hidden="true" className="w-10 h-10 text-green-600" />
         </div>
-        <h2 className="text-3xl font-bold text-gray-900 mb-2">Payment Receipt</h2>
-        <p className="text-green-600 font-semibold text-lg">Payment Confirmed</p>
+        <h2 className="text-3xl font-bold text-gray-900 mb-2">{t('ui.payment.receipt.abeb72')}</h2>
+        <p className="text-green-600 font-semibold text-lg">{t('ui.payment.confirmed.3a9f4c')}</p>
       </div>
 
       <div className="space-y-4 mb-6">
         <div className="bg-gradient-to-br from-green-50 to-green-100 border-2 border-green-200 rounded-xl p-6 text-center">
-          <p className="text-sm text-gray-600 mb-3">Amount Paid</p>
+          <p className="text-sm text-gray-600 mb-3">{t('ui.amount.paid.a2dc17')}</p>
           <div className="flex items-center justify-center gap-3">
             <AssetLogo code={invoice.assetCode} size={36} showName={false} priority={true} />
             <div>
@@ -154,32 +156,32 @@ Stellar Blockchain Payment System
           </div>
         </div>
 
-        {spend && <p className="text-sm break-all">Payer spent <b>{spend.amount} {spend.code}</b>
+        {spend && <p className="text-sm break-all">{t('ui.payer.spent.f7a0b6')} <b>{spend.amount} {spend.code}</b>
           {spend.issuer && <span className="block text-gray-600">Issuer {spend.issuer}</span>}
         </p>}
 
         {invoice.description && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">Payment For</p>
+            <p className="text-xs text-gray-600 mb-1">{t('ui.payment.for.c8dd5a')}</p>
             <p className="text-gray-800 font-medium">{invoice.description}</p>
           </div>
         )}
 
         <div className="grid grid-cols-2 gap-4">
           <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">Invoice ID</p>
+            <p className="text-xs text-gray-600 mb-1">{t('ui.invoice.id.ffa6d7')}</p>
             <p className="text-sm font-mono text-gray-900 break-all">{invoice.id}</p>
           </div>
 
           <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">Payment Date (UTC)</p>
+            <p className="text-xs text-gray-600 mb-1">{t('ui.payment.date.utc.8ae0fe')}</p>
             <p className="text-sm text-gray-900">{formatUtc(invoice.paidAt)}</p>
           </div>
         </div>
 
         {invoice.sellerName && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-center">
-            <p className="text-sm text-blue-600 font-semibold">Paid to</p>
+            <p className="text-sm text-blue-600 font-semibold">{t('ui.paid.to.91219d')}</p>
             <p className="text-lg font-bold text-blue-800">{invoice.sellerName}</p>
             {showPrivateContacts && invoice.sellerEmail && (
               <p className="text-sm text-blue-600">{invoice.sellerEmail}</p>
@@ -189,7 +191,7 @@ Stellar Blockchain Payment System
 
         {showPrivateContacts && (invoice.payerName || invoice.payerEmail) && (
           <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
-            <p className="text-sm text-green-600 font-semibold">Paid by</p>
+            <p className="text-sm text-green-600 font-semibold">{t('ui.paid.by.70c115')}</p>
             {invoice.payerName && (
               <p className="text-lg font-bold text-green-800">{invoice.payerName}</p>
             )}
@@ -201,12 +203,12 @@ Stellar Blockchain Payment System
       </div>
 
       <div className="border-t pt-6 mb-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Transaction Details</h3>
+        <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('ui.transaction.details.ef1f89')}</h3>
         
         <div className="space-y-3">
           <div className="bg-gray-50 rounded-lg p-4">
             <div className="flex items-center justify-between gap-2 mb-1">
-              <p className="text-xs text-gray-600">Transaction Hash</p>
+              <p className="text-xs text-gray-600">{t('ui.transaction.hash.753436')}</p>
               <CopyButton
                 text={paymentHash}
                 label="Copy hash"
@@ -219,18 +221,18 @@ Stellar Blockchain Payment System
 
           {invoice.payerPublicKey && (
             <div className="bg-gray-50 rounded-lg p-4">
-              <p className="text-xs text-gray-600 mb-1">From (Payer Address)</p>
+              <p className="text-xs text-gray-600 mb-1">{t('ui.from.payer.address.8989a0')}</p>
               <p className="text-xs font-mono text-gray-900 break-all">{invoice.payerPublicKey}</p>
             </div>
           )}
 
           <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">To (Recipient Address)</p>
+            <p className="text-xs text-gray-600 mb-1">{t('ui.to.recipient.address.75a782')}</p>
             <p className="text-xs font-mono text-gray-900 break-all">{invoice.sellerPublicKey}</p>
           </div>
 
           <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-xs text-gray-600 mb-1">Memo</p>
+            <p className="text-xs text-gray-600 mb-1">{t('ui.memo.1fd79b')}</p>
             <p className="text-sm font-mono text-gray-900">{invoice.memo}</p>
           </div>
         </div>
@@ -246,7 +248,7 @@ Stellar Blockchain Payment System
               onChange={(event) => setIncludeEmail(event.target.checked)}
               disabled={!isSellerWallet}
             />
-            Include customer email in this PDF
+            {t('receipt.includeCustomerEmailPdf')}
           </label>
         )}
 
@@ -257,7 +259,7 @@ Stellar Blockchain Payment System
             className="btn btn-primary w-full flex items-center justify-center gap-2"
           >
             <FileText aria-hidden="true" className="w-5 h-5" />
-            Download Proof
+            {t('ui.download.proof.869ab2')}
           </button>
         )}
 
@@ -276,7 +278,7 @@ Stellar Blockchain Payment System
             className="btn btn-secondary w-full flex items-center justify-center gap-2"
           >
             <Mail aria-hidden="true" className="w-5 h-5" />
-            Email Proof
+            {t('ui.email.proof.adb7f0')}
           </button>
         )}
 
@@ -287,7 +289,7 @@ Stellar Blockchain Payment System
           className="btn btn-outline w-full flex items-center justify-center gap-2"
         >
           <ExternalLink aria-hidden="true" className="w-5 h-5" />
-          View on Stellar Explorer
+          {t('ui.view.on.stellar.explorer.9eac5f')}
         </a>
 
         {showProofActions && (
@@ -297,17 +299,17 @@ Stellar Blockchain Payment System
             className="btn btn-outline w-full flex items-center justify-center gap-2 text-sm"
           >
             <Download aria-hidden="true" className="w-4 h-4" />
-            Download TXT receipt
+            {t('ui.download.txt.receipt.2f9454')}
           </button>
         )}
       </div>
 
       <div className="text-center mt-6 pt-6 border-t">
         <p className="text-xs text-gray-500">
-          This receipt confirms payment on the Stellar blockchain
+          {t('ui.this.receipt.confirms.payment.on.the.stellar.blo.f09d21')}
         </p>
         <p className="text-xs text-gray-400 mt-1">
-          Powered by Quittance
+          {t('ui.powered.by.quittance.fd9b76')}
         </p>
       </div>
     </div>

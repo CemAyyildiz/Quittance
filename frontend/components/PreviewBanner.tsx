@@ -1,4 +1,5 @@
 import { getPublicConfig, isPreviewDeployment } from '@/lib/config';
+import { t } from '@/lib/i18n/format';
 
 /**
  * Shown on preview deployments so nobody mistakes one for production. The
@@ -14,10 +15,8 @@ export default function PreviewBanner() {
       data-testid="preview-banner"
       className="w-full bg-amber-100 px-4 py-2 text-center text-sm text-amber-900"
     >
-      Preview deployment, not production.{' '}
-      {apiUrl
-        ? 'It may talk to a staging API.'
-        : 'No API is configured, so invoices cannot be loaded or saved.'}
+      {t('preview.banner')}{' '}
+      {apiUrl ? t('preview.banner.staging') : t('preview.banner.no.api')}
     </div>
   );
 }

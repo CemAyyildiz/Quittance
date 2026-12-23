@@ -109,6 +109,7 @@ type MockInvoiceApi = Omit<InvoiceApi, 'getAll'> & {
 };
 
 export const mockInvoiceApi: MockInvoiceApi = {
+  lookupInvoices: async (_sellerPublicKey, _txHashes) => ({ success: true as const, data: {} }),
   create: async (data, _options) => {
     await delay(1000); // Simulate network delay
 

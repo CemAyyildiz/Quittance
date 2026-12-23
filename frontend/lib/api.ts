@@ -150,6 +150,10 @@ const realInvoiceApi: InvoiceApi = {
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
 
+  // Map transaction hashes to this seller's invoices (#1270).
+  lookupInvoices: (sellerPublicKey, txHashes) =>
+    data(api.post('/invoices/lookup', { sellerPublicKey, txHashes } satisfies Api.LookupInvoicesBody)),
+
   getStats: (sellerPublicKey) =>
     data(api.get('/invoices/stats', {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
