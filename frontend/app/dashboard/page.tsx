@@ -26,6 +26,7 @@ import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { getInvoiceReminder } from '@/lib/mailtoProof';
 
 const PAGE_SIZE = 50;
+const STATUS_FILTERS = ['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'];
 
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();
@@ -36,7 +37,31 @@ export default function DashboardPage() {
   const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
   const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [filter, setFilter] = useState<string>('all');
+  const filterKey = connected && publicKey ? `quittance:dashboard:status:${publicKey}` : null;
+  const [selection, setSelection] = useState<{ key: string | null; status: string }>({
+    key: null, status: 'all',
+  });
+  const filter = selection.key === filterKey ? selection.status : 'all';
+
+  useEffect(() => {
+    let status = 'all';
+    try {
+      const value = filterKey && localStorage.getItem(filterKey);
+      if (value && STATUS_FILTERS.includes(value)) status = value;
+    } catch {
+      // Storage may be unavailable in private browsing.
+    }
+    setSelection({ key: filterKey, status });
+  }, [filterKey]);
+
+  function setFilter(status: string) {
+    setSelection({ key: filterKey, status });
+    try {
+      if (filterKey) localStorage.setItem(filterKey, status);
+    } catch {
+      // Keep filtering in memory when storage is disabled.
+    }
+  }
   const [assetCode, setAssetCode] = useState('');
   const [createdFrom, setCreatedFrom] = useState('');
   const [createdTo, setCreatedTo] = useState('');
@@ -524,7 +549,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2 flex-wrap">
-              {['all', 'pending', 'paid', 'expired', 'cancelled', 'uncollectible'].map((status) => (
+              {STATUS_FILTERS.map((status) => (
                 <button
                   key={status}
                   onClick={() => setFilter(status)}
