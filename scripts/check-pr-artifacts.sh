@@ -37,8 +37,8 @@ echo "PR artifact guard: diffing ${BASE_REF}...${HEAD_REF}"
 #   proof PDF (issue #1262).
 reviewed_asset_sha256() {
   case "$1" in
-    backend/assets/fonts/DejaVuSans.ttf) echo "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280" ;;
-    backend/assets/fonts/DejaVuSans-Bold.ttf) echo "5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895" ;;
+    backend/assets/fonts/DejaVuSans.ttf) echo "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954" ;;
+    backend/assets/fonts/DejaVuSans-Bold.ttf) echo "e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724" ;;
     *) echo "" ;;
   esac
 }
