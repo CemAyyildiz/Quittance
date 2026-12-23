@@ -34,6 +34,7 @@ export const CONFIG_KEYS = [
   'SELLER_RATE_LIMIT_MAX',
   'RATE_LIMIT_MAX_KEYS',
   'SOROBAN_RPC_URL',
+  'SOROBAN_RPC_URLS',
   'RECURRING_CONTRACT_ID',
   'RECURRING_SYNC_TOKEN',
   'IDEMPOTENCY_MAX_KEYS',
@@ -144,6 +145,7 @@ export interface AppConfig {
   readonly webhookUrl: string | undefined;
   /** Soroban RPC endpoint for contract event indexing (recurring charges). */
   readonly sorobanRpcUrl: string | undefined;
+  readonly sorobanRpcUrls: readonly string[];
   readonly webhookSecret: string | undefined;
   readonly anchorContractId: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
@@ -239,6 +241,7 @@ const rawSchema = z.object({
   SELLER_RATE_LIMIT_MAX: integerValue(60),
   RATE_LIMIT_MAX_KEYS: integerValue(50_000, 1),
   SOROBAN_RPC_URL: optionalUrl,
+  SOROBAN_RPC_URLS: optionalString,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
   IDEMPOTENCY_MAX_KEYS: integerValue(50_000, 1),
@@ -413,6 +416,18 @@ export function loadConfig(
     (stellarNetwork === 'PUBLIC'
       ? 'https://horizon.stellar.org'
       : 'https://horizon-testnet.stellar.org');
+  const rpcDefault = stellarNetwork === 'PUBLIC'
+    ? 'https://soroban-mainnet.stellar.org'
+    : stellarNetwork === 'TESTNET'
+      ? 'https://soroban-testnet.stellar.org'
+      : undefined;
+  const configuredRpcUrls = (data.SOROBAN_RPC_URLS ?? '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
+  const sorobanRpcUrls = configuredRpcUrls.length > 0
+    ? configuredRpcUrls
+    : [data.SOROBAN_RPC_URL ?? rpcDefault].filter((url): url is string => Boolean(url));
 
   const smtp: SmtpConfig | null =
     smtpPresent.length === REQUIRED_SMTP_KEYS.length
@@ -469,7 +484,8 @@ export function loadConfig(
     apiPublicUrl: data.API_PUBLIC_URL ?? `http://localhost:${data.PORT}`,
     email: Object.freeze(email),
     webhookUrl: data.WEBHOOK_URL,
-    sorobanRpcUrl: data.SOROBAN_RPC_URL,
+    sorobanRpcUrl: sorobanRpcUrls[0],
+    sorobanRpcUrls: Object.freeze(sorobanRpcUrls),
     webhookSecret: data.WEBHOOK_SECRET,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,

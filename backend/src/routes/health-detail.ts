@@ -8,6 +8,7 @@ import { runtime } from '../lifecycle/runtime';
 import { checkStorage } from '../lifecycle/storage-check';
 import { registerMountedRoute } from './define-route';
 import { getHealthDetail } from './definitions/system';
+import sorobanRpcService from '../services/soroban-rpc.service';
 
 const router = Router();
 
@@ -67,6 +68,7 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
       human: formatUptime(uptimeSeconds),
     },
     timestamp: now.toISOString(),
+    sorobanRpc: await sorobanRpcService.checkHealth(),
     endpoints: {
       health: '/api/health',
       detail: '/api/health/detail',
