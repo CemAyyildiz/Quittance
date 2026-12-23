@@ -39,3 +39,46 @@ jobs:
       - name: cargo test -p quittance-contracts-example
         working-directory: contracts
         run: cargo test -p quittance-contracts-example
+
+  # contracts/quittance_receipt_hash is its own workspace root (not a member
+  # of contracts/), so it gets its own job. The path filter above already
+  # covers it via contracts/**.
+  quittance-receipt-hash:
+    name: quittance_receipt_hash (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: contracts/quittance_receipt_hash
+    env:
+      # Fixed case count so every run does the same amount of work. A failing
+      # property prints its seed and a replay command (see the crate README).
+      PROPTEST_CASES: 256
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts/quittance_receipt_hash
+
+      - name: cargo fmt -- --check
+        run: cargo fmt -- --check
+
+      - name: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test (PROPTEST_CASES=256)
+        run: cargo test
+
+      - name: Fuzz crate compiles and is formatted
+        working-directory: contracts/quittance_receipt_hash/fuzz
+        run: |
+          cargo fmt -- --check
+          cargo check --all-targets
