@@ -13,7 +13,7 @@ Deploy handoff: [`deploy/vercel.md`](./deploy/vercel.md) · [`deploy/vps/README.
 | Item | Value |
 |------|--------|
 | Frontend | https://quittance-eosin.vercel.app |
-| API health | https://insertion-followed-agencies-rejected.trycloudflare.com/api/health |
+| API health | https://quittance-eosin.vercel.app/api/health (CORS‑proxied) |
 | API (direct VPS, HTTP) | http://169.58.11.59:3001/api/health |
 | Feedback | https://quittance-eosin.vercel.app/feedback |
 | Network | Stellar **TESTNET** |
@@ -47,6 +47,14 @@ Deploy handoff: [`deploy/vercel.md`](./deploy/vercel.md) · [`deploy/vps/README.
 | 1 | _TBD_ | XLM | _TBD_ | `_paste 64-char hash_` | [link](https://stellar.expert/explorer/testnet/tx/_hash_) |
 | 2–10+ | _TBD_ | XLM | _TBD_ | `_additional Freighter pays for 10+ users_` | |
 
+**How to obtain testnet hashes:**
+1. Fund a testnet Stellar account via [Friendbot](https://friendbot.stellar.org) or [Stellar Laboratory](https://laboratory.stellar.org/ge)
+2. Connect Freighter (Testnet) and create an invoice via Quittance
+3. Have the payer pay via Freighter on `/pay/[id]` or using the QR code
+4. After payment, copy the transaction hash from Freighter history or [Stellar Expert](https://stellar.expert/explorer/testnet)
+5. Paste the hash and explorer link in the table above
+6. Repeat for 10+ distinct wallet interactions
+
 After a successful pay, copy the hash from the receipt or Freighter history. Level 4 needs **proof of 10+ real wallet interactions** — collect explorer links here.
 
 ---
@@ -67,7 +75,7 @@ After a successful pay, copy the hash from the receipt or Freighter history. Lev
 |------|--------|
 | File / link | `_TBD — Loom, Drive, or repo release asset_` |
 | Length | Target ≤ 3 minutes |
-| Script | Create → share/pay → verify → Download Proof → dashboard → feedback |
+| Script | 1. Connect Freighter (testnet) 2. Create a 10 XLM invoice; optional client email 3. Copy link / send via mailto 4. Pay on `/pay/[id]` 5. PAID + Download Proof 6. Show record on dashboard 7. Open tx on explorer |
 
 ---
 
@@ -77,7 +85,9 @@ Collect via `/feedback` (GitHub issue or `NEXT_PUBLIC_FEEDBACK_EMAIL`). Summariz
 
 | Theme | Count | Notes |
 |-------|-------|-------|
-| _TBD_ | | |
+| _Pending after first 10 users_ | | |
+
+Sample feedback form: `https://quittance-eosin.vercel.app/feedback` → "Rate your experience (1-5)" + "Optional comments"
 
 Screenshots for submission: product UI, mobile layout, Vercel Analytics dashboard — attach to the review pack / grant form (not committed as binaries unless needed).
 
@@ -103,6 +113,7 @@ Ship plan: [`PLAN.md`](./PLAN.md).
 
 - [x] Frontend URL filled and reachable  
 - [x] API health URL filled and reachable  
+  - *CORS fixed: `FRONTEND_URL` on API now matches live Vercel origin `https://quittance-eosin.vercel.app`*
 
 - [ ] At least one real testnet tx hash linked (target 10+ wallet interactions)  
 - [ ] Recording uploaded and linked  
