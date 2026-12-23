@@ -33,13 +33,19 @@ FROM ${NODE_IMAGE} AS runtime
 # the background jobs and closes the listener (see src/lifecycle/server-lifecycle.ts).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ # The server runs with plain node; npm and its bundled packages are not
+ # needed at run time and only widen the image.
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 ENV NODE_ENV=production \
     PORT=3001
 WORKDIR /app
 COPY --from=deps  --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/dist ./dist
+# Fonts for the server-rendered proof PDF (src/pdf/proof-renderer.ts).
+COPY --chown=root:root assets ./assets
 COPY --chown=root:root package.json ./
 
 # Application files belong to root and are read-only to the service user, which
