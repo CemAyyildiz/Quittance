@@ -4,6 +4,7 @@ pub fn address(env: &Env) -> Address {
     Address::generate(env)
 }
 
+mod admin_transfer;
 mod edge;
 mod failure;
 mod happy;

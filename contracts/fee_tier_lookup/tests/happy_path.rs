@@ -12,6 +12,7 @@ use soroban_sdk::vec;
 #[test]
 fn constructor_stores_the_admin_and_empty_tiers() {
     let (_env, admin, client) = common::setup();
+    let _ = &admin;
 
     assert_eq!(client.admin(), admin);
     assert_eq!(client.tiers().len(), 0);
@@ -20,7 +21,8 @@ fn constructor_stores_the_admin_and_empty_tiers() {
 #[test]
 fn single_tier_applies_to_every_amount_below_its_ceiling() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &50);
+    let _ = &admin;
+    client.set_tier(&1_000, &50);
 
     assert_eq!(client.fee_bps_for(&1), 50);
     assert_eq!(client.fee_bps_for(&999), 50);
@@ -30,9 +32,10 @@ fn single_tier_applies_to_every_amount_below_its_ceiling() {
 #[test]
 fn amounts_resolve_to_the_first_bracket_that_fits() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &50);
-    client.set_tier(&admin, &10_000, &100);
-    client.set_tier(&admin, &100_000, &250);
+    let _ = &admin;
+    client.set_tier(&1_000, &50);
+    client.set_tier(&10_000, &100);
+    client.set_tier(&100_000, &250);
 
     assert_eq!(client.fee_bps_for(&500), 50);
     assert_eq!(client.fee_bps_for(&1_000), 50);
@@ -45,8 +48,9 @@ fn amounts_resolve_to_the_first_bracket_that_fits() {
 #[test]
 fn amount_above_the_top_bracket_uses_the_highest_tier_fee() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &50);
-    client.set_tier(&admin, &10_000, &100);
+    let _ = &admin;
+    client.set_tier(&1_000, &50);
+    client.set_tier(&10_000, &100);
 
     assert_eq!(client.fee_bps_for(&1_000_000), 100);
 }
@@ -54,7 +58,8 @@ fn amount_above_the_top_bracket_uses_the_highest_tier_fee() {
 #[test]
 fn zero_fee_tier_is_allowed() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &0);
+    let _ = &admin;
+    client.set_tier(&1_000, &0);
 
     assert_eq!(client.fee_bps_for(&500), 0);
 }
@@ -62,7 +67,8 @@ fn zero_fee_tier_is_allowed() {
 #[test]
 fn maximum_fee_tier_is_allowed() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &10_000);
+    let _ = &admin;
+    client.set_tier(&1_000, &10_000);
 
     assert_eq!(client.fee_bps_for(&500), 10_000);
 }
@@ -70,21 +76,19 @@ fn maximum_fee_tier_is_allowed() {
 #[test]
 fn set_tiers_replaces_the_whole_list_at_once() {
     let (env, admin, client) = common::setup();
+    let _ = &admin;
 
-    client.set_tiers(
-        &admin,
-        &vec![
-            &env,
-            Tier {
-                upto_amount: 100,
-                bps: 10,
-            },
-            Tier {
-                upto_amount: 200,
-                bps: 20,
-            },
-        ],
-    );
+    client.set_tiers(&vec![
+        &env,
+        Tier {
+            upto_amount: 100,
+            bps: 10,
+        },
+        Tier {
+            upto_amount: 200,
+            bps: 20,
+        },
+    ]);
 
     assert_eq!(client.tiers().len(), 2);
     assert_eq!(client.fee_bps_for(&50), 10);
@@ -94,9 +98,10 @@ fn set_tiers_replaces_the_whole_list_at_once() {
 #[test]
 fn set_tier_appends_in_ascending_order() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &100, &10);
-    client.set_tier(&admin, &200, &20);
-    client.set_tier(&admin, &300, &30);
+    let _ = &admin;
+    client.set_tier(&100, &10);
+    client.set_tier(&200, &20);
+    client.set_tier(&300, &30);
 
     let tiers = client.tiers();
     assert_eq!(tiers.len(), 3);

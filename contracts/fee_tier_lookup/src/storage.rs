@@ -1,21 +1,16 @@
 //! Instance-storage accessors for `fee-tier-lookup`.
 
 use crate::types::{DataKey, Tier};
-use soroban_sdk::{Address, Env, Vec};
+use quittance_storage_ttl::bump_instance;
+use soroban_sdk::{Env, Vec};
 
-/// Persist the fee admin.
-pub fn set_admin(env: &Env, admin: &Address) {
-    env.storage().instance().set(&DataKey::Admin, admin);
-}
+pub const TTL_THRESHOLD: u32 = 100;
+pub const TTL_LEDGERS: u32 = 120;
 
-/// Read the stored admin, if the contract has been initialised.
-pub fn admin(env: &Env) -> Option<Address> {
-    env.storage().instance().get(&DataKey::Admin)
-}
-
-/// Persist the full tier list.
+/// Persist the full tier list and bump the instance TTL.
 pub fn set_tiers(env: &Env, tiers: &Vec<Tier>) {
     env.storage().instance().set(&DataKey::Tiers, tiers);
+    bump_instance(env, TTL_THRESHOLD, TTL_LEDGERS);
 }
 
 /// Read the stored tier list (empty when nothing has been configured).
