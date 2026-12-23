@@ -2,6 +2,7 @@ import { format } from 'date-fns';
 import type { Transaction } from '@/components/TransactionHistory';
 import { csvRow } from '@/lib/csvEscape';
 import { mailtoProof } from '@/lib/mailtoProof';
+import { apiAbsoluteUrl, invoiceApi } from '@/lib/api';
 
 interface Invoice {
   id: string;
@@ -418,67 +419,6 @@ interface Invoice {
   }>;
 }
 
-type InvoiceLineItem = NonNullable<Invoice['lineItems']>[number];
-
-function roundInvoiceAmount(value: number): number {
-  return Math.round((value + Number.EPSILON) * 10_000_000) / 10_000_000;
-}
-
-function invoicePdfLineItems(invoice: Invoice): InvoiceLineItem[] {
-  if (!Array.isArray(invoice.lineItems)) return [];
-  return invoice.lineItems.filter((line) => line && typeof line === 'object');
-}
-
-function lineItemTotal(line: InvoiceLineItem): number {
-  const quantity = Number(line.quantity);
-  const unitPrice = Number(line.unitPrice);
-  if (!Number.isFinite(quantity) || !Number.isFinite(unitPrice)) return 0;
-  return roundInvoiceAmount(quantity * unitPrice);
-}
-
-function lineItemLabel(line: InvoiceLineItem): string {
-  return typeof line.label === 'string' ? line.label.trim() : '';
-}
-
-function renderInvoiceLineItems(invoice: Invoice): string {
-  const lineItems = invoicePdfLineItems(invoice);
-  if (lineItems.length === 0) return '';
-
-  const rows = lineItems
-    .map((line) => {
-      const label = lineItemLabel(line);
-      const quantity = Number.isFinite(Number(line.quantity)) ? Number(line.quantity) : '';
-      const unitPrice = Number.isFinite(Number(line.unitPrice)) ? Number(line.unitPrice) : '';
-      return `
-        <tr>
-          <td>${escapePrintHtml(label)}</td>
-          <td>${escapePrintHtml(quantity)}</td>
-          <td>${escapePrintHtml(unitPrice)}</td>
-          <td>${escapePrintHtml(lineItemTotal(line))}</td>
-        </tr>`;
-    })
-    .join('');
-
-  return `
-  <div class="line-items-section">
-    <h3>Line Items</h3>
-    <table class="line-items-table">
-      <thead>
-        <tr>
-          <th>Label</th>
-          <th>Quantity</th>
-          <th>Unit Price</th>
-          <th>Line Total</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rows}
-      </tbody>
-    </table>
-  </div>`;
-}
-
-
 /** Escape dynamic values before interpolating into print/PDF HTML. */
 export function escapePrintHtml(value: unknown): string {
   return String(value ?? '').replace(
@@ -577,282 +517,17 @@ export function downloadInvoiceCSV(
   URL.revokeObjectURL(url);
 }
 
-export function generateInvoicePDF(invoice: Invoice): string {
-  const configuredNetwork = invoice.network?.trim().toUpperCase();
-  const network = configuredNetwork === 'TESTNET' || configuredNetwork === 'PUBLIC'
-    ? configuredNetwork
-    : undefined;
-  const isPaid = invoice.status === 'PAID';
-  
-  // Get Stellar Expert link for paid invoices
-  const explorerLink = isPaid && network
-    ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network === 'TESTNET' ? 'Testnet' : 'Mainnet')
-    : undefined;
-
-  return `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <title>Invoice ${escapePrintHtml(invoice.id)}</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { 
-      font-family: Arial, sans-serif; 
-      padding: 20px; 
-      color: #333; 
-      background: white; 
-      font-size: 14px;
-      line-height: 1.4;
-    }
-    .header { 
-      display: flex; 
-      justify-content: space-between; 
-      margin-bottom: 30px; 
-      padding-bottom: 15px; 
-      border-bottom: 2px solid #06b6d4; 
-    }
-    .logo { 
-      font-size: 24px; 
-      font-weight: bold; 
-      color: #06b6d4; 
-    }
-    .invoice-title { 
-      text-align: right; 
-    }
-    .invoice-title h1 { 
-      font-size: 28px; 
-      color: #333; 
-      margin-bottom: 5px; 
-    }
-    .invoice-number { 
-      color: #666; 
-      font-size: 12px; 
-    }
-    .status-badge { 
-      display: inline-block; 
-      padding: 4px 8px; 
-      border-radius: 4px; 
-      font-size: 10px; 
-      font-weight: 600; 
-      text-transform: uppercase; 
-      margin-top: 8px; 
-    }
-    .status-paid { background: #d1fae5; color: #065f46; }
-    .status-pending { background: #fef3c7; color: #92400e; }
-    .status-expired { background: #fee2e2; color: #991b1b; }
-    .info-grid { 
-      display: flex; 
-      gap: 20px; 
-      margin-bottom: 30px; 
-    }
-    .info-section { 
-      flex: 1;
-      padding: 15px; 
-      background: #f9fafb; 
-      border-radius: 6px; 
-    }
-    .info-section h3 { 
-      font-size: 12px; 
-      color: #666; 
-      text-transform: uppercase; 
-      margin-bottom: 10px; 
-      letter-spacing: 0.5px; 
-    }
-    .info-row { 
-      margin-bottom: 8px; 
-    }
-    .info-label { 
-      font-size: 10px; 
-      color: #666; 
-      margin-bottom: 2px; 
-    }
-    .info-value { 
-      font-size: 12px; 
-      color: #333; 
-      font-weight: 500; 
-    }
-    .amount-section { 
-      background: #06b6d4; 
-      padding: 20px; 
-      border-radius: 8px; 
-      text-align: center; 
-      margin-bottom: 20px; 
-    }
-    .amount-label { 
-      color: white; 
-      font-size: 12px; 
-      margin-bottom: 8px; 
-    }
-    .amount-value { 
-      font-size: 36px; 
-      font-weight: bold; 
-      color: white; 
-      margin-bottom: 5px; 
-    }
-    .amount-asset { 
-      color: white; 
-      font-size: 16px; 
-      font-weight: 600; 
-    }
-    .line-items-section {
-      margin-bottom: 20px;
-    }
-    .line-items-section h3 {
-      font-size: 12px;
-      color: #666;
-      text-transform: uppercase;
-      margin-bottom: 10px;
-      letter-spacing: 0.5px;
-    }
-    .line-items-table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    .line-items-table th,
-    .line-items-table td {
-      padding: 8px 4px;
-      border-bottom: 1px solid #e5e7eb;
-      text-align: left;
-      font-size: 12px;
-    }
-    .line-items-table th {
-      color: #666;
-      font-size: 10px;
-      text-transform: uppercase;
-    }
-    .details-table { 
-      width: 100%; 
-      margin-bottom: 20px; 
-    }
-    .details-table tr { 
-      border-bottom: 1px solid #e5e7eb; 
-    }
-    .details-table td { 
-      padding: 8px 0; 
-    }
-    .details-table td:first-child { 
-      color: #666; 
-      font-size: 11px; 
-      width: 30%; 
-    }
-    .details-table td:last-child { 
-      color: #333; 
-      font-size: 12px; 
-      font-weight: 500; 
-    }
-    .footer { 
-      margin-top: 30px; 
-      padding-top: 15px; 
-      border-top: 1px solid #e5e7eb; 
-      text-align: center; 
-      color: #666; 
-      font-size: 10px; 
-    }
-    .blockchain-info { 
-      background: #d1fae5; 
-      padding: 15px; 
-      border-radius: 6px; 
-      margin-bottom: 15px; 
-      border-left: 3px solid #059669; 
-    }
-    .blockchain-info p {
-      font-size: 11px;
-      color: #065f46;
-      line-height: 1.5;
-      margin-bottom: 5px;
-    }
-    .blockchain-info a {
-      color: #0284c7;
-      text-decoration: none;
-      word-break: break-all;
-      font-size: 10px;
-    }
-    @media print {
-      .no-print { display: none; }
-    }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div class="logo">Quittance</div>
-    <div class="invoice-title">
-      <h1>INVOICE</h1>
-      <div class="invoice-number">#${escapePrintHtml(invoice.id.substring(0, 8).toUpperCase())}</div>
-      <span class="status-badge status-${invoice.status.toLowerCase()}">${escapePrintHtml(invoice.status)}</span>
-    </div>
-  </div>
-
-  <div class="info-grid">
-    <div class="info-section">
-      <h3>Bill To</h3>
-      ${invoice.customerName ? `<div class="info-row"><div class="info-label">Customer Name</div><div class="info-value">${escapePrintHtml(invoice.customerName)}</div></div>` : ''}
-      ${invoice.customerEmail ? `<div class="info-row"><div class="info-label">Email</div><div class="info-value">${escapePrintHtml(invoice.customerEmail)}</div></div>` : ''}
-      ${!invoice.customerName && !invoice.customerEmail ? `<div class="info-value">N/A</div>` : ''}
-    </div>
-
-    <div class="info-section">
-      <h3>Invoice Details</h3>
-      <div class="info-row">
-        <div class="info-label">Issue Date</div>
-        <div class="info-value">${format(new Date(invoice.createdAt), 'MMM dd, yyyy')}</div>
-      </div>
-      <div class="info-row">
-        <div class="info-label">Expires</div>
-        <div class="info-value">${format(new Date(invoice.expiresAt), 'MMM dd, yyyy')}</div>
-      </div>
-      ${isPaid ? `<div class="info-row"><div class="info-label">Payment Date</div><div class="info-value">${format(new Date(invoice.paidAt!), 'MMM dd, yyyy HH:mm')}</div></div>` : ''}
-    </div>
-  </div>
-
-  ${invoice.sellerName || invoice.sellerEmail ? `
-  <div class="info-section" style="margin-bottom: 20px;">
-    <h3>Seller Information</h3>
-    ${invoice.sellerName ? `<div class="info-row"><div class="info-label">Name</div><div class="info-value">${escapePrintHtml(invoice.sellerName)}</div></div>` : ''}
-    ${invoice.sellerEmail ? `<div class="info-row"><div class="info-label">Email</div><div class="info-value">${escapePrintHtml(invoice.sellerEmail)}</div></div>` : ''}
-  </div>` : ''}
-
-  ${isPaid && (invoice.payerName || invoice.payerEmail) ? `
-  <div class="info-section" style="margin-bottom: 20px;">
-    <h3>Payer Information</h3>
-    ${invoice.payerName ? `<div class="info-row"><div class="info-label">Name</div><div class="info-value">${escapePrintHtml(invoice.payerName)}</div></div>` : ''}
-    ${invoice.payerEmail ? `<div class="info-row"><div class="info-label">Email</div><div class="info-value">${escapePrintHtml(invoice.payerEmail)}</div></div>` : ''}
-  </div>` : ''}
-
-  <div class="amount-section">
-    <div class="amount-label">Amount ${isPaid ? 'Paid' : 'Due'}</div>
-    <div class="amount-value">${escapePrintHtml(invoice.amount)}</div>
-    <div class="amount-asset">${escapePrintHtml(invoice.assetCode)}${invoice.assetIssuer && invoice.assetCode !== 'XLM' ? ' (Non-Native)' : ''}</div>
-  </div>
-
-  ${renderInvoiceLineItems(invoice)}
-
-  ${invoice.description ? `<div class="info-section" style="margin-bottom: 20px;"><h3>Description</h3><p style="color: #1f2937; line-height: 1.6;">${escapePrintHtml(invoice.description)}</p></div>` : ''}
-
-  <table class="details-table">
-    <tr><td>Invoice ID</td><td style="font-family: monospace; font-size: 11px; word-break: break-all;">${escapePrintHtml(invoice.id)}</td></tr>
-    <tr><td>Memo</td><td style="font-family: monospace; font-size: 11px;">${escapePrintHtml(invoice.memo)}</td></tr>
-    <tr><td>Asset Code</td><td style="font-family: monospace; font-size: 11px;">${escapePrintHtml(invoice.assetCode)}</td></tr>
-    ${invoice.assetIssuer && invoice.assetCode !== 'XLM' ? `<tr><td>Asset Issuer</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.assetIssuer)}</td></tr>` : ''}
-    <tr><td>Seller Address</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.sellerPublicKey)}</td></tr>
-    ${isPaid && invoice.paymentTxHash ? `
-    <tr><td>Transaction Hash</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.paymentTxHash)}</td></tr>
-    ${invoice.payerPublicKey ? `<tr><td>Payer Address</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.payerPublicKey)}</td></tr>` : ''}
-    ${invoice.payerName ? `<tr><td>Payer Name</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerName)}</td></tr>` : ''}
-    ${invoice.payerEmail ? `<tr><td>Payer Email</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerEmail)}</td></tr>` : ''}` : ''}
-    <tr><td>Network</td><td style="font-size: 11px;">${network ?? 'Unknown'}</td></tr>
-  </table>
-
-  ${isPaid && explorerLink ? `<div class="blockchain-info"><p><strong>✓ Payment Verified on Stellar Blockchain</strong></p><p>View transaction on Stellar Expert:</p><p><a href="${explorerLink}" style="color: #0284c7; text-decoration: none; word-break: break-all; font-size: 10px;">${explorerLink}</a></p></div>` : ''}
-
-  <div class="footer">
-    <p><strong>Quittance</strong> - Stellar Payment Platform</p>
-    <p>Generated on ${format(new Date(), 'PPpp')}</p>
-    <p style="margin-top: 10px;">This ${isPaid ? 'payment proof' : 'invoice'} is ${isPaid ? 'verified on' : 'payable via'} the Stellar blockchain.</p>
-  </div>
-
-</body>
-</html>`;
+/**
+ * Return a customer email that is safe to show. Missing, blank, or the
+ * literal strings "null"/"undefined" become empty.
+ */
+export function proofPdfCustomerEmail(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const email = value.trim();
+  if (!email) return '';
+  const lowered = email.toLowerCase();
+  if (lowered === 'null' || lowered === 'undefined') return '';
+  return email;
 }
 
 /**
@@ -885,47 +560,81 @@ export function buildProofPdfFilename(invoice: {
   return `invoice-proof-${safeLabel}-${paidUtc}.pdf`;
 }
 
+/** Statuses with a proof document: the payment happened, even if refunded later. */
+export function hasProofPdf(invoice: { status: string }): boolean {
+  return invoice.status === 'PAID' || invoice.status === 'REFUNDED';
+}
+
+function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  // Revoking at once can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+export interface OpenInvoicePdfOptions {
+  /** The connected wallet; it must own the invoice. */
+  sellerPublicKey?: string | null;
+  /** Print the customer email in the proof (off by default). */
+  includeCustomerEmail?: boolean;
+}
+
+function isOwner(invoice: { sellerPublicKey?: string }, sellerPublicKey?: string | null): sellerPublicKey is string {
+  return Boolean(sellerPublicKey) && sellerPublicKey === invoice.sellerPublicKey;
+}
+
 /**
- * Download invoice as PDF file
- * Uses html2pdf.js to generate PDF from HTML content
+ * Download the proof PDF the server renders from its stored invoice
+ * (issue #1262), keeping the buildProofPdfFilename naming convention.
+ * The proof is the owning seller's record; a payer receives it through a
+ * link the seller creates with createPayerProofLink.
  */
-export async function openInvoicePDF(invoice: Invoice): Promise<void> {
-  // Only generate PDF for paid invoices
-  if (invoice.status !== 'PAID') {
+export async function openInvoicePDF(invoice: Invoice, options: OpenInvoicePdfOptions = {}): Promise<void> {
+  if (!hasProofPdf(invoice)) {
     throw new Error('PDF proof is only available for paid invoices');
   }
-
-  const pdfContent = generateInvoicePDF(invoice);
-  
-  // Create a temporary container for the HTML content
-  const container = document.createElement('div');
-  container.innerHTML = pdfContent;
-  container.style.position = 'absolute';
-  container.style.left = '-9999px';
-  container.style.width = '800px';
-  document.body.appendChild(container);
-
-  try {
-    // Dynamically import html2pdf.js to avoid SSR issues
-    const html2pdf = (await import('html2pdf.js')).default;
-    
-    const filename = buildProofPdfFilename(invoice);
-    
-    // Configure PDF options
-    const options = {
-      margin: 0.5,
-      filename,
-      image: { type: 'jpeg' as const, quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
-      jsPDF: { unit: 'in' as const, format: 'letter' as const, orientation: 'portrait' as const },
-    };
-
-    // Generate and download PDF
-    await html2pdf().set(options).from(container).save();
-  } finally {
-    // Clean up temporary container
-    document.body.removeChild(container);
+  if (!isOwner(invoice, options.sellerPublicKey)) {
+    throw new Error('Only the invoice owner can download this proof');
   }
+
+  const blob = await invoiceApi.downloadProofPdf(invoice.id, {
+    sellerPublicKey: options.sellerPublicKey,
+    includeCustomerEmail: options.includeCustomerEmail,
+  });
+  saveBlob(blob, buildProofPdfFilename(invoice));
+}
+
+/** A signed, expiring link to the proof PDF that the seller can send to the payer. */
+export async function createPayerProofLink(
+  invoice: { id: string; status: string; sellerPublicKey?: string },
+  sellerPublicKey: string | null | undefined,
+): Promise<{ url: string; expiresAt: string }> {
+  if (!hasProofPdf(invoice)) {
+    throw new Error('PDF proof is only available for paid invoices');
+  }
+  if (!isOwner(invoice, sellerPublicKey)) {
+    throw new Error('Only the invoice owner can share this proof');
+  }
+  const { data } = await invoiceApi.createProofLink(invoice.id, { sellerPublicKey });
+  return { url: data.url ?? apiAbsoluteUrl(data.path), expiresAt: data.expiresAt };
+}
+
+/** A short explanation for a failed proof download, from the API error code. */
+export function proofDownloadErrorMessage(error: unknown): string {
+  const response = (error as { response?: { status?: number; data?: unknown } })?.response;
+  const status = response?.status;
+  if (status === 503) return 'The proof is being prepared for many requests right now. Try again in a few seconds.';
+  if (status === 410) return 'This proof link has expired.';
+  if (status === 409) return 'This invoice has no on-chain payment to prove.';
+  if (status === 403) return 'Only the invoice owner can download this proof.';
+  return 'Could not download the payment proof.';
 }
 
 export function shareInvoiceByEmail(invoice: Invoice) {

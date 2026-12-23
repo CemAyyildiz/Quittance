@@ -27,14 +27,7 @@ impl InvoiceVoidReason {
     /// the invoice. A later void returns false and keeps the original reason.
     pub fn void(env: Env, issuer: Address, invoice_id: Symbol, reason: VoidReason) -> bool {
         issuer.require_auth();
-        voiding::void(
-            &env,
-            &invoice_id,
-            VoidRecord {
-                issuer,
-                reason,
-            },
-        )
+        voiding::void(&env, &invoice_id, VoidRecord { issuer, reason })
     }
 
     /// Returns true after a successful void.

@@ -7,7 +7,7 @@
 mod common;
 
 use invoice_currency_lock::{validate_asset_code, CurrencyLockError, MAX_ASSET_CODE_LEN};
-use soroban_sdk::{symbol_short, Symbol};
+use soroban_sdk::symbol_short;
 
 #[test]
 fn the_maximum_asset_code_length_is_twelve() {
@@ -71,9 +71,9 @@ fn digits_are_valid_asset_code_characters() {
 
 #[test]
 fn an_unlocked_invoice_is_not_locked_and_asserts_nothing() {
-    let (_env, client) = common::setup();
+    let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
-    let usd = symbol_short!("USD");
+    let usd = soroban_sdk::String::from_str(&env, "USD");
 
     assert!(!client.is_locked(&invoice));
     assert_eq!(client.locked_currency(&invoice), None);
@@ -85,7 +85,7 @@ fn a_code_at_the_length_limit_is_accepted_by_the_contract() {
     let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
     // 12 characters — the longest legal asset code.
-    let longest = Symbol::new(&env, "ABCDEFGHIJKL");
+    let longest = soroban_sdk::String::from_str(&env, "ABCDEFGHIJKL");
 
     client.lock_currency(&invoice, &longest);
 
@@ -97,7 +97,7 @@ fn a_code_one_character_too_long_is_rejected_by_the_contract() {
     let (env, client) = common::setup();
     let invoice = symbol_short!("INV1");
     // 13 characters — one past the asset-code limit.
-    let too_long = Symbol::new(&env, "ABCDEFGHIJKLM");
+    let too_long = soroban_sdk::String::from_str(&env, "ABCDEFGHIJKLM");
 
     assert_eq!(
         client.try_lock_currency(&invoice, &too_long),

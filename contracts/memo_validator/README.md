@@ -38,7 +38,7 @@ are rejected.
 ```ignore
 # Deploy once:
 soroban contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/memo_validator.wasm \
+  --wasm target/wasm32v1-none/release/memo_validator.wasm \
   --source <SECRET_KEY> \
   --network testnet
 
@@ -89,8 +89,8 @@ Out of scope:
 
 ## Running the tests
 
-Requires a Rust toolchain with the `wasm32-unknown-unknown` target
-(install via `rustup target add wasm32-unknown-unknown`):
+Requires a Rust toolchain with the `wasm32v1-none` target
+(install via `rustup target add wasm32v1-none`):
 
 ```bash
 cd contracts/memo_validator

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
@@ -14,9 +14,10 @@ import StatusHistory, { type StatusHistoryRow } from '@/components/StatusHistory
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
-import { openInvoicePDF } from '@/lib/export';
+import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
 import { useCountdown } from '@/lib/useCountdown';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -46,13 +47,22 @@ export default function InvoiceDetailPage() {
     void loadInvoice(userWallet ?? undefined);
   }, [id, userWallet]);
 
-  useEffect(() => {
-    if (!invoice || invoice.status !== 'PENDING') return;
-    const intervalId = setInterval(() => {
+  // Live updates while pending. The stream carries only public fields, and
+  // the seller's copy has private ones, so a change triggers one refetch
+  // rather than replacing the invoice with the pushed copy.
+  useInvoiceEvents({
+    url: invoiceEventsUrl(id),
+    enabled: invoice?.status === 'PENDING',
+    onSnapshot: (snapshot) => {
+      if (snapshot?.invoice?.status && snapshot.invoice.status !== invoice?.status) {
+        void loadInvoice(userWallet ?? undefined);
+      }
+    },
+    onEvent: () => {
       void loadInvoice(userWallet ?? undefined);
-    }, 3000);
-    return () => clearInterval(intervalId);
-  }, [id, invoice?.status, userWallet]);
+    },
+    poll: () => loadInvoice(userWallet ?? undefined),
+  });
 
   const loadInvoice = async (sellerPublicKey?: string) => {
     try {
@@ -94,10 +104,26 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  const handleDownloadProof = () => {
+  const handleDownloadProof = async () => {
     if (!isSeller) return;
-    openInvoicePDF(invoice);
-    toast.success('Opening payment proof');
+    try {
+      await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
+      toast.success('Payment proof downloaded');
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
+  };
+
+  const handleCopyProofLink = async () => {
+    if (!isSeller) return;
+    try {
+      const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
+      if (await copyToClipboard(url)) {
+        toast.success(`Proof link copied (valid until ${formatUtc(expiresAt)})`);
+      }
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
   };
 
   const handleRefund = async () => {
@@ -382,6 +408,19 @@ export default function InvoiceDetailPage() {
                   >
                     <Download className="w-5 h-5" aria-hidden="true" />
                     Download Proof
+                  </button>
+                )}
+
+                {invoice.status === 'PAID' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={handleCopyProofLink}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                    aria-label="Copy proof link for the payer"
+                    title="A signed link to the proof PDF, valid for 7 days"
+                  >
+                    <Copy className="w-5 h-5" aria-hidden="true" />
+                    Copy proof link for the payer
                   </button>
                 )}
 

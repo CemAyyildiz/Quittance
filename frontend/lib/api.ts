@@ -14,6 +14,20 @@ const api = axios.create({
   },
 });
 
+/**
+ * Server-sent event stream URLs (see useInvoiceEvents). Null under the mock
+ * API, which has no streams: the hook then falls back to slow polling.
+ */
+export function invoiceEventsUrl(invoiceId: string): string | null {
+  if (USE_MOCK_API || !invoiceId) return null;
+  return `${API_URL}/invoices/${encodeURIComponent(invoiceId)}/events`;
+}
+
+export function sellerEventsUrl(sellerPublicKey: string | null | undefined): string | null {
+  if (USE_MOCK_API || !sellerPublicKey) return null;
+  return `${API_URL}/events?sellerPublicKey=${encodeURIComponent(sellerPublicKey)}`;
+}
+
 export async function importInvoiceBackup(sellerPublicKey: string, invoices: unknown) {
   const response = await api.post('/invoices/import', invoices, { params: { sellerPublicKey } });
   return response.data as { success: true; data: { imported: number; skippedIds: string[] } };
@@ -26,6 +40,14 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/** Absolute URL for an API path such as `/api/invoices/x/proof.pdf?token=...`. */
+export function apiAbsoluteUrl(path: string): string {
+  const base = /^https?:\/\//i.test(API_URL)
+    ? API_URL
+    : `${typeof window !== 'undefined' ? window.location.origin : 'http://localhost'}${API_URL}`;
+  return new URL(path, base).toString();
+}
 export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
   create: async (data: {
     amount: number;
@@ -96,6 +118,34 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     return response.data;
   },
 
+  /**
+   * The server-rendered proof PDF (paid or refunded invoices): the owning
+   * seller passes their key, anyone else a signed token from createProofLink.
+   */
+  downloadProofPdf: async (
+    id: string,
+    access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
+  ): Promise<Blob> => {
+    const params =
+      'token' in access
+        ? { token: access.token }
+        : {
+            sellerPublicKey: access.sellerPublicKey,
+            ...(access.includeCustomerEmail ? { includeCustomerEmail: 'true' } : {}),
+          };
+    const response = await api.get(`/invoices/${id}/proof.pdf`, { params, responseType: 'blob' });
+    return response.data as Blob;
+  },
+
+  /** A signed, expiring link to the proof PDF. */
+  createProofLink: async (id: string, data: { sellerPublicKey?: string; ttlSeconds?: number } = {}) => {
+    const response = await api.post(`/invoices/${id}/proof-link`, data);
+    return response.data as {
+      success: true;
+      data: { token: string; path: string; url?: string; expiresAt: string };
+    };
+  },
+
   prepareAnchorProof: async (id: string, digest: string, sellerPublicKey: string) => {
     const response = await api.post(`/invoices/${id}/anchor/prepare`, { digest, sellerPublicKey });
     return response.data;
@@ -124,6 +174,22 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
   markUncollectible: async (id: string, sellerPublicKey: string) => {
     const response = await api.post(`/invoices/${id}/uncollectible`, { sellerPublicKey });
     return response.data;
+  },
+
+  /**
+   * Queue an email for this invoice (202 with the message id). Fails with
+   * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
+   * fall back to a mailto: link.
+   */
+  sendEmail: async (
+    id: string,
+    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ) => {
+    const response = await api.post(`/invoices/${id}/send`, data);
+    return response.data as {
+      success: true;
+      data: { messageId: string; template: string; status: string; duplicate: boolean };
+    };
   },
 
   extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {

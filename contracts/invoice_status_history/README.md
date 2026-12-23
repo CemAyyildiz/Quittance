@@ -45,8 +45,8 @@ cargo clippy --manifest-path contracts/invoice_status_history/Cargo.toml --all-t
 
 The four test modules cover ordered appends, empty and maximum-length invoice
 IDs, rejected transitions and missing authorization, and histories interleaved
-across invoices. This crate has its own Cargo workspace and is not a member of
-`contracts/Cargo.toml`.
+across invoices. This crate is a member of the shared `contracts/` Cargo
+workspace.
 
 ## Out of scope
 

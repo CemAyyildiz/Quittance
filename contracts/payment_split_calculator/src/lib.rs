@@ -11,12 +11,10 @@
 //!     -> Result<Vec<i128>, SplitError>
 //! ```
 //!
-//! This crate is standalone: it is not a member of the root
-//! `contracts/Cargo.toml` workspace and is not wired into the frontend, backend,
-//! or any other contract.
+//! This crate is a workspace library, not a deployable Soroban contract.
 
 mod logic;
 mod types;
 
 pub use logic::split_amount;
-pub use types::{BPS_DENOMINATOR, SplitError};
+pub use types::{SplitError, BPS_DENOMINATOR};

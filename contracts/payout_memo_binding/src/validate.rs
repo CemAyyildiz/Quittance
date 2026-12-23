@@ -42,7 +42,11 @@ use soroban_sdk::{Env, Symbol};
 /// // Memo required, wrong memo provided -> Error
 /// assert!(matches_required_memo(&env, Some(expected), Some(symbol_short!("WRONG"))).is_err());
 /// ```
-pub fn matches_required_memo(_env: &Env, expected: Option<Symbol>, provided: Option<Symbol>) -> MemoBindingResult {
+pub fn matches_required_memo(
+    _env: &Env,
+    expected: Option<Symbol>,
+    provided: Option<Symbol>,
+) -> MemoBindingResult {
     match expected {
         Some(expected_memo) => {
             // Destination requires a specific memo
@@ -88,7 +92,11 @@ pub fn matches_required_memo(_env: &Env, expected: Option<Symbol>, provided: Opt
 /// assert!(!memo_binding_satisfied(&env, Some(expected), Some(symbol_short!("WRONG"))));
 /// ```
 #[must_use = "the validation result is ignored; consider using `matches_required_memo` if you need to distinguish the error reason"]
-pub fn memo_binding_satisfied(env: &Env, expected: Option<Symbol>, provided: Option<Symbol>) -> bool {
+pub fn memo_binding_satisfied(
+    env: &Env,
+    expected: Option<Symbol>,
+    provided: Option<Symbol>,
+) -> bool {
     matches_required_memo(env, expected, provided).is_ok()
 }
 

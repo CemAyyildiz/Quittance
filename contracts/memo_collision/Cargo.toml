@@ -1,11 +1,9 @@
-[workspace]
-
 [package]
 name = "memo-collision"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Stub in-memory memo collision guard for Soroban multi-memo uniqueness (test-only pattern)."
-license = "MIT"
-publish = false
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
