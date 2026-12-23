@@ -1,6 +1,7 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import cors from 'cors';
+import { createHash, timingSafeEqual } from 'crypto';
 import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
 import { registerRoute } from './routes/define-route';
@@ -71,6 +72,8 @@ import {
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
+import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
+import { SorobanRpcClient } from './services/soroban-rpc-client';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { STELLAR_NETWORK } from './config/stellar';
@@ -1005,6 +1008,76 @@ registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Respon
     }
     logger.error('Anchor proof error', { err: error });
     return res.status(500).json({ success: false, error: error.message || 'Failed to anchor proof' });
+  }
+});
+
+// Recurring subscriptions: seller-scoped list of subscriptions and their
+// indexed charge history (each charge is a paid invoice linked to the sub).
+registerRoute(app, defs.recurring.listRecurringSubscriptions, async (req: Request, res: Response) => {
+  try {
+    const sellerPublicKey = req.query.sellerPublicKey;
+    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'sellerPublicKey query parameter is required',
+      });
+    }
+    const data = await recurringIndexingService.listSellerSubscriptions(sellerPublicKey);
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    logger.error('List recurring subscriptions error', errorFields(error));
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to list recurring subscriptions',
+    });
+  }
+});
+
+// Pull recurring charge events from Soroban RPC and index them into invoices.
+// Operator-only: the caller must present RECURRING_SYNC_TOKEN, and events are
+// read only from the configured RECURRING_CONTRACT_ID. The seller and payer of
+// each charge come from that contract's own event, which the seller authorized
+// on-chain when proposing the subscription.
+const MAX_RECURRING_SYNC_LIMIT = 200;
+function hasRecurringSyncToken(req: Request): boolean {
+  const expected = process.env.RECURRING_SYNC_TOKEN?.trim();
+  if (!expected) return false;
+  const given = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  const a = createHash('sha256').update(expected).digest();
+  const b = createHash('sha256').update(given).digest();
+  return given.length > 0 && timingSafeEqual(a, b);
+}
+
+registerRoute(app, defs.recurring.syncRecurringCharges, async (req: Request, res: Response) => {
+  try {
+    if (!hasRecurringSyncToken(req)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized' });
+    }
+    const contractId = process.env.RECURRING_CONTRACT_ID?.trim();
+    if (!contractId) {
+      return res.status(503).json({ success: false, error: 'RECURRING_CONTRACT_ID is not configured' });
+    }
+    const { startLedger, limit } = req.body ?? {};
+    if (!Number.isInteger(startLedger) || startLedger < 1) {
+      return res.status(400).json({ success: false, error: 'startLedger must be a positive integer' });
+    }
+    const pageLimit = limit === undefined ? 100 : limit;
+    if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > MAX_RECURRING_SYNC_LIMIT) {
+      return res.status(400).json({
+        success: false,
+        error: `limit must be an integer from 1 to ${MAX_RECURRING_SYNC_LIMIT}`,
+      });
+    }
+    const rpc = new SorobanRpcClient();
+    const service = new RecurringIndexingService(rpc);
+    const result = await service.syncFromRpc({ contractId, startLedger, limit: pageLimit });
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    logger.error('Sync recurring charges error', errorFields(error));
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to sync recurring charges',
+    });
   }
 });
 

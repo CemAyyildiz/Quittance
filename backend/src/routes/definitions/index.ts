@@ -5,9 +5,10 @@
  */
 import type { RouteDefinition } from '../define-route';
 import * as invoices from './invoices';
+import * as recurring from './recurring';
 import * as system from './system';
 
-export { invoices, system };
+export { invoices, recurring, system };
 
 function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
   return Object.values(module).filter(
@@ -19,4 +20,5 @@ function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
 export const allRouteDefinitions: readonly RouteDefinition[] = [
   ...definitionsOf(system),
   ...definitionsOf(invoices),
+  ...definitionsOf(recurring),
 ];
