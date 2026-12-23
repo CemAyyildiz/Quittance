@@ -6,6 +6,7 @@
  * invoice cannot open another, and changing the expiry breaks it.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import logger, { errorFields } from '../utils/log';
 
 const SCHEME = 'quittance-proof-link-v1.';
 
@@ -17,7 +18,7 @@ function secret(): Buffer {
   if (!processSecret) {
     processSecret = randomBytes(32);
     if (process.env.NODE_ENV !== 'test') {
-      console.warn('PROOF_LINK_SECRET is not set: proof links are signed with a per-process key and stop working on restart.');
+      logger.warn('PROOF_LINK_SECRET is not set: proof links are signed with a per-process key and stop working on restart.');
     }
   }
   return processSecret;

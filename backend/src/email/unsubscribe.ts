@@ -11,6 +11,7 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import logger, { errorFields } from '../utils/log';
 
 let fallbackSecret: string | null = null;
 
@@ -19,9 +20,7 @@ function secret(): string {
   if (configured) return configured;
   if (!fallbackSecret) {
     fallbackSecret = randomBytes(32).toString('hex');
-    console.warn(
-      'EMAIL_LINK_SECRET is not set: unsubscribe links will stop working after a restart',
-    );
+    logger.warn('EMAIL_LINK_SECRET is not set: unsubscribe links will stop working after a restart');
   }
   return fallbackSecret;
 }

@@ -1,12 +1,27 @@
 [Unit]
 Description=Quittance MVP API (in-memory)
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=/opt/quittance/backend
 EnvironmentFile=/opt/quittance/backend/.env
+# Drain deadline used by the app on SIGTERM (in-flight requests + current job
+# iteration). Keep it below TimeoutStopSec so the app exits on its own (0 when
+# drained, 1 when the deadline was hit) before systemd escalates to SIGKILL.
+Environment=QUITTANCE_SHUTDOWN_DEADLINE_MS=25000
 ExecStart=/usr/bin/npm run start:mvp
+# `systemctl start` only succeeds once the readiness probe returns 200
+# (storage reachable, network config valid, first Horizon probe succeeded).
+# `$$` passes a literal `$` to the shell; PORT comes from the EnvironmentFile.
+ExecStartPost=/bin/sh -c 'for i in $$(seq 1 60); do curl -fsS -o /dev/null "http://127.0.0.1:$${PORT:-3001}/api/health/ready" && exit 0; sleep 1; done; echo "quittance-api not ready after 60s" >&2; exit 1'
+TimeoutStartSec=90
+# SIGTERM goes to the whole cgroup (default KillMode=control-group); the app
+# ignores repeated signals once draining, so the npm/tsx wrappers relaying
+# SIGTERM do not cut the drain short.
+KillSignal=SIGTERM
+TimeoutStopSec=35
 Restart=always
 RestartSec=5
 User=quittance

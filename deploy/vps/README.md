@@ -45,6 +45,9 @@ Edit `/opt/quittance/backend/.env`:
 | `STELLAR_HORIZON_URL` | `https://horizon-testnet.stellar.org` |
 | `FRONTEND_URL` | exact Vercel origin, no trailing slash (e.g. `https://quittance.vercel.app`) |
 | `ALLOW_SIMULATE` | `false` |
+| `QUITTANCE_SHUTDOWN_DEADLINE_MS` | optional, default `25000` (drain deadline on SIGTERM; the unit sets it) |
+| `LOG_LEVEL` | `info` (one of `debug`, `info`, `warn`, `error`, `silent`) |
+| `METRICS_TOKEN` | long random string, e.g. `openssl rand -hex 32`; leave unset to disable `/metrics` |
 
 `FRONTEND_URL` must match the browser origin of the Next.js app (CORS + payment links).
 
@@ -53,8 +56,10 @@ Edit `/opt/quittance/backend/.env`:
 ```bash
 sudo -u quittance -H bash -lc 'cd /opt/quittance/backend && npm run start:mvp'
 # elsewhere:
-curl -sS http://127.0.0.1:3001/api/health
-# Ctrl+C when OK, then enable systemd
+curl -sS http://127.0.0.1:3001/api/health/live    # process up
+curl -sS http://127.0.0.1:3001/api/health/ready   # 200 once ready to serve
+curl -sS http://127.0.0.1:3001/api/health/detail  # jobs, storage latency, Horizon
+# Ctrl+C when OK (the server drains and exits 0), then enable systemd
 ```
 
 ## 5. systemd
@@ -75,6 +80,36 @@ sudo systemctl restart quittance-api
 
 **Note:** In-memory storage — process restart clears all invoices. Expected for the demo.
 
+### Health probes and shutdown
+
+| Route | Meaning |
+|-------|---------|
+| `GET /api/health` | Always `ok` (unchanged, kept for existing monitors) |
+| `GET /api/health/live` | Liveness: the process answers. Never checks dependencies |
+| `GET /api/health/ready` | Readiness: `503` until storage is reachable and migrated, the Stellar network config is valid and the first Horizon probe succeeded; `503` again while shutting down |
+| `GET /api/health/detail` | Diagnostics: Horizon, storage latency, per-job status (`jobs[]`, `jobsStalled`) |
+
+Point load balancers and uptime checks that decide routing at `/api/health/ready`.
+A job is flagged `stalled` when it has not succeeded within 3× its interval.
+
+On `SIGTERM`/`SIGINT` (`systemctl stop/restart`) the API stops accepting
+connections, reports not ready, lets in-flight requests and the current
+background-job iteration finish within `QUITTANCE_SHUTDOWN_DEADLINE_MS`
+(default 25 s), closes the DB pool and exits `0` (or `1` if the deadline was
+hit). The unit's `TimeoutStopSec=35` leaves headroom above that deadline; if
+you raise the deadline, raise `TimeoutStopSec` too. `ExecStartPost` makes
+`systemctl start` wait (up to 60 s, needs `curl`) for `/api/health/ready`, so a
+start fails visibly if Horizon is unreachable or the config is invalid.
+
+Unhandled promise rejections, uncaught exceptions and Postgres pool errors are
+logged and trigger the same orderly shutdown with exit code `1`; systemd's
+`Restart=always` brings the process back.
+
+With `DATABASE_URL` set, each background job is guarded by a Postgres advisory
+lock, so several API instances against one database run each job on exactly
+one of them; leadership moves when that instance stops or loses its database
+connection.
+
 ## 6. nginx + TLS
 
 ```bash
@@ -87,6 +122,91 @@ sudo certbot --nginx -d api.YOURDOMAIN.com
 ```
 
 Public health check: `https://api.YOURDOMAIN.com/api/health`
+
+## 6a. Logs and metrics
+
+### Logs
+
+The API writes one JSON object per line to stdout (errors to stderr), so
+`journalctl -u quittance-api -o cat | jq .` works. Every request produces one
+`"message":"request completed"` line with `requestId` (echoed in the
+`x-request-id` response header), `method`, `route` (the route pattern such as
+`/api/invoices/:id`, or `unmatched`), `status`, `durationMs`, `responseBytes`
+and `aborted: true` when the client hung up first. Secrets, Stellar secret
+seeds, bearer tokens, webhook signatures and email addresses are redacted
+before a line is written.
+
+### Scraping `/metrics`
+
+`GET /metrics` serves the Prometheus text format and requires
+`Authorization: Bearer $METRICS_TOKEN`. With `METRICS_TOKEN` unset it answers
+404, so metrics are never public by accident. Prefer scraping over the
+private network or localhost; if you scrape through nginx, keep TLS on.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: quittance-api
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/quittance-metrics-token   # contains METRICS_TOKEN
+    static_configs:
+      - targets: ['api.YOURDOMAIN.com']
+```
+
+Quick check: `curl -H "Authorization: Bearer $METRICS_TOKEN" https://api.YOURDOMAIN.com/metrics | head`
+
+Main series (labels are bounded: route patterns, status classes, operation
+names; never invoice ids, addresses or raw paths):
+
+| Metric | Labels |
+|--------|--------|
+| `quittance_http_requests_total`, `quittance_http_request_duration_seconds` | `method`, `route`, `status_class` |
+| `quittance_http_requests_aborted_total` | `method`, `route` |
+| `quittance_verify_outcomes_total` | `endpoint` (verify, partial_payment), `code` (OK or a VerifyErrorCode) |
+| `quittance_settlements_total` | `source` (verify, partial_payment, simulate, monitor, other) |
+| `quittance_upstream_request_duration_seconds`, `quittance_upstream_failures_total` | `upstream` (horizon), `operation`, `outcome` |
+| `quittance_monitor_pass_duration_seconds`, `quittance_monitor_last_pass_timestamp_seconds`, `quittance_monitor_settlement_lag_seconds`, `quittance_monitor_pass_failures_total`, `quittance_monitor_pending_invoices` | `monitor` |
+| `quittance_webhook_deliveries_total` | `outcome` (delivered, dropped, error, disabled) |
+| `quittance_email_deliveries_total` | `outcome` (sent, failed, not_configured) |
+| `quittance_store_operation_duration_seconds` | `operation`, `outcome` |
+
+Counters reset when the process restarts; use `rate()` / `increase()`.
+
+### Sample alerts
+
+```yaml
+groups:
+  - name: quittance-api
+    rules:
+      - alert: QuittanceApiDown
+        expr: up{job="quittance-api"} == 0
+        for: 2m
+      - alert: QuittanceHigh5xxRate
+        expr: |
+          sum(rate(quittance_http_requests_total{status_class="5xx"}[5m]))
+            / sum(rate(quittance_http_requests_total[5m])) > 0.05
+        for: 10m
+      - alert: QuittanceSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(quittance_http_request_duration_seconds_bucket{route!="unmatched"}[5m]))) > 2
+        for: 10m
+      - alert: QuittanceHorizonFailing
+        expr: sum(rate(quittance_upstream_failures_total{upstream="horizon"}[5m])) > 0.1
+        for: 10m
+      - alert: QuittancePaymentMonitorStalled
+        expr: time() - max(quittance_monitor_last_pass_timestamp_seconds) > 120
+        for: 5m
+      - alert: QuittanceSettlementLagHigh
+        expr: histogram_quantile(0.9, sum by (le) (rate(quittance_monitor_settlement_lag_seconds_bucket[15m]))) > 300
+        for: 15m
+      - alert: QuittanceWebhooksDropped
+        expr: increase(quittance_webhook_deliveries_total{outcome=~"dropped|error"}[30m]) > 0
+      - alert: QuittanceEmailFailures
+        expr: increase(quittance_email_deliveries_total{outcome="failed"}[30m]) > 3
+```
 
 ## 7. Wire frontend (Vercel)
 
