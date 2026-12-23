@@ -6,6 +6,7 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/backend-tests.yml'
+      - 'db/schema.sql'
   workflow_dispatch:
 
 jobs:
@@ -33,3 +34,39 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  invoice-store:
+    name: Invoice store contract (Postgres ${{ matrix.postgres }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        postgres: [13, 16]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: invoice_test
+          POSTGRES_PASSWORD: invoice_test
+          POSTGRES_DB: invoice_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U invoice_test -d invoice_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      INVOICE_TEST_DATABASE_URL: postgresql://invoice_test:invoice_test@127.0.0.1:5432/invoice_test
+      REQUIRE_INVOICE_TEST_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test -- src/storage/__tests__/invoice-store-contract.test.ts

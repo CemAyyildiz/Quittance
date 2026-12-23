@@ -56,7 +56,8 @@ export interface InvoiceStore {
     invoiceId: string,
     status: StatusEventStatus,
     txHash?: string,
-    at?: Date
+    at?: Date,
+    detail?: string
   ): Promise<StatusEvent | undefined> | StatusEvent | undefined;
   /** All events for an invoice, oldest first. */
   getStatusHistory?(invoiceId: string): Promise<StatusEvent[]> | StatusEvent[];

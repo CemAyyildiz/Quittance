@@ -237,6 +237,39 @@ describe('createInvoiceSchema', () => {
     }).success).toBe(true);
   });
 
+  it('rejects empty or whitespace-only assetCode while defaulting omitted field to XLM', () => {
+    expect(createInvoiceSchema.safeParse({
+      amount: 25.5,
+      assetCode: '',
+      sellerPublicKey: validSellerPublicKey,
+    }).success).toBe(false);
+
+    expect(createInvoiceSchema.safeParse({
+      amount: 25.5,
+      assetCode: '   ',
+      sellerPublicKey: validSellerPublicKey,
+    }).success).toBe(false);
+
+    const lowercaseXlm = createInvoiceSchema.safeParse({
+      amount: 25.5,
+      assetCode: 'xlm',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(lowercaseXlm.success).toBe(true);
+    if (lowercaseXlm.success) {
+      expect(lowercaseXlm.data.assetCode).toBe('XLM');
+    }
+
+    const omitted = createInvoiceSchema.safeParse({
+      amount: 25.5,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(omitted.success).toBe(true);
+    if (omitted.success) {
+      expect(omitted.data.assetCode).toBe('XLM');
+    }
+  });
+
   it('rejects asset codes longer than 12 characters and accepts 12', () => {
     expect(createInvoiceSchema.safeParse({
       amount: 25.5,

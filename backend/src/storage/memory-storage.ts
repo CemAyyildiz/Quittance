@@ -53,12 +53,15 @@ export type StatusEventStatus =
   | 'VOIDED'
   | 'REFUNDED'
   | 'EXPIRED'
-  | 'UNCOLLECTIBLE';
+  | 'UNCOLLECTIBLE'
+  | 'EMAIL_SENT';
 
 export interface StatusEvent {
   status: StatusEventStatus;
   at: Date;
   txHash?: string;
+  /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  detail?: string;
 }
 
 function statusEventFor(
@@ -80,7 +83,7 @@ function statusEventFor(
   }
 }
 
-class MemoryStorage {
+export class MemoryStorage {
   private invoices: Map<string, Invoice> = new Map();
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
@@ -118,6 +121,9 @@ class MemoryStorage {
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
+    if (data.memo && this.getInvoiceByMemo(data.memo)?.status === 'PENDING') {
+      throw new Error('An invoice with that memo already exists');
+    }
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invoice: Invoice = {
       id: data.id || uuidv4(),
@@ -154,15 +160,30 @@ class MemoryStorage {
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
+    const pendingMemos = new Set([...this.invoices.values()].filter(invoice => invoice.status === 'PENDING').map(invoice => invoice.memo));
+    const imported = new Set(this.invoices.keys());
     for (const invoice of invoices) {
-      const previous = this.invoices.get(invoice.id);
-      if (previous) this.unindexPayer(previous);
+      if (imported.has(invoice.id)) continue;
+      if (invoice.status === 'PENDING') {
+        if (pendingMemos.has(invoice.memo)) throw new Error('An invoice with that memo already exists');
+        pendingMemos.add(invoice.memo);
+      }
+      imported.add(invoice.id);
+    }
+    for (const invoice of invoices) {
+      if (this.invoices.has(invoice.id)) continue;
       this.invoices.set(invoice.id, invoice);
-      this.invoicesByMemo.set(invoice.memo, invoice.id);
+      const prior = this.getInvoiceByMemo(invoice.memo);
+      if (!prior || invoice.status === 'PENDING' || (prior.status !== 'PENDING' && invoice.createdAt >= prior.createdAt)) {
+        this.invoicesByMemo.set(invoice.memo, invoice.id);
+      }
       this.indexPayer(invoice);
       if (invoice.paymentTxHash) {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
+      if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
+      const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
+      this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }
   }
 
@@ -193,6 +214,7 @@ class MemoryStorage {
     status: StatusEventStatus,
     txHash?: string,
     at: Date = new Date(),
+    detail?: string,
   ): StatusEvent | undefined {
     if (!this.invoices.has(invoiceId)) return undefined;
 
@@ -202,6 +224,7 @@ class MemoryStorage {
       last &&
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
+      (last.detail ?? undefined) === (detail ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -211,6 +234,7 @@ class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(detail ? { detail } : {}),
     };
     events.push(event);
     this.statusHistory.set(invoiceId, events);
@@ -230,13 +254,24 @@ class MemoryStorage {
     const invoice = this.invoices.get(id);
     if (!invoice) return undefined;
 
-    const updated = { ...invoice, ...updates };
+    const extending = updates.expiryExtended === true && updates.expiresAt !== undefined;
+    if (extending && (invoice.expiryExtended || (invoice.status !== 'PENDING' && invoice.status !== 'EXPIRED'))) {
+      return undefined;
+    }
+    const updated: Invoice = { ...invoice, ...updates };
+    if (extending) updated.status = 'PENDING';
+    const memoOwner = this.getInvoiceByMemo(updated.memo);
+    if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {
+      throw new Error('An invoice with that memo already exists');
+    }
     this.unindexPayer(invoice);
     this.invoices.set(id, updated);
     this.indexPayer(updated);
+    if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
-    if (updates.status && updates.status !== invoice.status) {
-      this.appendStatusEvent(id, statusEventFor(updates.status), updates.paymentTxHash);
+    if (updated.status !== invoice.status) {
+      const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
+      this.appendStatusEvent(id, statusEventFor(updated.status), hash);
     }
 
     console.log('✅ Invoice updated:', id);
@@ -358,15 +393,22 @@ class MemoryStorage {
 
   // Get stats
   getStats(sellerPublicKey: string): any {
+    const now = new Date();
     const invoices = Array.from(this.invoices.values()).filter(
       inv => inv.sellerPublicKey === sellerPublicKey
     );
 
+    const isEffectivePending = (inv: Invoice) =>
+      inv.status === 'PENDING' && (!inv.expiresAt || inv.expiresAt > now);
+    const isEffectiveExpired = (inv: Invoice) =>
+      inv.status === 'EXPIRED' ||
+      (inv.status === 'PENDING' && Boolean(inv.expiresAt) && inv.expiresAt <= now);
+
     return {
       total_invoices: invoices.length,
       paid_invoices: invoices.filter(inv => inv.status === 'PAID').length,
-      pending_invoices: invoices.filter(inv => inv.status === 'PENDING').length,
-      expired_invoices: invoices.filter(inv => inv.status === 'EXPIRED').length,
+      pending_invoices: invoices.filter(isEffectivePending).length,
+      expired_invoices: invoices.filter(isEffectiveExpired).length,
       uncollectible_invoices: invoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
       total_revenue: invoices
         .filter(inv => inv.status === 'PAID')

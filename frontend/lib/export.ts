@@ -391,6 +391,7 @@ export function downloadJSON(transactions: Transaction[], filename?: string) {
 
 interface Invoice {
   id: string;
+  network?: string;
   amount: number;
   assetCode: string;
   assetIssuer?: string;
@@ -410,6 +411,71 @@ interface Invoice {
   payerPublicKey?: string;
   paymentTxHash?: string;
   invoiceNumber?: string;
+  lineItems?: Array<{
+    label?: string;
+    quantity?: number;
+    unitPrice?: number;
+  }>;
+}
+
+type InvoiceLineItem = NonNullable<Invoice['lineItems']>[number];
+
+function roundInvoiceAmount(value: number): number {
+  return Math.round((value + Number.EPSILON) * 10_000_000) / 10_000_000;
+}
+
+function invoicePdfLineItems(invoice: Invoice): InvoiceLineItem[] {
+  if (!Array.isArray(invoice.lineItems)) return [];
+  return invoice.lineItems.filter((line) => line && typeof line === 'object');
+}
+
+function lineItemTotal(line: InvoiceLineItem): number {
+  const quantity = Number(line.quantity);
+  const unitPrice = Number(line.unitPrice);
+  if (!Number.isFinite(quantity) || !Number.isFinite(unitPrice)) return 0;
+  return roundInvoiceAmount(quantity * unitPrice);
+}
+
+function lineItemLabel(line: InvoiceLineItem): string {
+  return typeof line.label === 'string' ? line.label.trim() : '';
+}
+
+function renderInvoiceLineItems(invoice: Invoice): string {
+  const lineItems = invoicePdfLineItems(invoice);
+  if (lineItems.length === 0) return '';
+
+  const rows = lineItems
+    .map((line) => {
+      const label = lineItemLabel(line);
+      const quantity = Number.isFinite(Number(line.quantity)) ? Number(line.quantity) : '';
+      const unitPrice = Number.isFinite(Number(line.unitPrice)) ? Number(line.unitPrice) : '';
+      return `
+        <tr>
+          <td>${escapePrintHtml(label)}</td>
+          <td>${escapePrintHtml(quantity)}</td>
+          <td>${escapePrintHtml(unitPrice)}</td>
+          <td>${escapePrintHtml(lineItemTotal(line))}</td>
+        </tr>`;
+    })
+    .join('');
+
+  return `
+  <div class="line-items-section">
+    <h3>Line Items</h3>
+    <table class="line-items-table">
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>Quantity</th>
+          <th>Unit Price</th>
+          <th>Line Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows}
+      </tbody>
+    </table>
+  </div>`;
 }
 
 
@@ -445,7 +511,10 @@ export function getStellarExpertTransactionUrl(
   return `https://stellar.expert/explorer/${explorerNetwork}/tx/${encodeURIComponent(hash)}`;
 }
 
-export function generateInvoiceCSV(invoices: Invoice[]): string {
+export function generateInvoiceCSV(
+  invoices: Invoice[],
+  includeCustomerEmail = false,
+): string {
   const headers = [
     'Invoice ID',
     'Created At',
@@ -471,7 +540,7 @@ export function generateInvoiceCSV(invoices: Invoice[]): string {
     inv.sellerName || '',
     inv.sellerEmail || '',
     inv.customerName || '',
-    inv.customerEmail || '',
+    includeCustomerEmail ? inv.customerEmail || '' : '',
     inv.description || '',
     inv.amount,
     inv.assetCode,
@@ -487,8 +556,12 @@ export function generateInvoiceCSV(invoices: Invoice[]): string {
   return [csvRow(headers), ...rows.map(csvRow)].join('\n');
 }
 
-export function downloadInvoiceCSV(invoices: Invoice[], filename?: string) {
-  const csv = generateInvoiceCSV(invoices);
+export function downloadInvoiceCSV(
+  invoices: Invoice[],
+  filename?: string,
+  includeCustomerEmail = false,
+) {
+  const csv = generateInvoiceCSV(invoices, includeCustomerEmail);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
@@ -505,11 +578,16 @@ export function downloadInvoiceCSV(invoices: Invoice[], filename?: string) {
 }
 
 export function generateInvoicePDF(invoice: Invoice): string {
-  const network = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'TESTNET' ? 'Testnet' : 'Mainnet';
+  const configuredNetwork = invoice.network?.trim().toUpperCase();
+  const network = configuredNetwork === 'TESTNET' || configuredNetwork === 'PUBLIC'
+    ? configuredNetwork
+    : undefined;
   const isPaid = invoice.status === 'PAID';
   
   // Get Stellar Expert link for paid invoices
-  const explorerLink = isPaid ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network as 'Testnet' | 'Mainnet') : undefined;
+  const explorerLink = isPaid && network
+    ? getStellarExpertTransactionUrl(invoice.paymentTxHash, network === 'TESTNET' ? 'Testnet' : 'Mainnet')
+    : undefined;
 
   return `
 <!DOCTYPE html>
@@ -617,6 +695,32 @@ export function generateInvoicePDF(invoice: Invoice): string {
       font-size: 16px; 
       font-weight: 600; 
     }
+    .line-items-section {
+      margin-bottom: 20px;
+    }
+    .line-items-section h3 {
+      font-size: 12px;
+      color: #666;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      letter-spacing: 0.5px;
+    }
+    .line-items-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .line-items-table th,
+    .line-items-table td {
+      padding: 8px 4px;
+      border-bottom: 1px solid #e5e7eb;
+      text-align: left;
+      font-size: 12px;
+    }
+    .line-items-table th {
+      color: #666;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
     .details-table { 
       width: 100%; 
       margin-bottom: 20px; 
@@ -721,6 +825,8 @@ export function generateInvoicePDF(invoice: Invoice): string {
     <div class="amount-asset">${escapePrintHtml(invoice.assetCode)}${invoice.assetIssuer && invoice.assetCode !== 'XLM' ? ' (Non-Native)' : ''}</div>
   </div>
 
+  ${renderInvoiceLineItems(invoice)}
+
   ${invoice.description ? `<div class="info-section" style="margin-bottom: 20px;"><h3>Description</h3><p style="color: #1f2937; line-height: 1.6;">${escapePrintHtml(invoice.description)}</p></div>` : ''}
 
   <table class="details-table">
@@ -734,7 +840,7 @@ export function generateInvoicePDF(invoice: Invoice): string {
     ${invoice.payerPublicKey ? `<tr><td>Payer Address</td><td style="font-family: monospace; font-size: 10px; word-break: break-all;">${escapePrintHtml(invoice.payerPublicKey)}</td></tr>` : ''}
     ${invoice.payerName ? `<tr><td>Payer Name</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerName)}</td></tr>` : ''}
     ${invoice.payerEmail ? `<tr><td>Payer Email</td><td style="font-size: 11px;">${escapePrintHtml(invoice.payerEmail)}</td></tr>` : ''}` : ''}
-    <tr><td>Network</td><td style="font-size: 11px;">${network}</td></tr>
+    <tr><td>Network</td><td style="font-size: 11px;">${network ?? 'Unknown'}</td></tr>
   </table>
 
   ${isPaid && explorerLink ? `<div class="blockchain-info"><p><strong>✓ Payment Verified on Stellar Blockchain</strong></p><p>View transaction on Stellar Expert:</p><p><a href="${explorerLink}" style="color: #0284c7; text-decoration: none; word-break: break-all; font-size: 10px;">${explorerLink}</a></p></div>` : ''}
@@ -865,6 +971,7 @@ export type InvoiceExportSellerArg =
       publicKey?: string;
       connectedPublicKey?: string;
       walletPublicKey?: string;
+      includeCustomerEmail?: boolean;
     };
 
 function resolveSellerPublicKey(arg?: InvoiceExportSellerArg): string | undefined {
@@ -910,7 +1017,23 @@ const PAID_INVOICE_CSV_HEADERS = [
   'Memo',
   'Payer',
   'Transaction Hash',
+  'Customer Email',
 ];
+
+function resolveIncludeCustomerEmail(
+  seller?: InvoiceExportSellerArg,
+  includeCustomerEmail?: boolean,
+): boolean {
+  if (includeCustomerEmail === true) return true;
+  return Boolean(
+    seller && typeof seller === 'object' && seller.includeCustomerEmail === true,
+  );
+}
+
+function customerEmailValue(inv: any, includeCustomerEmail: boolean): string {
+  if (!includeCustomerEmail) return '';
+  return inv?.customerEmail || '';
+}
 
 function scopeInvoices(invoices: any[], seller?: InvoiceExportSellerArg, paidOnly?: boolean) {
   const sellerKey = resolveSellerPublicKey(seller);
@@ -924,8 +1047,14 @@ function scopeInvoices(invoices: any[], seller?: InvoiceExportSellerArg, paidOnl
   return result;
 }
 
-function buildPaidInvoiceCSV(invoices: any[], seller?: InvoiceExportSellerArg, paidOnly?: boolean): string {
+function buildPaidInvoiceCSV(
+  invoices: any[],
+  seller?: InvoiceExportSellerArg,
+  paidOnly?: boolean,
+  includeCustomerEmail = false,
+): string {
   const scoped = scopeInvoices(invoices, seller, paidOnly);
+  const includeEmail = resolveIncludeCustomerEmail(seller, includeCustomerEmail);
   const rows = scoped.map((inv) => [
     inv?.id ?? '',
     invoiceNumber(inv),
@@ -937,20 +1066,29 @@ function buildPaidInvoiceCSV(invoices: any[], seller?: InvoiceExportSellerArg, p
     inv?.memo ?? '',
     payerValue(inv),
     inv?.status === 'PAID' ? inv?.paymentTxHash || '' : '',
+    customerEmailValue(inv, includeEmail),
   ]);
   return [csvRow(PAID_INVOICE_CSV_HEADERS), ...rows.map(csvRow)].join('\n');
 }
 
-export function generatePaidInvoiceCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
-  return buildPaidInvoiceCSV(invoices, sellerPublicKey, true);
+export function generatePaidInvoiceCSV(
+  invoices: any[],
+  sellerPublicKey?: InvoiceExportSellerArg,
+  includeCustomerEmail = false,
+): string {
+  return buildPaidInvoiceCSV(invoices, sellerPublicKey, true, includeCustomerEmail);
 }
 
 export function generatePaidInvoicesCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
   return generatePaidInvoiceCSV(invoices, sellerPublicKey);
 }
 
-export function generateAllInvoiceCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
-  return buildPaidInvoiceCSV(invoices, sellerPublicKey, false);
+export function generateAllInvoiceCSV(
+  invoices: any[],
+  sellerPublicKey?: InvoiceExportSellerArg,
+  includeCustomerEmail = false,
+): string {
+  return buildPaidInvoiceCSV(invoices, sellerPublicKey, false, includeCustomerEmail);
 }
 
 export function generateAllInvoicesCSV(invoices: any[], sellerPublicKey?: InvoiceExportSellerArg): string {
@@ -979,6 +1117,7 @@ export const generateInvoiceCsv = generateAllInvoiceCSV;
 function parseDownloadArgs(arg2?: any, arg3?: any) {
   let seller: InvoiceExportSellerArg | undefined;
   let filename: string | undefined;
+  let includeCustomerEmail = false;
   if (typeof arg2 === 'string') {
     if (arg2.includes('.csv') || arg2.toLowerCase().startsWith('quittance')) {
       filename = arg2;
@@ -988,9 +1127,11 @@ function parseDownloadArgs(arg2?: any, arg3?: any) {
   } else if (arg2 && typeof arg2 === 'object') {
     seller = arg2;
     if (typeof arg2.filename === 'string') filename = arg2.filename;
+    includeCustomerEmail = arg2.includeCustomerEmail === true;
   }
   if (typeof arg3 === 'string') filename = arg3;
-  return { seller, filename };
+  if (arg3 === true) includeCustomerEmail = true;
+  return { seller, filename, includeCustomerEmail };
 }
 
 function downloadPaidCsv(
@@ -1000,10 +1141,10 @@ function downloadPaidCsv(
   arg3?: any,
   defaultPrefix?: string,
 ) {
-  const { seller, filename } = parseDownloadArgs(arg2, arg3);
+  const { seller, filename, includeCustomerEmail } = parseDownloadArgs(arg2, arg3);
   const csv = paidOnly
-    ? generatePaidInvoiceCSV(invoices, seller)
-    : generateAllInvoiceCSV(invoices, seller);
+    ? generatePaidInvoiceCSV(invoices, seller, includeCustomerEmail)
+    : generateAllInvoiceCSV(invoices, seller, includeCustomerEmail);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
