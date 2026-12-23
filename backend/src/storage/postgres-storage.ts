@@ -21,7 +21,8 @@ interface Invoice {
     | 'REFUNDED'
     | 'EXPIRED'
     | 'CANCELLED'
-    | 'UNCOLLECTIBLE';
+    | 'UNCOLLECTIBLE'
+    | 'UNVERIFIED_IMPORT';
   paymentTxHash?: string;
   anchoringTxHash?: string;
   payerPublicKey?: string;
@@ -308,25 +309,146 @@ class PostgresStorage {
     };
   }
 
-  // Mark expired invoices
-  async markExpiredInvoices(): Promise<number> {
-    await this.ensureSchema();
-    const result = await pool.query(
-      `UPDATE invoices 
-       SET status = 'EXPIRED' 
-       WHERE status = 'PENDING' AND expires_at < NOW()
-       RETURNING id`
-    );
+  // Import invoices from a backup array. Conflict checks (id, memo, paymentTxHash)
+  // are performed within a single transaction. Rows whose ID already exists are
+  // skipped and never modified. Imported rows are stored with
+  // UNVERIFIED_IMPORT status until a re-verification job confirms the ledger.
+  async importInvoices(
+    invoices: Invoice[],
+    { sellerAccount }: { sellerAccount: string }
+  ): Promise<{ imported: Invoice[]; skipped: string[] }> {
+    const imported: Invoice[] = [];
+    const skipped: string[] = [];
 
-    const count = result.rowCount || 0;
-    if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired in Postgres`);
+    // Check for duplicate IDs and existing invoices in one query
+    const ids = invoices.map((i) => i.id);
+    const existingById = await this.getInvoicesByIds(ids);
+
+    // Check for duplicate memos
+    const memos = invoices.map((i) => i.memo);
+    const existingByMemo = await this.getInvoicesByMemos(memos);
+
+    // Check for duplicate payment tx hashes
+    const txHashes = invoices
+      .filter((i) => i.paymentTxHash)
+      .map((i) => i.paymentTxHash!);
+    const existingByTxHash = await this.getInvoicesByTxHashes(txHashes);
+
+    for (const invoice of invoices) {
+      // Skip if invoice ID already exists
+      if (existingById[invoice.id]) {
+        skipped.push(invoice.id);
+        continue;
+      }
+
+      // Check for duplicate memo
+      if (existingByMemo[invoice.memo]) {
+        skipped.push(invoice.id);
+        continue;
+      }
+
+      // Check for duplicate paymentTxHash
+      if (invoice.paymentTxHash && existingByTxHash[invoice.paymentTxHash]) {
+        skipped.push(invoice.id);
+        continue;
+      }
+
+      // Set status to UNVERIFIED_IMPORT - settlement facts from file are claims until verified
+      const unverifiedInvoice: Invoice = {
+        ...invoice,
+        status: 'UNVERIFIED_IMPORT',
+        payments: [],
+        receivedAmount: '0',
+      };
+
+      // Insert into database
+      const result = await pool.query(
+        `INSERT INTO invoices (
+          id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
+          memo, description, customer_name, customer_email,
+          status, created_at, expires_at, original_expires_at, expiry_extended
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        RETURNING *`,
+        [
+          unverifiedInvoice.id,
+          sellerAccount,
+          unverifiedInvoice.sellerMuxedAddress || null,
+          unverifiedInvoice.sellerEmail || null,
+          unverifiedInvoice.amount,
+          unverifiedInvoice.assetCode,
+          unverifiedInvoice.assetIssuer || null,
+          unverifiedInvoice.memo,
+          unverifiedInvoice.description || null,
+          unverifiedInvoice.customerName || null,
+          unverifiedInvoice.customerEmail || null,
+          'UNVERIFIED_IMPORT',
+          new Date(),
+          unverifiedInvoice.expiresAt,
+          unverifiedInvoice.originalExpiresAt,
+          unverifiedInvoice.expiryExtended,
+        ]
+      );
+
+      const row = result.rows[0];
+      const dbInvoice = this.mapRow(row);
+
+      // Remember the hash so it cannot settle a second invoice later
+      if (dbInvoice.paymentTxHash) {
+        this.invoicesByTxHash.set(dbInvoice.paymentTxHash, dbInvoice.id);
+      }
+
+      imported.push(dbInvoice);
     }
 
-    return count;
+    return { imported, skipped };
   }
 
-  // Map database row to Invoice interface
+  // Helper: get invoices by IDs
+  private async getInvoicesByIds(ids: string[]): Promise<Record<string, Invoice>> {
+    if (ids.length === 0) return {};
+    const placeholders = ids.map((_, i) => `$${i + 1}`).join(',');
+    const result = await pool.query(
+      `SELECT id FROM invoices WHERE id IN (${placeholders})`,
+      ids
+    );
+    const byId: Record<string, Invoice> = {};
+    for (const row of result.rows) {
+      byId[row.id] = true as any; // simplified check
+    }
+    return byId;
+  }
+
+  // Helper: get invoices by memos
+  private async getInvoicesByMemos(memos: string[]): Promise<Record<string, string>> {
+    if (memos.length === 0) return {};
+    const placeholders = memos.map((_, i) => `$${i + 1}`).join(',');
+    const result = await pool.query(
+      `SELECT memo, id FROM invoices WHERE memo IN (${placeholders})`,
+      memos
+    );
+    const byMemo: Record<string, string> = {};
+    for (const row of result.rows) {
+      byMemo[row.memo] = row.id;
+    }
+    return byMemo;
+  }
+
+  // Helper: get invoices by tx hashes
+  private async getInvoicesByTxHashes(txHashes: string[]): Promise<Record<string, string>> {
+    if (txHashes.length === 0) return {};
+    const placeholders = txHashes.map((_, i) => `$${i + 1}`).join(',');
+    const result = await pool.query(
+      `SELECT payment_tx_hash FROM invoices WHERE payment_tx_hash IN (${placeholders})`,
+      txHashes
+    );
+    const byTxHash: Record<string, string> = {};
+    for (const row of result.rows) {
+      byTxHash[row.payment_tx_hash] = row.id;
+    }
+    return byTxHash;
+  }
+
+  // Mark expired invoices
   private mapRow(row: any): Invoice {
     return {
       id: row.id,

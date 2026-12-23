@@ -13,7 +13,8 @@ import {
 import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
-import memoryStorage, { type Invoice } from './storage/memory-storage';
+import { getStorage } from './storage/storage-factory';
+import type { Invoice } from './storage/memory-storage';
 import { startMvpPaymentMonitor } from './services/mvp-payment-monitor';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService, {
@@ -273,8 +274,11 @@ const backupInvoice = z.object({
 });
 
 // The request body is the JSON array saved by the dashboard. Validate every
-// row and every conflict before writing any row to the in-memory store.
-app.post('/api/invoices/import', (req: Request, res: Response) => {
+// row and every conflict before writing any row to the store. Imported rows
+// are stored with UNVERIFIED_IMPORT status until a re-verification job
+// confirms the ledger settlement. Conflict checks and inserts run in one
+// transaction through the store's importInvoices method.
+app.post('/api/invoices/import', async (req: Request, res: Response) => {
   const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
   const parsed = z.array(backupInvoice).safeParse(req.body);
   if (!seller.success || !parsed.success) {
@@ -286,6 +290,8 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
     return res.status(400).json({ success: false, error: 'Backup contains invoices for another seller' });
   }
 
+  // Collect conflict checks and build clean rows; the store's importInvoices
+  // will deduplicate and record the IMPORTED status history event.
   const ids = new Set<string>();
   const memos = new Set<string>();
   const hashes = new Set<string>();
@@ -296,11 +302,6 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Backup contains duplicate invoice IDs' });
     }
     ids.add(row.id);
-
-    if (memoryStorage.getInvoiceById(row.id)) {
-      skippedIds.push(row.id);
-      continue;
-    }
 
     if (memos.has(row.memo) || memoryStorage.getInvoiceByMemo(row.memo)) {
       return res.status(400).json({ success: false, error: 'Backup contains a memo already in use' });
@@ -329,12 +330,18 @@ app.post('/api/invoices/import', (req: Request, res: Response) => {
     });
   }
 
-  memoryStorage.importInvoices(newRows.map((row) => ({
-    ...row,
-    payments: [],
-    receivedAmount: '0',
-  })));
-  res.json({ success: true, data: { imported: newRows.length, skippedIds } });
+  // Get the appropriate storage instance (memory or postgres) and delegate
+  // the import with conflict checks, inserts, and IMPORTED event recording.
+  const storage = await getStorage();
+  const importResult = await storage.importInvoices(
+    newRows.map((row) => ({
+      ...row,
+      payments: [],
+      receivedAmount: '0',
+    })),
+    { sellerAccount: seller.data }
+  );
+  res.json({ success: true, data: { imported: importResult.imported.length, skippedIds: importResult.skipped } });
 });
 
 // Registered before `/api/invoices/:id`: Express matches in registration

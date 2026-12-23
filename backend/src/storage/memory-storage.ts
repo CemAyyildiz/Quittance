@@ -8,7 +8,8 @@ export type InvoiceStatus =
   | 'REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'
-  | 'UNCOLLECTIBLE';
+  | 'UNCOLLECTIBLE'
+  | 'UNVERIFIED_IMPORT';
 
 export interface Invoice {
   id: string;
@@ -120,15 +121,56 @@ class MemoryStorage {
   }
 
   // Called only after the complete backup has been validated. Keep both
-  // lookup indexes in sync with the restored rows.
-  importInvoices(invoices: Invoice[]): void {
+  // lookup indexes in sync with the restored rows. Runs conflict checks and
+  // inserts in one transaction. Imported rows are stored with
+  // UNVERIFIED_IMPORT status until a re-verification job confirms the ledger.
+  async importInvoices(
+    invoices: Invoice[],
+    { sellerAccount }: { sellerAccount: string }
+  ): Promise<{ imported: Invoice[]; skipped: string[] }> {
+    const imported: Invoice[] = [];
+    const skipped: string[] = [];
+
     for (const invoice of invoices) {
-      this.invoices.set(invoice.id, invoice);
-      this.invoicesByMemo.set(invoice.memo, invoice.id);
-      if (invoice.paymentTxHash) {
-        this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
+      // Skip if invoice ID already exists
+      if (this.invoices.has(invoice.id)) {
+        skipped.push(invoice.id);
+        continue;
       }
+
+      // Check for duplicate memo
+      if (this.invoicesByMemo.has(invoice.memo)) {
+        skipped.push(invoice.id);
+        continue;
+      }
+
+      // Check for duplicate paymentTxHash
+      if (invoice.paymentTxHash && this.invoicesByTxHash.has(invoice.paymentTxHash)) {
+        skipped.push(invoice.id);
+        continue;
+      }
+
+      // Set status to UNVERIFIED_IMPORT - settlement facts from file are claims until verified
+      const unverifiedInvoice: Invoice = {
+        ...invoice,
+        status: 'UNVERIFIED_IMPORT',
+        payments: [],
+        receivedAmount: '0',
+      };
+
+      this.invoices.set(unverifiedInvoice.id, unverifiedInvoice);
+      this.invoicesByMemo.set(unverifiedInvoice.memo, unverifiedInvoice.id);
+      if (unverifiedInvoice.paymentTxHash) {
+        this.invoicesByTxHash.set(unverifiedInvoice.paymentTxHash, unverifiedInvoice.id);
+      }
+
+      // Record IMPORTED status history event via storage method
+      this.appendStatusEvent(unverifiedInvoice.id, 'IMPORTED');
+
+      imported.push(unverifiedInvoice);
     }
+
+    return { imported, skipped };
   }
 
   // Get invoice by ID

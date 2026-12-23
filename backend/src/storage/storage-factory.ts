@@ -38,7 +38,11 @@ export interface InvoiceStore {
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
   getStats(sellerPublicKey: string): Promise<any> | any;
   markExpiredInvoices(): Promise<number> | number;
-  /**
+  importInvoices(
+    invoices: Invoice[],
+    { sellerAccount }: { sellerAccount: string }
+  ): Promise<{ imported: Invoice[]; skipped: string[] }>;
+  /** 
    * Append one lifecycle event. Optional: a backend without an append-only
    * history table simply does not implement it.
    */
