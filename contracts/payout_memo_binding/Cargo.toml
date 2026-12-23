@@ -1,10 +1,10 @@
 [package]
 name = "payout-memo-binding"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Payout memo binding check — validates that a payout destination's required memo matches the expected memo before release."
-license = "MIT"
-publish = false
+license.workspace = true
+publish.workspace = true
 readme = "README.md"
 
 [lib]
@@ -12,10 +12,8 @@ name = "payout_memo_binding"
 path = "src/lib.rs"
 crate-type = ["rlib"]
 
-[workspace]
-
 [dependencies]
-soroban-sdk = "22.0.11"
+soroban-sdk = { workspace = true }
 
 [dev-dependencies]
-soroban-sdk = { version = "22.0.11" }
+soroban-sdk = { workspace = true }

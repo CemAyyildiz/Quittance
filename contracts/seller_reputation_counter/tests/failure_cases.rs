@@ -22,7 +22,11 @@ fn all_error_variants_have_non_empty_messages() {
         ReputationError::InvalidSeller,
         ReputationError::InternalError,
     ] {
-        assert!(!err.message().is_empty(), "Error {:?} message is empty", err);
+        assert!(
+            !err.message().is_empty(),
+            "Error {:?} message is empty",
+            err
+        );
     }
 }
 
@@ -51,6 +55,12 @@ fn error_trait_implementations() {
     let err2 = err;
     let err3 = err;
     assert_eq!(err2, err3);
-    assert_eq!(ReputationError::InvalidSeller, ReputationError::InvalidSeller);
-    assert_ne!(ReputationError::InvalidSeller, ReputationError::InternalError);
+    assert_eq!(
+        ReputationError::InvalidSeller,
+        ReputationError::InvalidSeller
+    );
+    assert_ne!(
+        ReputationError::InvalidSeller,
+        ReputationError::InternalError
+    );
 }

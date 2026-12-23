@@ -17,9 +17,7 @@ use soroban_sdk::{contract, contractimpl, Env, Symbol};
 mod reference;
 mod types;
 
-pub use crate::reference::{
-    has_valid_charset, is_valid_reference, MAX_REFERENCE_LEN,
-};
+pub use crate::reference::{has_valid_charset, is_valid_reference, MAX_REFERENCE_LEN};
 pub use crate::types::{DataKey, Error, ReferenceClaimedEvent};
 
 /// Read the number of claimed references.
