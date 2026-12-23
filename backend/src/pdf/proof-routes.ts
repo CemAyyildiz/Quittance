@@ -20,6 +20,7 @@ import { PROOF_UNAVAILABLE_MESSAGES, proofAvailability, ProofUnavailableError, t
 import { getProofPdfService } from './proof-pdf.service';
 import { RenderFailedError, RenderSaturatedError, RenderTimeoutError } from './proof-render-pool';
 import { ProofTooLargeError } from './proof-renderer';
+import logger, { errorFields } from '../utils/log';
 
 export interface ProofRouteDeps {
   getInvoice: (id: string) => Promise<Invoice | null | undefined>;
@@ -109,7 +110,7 @@ export function registerProofPdfRoutes(app: Application, deps: ProofRouteDeps): 
       if (error instanceof ProofTooLargeError) {
         return res.status(422).json({ success: false, code: 'PROOF_TOO_LARGE', error: error.message });
       }
-      console.error('Proof PDF error:', error);
+      logger.error('Proof PDF error', errorFields(error));
       return res.status(500).json({ success: false, code: 'PROOF_RENDER_FAILED', error: 'Failed to render the proof' });
     }
   });
@@ -152,7 +153,7 @@ export function registerProofPdfRoutes(app: Application, deps: ProofRouteDeps): 
         },
       });
     } catch (error) {
-      console.error('Proof link error:', error);
+      logger.error('Proof link error', errorFields(error));
       return res.status(500).json({ success: false, error: 'Failed to create the proof link' });
     }
   });

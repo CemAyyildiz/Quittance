@@ -1,5 +1,6 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
 import dotenv from 'dotenv';
+import logger from '../utils/log';
 
 dotenv.config();
 
@@ -45,9 +46,11 @@ export const validateStellarConfig = () => {
     throw new Error('Invalid SELLER_SECRET_KEY');
   }
 
-  console.log(`✅ Stellar configured for ${STELLAR_NETWORK}`);
-  console.log(`📍 Horizon URL: ${STELLAR_HORIZON_URL}`);
-  console.log(`💰 Seller Account: ${SELLER_PUBLIC_KEY}`);
+  logger.info('Stellar configured', {
+    network: STELLAR_NETWORK,
+    horizonUrl: STELLAR_HORIZON_URL,
+    sellerAccount: SELLER_PUBLIC_KEY,
+  });
 };
 
 // Helper to get seller keypair

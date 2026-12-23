@@ -2,6 +2,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
 import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
@@ -121,7 +122,7 @@ export class PostgresStorage {
       ]
     );
 
-    console.log('✅ Invoice created in Postgres:', id);
+    logger.info('Invoice created in Postgres', { invoiceId: id });
     const created = this.mapRow(result.rows[0]);
     invoiceEvents.publish('created', created);
     return created;
@@ -290,7 +291,7 @@ export class PostgresStorage {
       values
     );
 
-    console.log('✅ Invoice updated in Postgres:', id);
+    logger.debug('Invoice updated in Postgres', { invoiceId: id });
     if (!result.rows[0]) return undefined;
     const updated = this.mapRow(result.rows[0]);
     invoiceEvents.publishChange(invoice, updated);
@@ -452,7 +453,7 @@ export class PostgresStorage {
 
     const count = result.rowCount || 0;
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired in Postgres`);
+      logger.info('Marked invoices as expired in Postgres', { count });
     }
 
     return count;

@@ -13,7 +13,9 @@
     "db:seed": "tsx src/db/seed.ts",
     "test": "vitest run",
     "test:integration": "node scripts/run-stellar-integration.mjs",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "openapi:check": "tsx scripts/generate-openapi.ts --check"
   },
   "engines": {
     "node": ">=18"
