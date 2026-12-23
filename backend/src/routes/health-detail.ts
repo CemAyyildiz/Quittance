@@ -1,8 +1,16 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import healthProbesRouter from './health';
+import { runtime } from '../lifecycle/runtime';
+import { checkStorage } from '../lifecycle/storage-check';
 
 const router = Router();
+
+// Liveness/readiness live in ./health.ts; mounted through this router so the
+// existing `app.use('/api', healthDetailRouter)` in server-mvp.ts serves them
+// without another registration line there.
+router.use(healthProbesRouter);
 
 // Track server start time for uptime calculation
 const startTime: Date = new Date();
@@ -14,7 +22,10 @@ const startTime: Date = new Date();
  * probes Horizon with a short timeout. On Horizon failure returns 503 while
  * keeping the process up. Does not include secrets.
  *
- * Persistence health checks remain out of scope (see issue #80).
+ * Also reports storage reachability/latency and per-job status from the job
+ * runner (issue #1279). A stalled job (no success within 3x its interval) is
+ * flagged in `jobs[].stalled` and `jobsStalled`, but does not change the HTTP
+ * status: Horizon/config failures keep their existing 503 semantics.
  */
 router.get('/health/detail', async (_req: Request, res: Response) => {
   const now: Date = new Date();
@@ -42,7 +53,10 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
     endpoints: {
       health: '/api/health',
       detail: '/api/health/detail',
+      live: '/api/health/live',
+      ready: '/api/health/ready',
     },
+    ...(await jobAndStorageFields()),
   };
 
   if (!networkIsValid || !horizonUrlConfigured) {
@@ -67,11 +81,26 @@ router.get('/health/detail', async (_req: Request, res: Response) => {
     return;
   }
 
+  // Any successful probe satisfies the readiness "Horizon reachable" gate.
+  runtime.horizonProbed = true;
+
   res.json({
     status: 'ok',
     ...base,
     latestLedger: horizon.latestLedger,
   });
 });
+
+/** Per-job status and storage latency; empty jobs when no runner started. */
+async function jobAndStorageFields() {
+  const storage = await checkStorage();
+  const jobs = runtime.runner?.getStatus() ?? [];
+  return {
+    shuttingDown: runtime.shuttingDown,
+    storage,
+    jobs,
+    jobsStalled: jobs.some((job) => job.stalled),
+  };
+}
 
 export default router;

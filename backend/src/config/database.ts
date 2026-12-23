@@ -7,6 +7,8 @@
  */
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
+import logger, { errorFields } from '../utils/log';
+import { requestShutdown } from '../lifecycle/runtime';
 
 dotenv.config();
 
@@ -18,9 +20,13 @@ export const pool = new Pool({
   connectionTimeoutMillis: 2000,
 });
 
+// An error on an idle pooled client used to `process.exit(-1)` on the spot,
+// dropping in-flight requests. Now it is logged and turned into an orderly
+// shutdown (drain, stop jobs, exit 1) so the supervisor restarts us cleanly.
+// When no server was started (imported in tests/scripts) we only log.
 pool.on('error', (err) => {
-  console.error('Unexpected database error:', err);
-  process.exit(-1);
+  logger.error('Unexpected database pool error', errorFields(err));
+  requestShutdown('database pool error', 1);
 });
 
 export const query = async (text: string, params?: any[]) => {
