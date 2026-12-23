@@ -28,6 +28,7 @@ export interface IdempotencyPayload {
   amount: number | string;
   assetCode?: string | null;
   assetIssuer?: string | null;
+  payees?: Array<{ address: string; bps: number }> | null;
 }
 
 /** Error thrown when an Idempotency-Key is reused with a different amount or asset. */
@@ -54,11 +55,17 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();
-  return `${stroops}|${assetCode}|${assetIssuer}`;
+  const base = `${stroops}|${assetCode}|${assetIssuer}`;
+  if (!payload.payees || payload.payees.length === 0) return base;
+  const payees = payload.payees
+    .map((payee) => `${payee.address}:${payee.bps}`)
+    .sort()
+    .join(',');
+  return `${base}|${payees}`;
 }
 
 /**
- * Validates the raw header value. A missing header is allowed (no key);;
+ * Validates the raw header value. A missing header is allowed (no key);
  * an empty key or one longer than 128 characters is rejected.
  */
 export function parseIdempotencyKey(raw: unknown): IdempotencyKeyParseResult {
@@ -91,24 +98,18 @@ interface InFlightEntry {
   fingerprint?: string;
 }
 
-// BoundedMap with TTL and max size prevents unbounded growth from many
-// distinct idempotency keys per seller. Evicts by age when at capacity.
-const now = Date.now;
-const completed = new BoundedMap<string, CompletedEntry>(500, DEFAULT_TTL_MS, now);
-const inFlight = new BoundedMap<string, InFlightEntry>(100, DEFAULT_TTL_MS, now);
+// Completed keys are bounded so many distinct keys cannot grow memory without
+// limit; each lives until its own TTL and, at the cap, the oldest goes first.
+// In-flight entries stay in a plain Map: evicting one would let a retry
+// create a second invoice. They are removed as soon as the create settles.
+const IDEMPOTENCY_MAX_KEYS = Number(process.env.IDEMPOTENCY_MAX_KEYS || 50_000);
+const completed = new BoundedMap<string, CompletedEntry>(IDEMPOTENCY_MAX_KEYS, DEFAULT_TTL_MS);
+const inFlight = new Map<string, InFlightEntry>();
 
 function scopeOf(sellerPublicKey: string, key: string): string {
   return JSON.stringify([sellerPublicKey, key]);
 }
 
-/**
- * Sweeps expired entries from the BoundedMap. Kept for backward compatibility
- * with existing callers, but BoundedMap handles eviction automatically.
- */
-function sweepExpired(now: number): void {
-  // BoundedMap evicts oldest entries automatically; this is a no-op for the
-  // bounded version but kept for API compatibility.
-}
 
 /** Clears every remembered key (for tests). */
 export function clearIdempotencyStore(): void {
@@ -132,9 +133,6 @@ export async function createOnce<T extends { id: string }>(
   fingerprint?: string,
 ): Promise<{ invoice: T; replayed: boolean }> {
   const scope = scopeOf(sellerPublicKey, key);
-  const now = Date.now();
-  sweepExpired(now);
-
   const done = completed.get(scope);
   if (done) {
     const existing = await lookup(done.invoiceId);
@@ -173,11 +171,8 @@ export async function createOnce<T extends { id: string }>(
   inFlight.set(scope, { promise: attempt, fingerprint });
   try {
     const invoice = await attempt;
-    completed.set(scope, {
-      invoiceId: invoice.id,
-      expiresAt: Date.now() + ttlMs,
-      fingerprint,
-    });
+    const expiresAt = Date.now() + ttlMs;
+    completed.set(scope, { invoiceId: invoice.id, expiresAt, fingerprint }, expiresAt);
     return { invoice, replayed: false };
   } finally {
     inFlight.delete(scope);

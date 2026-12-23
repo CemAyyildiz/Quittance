@@ -29,10 +29,10 @@
 //!
 //! | Item | Type | Meaning |
 //! |------|------|---------|
-//! | `start_batch(invoice_ids, max_size)` | `fn(Env, Vec<Symbol>, u32) -> Result<Symbol, BatchError>` | Group invoice ids into a batch and return its id. |
-//! | `batch_invoices(batch_id)` | `fn(Env, Symbol) -> Vec<Symbol>` | Read the invoices grouped under a batch (empty when unknown). |
+//! | `start_batch(invoice_ids, max_size)` | `fn(Env, Vec<String>, u32) -> Result<Symbol, BatchError>` | Group invoice ids into a batch and return the batch id. |
+//! | `batch_invoices(batch_id)` | `fn(Env, Symbol) -> Vec<String>` | Read the invoices grouped under a batch (empty when unknown). |
 //! | `batch_size(batch_id)` | `fn(Env, Symbol) -> u32` | Read the invoice count of a batch (0 when unknown). |
-//! | `is_in_batch(batch_id, invoice_id)` | `fn(Env, Symbol, Symbol) -> bool` | Whether an invoice is grouped under a batch. |
+//! | `is_in_batch(batch_id, invoice_id)` | `fn(Env, Symbol, String) -> bool` | Whether an invoice is grouped under a batch. |
 //! | `total_batches()` | `fn(Env) -> u32` | How many batches have been started. |
 //! | `BatchError` | `enum` | Stable error codes with `#[repr(u32)]` discriminants. |
 //!
@@ -40,17 +40,17 @@
 //!
 //! ```rust
 //! use settlement_batch_id::{SettlementBatchId, SettlementBatchIdClient};
-//! use soroban_sdk::{symbol_short, vec, Env};
+//! use soroban_sdk::{vec, Env, String};
 //!
 //! let env = Env::default();
 //! env.mock_all_auths();
 //! let contract_id = env.register(SettlementBatchId, ());
 //! let client = SettlementBatchIdClient::new(&env, &contract_id);
 //!
-//! let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV2")];
+//! let invoices = vec![&env, String::from_str(&env, "INV1"), String::from_str(&env, "INV2")];
 //! let batch_id = client.start_batch(&invoices, &5);
 //!
-//! assert!(client.is_in_batch(&batch_id, &symbol_short!("INV1")));
+//! assert!(client.is_in_batch(&batch_id, &String::from_str(&env, "INV1")));
 //! assert_eq!(client.batch_size(&batch_id), 2);
 //! ```
 //!
@@ -81,7 +81,7 @@ mod types;
 pub use crate::batch::{derive_batch_id, has_duplicates, id_preimage, sorted, validate};
 pub use crate::types::{Batch, BatchError, BATCH_ID_HEX_LEN, MAX_BATCH_SIZE};
 
-use soroban_sdk::{contract, contractimpl, Env, Symbol, Vec};
+use soroban_sdk::{contract, contractimpl, Env, String, Symbol, Vec};
 
 /// Settlement batch grouping.
 #[contract]
@@ -104,10 +104,10 @@ impl SettlementBatchId {
     /// invoice id appears twice.
     pub fn start_batch(
         env: Env,
-        invoice_ids: Vec<Symbol>,
+        invoice_ids: Vec<String>,
         max_size: u32,
     ) -> Result<Symbol, BatchError> {
-        let invoices: alloc::vec::Vec<Symbol> = invoice_ids.iter().collect();
+        let invoices: alloc::vec::Vec<String> = invoice_ids.iter().collect();
         validate(&invoices, max_size)?;
 
         let batch_id = batch::derive_batch_id(&env, &invoices);
@@ -128,7 +128,7 @@ impl SettlementBatchId {
     ///
     /// An unknown batch yields an empty vector; a batch always holds at least
     /// one invoice, so an empty result means "no such batch".
-    pub fn batch_invoices(env: Env, batch_id: Symbol) -> Vec<Symbol> {
+    pub fn batch_invoices(env: Env, batch_id: Symbol) -> Vec<String> {
         storage::batch(&env, &batch_id)
             .map(|batch| batch.invoices)
             .unwrap_or_else(|| Vec::new(&env))
@@ -143,7 +143,7 @@ impl SettlementBatchId {
     }
 
     /// Return whether `invoice_id` is grouped under `batch_id`.
-    pub fn is_in_batch(env: Env, batch_id: Symbol, invoice_id: Symbol) -> bool {
+    pub fn is_in_batch(env: Env, batch_id: Symbol, invoice_id: String) -> bool {
         match storage::batch(&env, &batch_id) {
             Some(batch) => batch.invoices.iter().any(|invoice| invoice == invoice_id),
             None => false,

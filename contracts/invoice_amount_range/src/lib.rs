@@ -72,12 +72,7 @@ impl InvoiceAmountRange {
     /// returned and nothing is stored.
     ///
     /// Calling this again for the same seller replaces the previous range.
-    pub fn set_range(
-        env: Env,
-        seller: Address,
-        min: i128,
-        max: i128,
-    ) -> Result<(), RangeError> {
+    pub fn set_range(env: Env, seller: Address, min: i128, max: i128) -> Result<(), RangeError> {
         let validated = range::new_range(min, max)?;
         storage::set_range(&env, &seller, &validated);
         Ok(())
