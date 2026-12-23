@@ -300,6 +300,18 @@ export const mockInvoiceApi = {
     };
   },
 
+  // The mock has no mail server: behave like a server without SMTP so the UI
+  // uses its mailto: fallback.
+  sendEmail: async (
+    _id: string,
+    _data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ): Promise<{ success: true; data: { messageId: string; template: string; status: string; duplicate: boolean } }> => {
+    await delay(200);
+    throw Object.assign(new Error('Email is not configured on this server'), {
+      response: { status: 503, data: { success: false, code: 'SMTP_NOT_CONFIGURED' } },
+    });
+  },
+
   markUncollectible: async (id: string, sellerPublicKey: string) => {
     await delay(500);
     const invoice = mockInvoices.find((inv) => inv.id === id);

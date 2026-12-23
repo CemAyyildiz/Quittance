@@ -496,6 +496,137 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/invoices/{id}/send:
+    post:
+      summary: Queue an email for an invoice (owning seller)
+      description: |
+        Queues the email in the outbox; the request never waits on SMTP. The
+        template defaults to `receipt` for a paid invoice and `invoice_issued`
+        otherwise (which also schedules a `payment_reminder` before expiry).
+        A repeated identical request returns the same message with
+        `duplicate: true`; `resend: true` deliberately sends again. Per-invoice
+        and per-seller limits apply.
+      operationId: sendInvoiceEmail
+      tags:
+        - Invoices
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sellerPublicKey]
+              properties:
+                sellerPublicKey:
+                  type: string
+                template:
+                  type: string
+                  enum: [invoice_issued, payment_reminder, receipt]
+                resend:
+                  type: boolean
+      responses:
+        "202":
+          description: Queued (or the identical message already exists)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      messageId:
+                        type: string
+                      template:
+                        type: string
+                      status:
+                        type: string
+                        enum: [queued, sending, sent]
+                      duplicate:
+                        type: boolean
+        "400":
+          description: CUSTOMER_EMAIL_REQUIRED or INVALID_TEMPLATE
+        "404":
+          description: Invoice not found or not owned by sellerPublicKey
+        "409":
+          description: TEMPLATE_NOT_APPLICABLE or RECIPIENT_SUPPRESSED
+        "429":
+          description: EMAIL_RATE_LIMITED
+        "503":
+          description: SMTP_NOT_CONFIGURED
+
+  /api/email/unsubscribe:
+    get:
+      summary: Unsubscribe from a seller's emails (signed link, no session)
+      description: |
+        Adds the address in the signed token to that seller's suppression list
+        and cancels queued mail to it. Returns a small HTML page. `POST` with
+        the same query string supports RFC 8058 one-click unsubscribe.
+      operationId: unsubscribeEmail
+      tags:
+        - Email
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Unsubscribed
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          description: Invalid or tampered token
+
+  /api/email/preferences:
+    get:
+      summary: Seller email preferences
+      operationId: getEmailPreferences
+      tags:
+        - Email
+      parameters:
+        - name: sellerPublicKey
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "`receiptOnPaid` (default false), `notifySellerOnPaid` (default true), `smtpConfigured`"
+    put:
+      summary: Update seller email preferences
+      operationId: setEmailPreferences
+      tags:
+        - Email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sellerPublicKey]
+              properties:
+                sellerPublicKey:
+                  type: string
+                receiptOnPaid:
+                  type: boolean
+                notifySellerOnPaid:
+                  type: boolean
+      responses:
+        "200":
+          description: Saved preferences
+
   /api/stellar/account:
     get:
       summary: Get Stellar account mock data

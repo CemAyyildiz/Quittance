@@ -162,6 +162,22 @@ export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
     return response.data;
   },
 
+  /**
+   * Queue an email for this invoice (202 with the message id). Fails with
+   * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
+   * fall back to a mailto: link.
+   */
+  sendEmail: async (
+    id: string,
+    data: { sellerPublicKey: string; template?: 'invoice_issued' | 'payment_reminder' | 'receipt'; resend?: boolean },
+  ) => {
+    const response = await api.post(`/invoices/${id}/send`, data);
+    return response.data as {
+      success: true;
+      data: { messageId: string; template: string; status: string; duplicate: boolean };
+    };
+  },
+
   extendExpiry: async (id: string, data: { sellerPublicKey: string; expiresAt: string }) => {
     const response = await api.post(`/invoices/${id}/extend-expiry`, data);
     return response.data;
