@@ -23,7 +23,7 @@ export const EMAIL_TEMPLATES: readonly EmailTemplate[] = [
 /** The invoice fields templates may show. */
 export interface TemplateInvoice {
   id: string;
-  amount: number | string;
+  amount: bigint | number | string;
   assetCode: string;
   memo: string;
   description?: string;
@@ -153,7 +153,10 @@ ${unsubscribe ? `<a href="${escapeHtml(unsubscribe)}" style="color:#666">Stop th
 }
 
 function amountOf(invoice: TemplateInvoice): string {
-  return `${invoice.amount} ${invoice.assetCode}`;
+  const amount = typeof invoice.amount === 'bigint'
+    ? `${invoice.amount / 10_000_000n}.${(invoice.amount % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '')}`.replace(/\.$/, '')
+    : invoice.amount;
+  return `${amount} ${invoice.assetCode}`;
 }
 
 function sellerLabel(invoice: TemplateInvoice): string {

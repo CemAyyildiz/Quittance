@@ -28,21 +28,17 @@ services:
       interval: 5s
       retries: 60
   migrate:
-    image: postgres:16.11-alpine
+    image: node:22-bookworm-slim
     depends_on:
       postgres:
         condition: service_healthy
+    working_dir: /app/backend
     environment:
-      PGHOST: postgres
-      PGUSER: quittance
-      PGPASSWORD: quittance-local
-      PGDATABASE: quittance
+      DATABASE_URL: postgresql://quittance:quittance-local@postgres:5432/quittance
+    command: ["sh", "-ec", "npm ci && npm run db:migrate"]
     volumes:
-      - ./db:/db:ro
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        psql -v ON_ERROR_STOP=1 -1 -f /db/schema.sql -f /db/local-invoice-migration.sql
+      - ./:/app
+      - backend_modules:/app/backend/node_modules
   backend:
     image: node:22-bookworm-slim
     working_dir: /app/backend

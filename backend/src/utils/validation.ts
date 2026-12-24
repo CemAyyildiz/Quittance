@@ -3,6 +3,7 @@ import { StrKey } from '@stellar/stellar-sdk';
 import { MAX_MEMO_BYTES, getMemoByteLength } from './memo';
 import { isFutureExpiry } from './invoice-expiry';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from './asset-helpers';
+import { MAX_STROOPS, STROOPS_PER_UNIT } from './amount-compare';
 
 export interface ParsedAmount { decimal: string; stroops: bigint; }
 /**
@@ -26,8 +27,8 @@ export function parseAmount(input: string | number): ParsedAmount | undefined {
   const decimal = raw.replace(',', '.');
   const [whole, fraction = ''] = decimal.split('.');
   if (fraction.length > 7) return undefined;
-  const stroops = BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, '0') || '0');
-  if (stroops <= 0n || stroops > 10_000_000_000_000_000n) return undefined;
+  const stroops = BigInt(whole) * STROOPS_PER_UNIT + BigInt(fraction.padEnd(7, '0') || '0');
+  if (stroops <= 0n || stroops > MAX_STROOPS) return undefined;
   return { decimal, stroops };
 }
 /**
@@ -38,8 +39,8 @@ export function parseAmount(input: string | number): ParsedAmount | undefined {
  * is why a string amount with trailing zeros (`1.10000000`) is refused too;
  * a comma is read as the decimal mark before the fraction is counted.
  */
-const amountSchema = z
-  .union([z.string(), z.number()])
+const rawAmountSchema = z.union([z.string(), z.number()]);
+const amountSchema = rawAmountSchema
   .superRefine((value, ctx) => {
     // Numbers go through numberToDecimalString so exponent forms such as
     // 1e-7 are checked as their plain decimal (0.0000001).
@@ -55,15 +56,16 @@ const amountSchema = z
         code: 'custom',
         message: `Amount must have no more than ${MAX_STELLAR_DECIMALS} decimal places`,
       });
+      return;
     }
-    const numeric = Number(raw);
-    if (!(numeric > 0) || numeric > 1000000000) {
-      ctx.addIssue({ code: 'custom', message: 'Amount must be between 0 and 1000000000' });
+    if (parseAmount(value) === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Amount must be a positive whole number of stroops within the signed 64-bit limit',
+      });
     }
   })
-  .transform((value) =>
-    typeof value === 'number' ? value : Number(value.trim().replace(',', '.')),
-  );
+  .transform((value) => parseAmount(value)!.stroops);
 
 // Stellar public key validation
 export const stellarPublicKeySchema = z.string()
@@ -102,20 +104,25 @@ export const BPS_TOTAL = 10_000;
 export const lineItemSchema = z.object({
   label: z.string().trim().min(1).max(255),
   quantity: z.number().finite().positive(),
-  unitPrice: z.number().finite().positive(),
+  unitPrice: rawAmountSchema
+    .superRefine((value, ctx) => {
+      if (parseAmount(value) === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Unit price must be a positive whole number of stroops with no more than ${MAX_STELLAR_DECIMALS} decimal places`,
+        });
+      }
+    })
+    .transform((value) => parseAmount(value)!.stroops),
 }).superRefine((line, ctx) => {
-  for (const [field, value] of [
-    ['quantity', line.quantity],
-    ['unitPrice', line.unitPrice],
-  ] as const) {
-    const [whole, fraction = ''] = String(value).split('.');
-    if (fraction.length > MAX_STELLAR_DECIMALS) {
-      ctx.addIssue({
-        code: 'custom',
-        path: [field],
-        message: `Must have no more than ${MAX_STELLAR_DECIMALS} decimal places`,
-      });
-    }
+  const text = numberToDecimalString(line.quantity);
+  const fraction = (text?.split('.')[1] ?? '');
+  if (fraction.length > MAX_STELLAR_DECIMALS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['quantity'],
+      message: `Must have no more than ${MAX_STELLAR_DECIMALS} decimal places`,
+    });
   }
 });
 
@@ -170,14 +177,16 @@ export function roundStellarAmount(value: number): number {
   return Math.round((value + Number.EPSILON) * 10_000_000) / 10_000_000;
 }
 
-export function getLineItemAmount(line: InvoiceLineItem): number {
-  return roundStellarAmount(line.quantity * line.unitPrice);
+/** Line total in stroops, rounded half-up to the nearest stroop. */
+export function getLineItemAmount(line: InvoiceLineItem): bigint {
+  const parsed = parseAmount(line.quantity);
+  if (!parsed) return 0n;
+  const product = parsed.stroops * line.unitPrice;
+  return (product + STROOPS_PER_UNIT / 2n) / STROOPS_PER_UNIT;
 }
 
-export function sumLineItems(lineItems: InvoiceLineItem[]): number {
-  return roundStellarAmount(
-    lineItems.reduce((sum, line) => sum + getLineItemAmount(line), 0),
-  );
+export function sumLineItems(lineItems: InvoiceLineItem[]): bigint {
+  return lineItems.reduce((sum, line) => sum + getLineItemAmount(line), 0n);
 }
 
 // Invoice creation schema
@@ -240,7 +249,7 @@ const createInvoiceObjectSchema = z.object({
   }
   if (invoice.lineItems && invoice.lineItems.length > 0) {
     const lineTotal = sumLineItems(invoice.lineItems);
-    const invoiceAmount = roundStellarAmount(invoice.amount);
+    const invoiceAmount = invoice.amount;
     if (lineTotal !== invoiceAmount) {
       ctx.addIssue({
         code: 'custom',

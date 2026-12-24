@@ -353,7 +353,7 @@ describe('invoiceVerifyRateLimit', () => {
   it('limits per invoice id independently', () => {
     const middleware = invoiceVerifyRateLimit({ windowMs: 60_000, maxRequests: 1 });
 
-    const reqA: any = { body: {}, params: { id: 'inv-a' } };
+    const reqA: any = { body: {}, params: { id: 'inv-a' }, ip: '198.51.100.1' };
     const resA = mockRes();
     const nextA = nextSpy();
     middleware(reqA, resA, nextA);
@@ -361,7 +361,7 @@ describe('invoiceVerifyRateLimit', () => {
     expect(resA.statusCode).toBe(429);
     expect(resA.headers['Retry-After']).toMatch(/^\d+$/);
 
-    const reqB: any = { body: {}, params: { id: 'inv-b' } };
+    const reqB: any = { body: {}, params: { id: 'inv-b' }, ip: '198.51.100.2' };
     const resB = mockRes();
     const nextB = nextSpy();
     middleware(reqB, resB, nextB);

@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import { memoByteLengthSchema, stellarPublicKeySchema } from '../../utils/validation';
+import { normalizeStroops } from '../../utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from '../../utils/verify-errors';
 import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
@@ -53,8 +54,10 @@ const exampleInvoice = {
   id: EXAMPLE_INVOICE_ID,
   network: 'TESTNET',
   sellerPublicKey: EXAMPLE_SELLER,
-  amount: 25,
-  lineItems: [{ label: 'Logo design', quantity: 1, unitPrice: 25 }],
+  amount: '25.0000000',
+  amountStroops: '250000000',
+  amountNumeric: 25,
+  lineItems: [{ label: 'Logo design', quantity: 1, unitPrice: '25.0000000' }],
   assetCode: 'XLM',
   memo: 'QT-7F3K9P2M',
   description: 'Logo design',
@@ -89,17 +92,28 @@ const examplePaidInvoice = {
 
 const backupDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid date');
 
+const backupAmount = z
+  .union([z.string(), z.number()])
+  .refine((value) => {
+    try {
+      return normalizeStroops(value) > 0n;
+    } catch {
+      return false;
+    }
+  }, 'Invalid amount')
+  .meta({ description: 'Canonical 7-decimal string, integer stroop string, or legacy numeric amount.' });
+
 /** One row of the JSON array accepted by POST /api/invoices/import. */
 export const backupInvoice = z.object({
   id: z.string().min(1),
   sellerPublicKey: stellarPublicKeySchema,
   sellerName: z.string().optional(),
   sellerMuxedAddress: z.string().optional(),
-  amount: z.number().positive().finite(),
+  amount: backupAmount,
   lineItems: z.array(z.object({
     label: z.string(),
     quantity: z.number(),
-    unitPrice: z.number(),
+    unitPrice: z.union([z.string(), z.number()]),
   })).optional(),
   assetCode: z.string().min(1),
   assetIssuer: z.string().optional(),
@@ -117,12 +131,12 @@ export const backupInvoice = z.object({
   anchoringTxHash: z.string().min(1).optional(),
   payments: z.array(z.object({
     txHash: z.string().min(1),
-    amount: z.string(),
+    amount: z.union([z.string(), z.number()]),
     payerPublicKey: z.string(),
     ledger: z.number().int().positive(),
     paidAt: backupDate,
   })).optional(),
-  receivedAmount: z.string().optional(),
+  receivedAmount: z.union([z.string(), z.number()]).optional(),
   createdAt: backupDate,
   paidAt: backupDate.optional(),
   expiresAt: backupDate,

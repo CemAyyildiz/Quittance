@@ -10,7 +10,7 @@ const MONITOR = 'mvp';
 
 export interface MvpPaymentStore {
   markExpiredInvoices(): Promise<number> | number;
-  getPendingInvoices(): any[];
+  getPendingInvoices(): Promise<any[]> | any[];
   getInvoiceByTxHash(txHash: string): Promise<any | null> | any | null;
   markAsPaid(
     invoiceId: string,
@@ -61,7 +61,7 @@ async function monitorPass(
 ): Promise<void> {
   await runExpirySweep(store);
 
-  const pending = store.getPendingInvoices();
+  const pending = await store.getPendingInvoices();
   metrics.monitorPending.set({ monitor: MONITOR }, pending.length);
   const sellers = new Map<string, any[]>();
   for (const invoice of pending) {

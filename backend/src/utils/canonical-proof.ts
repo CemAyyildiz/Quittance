@@ -10,7 +10,7 @@ import { createHash } from 'crypto';
 
 import { NETWORK_PASSPHRASE } from '../config/stellar';
 import { getConfig } from '../config/env';
-import { amountToStroops } from './amount-compare';
+import { normalizeStroops } from './amount-compare';
 
 export const RECEIPT_DOMAIN = 'Quittance/ReceiptHash/v1/STELLAR';
 export const RECEIPT_VERSION = 1;
@@ -39,7 +39,8 @@ export interface CanonicalProofInvoice {
   ledger?: number;
   sellerPublicKey: string;
   payerPublicKey?: string;
-  amount: number | string;
+  /** Canonical integer stroops; legacy decimal strings/numbers are accepted. */
+  amount: bigint | number | string;
   assetCode: string;
   assetIssuer?: string;
   memo?: string;
@@ -82,7 +83,7 @@ export function computeCanonicalDigest(invoice: CanonicalProofInvoice): string {
 
   const domainBytes = Buffer.from(RECEIPT_DOMAIN, 'utf8');
   const txHashBytes = Buffer.from(invoice.paymentTxHash, 'hex');
-  const amountStroops = amountToStroops(invoice.amount);
+  const amountStroops = normalizeStroops(invoice.amount);
   const assetCode = invoice.assetCode || 'XLM';
 
   const preimage = Buffer.concat([

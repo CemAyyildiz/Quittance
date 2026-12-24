@@ -9,7 +9,7 @@
  * share one in-flight create instead of racing to write two invoices.
  */
 
-import { amountToStroops } from './amount-compare';
+import { normalizeStroops } from './amount-compare';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
 import { BoundedMap } from './bounded-map';
 import { getConfig } from '../config/env';
@@ -26,7 +26,7 @@ export type IdempotencyKeyParseResult =
 
 /** Request fields that must match when an Idempotency-Key is replayed. */
 export interface IdempotencyPayload {
-  amount: number | string;
+  amount: bigint | number | string;
   assetCode?: string | null;
   assetIssuer?: string | null;
   payees?: Array<{ address: string; bps: number }> | null;
@@ -53,7 +53,7 @@ export class IdempotencyConflictError extends Error {
  * amount or asset change is rejected.
  */
 export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string {
-  const stroops = amountToStroops(payload.amount).toString();
+  const stroops = normalizeStroops(payload.amount).toString();
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();

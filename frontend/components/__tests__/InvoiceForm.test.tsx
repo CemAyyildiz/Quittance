@@ -420,7 +420,10 @@ describe('InvoiceForm stroop amounts', () => {
     fireEvent.submit(screen.getByRole('button', { name: /create invoice/i }).closest('form')!);
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 1.0000001 }),
+        expect.objectContaining({
+          amount: '1.0000001',
+          lineItems: [expect.objectContaining({ unitPrice: '1.0000001' })],
+        }),
         expect.anything(),
       ),
     );

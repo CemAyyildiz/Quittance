@@ -20,6 +20,7 @@ import CopyButton from '@/components/CopyButton';
 import AmountDisplay from '@/components/AmountDisplay';
 import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
+import { amountToStroops, formatStroops } from '@/lib/formatStroops';
 import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
@@ -128,16 +129,20 @@ export default function PaymentPage() {
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments: any[] = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
-  const remainingAmount = invoice?.remainingAmount ?? (typeof invoice?.amount === 'number'
-    ? invoice.amount.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 7 })
-    : invoice?.amount);
+  const remainingAmount = invoice?.remainingAmount ?? invoice?.amount;
   // What the payer still owes while the invoice is open. A fully unpaid
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
   const payableAmount =
-    invoice?.status === 'PENDING' && Number(remainingAmount) < 0
+    invoice?.status === 'PENDING' && typeof remainingAmount === 'string' && remainingAmount.trim().startsWith('-')
       ? '0'
       : remainingAmount;
+  const formatStroopValue = (value: string | number | undefined, decimals = 7) => {
+    const stroops = amountToStroops(value);
+    return stroops ? formatStroops(stroops) : formatAmount(value ?? 0, decimals);
+  };
+  const formattedRemaining = formatStroopValue(remainingAmount);
+  const formattedReceived = formatStroopValue(receivedAmount);
 
   useEffect(() => {
     loadSeq.current += 1;
@@ -892,11 +897,11 @@ export default function PaymentPage() {
                     <dl className="grid grid-cols-2 gap-3 text-sm">
                       <div>
                         <dt className="text-gray-500">{t('ui.received.27548c')}</dt>
-                        <dd className="font-semibold">{formatAmount(receivedAmount)} {invoice.assetCode}</dd>
+                        <dd className="font-semibold">{formattedReceived} {invoice.assetCode}</dd>
                       </div>
                       <div>
                         <dt className="text-gray-500">{t('ui.remaining.cc632b')}</dt>
-                        <dd className="font-semibold">{formatAmount(remainingAmount)} {invoice.assetCode}</dd>
+                        <dd className="font-semibold">{formattedRemaining} {invoice.assetCode}</dd>
                       </div>
                     </dl>
                   </div>

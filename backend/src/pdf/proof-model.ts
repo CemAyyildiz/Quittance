@@ -9,7 +9,7 @@
 import { createHash } from 'crypto';
 
 import { computeCanonicalDigest, RECEIPT_DOMAIN } from '../utils/canonical-proof';
-import { amountToStroops } from '../utils/amount-compare';
+import { amountToStroops, formatStroopsDecimal } from '../utils/amount-compare';
 import type { Invoice } from '../storage/memory-storage';
 
 /** Bump when the layout changes, so cached files and ETags roll over. */
@@ -84,9 +84,10 @@ export function formatStroops(stroops: bigint): string {
   return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
 }
 
-export function formatAmount(value: number | string): string {
+export function formatAmount(value: bigint | number | string): string {
+  if (typeof value === 'bigint') return formatStroops(value);
   try {
-    return formatStroops(amountToStroops(value));
+    return formatStroopsDecimal(amountToStroops(value));
   } catch {
     return String(value);
   }

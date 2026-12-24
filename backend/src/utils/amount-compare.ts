@@ -184,12 +184,37 @@ export function amountToStroops(value: string | number): bigint {
   return stroops;
 }
 
+/** Convert a decimal amount or a value that is already in stroops to stroops. */
+export function normalizeStroops(value: bigint | string | number | null | undefined): bigint {
+  if (typeof value === 'bigint') return value;
+  if (value === null || value === undefined) return 0n;
+  return amountToStroops(value);
+}
+
+/** Trimmed decimal string for a stroop integer (no trailing fractional zeros). */
+export function formatStroopsDecimal(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const abs = negative ? -stroops : stroops;
+  const whole = abs / STROOPS_PER_UNIT;
+  const fraction = (abs % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0').replace(/0+$/, '');
+  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+/** Canonical 7-decimal string for a stroop integer (for example 1.5000000). */
+export function formatStroopsFixed(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const abs = negative ? -stroops : stroops;
+  const whole = abs / STROOPS_PER_UNIT;
+  const fraction = (abs % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0');
+  return `${negative ? '-' : ''}${whole}.${fraction}`;
+}
+
 export function amountsMatch(
-  first: string | number,
-  second: string | number,
+  first: string | number | bigint,
+  second: string | number | bigint,
 ): boolean {
   try {
-    return amountToStroops(first) === amountToStroops(second);
+    return normalizeStroops(first) === normalizeStroops(second);
   } catch {
     return false;
   }
@@ -206,9 +231,7 @@ export function isValidAmount(value: unknown): value is string | number {
 }
 
 function fromScaledUnits(value: bigint): string {
-  const whole = value / STROOPS_PER_UNIT;
-  const fraction = (value % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0').replace(/0+$/, '');
-  return fraction ? `${whole}.${fraction}` : whole.toString();
+  return formatStroopsDecimal(value);
 }
 
 /** Add Stellar decimal amounts without IEEE-754 rounding. */

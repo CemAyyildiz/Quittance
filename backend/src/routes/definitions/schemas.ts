@@ -29,7 +29,7 @@ export const InvoiceStatus = z
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
-  .object({ label: z.string(), quantity: z.number(), unitPrice: z.number() })
+  .object({ label: z.string(), quantity: z.number(), unitPrice: z.string() })
   .meta({ id: 'LineItem' });
 
 export const InvoicePayment = z
@@ -55,7 +55,9 @@ export const Invoice = z
     sellerMuxedAddress: z.string().optional(),
     sellerName: z.string().optional(),
     sellerEmail: z.string().optional().meta({ description: OWNER_ONLY }),
-    amount: z.number(),
+    amount: z.string().meta({ description: 'Canonical 7-decimal amount string (for example 25.0000000).' }),
+    amountStroops: z.string().meta({ description: 'Exact amount in integer stroops, as a decimal string.' }),
+    amountNumeric: z.number().meta({ description: 'Compatibility numeric amount retained for one release.' }),
     lineItems: z.array(LineItem).optional(),
     assetCode: z.string(),
     assetIssuer: z.string().optional(),

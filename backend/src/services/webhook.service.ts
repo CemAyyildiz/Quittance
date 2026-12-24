@@ -7,6 +7,7 @@ import { createHmac } from 'crypto';
 import logger from '../utils/log';
 import { getConfig } from '../config/env';
 import { metrics } from '../utils/metrics';
+import { formatStroopsFixed, normalizeStroops } from '../utils/amount-compare';
 
 export const WEBHOOK_SIGNATURE_HEADER = 'X-Quittance-Signature';
 export const WEBHOOK_EVENT = 'invoice.paid';
@@ -18,7 +19,8 @@ const REQUEST_TIMEOUT_MS = 5000;
 /** The subset of an invoice the paid webhook reports. */
 export interface WebhookInvoice {
   id: string;
-  amount: number;
+  /** Integer stroops (legacy decimal number/string values are normalised). */
+  amount: bigint | number | string;
   assetCode: string;
   memo: string;
   payerPublicKey?: string;
@@ -27,7 +29,10 @@ export interface WebhookInvoice {
 
 export interface InvoicePaidWebhookPayload {
   invoiceId: string;
-  amount: number;
+  /** Canonical 7-decimal amount string. */
+  amount: string;
+  /** Exact amount in integer stroops, as a decimal string. */
+  amountStroops: string;
   asset: string;
   memo: string;
   payer: string;
@@ -40,9 +45,11 @@ interface WebhookConfig {
 }
 
 export function buildInvoicePaidPayload(invoice: WebhookInvoice): InvoicePaidWebhookPayload {
+  const stroops = normalizeStroops(invoice.amount);
   return {
     invoiceId: invoice.id,
-    amount: invoice.amount,
+    amount: formatStroopsFixed(stroops),
+    amountStroops: stroops.toString(),
     asset: invoice.assetCode,
     memo: invoice.memo,
     payer: invoice.payerPublicKey ?? '',

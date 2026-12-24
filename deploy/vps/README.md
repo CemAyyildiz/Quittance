@@ -59,8 +59,24 @@ Edit `/opt/quittance/backend/.env`:
 | `QUITTANCE_SHUTDOWN_DEADLINE_MS` | optional, default `25000` (drain deadline on SIGTERM; the unit sets it) |
 | `LOG_LEVEL` | `info` (one of `debug`, `info`, `warn`, `error`, `silent`) |
 | `METRICS_TOKEN` | long random string, e.g. `openssl rand -hex 32`; leave unset to disable `/metrics` |
+| `TRUST_PROXY` | what Express trusts for `req.ip`: a hop count (`1`), `loopback`, or a comma-separated CIDR list (`127.0.0.1,10.0.0.0/8`). Set `loopback`/`1` behind the bundled nginx so rate limits key on the browser address, never on the proxy or a spoofed `X-Forwarded-For` |
+| `REDIS_URL` | optional `redis://` URL for the shared rate-limit store; unset keeps counters in memory and opens no Redis connection |
+| `RATE_LIMIT_REDIS_FAILURE_POLICY` | `allow` (default) or `deny` when Redis is unreachable; errors are logged at most once per `RATE_LIMIT_REDIS_LOG_INTERVAL_MS` |
 
 `FRONTEND_URL` must match the browser origin of the Next.js app (CORS + payment links).
+
+### Rate limiting and `TRUST_PROXY`
+
+Limits are declared per route class: auth challenge/token (per client),
+invoice create (per seller account and per client), invoice verify (per
+client and per invoice, with independent buckets and distinct rejection
+codes), anonymous reads (per client and path), and email send (per seller
+account and per client). Health probes `/api/health/live` and
+`/api/health/ready` never consume a client bucket. Verify responses carry
+`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` and, on `429`,
+`Retry-After` (plus legacy `X-RateLimit-*` headers). Never trust a bare
+`X-Forwarded-For`: set `TRUST_PROXY` to the proxy hop count or the proxy CIDR
+list only, and keep nginx as the sole edge that overwrites the header.
 
 ## 4. Smoke test
 

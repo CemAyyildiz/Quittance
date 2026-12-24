@@ -14,7 +14,7 @@ type Factory = () => Fixture | Promise<Fixture>;
 const { invoiceTestDatabaseUrl: DB_URL, requireInvoiceTestDatabase } = getConfig();
 const seller = 'GSELLER';
 const payer = 'GPAYER';
-const input = { sellerPublicKey: seller, amount: 1.2345678, assetCode: 'XLM', memo: 'contract' };
+const input = { sellerPublicKey: seller, amount: 12_345_678n, assetCode: 'XLM', memo: 'contract' };
 const expiresAt = new Date('2035-12-20T12:00:00.000Z');
 const paidAt = new Date('2026-12-21T10:00:00.000Z');
 
@@ -36,7 +36,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         originalExpiresAt: expiresAt,
         expiryExtended: false,
         payments: [],
-        receivedAmount: '0',
+        receivedAmount: 0n,
       });
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await store.getInvoiceById(created.id)).toEqual(created);
@@ -90,7 +90,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       const invoice: Invoice = {
         ...input, id: randomUUID(), status: 'REFUNDED', createdAt: paidAt,
         expiresAt, originalExpiresAt: expiresAt, expiryExtended: false,
-        payments: [], receivedAmount: '0', sellerName: 'Example shop',
+        payments: [], receivedAmount: 0n, sellerName: 'Example shop',
         lineItems: [{ label: 'Service', quantity: 1, unitPrice: input.amount }],
         paymentTxHash: 'imported-payment', refundTxHash: 'imported-refund',
         refundedAt: paidAt, refundLedger: 123,

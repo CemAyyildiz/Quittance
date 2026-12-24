@@ -147,19 +147,19 @@ describe('memory storage emits events', () => {
 
     const created = memoryStorage.createInvoice({
       sellerPublicKey: SELLER,
-      amount: 2,
+      amount: 20_000_000n,
       assetCode: 'XLM',
       memo: 'BUS-1',
     });
-    const payment = { txHash: 'c'.repeat(64), amount: '1', payerPublicKey: 'P', ledger: 1, paidAt: new Date() };
-    memoryStorage.recordPayment(created.id, payment, '1', false);
-    memoryStorage.recordPayment(created.id, { ...payment, txHash: 'd'.repeat(64) }, '2', true);
+    const payment = { txHash: 'c'.repeat(64), amount: 10_000_000n, payerPublicKey: 'P', ledger: 1, paidAt: new Date() };
+    memoryStorage.recordPayment(created.id, payment, 10_000_000n, false);
+    memoryStorage.recordPayment(created.id, { ...payment, txHash: 'd'.repeat(64) }, 20_000_000n, true);
     memoryStorage.updateInvoice(created.id, { anchoringTxHash: 'e'.repeat(64) });
     memoryStorage.markAsRefunded(created.id, 'f'.repeat(64));
 
     const stale = memoryStorage.createInvoice({
       sellerPublicKey: SELLER,
-      amount: 1,
+      amount: 10_000_000n,
       assetCode: 'XLM',
       memo: 'BUS-2',
       expiresAt: new Date(Date.now() - 1000),
