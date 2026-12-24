@@ -96,7 +96,7 @@ function invoice(overrides: Record<string, unknown> = {}) {
 function mockHorizon(sponsorBalance = '100.0000000') {
   const loadAccount = vi.spyOn(server, 'loadAccount').mockImplementation(async (publicKey) =>
     publicKey === payer.publicKey()
-      ? account(publicKey, '8')
+      ? account(publicKey, '9')
       : account(publicKey, '30', sponsorBalance));
   vi.spyOn(server, 'feeStats').mockResolvedValue({
     fee_charged: { p90: String(StellarSdk.BASE_FEE) },
