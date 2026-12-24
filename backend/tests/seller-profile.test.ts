@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import { Account, Keypair, MuxedAccount } from '@stellar/stellar-sdk';
 import { sellerHeaders } from './seller-session-fixture';
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { server: horizon } = await import('../src/config/stellar');
 const { EMPTY_SELLER_PROFILE } = await import('../src/utils/seller-profile');
 const { clearSellerProfiles } = await import('../src/storage/seller-profile-storage');

@@ -26,8 +26,6 @@ export const CONFIG_KEYS = [
   'REDIS_PORT',
   'STELLAR_NETWORK',
   'STELLAR_HORIZON_URL',
-  'SELLER_PUBLIC_KEY',
-  'SELLER_SECRET_KEY',
   'ALLOW_SIMULATE',
   'FEE_SPONSOR_SECRET_KEY',
   'FEE_SPONSOR_SELLER_ALLOWLIST',
@@ -144,8 +142,6 @@ export interface AppConfig {
   readonly stellarNetwork: string;
   readonly stellarHorizonUrl: string;
   readonly stellarHorizonUrlExplicit: boolean;
-  readonly sellerPublicKey: string;
-  readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
   /** Signing seed of the fee-bump sponsor account; unset disables fee sponsorship. */
   readonly feeSponsorSecretKey: string | undefined;
@@ -260,8 +256,6 @@ const rawSchema = z.object({
   REDIS_PORT: integerValue(6379, 1, 65535),
   STELLAR_NETWORK: z.string().min(1, 'must not be empty').default('TESTNET'),
   STELLAR_HORIZON_URL: optionalUrl,
-  SELLER_PUBLIC_KEY: optionalString,
-  SELLER_SECRET_KEY: optionalString,
   ALLOW_SIMULATE: booleanFlag(false),
   FEE_SPONSOR_SECRET_KEY: optionalString,
   FEE_SPONSOR_SELLER_ALLOWLIST: optionalString,
@@ -365,6 +359,12 @@ export function loadConfig(
   env: RawEnv = process.env as RawEnv,
   options: { warn?: (message: string) => void } = {},
 ): AppConfig {
+  // Old deployment templates may still provide this obsolete key. Check only
+  // its presence so the value is never parsed, validated, logged, or retained.
+  if (env.SELLER_SECRET_KEY !== undefined && env.SELLER_SECRET_KEY !== '') {
+    const warn = options.warn ?? ((message: string) => logger.warn(message));
+    warn('SELLER_SECRET_KEY is ignored; Quittance never signs seller payments');
+  }
   const cleaned = cleanEnv(env);
   const parsed = rawSchema.safeParse(cleaned);
 
@@ -535,8 +535,6 @@ export function loadConfig(
     stellarNetwork,
     stellarHorizonUrl,
     stellarHorizonUrlExplicit,
-    sellerPublicKey: data.SELLER_PUBLIC_KEY ?? '',
-    sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,
     feeSponsorSecretKey: data.FEE_SPONSOR_SECRET_KEY,
     feeSponsorSellerAllowlist: Object.freeze(feeSponsorSellers),

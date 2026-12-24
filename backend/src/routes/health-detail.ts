@@ -12,7 +12,7 @@ import { getHealthDetail } from './definitions/system';
 const router = Router();
 
 // Liveness/readiness live in ./health.ts; mounted through this router so the
-// existing `app.use('/api', healthDetailRouter)` in server-mvp.ts serves them
+// existing `app.use('/api', healthDetailRouter)` in app.ts serves them
 // without another registration line there.
 router.use(healthProbesRouter);
 
@@ -31,7 +31,7 @@ const startTime: Date = new Date();
  * flagged in `jobs[].stalled` and `jobsStalled`, but does not change the HTTP
  * status: Horizon/config failures keep their existing 503 semantics.
  */
-// Mounted at /api in server-mvp.ts; the definition carries the full path.
+// Mounted at /api in app.ts; the definition carries the full path.
 registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res: Response) => {
   const now: Date = new Date();
   const uptimeSeconds: number = Math.floor((now.getTime() - startTime.getTime()) / 1000);

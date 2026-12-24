@@ -3,7 +3,7 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 
 // Two well-formed Stellar public keys (length 56, starts with G, base32 alphabet).
 // Shape only; values are not used for any cryptographic operation.

@@ -5,7 +5,7 @@ import type { Server } from 'http';
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER_SELLER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 
 let server: Server;

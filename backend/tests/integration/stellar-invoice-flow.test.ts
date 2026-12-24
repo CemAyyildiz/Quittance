@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { NETWORK_PASSPHRASE, STELLAR_HORIZON_URL } from '../../src/config/stellar';
 import { runMvpPaymentMonitorPass } from '../../src/services/mvp-payment-monitor';
-import invoiceService from '../../src/services/invoice-memory.service';
+import invoiceService from '../../src/services/invoice.service';
 import stellarService from '../../src/services/stellar.service';
 import { sellerHeaders } from '../seller-session-fixture';
 
@@ -13,7 +13,7 @@ const horizon = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, { allowHttp: 
 const passphrase = NETWORK_PASSPHRASE;
 const friendbotUrl = process.env.STELLAR_FRIENDBOT_URL || `${STELLAR_HORIZON_URL.replace(/\/$/, '')}/friendbot`;
 const fixturePath = resolve(process.cwd(), 'tests/fixtures/stellar-horizon-recordings.json');
-const { default: app } = await import('../../src/server-mvp');
+const { default: app } = await import('../../src/app');
 const { default: storage } = await import('../../src/storage/memory-storage');
 const recordedHorizonTransactions = new Map<string, { transaction: any; operations: any[] }>();
 const capturedHorizonScenarios = new Map<string, { transaction: any; operations: any }>();

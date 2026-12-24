@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 import { computeCanonicalDigest } from '../src/utils/canonical-proof';
 import { AnchorError, AnchorErrorCode } from '../src/utils/canonical-proof';
 

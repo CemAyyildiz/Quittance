@@ -1,5 +1,5 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
-import { server, NETWORK_PASSPHRASE, getSellerKeypair, STELLAR_HORIZON_URL } from '../config/stellar';
+import { server, STELLAR_HORIZON_URL } from '../config/stellar';
 import { VerifyErrorCode } from '../utils/verify-errors';
 import logger from '../utils/log';
 import { metrics, observeUpstream, secondsSince } from '../utils/metrics';
@@ -355,49 +355,7 @@ class StellarService {
     }
   }
 
-  /**
-   * Create and submit a payment transaction
-   */
-  async sendPayment(
-    destination: string,
-    amount: string,
-    memo: string,
-    assetCode: string = 'XLM',
-    assetIssuer?: string
-  ): Promise<string> {
-    try {
-      const sourceKeypair = getSellerKeypair();
-      const sourceAccount = await this.loadAccount(sourceKeypair.publicKey());
 
-      const asset = assetCode === 'XLM'
-        ? StellarSdk.Asset.native()
-        : new StellarSdk.Asset(assetCode, assetIssuer!);
-
-      const transaction = new StellarSdk.TransactionBuilder(sourceAccount, {
-        fee: StellarSdk.BASE_FEE,
-        networkPassphrase: NETWORK_PASSPHRASE,
-      })
-        .addOperation(
-          StellarSdk.Operation.payment({
-            destination,
-            asset,
-            amount,
-          })
-        )
-        .addMemo(StellarSdk.Memo.text(memo))
-        .setTimeout(180)
-        .build();
-
-      transaction.sign(sourceKeypair);
-
-      const result = await horizon('submitTransaction', () => server.submitTransaction(transaction));
-      log.info('Payment sent', { txHash: result.hash });
-      return result.hash;
-    } catch (error: any) {
-      log.error('Error sending payment', { err: error });
-      throw new Error(`Payment failed: ${error.message}`);
-    }
-  }
 }
 
 export default new StellarService();

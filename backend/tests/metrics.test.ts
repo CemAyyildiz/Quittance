@@ -20,9 +20,9 @@ vi.mock('../src/services/stellar.service', () => ({
   default: { getTransaction: (hash: string) => getTransaction(hash) },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
-const { default: invoiceService } = await import('../src/services/invoice-memory.service');
+const { default: invoiceService } = await import('../src/services/invoice.service');
 const { runMvpPaymentMonitorPass } = await import('../src/services/mvp-payment-monitor');
 const { metrics, resetMetrics, createRegistry, observeUpstream, registry } = await import('../src/utils/metrics');
 

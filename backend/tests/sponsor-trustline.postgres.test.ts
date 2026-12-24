@@ -52,8 +52,8 @@ describe.skipIf(!databaseUrl)('durable sponsorship caps in PostgreSQL', () => {
     process.env.SPONSORED_TRUSTLINE_SELLERS = seller;
     (await import('../src/config/env')).resetConfigForTests();
     const { server, NETWORK_PASSPHRASE } = await import('../src/config/stellar');
-    const invoiceService = (await import('../src/services/invoice-memory.service')).default;
-    const app = (await import('../src/server-mvp')).default;
+    const invoiceService = (await import('../src/services/invoice.service')).default;
+    const app = (await import('../src/app')).default;
     const request = (await import('supertest')).default;
     const id = randomUUID();
     vi.spyOn(invoiceService, 'getInvoiceById').mockResolvedValue({

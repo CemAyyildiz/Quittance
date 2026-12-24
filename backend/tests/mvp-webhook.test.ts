@@ -33,9 +33,9 @@ vi.mock('../src/services/stellar.service', () => ({
   },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
-const { default: invoiceService } = await import('../src/services/invoice-memory.service');
+const { default: invoiceService } = await import('../src/services/invoice.service');
 const { waitForWebhookDeliveries } = await import('../src/services/webhook.service');
 const { default: logger } = await import('../src/utils/log');
 

@@ -1,5 +1,5 @@
 /**
- * Seller settings handlers (issue #1269). Registered in server-mvp.ts behind
+ * Seller settings handlers (issue #1269). Registered in app.ts behind
  * sellerOnly: the seller is always the session account, never a request field.
  */
 import type { Request, Response } from 'express';

@@ -1561,9 +1561,9 @@ export interface UpdateSellerProfileOperation {
 }
 
 export type GetStellarAccountQuery = {
-  publicKey?: string;
+  publicKey: string;
 };
-/** GET /api/stellar/account: Mock Stellar account (MVP placeholder data) */
+/** GET /api/stellar/account: Read a Stellar account from Horizon */
 export type GetStellarAccountResponse = {
   success: true;
   data: StellarAccount;
@@ -1578,6 +1578,83 @@ export interface GetStellarAccountOperation {
       data: StellarAccount;
     };
     400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type GetStellarPaymentsQuery = {
+  publicKey: string;
+  limit?: number;
+};
+/** GET /api/stellar/payments: Read recent account payments from Horizon */
+export type GetStellarPaymentsResponse = {
+  success: true;
+  data: Array<{
+    id: string;
+    txHash: string;
+    from: string;
+    to: string;
+    amount: string;
+    assetCode: string;
+    assetIssuer?: string;
+    memo?: string;
+    memoType?: string;
+    ledger: number;
+    createdAt: string;
+  }>;
+};
+export interface GetStellarPaymentsOperation {
+  method: "get";
+  path: "/api/stellar/payments";
+  query: GetStellarPaymentsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: Array<{
+        id: string;
+        txHash: string;
+        from: string;
+        to: string;
+        amount: string;
+        assetCode: string;
+        assetIssuer?: string;
+        memo?: string;
+        memoType?: string;
+        ledger: number;
+        createdAt: string;
+      }>;
+    };
+    400: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type GetStellarTransactionParams = {
+  hash: string;
+};
+/** GET /api/stellar/transaction/{hash}: Read a transaction and its operations from Horizon */
+export type GetStellarTransactionResponse = {
+  success: true;
+  data: {
+    transaction: Record<string, unknown>;
+    operations: Array<Record<string, unknown>>;
+  };
+};
+export interface GetStellarTransactionOperation {
+  method: "get";
+  path: "/api/stellar/transaction/{hash}";
+  params: GetStellarTransactionParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        transaction: Record<string, unknown>;
+        operations: Array<Record<string, unknown>>;
+      };
+    };
+    400: ErrorEnvelope;
+    502: ErrorEnvelope;
   };
 }
 
@@ -1641,5 +1718,7 @@ export interface Operations {
   getSellerProfile: GetSellerProfileOperation;
   updateSellerProfile: UpdateSellerProfileOperation;
   getStellarAccount: GetStellarAccountOperation;
+  getStellarPayments: GetStellarPaymentsOperation;
+  getStellarTransaction: GetStellarTransactionOperation;
   getMetrics: GetMetricsOperation;
 }

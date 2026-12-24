@@ -56,7 +56,7 @@ Copy actions always place the URL or URI on the clipboard — never a PNG `data:
 | Layer | Tech |
 |-------|------|
 | Frontend | Next.js 14, TypeScript, Tailwind, Freighter |
-| Backend (local / demo) | Express, TypeScript, **in-memory MVP** (`server-mvp.ts`) |
+| Backend | Express, TypeScript; one app factory and one `server.ts` entry point; storage selected by `DATABASE_URL` |
 | Chain | Stellar testnet / public via Horizon |
 | Later | PostgreSQL full server (not required for v0.1) |
 
@@ -101,7 +101,7 @@ and example contract checks used by CI after dependencies are installed.
 cd backend
 npm install
 cp env.mvp.example .env
-npm run dev:mvp
+npm run dev
 ```
 
 - API: `http://localhost:3001`  
@@ -163,7 +163,7 @@ Template: `frontend/.env.example`.
 
 ## Deploy backend MVP (VPS)
 
-Recommended host for `server-mvp.ts` (in-memory) is **your own VPS** (nginx + systemd). Do **not** use `backend/vercel.json` for the demo — that targets the Postgres full server.
+The backend uses `src/app.ts` for route registration and `src/server.ts` as its sole runtime entry point. It selects PostgreSQL when `DATABASE_URL` is set and in-memory storage otherwise. For long-running payment and expiry jobs, use a VPS or Render service rather than a serverless Vercel function.
 
 Full runbook (clone, `.env`, systemd, nginx/TLS, CORS wire-up): **[`deploy/vps/README.md`](./deploy/vps/README.md)**.
 
@@ -202,14 +202,14 @@ Reviewer pack: **[`EVIDENCE.md`](./EVIDENCE.md)** (URLs, testnet tx hashes, reco
 | Screen recording | Fill in after demo recording (D5) |
 | Feedback / analytics | `/feedback` + Vercel Analytics |
 
-Until then, run locally: `backend` → `npm run dev:mvp`, `frontend` → `npm run dev`.
+Run locally with the shared entry point: `backend` → `npm run dev`, `frontend` → `npm run dev`.
 
 ---
 
 ## Project layout
 
 ```
-backend/     Express API — use server-mvp.ts for demo
+backend/     Express API — app factory in src/app.ts, runtime entry in src/server.ts
 frontend/    Next.js app
 deploy/      Vercel handoff + VPS systemd/nginx + CORS checklist
 db/          Postgres schema (post-demo)

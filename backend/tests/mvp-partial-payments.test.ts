@@ -9,7 +9,7 @@ vi.mock('../src/services/stellar.service', () => ({
   default: { getTransaction: (hash: string) => getTransaction(hash) },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: storage } = await import('../src/storage/memory-storage');
 
 let server: Server;

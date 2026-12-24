@@ -12,10 +12,10 @@ import { createHash } from 'crypto';
 import request from 'supertest';
 import { extractText, getDocumentProxy } from 'unpdf';
 
-import app from '../src/server-mvp';
+import app from '../src/app';
 import { sellerAuthorization, sellerHeaders } from './seller-session-fixture';
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceService from '../src/services/invoice-memory.service';
+import invoiceService from '../src/services/invoice.service';
 import { computeCanonicalDigest } from '../src/utils/canonical-proof';
 import { proofPdfCache } from '../src/pdf/proof-cache';
 import { createProofToken } from '../src/pdf/proof-link';

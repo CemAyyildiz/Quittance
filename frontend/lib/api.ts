@@ -206,7 +206,6 @@ export const invoiceApi: InvoiceApi = USE_MOCK_API ? mockInvoiceApi : realInvoic
 
 const realStellarApi: StellarApi = {
   getAccount: (publicKey) => data(api.get('/stellar/account', { params: { publicKey } })),
-  // Not served by the MVP backend (no route definition); kept for API parity with the mock.
   getPayments: (publicKey, limit) => data(api.get('/stellar/payments', { params: { publicKey, limit } })),
   getTransaction: (hash) => data(api.get(`/stellar/transaction/${encodeURIComponent(hash)}`)),
   verifyPayment: (txHash, memo, amount) =>

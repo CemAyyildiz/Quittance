@@ -1,7 +1,7 @@
 import { Keypair, Networks, TransactionBuilder, WebAuth } from '@stellar/stellar-sdk';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import {
   issueSellerToken, loadAuthConfig, verifySellerToken, type AuthConfig,

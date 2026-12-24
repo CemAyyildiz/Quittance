@@ -1,9 +1,8 @@
 /**
  * Database pool (Postgres).
  *
- * This pool is reserved for the post-MVP Postgres integration and is NOT used
- * by the current in-memory MVP server. The MVP runs entirely in memory, so this
- * module has no runtime effect until Postgres is wired in.
+ * The shared app selects PostgreSQL storage when DATABASE_URL is configured;
+ * otherwise the pool stays unused and requests use isolated in-memory storage.
  */
 import { Pool } from 'pg';
 import { databaseSslOptions, getConfig } from './env';

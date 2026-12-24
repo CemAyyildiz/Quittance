@@ -12,7 +12,7 @@ EnvironmentFile=/opt/quittance/backend/.env
 # drained, 1 when the deadline was hit) before systemd escalates to SIGKILL.
 Environment=QUITTANCE_SHUTDOWN_DEADLINE_MS=25000
 # Same compiled entrypoint as `npm start` and the Render blueprint.
-ExecStart=/usr/bin/node --enable-source-maps dist/server-mvp.js
+ExecStart=/usr/bin/node --enable-source-maps dist/server.js
 # `systemctl start` only succeeds once the readiness probe returns 200
 # (storage reachable, network config valid, first Horizon probe succeeded).
 # `$$` passes a literal `$` to the shell; PORT comes from the EnvironmentFile.

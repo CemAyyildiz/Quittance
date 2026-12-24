@@ -10,9 +10,9 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceService from '../src/services/invoice-memory.service';
+import invoiceService from '../src/services/invoice.service';
 import {
   EmailOutbox,
   MemoryOutboxStore,

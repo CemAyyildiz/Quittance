@@ -29,7 +29,7 @@ vi.mock('../src/utils/memo', async () => {
   };
 });
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { MAX_MEMO_GENERATION_ATTEMPTS } = await import('../src/utils/memo');
 const actualMemo = await vi.importActual<typeof import('../src/utils/memo')>('../src/utils/memo');

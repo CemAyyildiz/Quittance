@@ -1,7 +1,8 @@
-/** Route definitions for service, health, docs and mock Stellar endpoints. */
+/** Route definitions for service, health, docs and Stellar read endpoints. */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';
 import { errors, success } from './schemas';
+import { stellarPublicKeySchema } from '../../utils/validation';
 
 export const getRoot = defineRoute({
   method: 'get',
@@ -136,12 +137,12 @@ export const getStellarAccount = defineRoute({
   method: 'get',
   path: '/api/stellar/account',
   operationId: 'getStellarAccount',
-  summary: 'Mock Stellar account (MVP placeholder data)',
+  summary: 'Read a Stellar account from Horizon',
   tags: ['Stellar'],
-  query: z.object({ publicKey: z.string().optional() }),
+  query: z.object({ publicKey: stellarPublicKeySchema }),
   responses: {
     200: {
-      description: 'Static placeholder account.',
+      description: 'Live account details read from Horizon.',
       schema: success(
         z
           .object({
@@ -153,7 +154,37 @@ export const getStellarAccount = defineRoute({
           .meta({ id: 'StellarAccount' }),
       ),
     },
-    ...errors(400),
+    ...errors(400, 404, 502),
+  },
+});
+
+export const getStellarPayments = defineRoute({
+  method: 'get',
+  path: '/api/stellar/payments',
+  operationId: 'getStellarPayments',
+  summary: 'Read recent account payments from Horizon',
+  tags: ['Stellar'],
+  query: z.object({ publicKey: stellarPublicKeySchema, limit: z.coerce.number().int().min(1).max(200).default(10) }),
+  responses: {
+    200: { description: 'Recent Horizon payment operations.', schema: success(z.array(z.object({
+      id: z.string(), txHash: z.string(), from: z.string(), to: z.string(), amount: z.string(),
+      assetCode: z.string(), assetIssuer: z.string().optional(), memo: z.string().optional(),
+      memoType: z.string().optional(), ledger: z.number().int(), createdAt: z.string(),
+    }))) },
+    ...errors(400, 502),
+  },
+});
+
+export const getStellarTransaction = defineRoute({
+  method: 'get',
+  path: '/api/stellar/transaction/:hash',
+  operationId: 'getStellarTransaction',
+  summary: 'Read a transaction and its operations from Horizon',
+  tags: ['Stellar'],
+  params: z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/i) }),
+  responses: {
+    200: { description: 'Transaction and operations from Horizon.', schema: success(z.object({ transaction: z.record(z.string(), z.unknown()), operations: z.array(z.record(z.string(), z.unknown())) })) },
+    ...errors(400, 502),
   },
 });
 
