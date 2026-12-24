@@ -24,7 +24,7 @@ function accountResponse(
   } as unknown as StellarSdk.Horizon.AccountResponse;
 }
 
-function buildInner(memo: string, sequence = '9', sign = true): StellarSdk.Transaction {
+function buildInner(memo: string, sequence = '9', sign = true, amount = '1'): StellarSdk.Transaction {
   const account = new StellarSdk.Account(payer.publicKey(), sequence);
   const transaction = new StellarSdk.TransactionBuilder(account, {
     fee: StellarSdk.BASE_FEE,
@@ -33,7 +33,7 @@ function buildInner(memo: string, sequence = '9', sign = true): StellarSdk.Trans
     .addOperation(StellarSdk.Operation.payment({
       destination: seller.publicKey(),
       asset: StellarSdk.Asset.native(),
-      amount: '1',
+      amount,
     }))
     .addMemo(StellarSdk.Memo.text(memo))
     .setTimeout(120)
@@ -58,6 +58,7 @@ function invoice(id: string, memo: string) {
 function configureSponsor(overrides: {
   FEE_SPONSOR_SECRET_KEY?: string;
   FEE_SPONSOR_SELLER_ALLOWLIST?: string;
+  FEE_SPONSOR_MAX_INVOICE_ATTEMPTS?: string;
 } = {}) {
   setConfigForTests({
     FEE_SPONSOR_SECRET_KEY: sponsor.secret(),
@@ -135,6 +136,76 @@ describe('fee sponsorship', () => {
     await expect(
       feeSponsorService.sponsor(record, buildInner(record.memo).toXDR(), '127.0.0.1', seller.publicKey()),
     ).rejects.toThrow('Client key must match');
+  });
+
+  it('rejects nested fee-bump transactions', async () => {
+    const record = invoice(crypto.randomUUID(), `FB-${crypto.randomUUID().slice(0, 20)}`);
+    const inner = buildInner(record.memo);
+    const outer = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(
+      sponsor.publicKey(),
+      String(StellarSdk.BASE_FEE),
+      inner,
+      NETWORK_PASSPHRASE,
+    );
+
+    await expect(
+      feeSponsorService.sponsor(record, outer.toXDR(), '127.0.0.1', payer.publicKey()),
+    ).rejects.toThrow('Nested fee-bump transactions are not supported');
+  });
+
+  it('rejects an inner transaction with a sequence ahead of the payer account', async () => {
+    vi.spyOn(server, 'loadAccount').mockResolvedValue(
+      accountResponse(payer.publicKey(), '9', payer.publicKey()),
+    );
+    const record = invoice(crypto.randomUUID(), `SQ-${crypto.randomUUID().slice(0, 20)}`);
+
+    await expect(
+      feeSponsorService.sponsor(record, buildInner(record.memo, '999').toXDR(), '127.0.0.1', payer.publicKey()),
+    ).rejects.toThrow('Inner transaction sequence is not current');
+  });
+
+  it('declines when the sponsor account cannot cover the bump fee', async () => {
+    vi.spyOn(server, 'loadAccount').mockImplementation(async (publicKey) =>
+      publicKey === payer.publicKey()
+        ? accountResponse(publicKey, '9', payer.publicKey())
+        : accountResponse(publicKey, '30', sponsor.publicKey(), '0.0000001'),
+    );
+    vi.spyOn(server, 'feeStats').mockResolvedValue({
+      fee_charged: { p90: String(StellarSdk.BASE_FEE) },
+    } as never);
+    const record = invoice(crypto.randomUUID(), `BL-${crypto.randomUUID().slice(0, 20)}`);
+
+    await expect(
+      feeSponsorService.sponsor(record, buildInner(record.memo).toXDR(), '127.0.0.1', payer.publicKey()),
+    ).rejects.toThrow('Fee sponsor account has insufficient XLM');
+  });
+
+  it('enforces the per-invoice sponsorship attempt limit', async () => {
+    configureSponsor({ FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: '1' });
+    vi.spyOn(server, 'loadAccount').mockImplementation(async (publicKey) =>
+      publicKey === payer.publicKey()
+        ? accountResponse(publicKey, '9', payer.publicKey())
+        : accountResponse(publicKey, '30', sponsor.publicKey()),
+    );
+    vi.spyOn(server, 'feeStats').mockResolvedValue({
+      fee_charged: { p90: String(StellarSdk.BASE_FEE) },
+    } as never);
+    const record = invoice(crypto.randomUUID(), `LM-${crypto.randomUUID().slice(0, 20)}`);
+
+    await feeSponsorService.sponsor(
+      record,
+      buildInner(record.memo, '9', true, '0.4').toXDR(),
+      '127.0.0.1',
+      payer.publicKey(),
+    );
+    await expect(
+      feeSponsorService.sponsor(
+        record,
+        buildInner(record.memo, '9', true, '0.5').toXDR(),
+        '127.0.0.1',
+        payer.publicKey(),
+      ),
+    ).rejects.toMatchObject({ statusCode: 429 });
   });
 
   it('rejects sellers outside the configured allowlist', async () => {
