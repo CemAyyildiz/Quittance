@@ -46,7 +46,7 @@ jobs:
         run: |
           npm ci
           npm run build
-          test -f dist/server-mvp.js
+          test -f dist/server.js
 
       - name: Production dependencies do not include a TypeScript loader
         working-directory: ${{ runner.temp }}/isolated
@@ -68,7 +68,7 @@ jobs:
           # Production also requires seller sign-in secrets: fresh ones per run.
           export AUTH_SIGNING_SECRET="$(node -e "console.log(require('@stellar/stellar-sdk').Keypair.random().secret())")"
           export AUTH_TOKEN_SECRET="$(openssl rand -hex 32)"
-          node --enable-source-maps dist/server-mvp.js > server.log 2>&1 &
+          node --enable-source-maps dist/server.js > server.log 2>&1 &
           pid=$!
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3001/api/health > health.json; then
