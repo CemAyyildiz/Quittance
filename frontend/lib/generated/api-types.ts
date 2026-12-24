@@ -328,6 +328,32 @@ export type RecurringSubscription = {
   charges: RecurringCharge[];
 };
 
+export type SellerProfile = {
+  displayName: string;
+  contactEmail: string | null;
+  defaultAsset: {
+    code: string;
+    issuer?: string;
+  };
+  defaultExpiryDays: number;
+  acceptedAssets: Array<{
+    code: string;
+    issuer?: string;
+  }>;
+  receiptEmail: boolean;
+  preferredMuxedAddress: string | null;
+};
+
+export type SellerSettings = {
+  profile: SellerProfile;
+  hasProfile: boolean;
+  assets: Array<{
+    code: string;
+    issuer?: string;
+    hasTrustline: boolean;
+  }>;
+};
+
 export type StatusHistoryEntry = {
   status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
@@ -1306,6 +1332,59 @@ export interface SyncRecurringChargesOperation {
   };
 }
 
+/** GET /api/seller/profile: The session seller's settings and invoice defaults */
+export type GetSellerProfileResponse = {
+  success: true;
+  data: SellerSettings;
+};
+export interface GetSellerProfileOperation {
+  method: "get";
+  path: "/api/seller/profile";
+  responses: {
+    200: {
+      success: true;
+      data: SellerSettings;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type UpdateSellerProfileBody = {
+  displayName: string;
+  contactEmail: string | null;
+  defaultAsset: {
+    code: string;
+    issuer?: string;
+  };
+  defaultExpiryDays: number;
+  acceptedAssets: Array<{
+    code: string;
+    issuer?: string;
+  }>;
+  receiptEmail: boolean;
+  preferredMuxedAddress: string | null;
+};
+/** PUT /api/seller/profile: Save the session seller's settings and invoice defaults */
+export type UpdateSellerProfileResponse = {
+  success: true;
+  data: SellerSettings;
+};
+export interface UpdateSellerProfileOperation {
+  method: "put";
+  path: "/api/seller/profile";
+  body: UpdateSellerProfileBody;
+  responses: {
+    200: {
+      success: true;
+      data: SellerSettings;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type GetStellarAccountQuery = {
   publicKey?: string;
 };
@@ -1378,6 +1457,8 @@ export interface Operations {
   getOpenApiDocument: GetOpenApiDocumentOperation;
   listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
   syncRecurringCharges: SyncRecurringChargesOperation;
+  getSellerProfile: GetSellerProfileOperation;
+  updateSellerProfile: UpdateSellerProfileOperation;
   getStellarAccount: GetStellarAccountOperation;
   getMetrics: GetMetricsOperation;
 }
