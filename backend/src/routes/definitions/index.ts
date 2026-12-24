@@ -10,8 +10,9 @@ import * as invoices from './invoices';
 import * as recurring from './recurring';
 import * as seller from './seller';
 import * as system from './system';
+import * as webhooks from './webhooks';
 
-export { assets, auth, invoices, recurring, seller, system };
+export { assets, auth, invoices, recurring, seller, system, webhooks };
 
 function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
   return Object.values(module).filter(
@@ -27,4 +28,5 @@ export const allRouteDefinitions: readonly RouteDefinition[] = [
   ...definitionsOf(assets),
   ...definitionsOf(recurring),
   ...definitionsOf(seller),
+  ...definitionsOf(webhooks),
 ];

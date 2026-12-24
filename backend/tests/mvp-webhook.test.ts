@@ -27,6 +27,7 @@ import { createHmac } from 'crypto';
 import { setConfigForTests } from '../src/config/env';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
+const OTHER_SELLER = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const SECRET = 'test-webhook-secret';
 const TX_HASH = 'e'.repeat(64);
@@ -75,6 +76,22 @@ let receiverPort: number;
 let received: ReceivedRequest[];
 let receiverHandler: (req: any, res: any, raw: string) => void;
 let memoCounter = 0;
+let webhookConfigOverrides: Parameters<typeof setConfigForTests>[0] = {};
+
+function configureWebhook(
+  overrides: Parameters<typeof setConfigForTests>[0] = {},
+): void {
+  webhookConfigOverrides = { ...webhookConfigOverrides, ...overrides };
+  setConfigForTests({
+    WEBHOOK_URL: `http://127.0.0.1:${receiverPort}/hook`,
+    WEBHOOK_SECRET: SECRET,
+    WEBHOOK_RETRY_BASE_MS: '40',
+    WEBHOOK_MAX_BACKOFF_MS: '80',
+    WEBHOOK_MAX_ATTEMPTS: '3',
+    WEBHOOK_RETRY_HORIZON_MS: '60000',
+    ...webhookConfigOverrides,
+  });
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -170,15 +187,8 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', () => resolve()));
   receiverPort = (receiver.address() as AddressInfo).port;
 
-  setConfigForTests({
-    WEBHOOK_URL: `http://127.0.0.1:${receiverPort}/hook`,
-    WEBHOOK_SECRET: SECRET,
-  });
-  // Fast retries for tests.
-  process.env.WEBHOOK_RETRY_BASE_MS = '40';
-  process.env.WEBHOOK_MAX_BACKOFF_MS = '80';
-  process.env.WEBHOOK_MAX_ATTEMPTS = '3';
-  process.env.WEBHOOK_RETRY_HORIZON_MS = '60000';
+  webhookConfigOverrides = {};
+  configureWebhook();
 
   await new Promise<void>((resolve) => {
     apiServer = app.listen(0, () => resolve());
@@ -350,31 +360,32 @@ describe('paid-invoice webhook outbox', () => {
     expect(dead.deadLetteredAt).toBeInstanceOf(Date);
     expect(memoryStorage.listWebhookAttempts(dead.id)).toHaveLength(3);
 
-    // Listing is seller-scoped and requires sellerPublicKey.
-    const missingSeller = await call('GET', '/api/webhooks/deliveries');
-    expect(missingSeller.status).toBe(400);
+    // The authenticated session scopes the list; request-supplied identities
+    // cannot select another seller's records.
+    const missingSession = await call('GET', '/api/webhooks/deliveries', undefined, null);
+    expect(missingSession.status).toBe(401);
     const otherSellerList = await call(
       'GET',
-      '/api/webhooks/deliveries?sellerPublicKey=GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
+      '/api/webhooks/deliveries?sellerPublicKey=' + SELLER,
+      undefined,
+      OTHER_SELLER,
     );
     expect(otherSellerList.body.data).toHaveLength(0);
 
-    const listed = await call('GET', `/api/webhooks/deliveries?sellerPublicKey=${SELLER}`);
+    const listed = await call('GET', '/api/webhooks/deliveries');
     expect(listed.status).toBe(200);
     expect(listed.body.data).toHaveLength(1);
     expect(listed.body.data[0].status).toBe('dead_letter');
 
     // Another seller cannot replay.
     const foreignReplay = await call('POST', `/api/webhooks/deliveries/${dead.id}/replay`, {
-      sellerPublicKey: 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
-    });
+      sellerPublicKey: SELLER,
+    }, OTHER_SELLER);
     expect(foreignReplay.status).toBe(404);
 
     receiverStatus = 200;
     const eventIdBefore = dead.eventId;
-    const replay = await call('POST', `/api/webhooks/deliveries/${dead.id}/replay`, {
-      sellerPublicKey: SELLER,
-    });
+    const replay = await call('POST', `/api/webhooks/deliveries/${dead.id}/replay`);
     expect(replay.status).toBe(200);
     expect(replay.body.data.status).toBe('pending');
     expect(replay.body.data.attempts).toBe(0);
@@ -444,7 +455,7 @@ describe('paid-invoice webhook outbox', () => {
   });
 
   it('dead-letters oversized payloads without making a request', async () => {
-    process.env.WEBHOOK_MAX_PAYLOAD_BYTES = '200';
+    configureWebhook({ WEBHOOK_MAX_PAYLOAD_BYTES: '200' });
     const invoice = seedInvoice();
     getTransaction.mockResolvedValue(matchingHorizonTx(invoice.memo));
 
@@ -458,13 +469,13 @@ describe('paid-invoice webhook outbox', () => {
     expect(delivery.lastError).toBe('payload_size_exceeded');
     expect(memoryStorage.listWebhookAttempts(delivery.id)).toHaveLength(0);
 
-    const listed = await call('GET', `/api/webhooks/deliveries?sellerPublicKey=${SELLER}`);
+    const listed = await call('GET', '/api/webhooks/deliveries');
     expect(listed.status).toBe(200);
     expect(listed.body.data[0].status).toBe('dead_letter');
   });
 
   it('never follows redirects', async () => {
-    process.env.WEBHOOK_MAX_ATTEMPTS = '1';
+    configureWebhook({ WEBHOOK_MAX_ATTEMPTS: '1' });
     const invoice = seedInvoice();
     getTransaction.mockResolvedValue(matchingHorizonTx(invoice.memo));
 
@@ -546,10 +557,12 @@ describe('paid-invoice webhook outbox', () => {
   });
 
   it('caps exponential backoff with jitter over a multi-hour horizon', () => {
-    process.env.WEBHOOK_RETRY_BASE_MS = '1000';
-    process.env.WEBHOOK_MAX_BACKOFF_MS = '2000';
-    process.env.WEBHOOK_MAX_ATTEMPTS = '20';
-    process.env.WEBHOOK_RETRY_HORIZON_MS = '3600000';
+    configureWebhook({
+      WEBHOOK_RETRY_BASE_MS: '1000',
+      WEBHOOK_MAX_BACKOFF_MS: '2000',
+      WEBHOOK_MAX_ATTEMPTS: '20',
+      WEBHOOK_RETRY_HORIZON_MS: '3600000',
+    });
     const createdAt = new Date();
     const now = new Date(createdAt.getTime() + 1000);
 
@@ -570,7 +583,7 @@ describe('paid-invoice webhook outbox', () => {
     expect(decideRetry(1, createdAt, pastHorizon).deadLetter).toBe(true);
 
     // Max attempts always dead-letters.
-    process.env.WEBHOOK_MAX_ATTEMPTS = '2';
+    configureWebhook({ WEBHOOK_MAX_ATTEMPTS: '2' });
     expect(decideRetry(2, createdAt, now).deadLetter).toBe(true);
   });
 });

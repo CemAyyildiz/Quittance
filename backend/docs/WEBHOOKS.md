@@ -9,29 +9,33 @@ Every delivery request carries:
 
 | Header | Value |
 |---|---|
-| `X-Quittance-Signature` | Comma-separated list of `v1=<hex>` signatures |
+| `X-Quittance-Signature` | Backward-compatible comma-separated `sha256=<hex>` signatures over the raw body |
+| `X-Quittance-Signature-V1` | Comma-separated list of `v1=<hex>` signatures over timestamp and raw body |
 | `X-Quittance-Signature-Version` | `v1` |
 | `X-Quittance-Event` | Event type (e.g. `invoice.paid`) |
 | `X-Quittance-Event-Id` | Stable event UUID (same across retries and replay) |
 | `X-Quittance-Attempt` | 1-based attempt number for this delivery |
-| `X-Quittance-Timestamp` | Unix time in seconds used in the signature |
+| `X-Quittance-Timestamp` | Unix time in seconds used by the versioned signature |
 
 Scheme `v1` computes `HMAC-SHA256(secret, `${timestamp}.${rawBody}`)` and
-renders lowercase hex. The exact raw request body bytes must be used for
-verification, not re-serialized JSON. Receivers should reject timestamps too
-far from their clock.
+renders lowercase hex. For compatibility, deliveries also include the legacy
+`sha256=` signature over the raw body in `X-Quittance-Signature`. The exact raw
+request body bytes must be used for verification, not re-serialized JSON.
+Receivers should reject timestamps too far from their clock when validating
+the versioned signature.
 
-During secret rotation the header carries two signatures, current secret first
-and previous secret second:
+During secret rotation both signature headers carry signatures made with the
+current secret first and previous secret second:
 
 ```text
-X-Quittance-Signature: v1=<hex with current>,v1=<hex with previous>
+X-Quittance-Signature: sha256=<hex with current>,sha256=<hex with previous>
+X-Quittance-Signature-V1: v1=<hex with current>,v1=<hex with previous>
 ```
 
-The receiver accepts a delivery when any `v1` entry matches a secret it holds.
-When the overlap window (`previousSecretExpiresAt`) passes, only the current
-secret's signature is sent. A helper is exported as `verifyWebhookSignature`
-from `src/services/webhook.service.ts`.
+The receiver accepts a delivery when any signature entry matches a secret it
+holds. When the overlap window (`previousSecretExpiresAt`) passes, only the
+current secret's signature is sent. A helper is exported as
+`verifyWebhookSignature` from `src/services/webhook.service.ts`.
 
 ## Event payloads (version 1)
 
@@ -106,14 +110,17 @@ Configuration: `WEBHOOK_URL`, `WEBHOOK_SECRET` (global operator webhook),
 
 ## Delivery API (seller session)
 
-The MVP backend identifies the seller with `sellerPublicKey` in the query
-string, request body or `X-Seller-Public-Key` header. It must be a valid
-Stellar public key and ownership is enforced on every row.
+All webhook administration endpoints require a bearer token from
+`POST /api/auth/token`. The seller account is derived from that authenticated
+session; request-supplied seller identifiers do not select or override scope.
+Requests are limited to 60 per seller per minute across the webhook admin
+endpoints. A limited request returns `429`, `Retry-After`, and `X-RateLimit-*`
+headers.
 
-- `GET /api/webhooks/deliveries?sellerPublicKey=...` — list the seller's
+- `GET /api/webhooks/deliveries` — list the seller's
   deliveries, newest first. Optional filters: `status`, `invoiceId`,
   `destinationId`, `limit`.
-- `POST /api/webhooks/deliveries/:id/replay` with `{ sellerPublicKey }` —
+- `POST /api/webhooks/deliveries/:id/replay` —
   reset a `dead_letter` (or `delivered`) row to `pending` with attempt count 0
   and the same `event_id`. Other sellers get 404.
 

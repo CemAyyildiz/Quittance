@@ -135,4 +135,39 @@ describeWithDb('Postgres webhook outbox', () => {
     expect(rows[0].eventId).toBe(eventId);
     expect(rows[0].destinationId).toBeNull();
   });
+
+  it('writes the refund outbox row in the refund transaction', async () => {
+    const invoice = await postgresStorage.createInvoice({
+      sellerPublicKey: SELLER,
+      amount: 2,
+      assetCode: 'XLM',
+      memo: `PGREFUND-${uuidv4().slice(0, 8)}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    invoiceIds.push(invoice.id);
+    await postgresStorage.markAsPaid(
+      invoice.id,
+      `pay-${uuidv4()}`,
+      'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+      { ledger: 43, paidAt: new Date() },
+    );
+
+    const eventId = uuidv4();
+    const refunded = await postgresStorage.markAsRefunded(
+      invoice.id,
+      `refund-${uuidv4()}`,
+      { ledger: 44, refundedAt: new Date() },
+      [{
+        eventId,
+        type: 'invoice.refunded',
+        payload: JSON.stringify({ id: eventId, type: 'invoice.refunded', version: 1 }),
+        sellerPublicKey: SELLER,
+        invoiceId: invoice.id,
+      }],
+    );
+
+    expect(refunded?.status).toBe('REFUNDED');
+    const rows = await postgresStorage.listWebhookDeliveries(SELLER, { invoiceId: invoice.id });
+    expect(rows.map((row: any) => row.eventId)).toContain(eventId);
+  });
 });

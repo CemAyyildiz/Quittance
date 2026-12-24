@@ -38,36 +38,29 @@ export interface WebhookConfig {
   secret: string;
 }
 
-function envInt(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-}
-
 function maxPayloadBytes(): number {
-  return envInt('WEBHOOK_MAX_PAYLOAD_BYTES', 64 * 1024);
+  return getConfig().webhook.maxPayloadBytes;
 }
 function leaseMs(): number {
-  return envInt('WEBHOOK_LEASE_MS', 30_000);
+  return getConfig().webhook.leaseMs;
 }
 function requestTimeoutMs(): number {
-  return envInt('WEBHOOK_TIMEOUT_MS', 5_000);
+  return getConfig().webhook.timeoutMs;
 }
 function maxAttempts(): number {
-  return envInt('WEBHOOK_MAX_ATTEMPTS', 20);
+  return getConfig().webhook.maxAttempts;
 }
 function baseBackoffMs(): number {
-  return envInt('WEBHOOK_RETRY_BASE_MS', 5_000);
+  return getConfig().webhook.retryBaseMs;
 }
 function maxBackoffMs(): number {
-  return envInt('WEBHOOK_MAX_BACKOFF_MS', 60 * 60 * 1000);
+  return getConfig().webhook.maxBackoffMs;
 }
 function retryHorizonMs(): number {
-  return envInt('WEBHOOK_RETRY_HORIZON_MS', 6 * 60 * 60 * 1000);
+  return getConfig().webhook.retryHorizonMs;
 }
 function autoDisableThreshold(): number {
-  return envInt('WEBHOOK_AUTO_DISABLE_FAILURES', 5);
+  return getConfig().webhook.autoDisableFailures;
 }
 
 /**
@@ -525,7 +518,7 @@ export async function processWebhookOutboxOnce(
   const run = async (): Promise<number> => {
     const storage = requireOutboxStore(await getStorage());
     const owner = options.owner ?? workerOwner;
-    const limit = options.limit ?? envInt('WEBHOOK_BATCH_SIZE', 20);
+    const limit = options.limit ?? getConfig().webhook.batchSize;
     const rows = await storage.claimDueWebhookDeliveries(owner, limit, leaseMs());
     if (rows.length === 0) return 0;
     await Promise.all(
@@ -544,7 +537,7 @@ export async function processWebhookOutboxOnce(
 /** Start the background outbox worker. Safe to call more than once. */
 export function startWebhookOutboxWorker(): void {
   if (workerTimer) return;
-  const pollMs = envInt('WEBHOOK_POLL_INTERVAL_MS', 1_000);
+  const pollMs = getConfig().webhook.pollIntervalMs;
   workerTimer = setInterval(() => {
     if (workerTickRunning) return;
     workerTickRunning = true;

@@ -388,7 +388,7 @@ export class PostgresStorage {
              paid_at = $4, ledger = $5
          WHERE id = $1 AND status <> 'PAID'
          RETURNING *`,
-        [id, txHash, payerPublicKey, meta?.paidAt ?? new Date(), meta.ledger],
+        [id, txHash, payerPublicKey, meta?.paidAt ?? new Date(), meta?.ledger],
       );
       if (!result.rows[0]) {
         await client.query('ROLLBACK');

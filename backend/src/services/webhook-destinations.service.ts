@@ -20,6 +20,7 @@ import {
   buildWebhookSignatureHeader,
 } from './webhook.service';
 import { sendWebhookRequest } from './webhook-transport';
+import { getConfig } from '../config/env';
 import {
   WEBHOOK_EVENT_TYPES,
   toPublicDestination,
@@ -42,23 +43,19 @@ export class WebhookDestinationError extends Error {
 }
 
 function maxDestinationsPerSeller(): number {
-  const raw = Number(process.env.WEBHOOK_MAX_DESTINATIONS_PER_SELLER);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 10;
+  return getConfig().webhook.maxDestinationsPerSeller;
 }
 
 function defaultSecretOverlapSeconds(): number {
-  const raw = Number(process.env.WEBHOOK_SECRET_OVERLAP_SECONDS);
-  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 24 * 60 * 60;
+  return getConfig().webhook.secretOverlapSeconds;
 }
 
 function timeoutMs(): number {
-  const raw = Number(process.env.WEBHOOK_TIMEOUT_MS);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 5_000;
+  return getConfig().webhook.timeoutMs;
 }
 
 function failureThreshold(): number {
-  const raw = Number(process.env.WEBHOOK_AUTO_DISABLE_FAILURES);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 5;
+  return getConfig().webhook.autoDisableFailures;
 }
 
 export function generateWebhookSecret(): string {

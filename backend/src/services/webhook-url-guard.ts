@@ -6,6 +6,7 @@
 // the request into a private network.
 import dns from 'dns';
 import net from 'net';
+import { getConfig } from '../config/env';
 
 export type WebhookUrlErrorCode =
   | 'invalid_url'
@@ -246,11 +247,12 @@ export function setWebhookResolverForTests(
 }
 
 export function defaultSelfUrls(): string[] {
+  const config = getConfig();
   const candidates = [
-    process.env.API_PUBLIC_URL,
-    process.env.PUBLIC_URL,
-    process.env.APP_URL,
-    process.env.SELF_URL,
+    config.apiPublicUrl,
+    config.publicUrl,
+    config.appUrl,
+    config.selfUrl,
   ];
   return candidates.filter((value): value is string => Boolean(value && value.trim()));
 }
@@ -305,7 +307,7 @@ export async function validateWebhookUrl(
 
   const allowInsecure =
     options.allowInsecureHttp ??
-    process.env.NODE_ENV === 'development';
+    getConfig().nodeEnv === 'development';
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     return { ok: false, code: 'insecure_scheme', error: 'Webhook URL must use https.' };
   }

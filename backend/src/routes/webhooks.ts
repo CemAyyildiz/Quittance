@@ -1,15 +1,17 @@
 // Webhook delivery and destination endpoints (issues #1257/#1258).
 //
-// Seller identity follows the existing MVP convention: sellerPublicKey is
-// supplied in the query string, body, or X-Seller-Public-Key header and must
-// match the owning seller of every delivery or destination.
+// Seller identity comes only from the authenticated seller session.
 import { Router, type Request, type Response } from 'express';
-import { z } from 'zod';
 import logger, { errorFields } from '../utils/log';
-import { stellarPublicKeySchema } from '../utils/validation';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
-import type { WebhookOutboxRow } from '../services/webhook-types';
+import { registerMountedRoute } from './define-route';
+import * as defs from './definitions/webhooks';
+import { sellerSessionRateLimit } from '../middleware/rate-limit-stub';
+import type {
+  WebhookDestinationPublic,
+  WebhookOutboxRow,
+} from '../services/webhook-types';
 import {
   WebhookDestinationError,
   createDestination,
@@ -21,26 +23,19 @@ import {
 import type { WebhookUrlGuardOptions } from '../services/webhook-url-guard';
 
 const router = Router();
-
-function sellerCandidate(req: Request): unknown {
-  return (
-    req.query.sellerPublicKey ??
-    (req.body && typeof req.body === 'object' ? req.body.sellerPublicKey : undefined) ??
-    req.get('x-seller-public-key')
-  );
-}
+const MOUNT = '/api/webhooks';
+const adminRateLimit = sellerSessionRateLimit('webhook-admin', { maxRequests: 60 });
 
 function requireSeller(req: Request, res: Response): string | null {
-  const parsed = stellarPublicKeySchema.safeParse(sellerCandidate(req));
-  if (!parsed.success) {
-    res.status(400).json({
+  if (!req.sellerAccount) {
+    res.status(401).set('WWW-Authenticate', 'Bearer').json({
       success: false,
-      code: 'SELLER_REQUIRED',
-      error: 'A valid sellerPublicKey is required.',
+      code: 'SESSION_REQUIRED',
+      error: 'An authenticated seller session is required.',
     });
     return null;
   }
-  return parsed.data;
+  return req.sellerAccount;
 }
 
 function guardOptionsForRequest(req: Request): WebhookUrlGuardOptions {
@@ -66,6 +61,16 @@ function serializeDelivery(row: WebhookOutboxRow) {
     lastError: row.lastError ?? null,
     deliveredAt: row.deliveredAt?.toISOString() ?? null,
     deadLetteredAt: row.deadLetteredAt?.toISOString() ?? null,
+  };
+}
+
+function serializeDestination(destination: WebhookDestinationPublic) {
+  return {
+    ...destination,
+    createdAt: destination.createdAt.toISOString(),
+    updatedAt: destination.updatedAt.toISOString(),
+    autoDisabledAt: destination.autoDisabledAt?.toISOString(),
+    previousSecretExpiresAt: destination.previousSecretExpiresAt?.toISOString(),
   };
 }
 
@@ -104,7 +109,7 @@ function handleError(res: Response, error: unknown, context: string): void {
 
 // ── Deliveries ──────────────────────────────────────────────────────────
 
-router.get('/deliveries', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.listWebhookDeliveries, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
   try {
@@ -129,7 +134,7 @@ router.get('/deliveries', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/deliveries/:id/replay', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.replayWebhookDelivery, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
   try {
@@ -168,70 +173,36 @@ router.post('/deliveries/:id/replay', async (req: Request, res: Response) => {
 
 // ── Destinations ────────────────────────────────────────────────────────
 
-const createDestinationSchema = z.object({
-  url: z.string(),
-  description: z.string().optional(),
-  enabled: z.boolean().optional(),
-  eventTypes: z.array(z.string()).optional(),
-});
-
-router.post('/destinations', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.createWebhookDestination, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
-  const parsed = createDestinationSchema.safeParse(req.body ?? {});
-  if (!parsed.success) {
-    res.status(400).json({
-      success: false,
-      code: 'INVALID_DESTINATION',
-      error: 'Invalid webhook destination payload.',
-    });
-    return;
-  }
   try {
-    const destination = await createDestination(seller, parsed.data, guardOptionsForRequest(req));
-    res.status(201).json({ success: true, data: destination });
+    const destination = await createDestination(seller, req.body ?? {}, guardOptionsForRequest(req));
+    res.status(201).json({ success: true, data: serializeDestination(destination) });
   } catch (error) {
     handleError(res, error, 'Create webhook destination failed');
   }
 });
 
-router.get('/destinations', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.listWebhookDestinations, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
   try {
     const destinations = await listDestinations(seller);
-    res.json({ success: true, data: destinations });
+    res.json({ success: true, data: destinations.map(serializeDestination) });
   } catch (error) {
     handleError(res, error, 'List webhook destinations failed');
   }
 });
 
-const updateDestinationSchema = z.object({
-  url: z.string().optional(),
-  description: z.string().optional(),
-  enabled: z.boolean().optional(),
-  eventTypes: z.array(z.string()).optional(),
-  rotateSecret: z.boolean().optional(),
-  overlapSeconds: z.number().optional(),
-});
-
-router.patch('/destinations/:id', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.updateWebhookDestination, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
-  const parsed = updateDestinationSchema.safeParse(req.body ?? {});
-  if (!parsed.success) {
-    res.status(400).json({
-      success: false,
-      code: 'INVALID_DESTINATION',
-      error: 'Invalid webhook destination payload.',
-    });
-    return;
-  }
   try {
     const updated = await updateDestination(
       seller,
       req.params.id,
-      parsed.data,
+      req.body ?? {},
       guardOptionsForRequest(req),
     );
     if (!updated) {
@@ -242,33 +213,20 @@ router.patch('/destinations/:id', async (req: Request, res: Response) => {
       });
       return;
     }
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: serializeDestination(updated) });
   } catch (error) {
     handleError(res, error, 'Update webhook destination failed');
   }
 });
 
-const rotateSchema = z.object({
-  overlapSeconds: z.number().optional(),
-});
-
-router.post('/destinations/:id/rotate-secret', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.rotateWebhookDestinationSecret, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
-  const parsed = rotateSchema.safeParse(req.body ?? {});
-  if (!parsed.success) {
-    res.status(400).json({
-      success: false,
-      code: 'INVALID_OVERLAP',
-      error: 'Invalid secret rotation payload.',
-    });
-    return;
-  }
   try {
     const updated = await updateDestination(
       seller,
       req.params.id,
-      { rotateSecret: true, overlapSeconds: parsed.data.overlapSeconds },
+      { rotateSecret: true, overlapSeconds: req.body?.overlapSeconds },
       guardOptionsForRequest(req),
     );
     if (!updated) {
@@ -279,13 +237,13 @@ router.post('/destinations/:id/rotate-secret', async (req: Request, res: Respons
       });
       return;
     }
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: serializeDestination(updated) });
   } catch (error) {
     handleError(res, error, 'Rotate webhook secret failed');
   }
 });
 
-router.delete('/destinations/:id', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.deleteWebhookDestination, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
   try {
@@ -304,7 +262,7 @@ router.delete('/destinations/:id', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/destinations/:id/test', async (req: Request, res: Response) => {
+registerMountedRoute(router, MOUNT, defs.testWebhookDestination, adminRateLimit, async (req: Request, res: Response) => {
   const seller = requireSeller(req, res);
   if (!seller) return;
   try {

@@ -4,6 +4,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Server } from 'http';
+import { sellerHeaders } from './seller-session-fixture';
+import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
+import { resetConfigForTests } from '../src/config/env';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER_SELLER = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
@@ -37,10 +40,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) {
+async function call(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  session: string | null = SELLER,
+) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   let parsed: any = null;
@@ -49,7 +57,7 @@ async function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, b
   } catch {
     parsed = null;
   }
-  return { status: response.status, body: parsed };
+  return { status: response.status, body: parsed, headers: response.headers };
 }
 
 function seedInvoice(overrides: Record<string, unknown> = {}) {
@@ -97,17 +105,20 @@ async function drainUntil(predicate: () => boolean | Promise<boolean>, timeoutMs
   await waitForWebhookDeliveries();
 }
 
-async function createDestination(overrides: Record<string, unknown> = {}) {
+async function createDestination(
+  overrides: Record<string, unknown> = {},
+  session: string | null = SELLER,
+) {
   return call('POST', '/api/webhooks/destinations', {
-    sellerPublicKey: SELLER,
     url: 'https://93.184.216.34/hook',
     description: 'Primary receiver',
     ...overrides,
-  });
+  }, session);
 }
 
 beforeEach(async () => {
   memoryStorage.clear();
+  clearRateLimitStore();
   memoCounter = 0;
   outbound = [];
   outboundHandler = () => ({ ok: true, statusCode: 200 });
@@ -127,6 +138,7 @@ beforeEach(async () => {
   delete process.env.WEBHOOK_MAX_BACKOFF_MS;
   delete process.env.WEBHOOK_MAX_ATTEMPTS;
   delete process.env.WEBHOOK_RETRY_HORIZON_MS;
+  resetConfigForTests();
 
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => resolve());
@@ -148,10 +160,27 @@ afterEach(async () => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+  resetConfigForTests();
   vi.restoreAllMocks();
 });
 
 describe('per-seller webhook destinations', () => {
+  it('rate limits seller admin endpoints with retry headers', async () => {
+    for (let i = 0; i < 60; i += 1) {
+      const response = await call('GET', '/api/webhooks/destinations');
+      expect(response.status).toBe(200);
+    }
+
+    const limited = await call('GET', '/api/webhooks/destinations');
+    expect(limited.status).toBe(429);
+    expect(limited.body.code).toBe('RATE_LIMITED');
+    expect(Number(limited.body.retryAfter)).toBeGreaterThan(0);
+    expect(limited.headers.get('Retry-After')).toBeTruthy();
+    expect(limited.headers.get('X-RateLimit-Limit')).toBe('60');
+    expect(limited.headers.get('X-RateLimit-Remaining')).toBe('0');
+    expect(limited.headers.get('X-RateLimit-Reset')).toBeTruthy();
+  });
+
   it('creates, lists, updates and deletes destinations scoped to the seller', async () => {
     const created = await createDestination({ eventTypes: ['invoice.paid'] });
     expect(created.status).toBe(201);
@@ -165,30 +194,26 @@ describe('per-seller webhook destinations', () => {
     expect(destination.pinnedIp).toBe('93.184.216.34');
     expect(destination.secret).toMatch(/^whsec_[0-9a-f]{48}$/);
 
-    const listed = await call('GET', `/api/webhooks/destinations?sellerPublicKey=${SELLER}`);
+    const listed = await call('GET', '/api/webhooks/destinations');
     expect(listed.status).toBe(200);
     expect(listed.body.data).toHaveLength(1);
     expect(listed.body.data[0].secret).toBeUndefined();
     expect(listed.body.data[0].hasSecret).toBe(true);
 
-    const outsiderList = await call(
-      'GET',
-      `/api/webhooks/destinations?sellerPublicKey=${OTHER_SELLER}`,
-    );
+    const outsiderList = await call('GET', '/api/webhooks/destinations', undefined, OTHER_SELLER);
     expect(outsiderList.body.data).toHaveLength(0);
 
-    const missingAuth = await call('GET', '/api/webhooks/destinations');
-    expect(missingAuth.status).toBe(400);
-    expect(missingAuth.body.code).toBe('SELLER_REQUIRED');
+    const missingAuth = await call('GET', '/api/webhooks/destinations', undefined, null);
+    expect(missingAuth.status).toBe(401);
+    expect(missingAuth.body.code).toBe('SESSION_REQUIRED');
 
     const outsiderPatch = await call('PATCH', `/api/webhooks/destinations/${destination.id}`, {
-      sellerPublicKey: OTHER_SELLER,
+      sellerPublicKey: SELLER,
       description: 'hijack',
-    });
+    }, OTHER_SELLER);
     expect(outsiderPatch.status).toBe(404);
 
     const updated = await call('PATCH', `/api/webhooks/destinations/${destination.id}`, {
-      sellerPublicKey: SELLER,
       description: 'Updated receiver',
       eventTypes: ['invoice.paid', 'invoice.refunded'],
     });
@@ -199,16 +224,18 @@ describe('per-seller webhook destinations', () => {
 
     const outsiderDelete = await call(
       'DELETE',
-      `/api/webhooks/destinations/${destination.id}?sellerPublicKey=${OTHER_SELLER}`,
+      `/api/webhooks/destinations/${destination.id}`,
+      undefined,
+      OTHER_SELLER,
     );
     expect(outsiderDelete.status).toBe(404);
 
     const deleted = await call(
       'DELETE',
-      `/api/webhooks/destinations/${destination.id}?sellerPublicKey=${SELLER}`,
+      `/api/webhooks/destinations/${destination.id}`,
     );
     expect(deleted.status).toBe(200);
-    const afterDelete = await call('GET', `/api/webhooks/destinations?sellerPublicKey=${SELLER}`);
+    const afterDelete = await call('GET', '/api/webhooks/destinations');
     expect(afterDelete.body.data).toHaveLength(0);
   });
 
@@ -239,6 +266,7 @@ describe('per-seller webhook destinations', () => {
 
     // The API's own URL is rejected.
     process.env.API_PUBLIC_URL = 'https://api.quittance.example';
+    resetConfigForTests();
     setWebhookResolverForTests(async () => ['93.184.216.34']);
     const self = await createDestination({ url: 'https://api.quittance.example/hook' });
     expect(self.status).toBe(400);
@@ -247,6 +275,7 @@ describe('per-seller webhook destinations', () => {
 
   it('enforces a per-seller destination cap', async () => {
     process.env.WEBHOOK_MAX_DESTINATIONS_PER_SELLER = '2';
+    resetConfigForTests();
     const first = await createDestination({ url: 'https://93.184.216.34/one' });
     const second = await createDestination({ url: 'https://93.184.216.34/two' });
     expect(first.status).toBe(201);
@@ -258,9 +287,8 @@ describe('per-seller webhook destinations', () => {
 
     // The cap is per seller.
     const other = await createDestination({
-      sellerPublicKey: OTHER_SELLER,
       url: 'https://93.184.216.34/other',
-    });
+    }, OTHER_SELLER);
     expect(other.status).toBe(201);
   });
 
@@ -320,7 +348,7 @@ describe('per-seller webhook destinations', () => {
 
     const deliveries = await call(
       'GET',
-      `/api/webhooks/deliveries?sellerPublicKey=${SELLER}&invoiceId=${invoice.id}`,
+      `/api/webhooks/deliveries?invoiceId=${invoice.id}`,
     );
     expect(deliveries.status).toBe(200);
     const paidDelivery = deliveries.body.data.find((row: any) => row.type === 'invoice.paid');
@@ -338,7 +366,7 @@ describe('per-seller webhook destinations', () => {
     const rotated = await call(
       'POST',
       `/api/webhooks/destinations/${destination.id}/rotate-secret`,
-      { sellerPublicKey: SELLER, overlapSeconds: 3600 },
+      { overlapSeconds: 3600 },
     );
     expect(rotated.status).toBe(200);
     const newSecret = rotated.body.data.secret;
@@ -350,7 +378,7 @@ describe('per-seller webhook destinations', () => {
     );
 
     // Listing still never reveals either secret.
-    const listed = await call('GET', `/api/webhooks/destinations?sellerPublicKey=${SELLER}`);
+    const listed = await call('GET', '/api/webhooks/destinations');
     expect(JSON.stringify(listed.body)).not.toContain(newSecret);
     expect(JSON.stringify(listed.body)).not.toContain(oldSecret);
 
@@ -375,7 +403,7 @@ describe('per-seller webhook destinations', () => {
     const rotatedAgain = await call(
       'PATCH',
       `/api/webhooks/destinations/${destination.id}`,
-      { sellerPublicKey: SELLER, rotateSecret: true, overlapSeconds: 0 },
+      { rotateSecret: true, overlapSeconds: 0 },
     );
     expect(rotatedAgain.status).toBe(200);
     const newestSecret = rotatedAgain.body.data.secret;
@@ -413,9 +441,7 @@ describe('per-seller webhook destinations', () => {
     const created = await createDestination();
     const destination = created.body.data;
 
-    const tested = await call('POST', `/api/webhooks/destinations/${destination.id}/test`, {
-      sellerPublicKey: SELLER,
-    });
+    const tested = await call('POST', `/api/webhooks/destinations/${destination.id}/test`);
     expect(tested.status).toBe(200);
     expect(tested.body.data.delivered).toBe(true);
     expect(tested.body.data.statusCode).toBe(200);
@@ -443,9 +469,12 @@ describe('per-seller webhook destinations', () => {
       ),
     ).toBe(true);
 
-    const outsider = await call('POST', `/api/webhooks/destinations/${destination.id}/test`, {
-      sellerPublicKey: OTHER_SELLER,
-    });
+    const outsider = await call(
+      'POST',
+      `/api/webhooks/destinations/${destination.id}/test`,
+      undefined,
+      OTHER_SELLER,
+    );
     expect(outsider.status).toBe(404);
   });
 
@@ -455,6 +484,7 @@ describe('per-seller webhook destinations', () => {
     process.env.WEBHOOK_RETRY_BASE_MS = '5';
     process.env.WEBHOOK_MAX_BACKOFF_MS = '10';
     process.env.WEBHOOK_RETRY_HORIZON_MS = '60000';
+    resetConfigForTests();
 
     const created = await createDestination({ eventTypes: ['invoice.paid'] });
     const destination = created.body.data;
@@ -477,14 +507,13 @@ describe('per-seller webhook destinations', () => {
     expect(disabled.autoDisabledAt).toBeInstanceOf(Date);
     expect(disabled.consecutiveFailures).toBeGreaterThanOrEqual(2);
 
-    const listed = await call('GET', `/api/webhooks/destinations?sellerPublicKey=${SELLER}`);
+    const listed = await call('GET', '/api/webhooks/destinations');
     expect(listed.body.data[0].enabled).toBe(false);
     expect(new Date(listed.body.data[0].autoDisabledAt).getTime()).toBeGreaterThan(0);
 
     const testWhileDisabled = await call(
       'POST',
       `/api/webhooks/destinations/${destination.id}/test`,
-      { sellerPublicKey: SELLER },
     );
     expect(testWhileDisabled.status).toBe(400);
     expect(testWhileDisabled.body.code).toBe('DESTINATION_DISABLED');
@@ -504,7 +533,6 @@ describe('per-seller webhook destinations', () => {
 
     // Explicit re-enable clears the marker and failure counter.
     const reenabled = await call('PATCH', `/api/webhooks/destinations/${destination.id}`, {
-      sellerPublicKey: SELLER,
       enabled: true,
     });
     expect(reenabled.status).toBe(200);
@@ -516,7 +544,6 @@ describe('per-seller webhook destinations', () => {
     const testAfterReenable = await call(
       'POST',
       `/api/webhooks/destinations/${destination.id}/test`,
-      { sellerPublicKey: SELLER },
     );
     expect(testAfterReenable.status).toBe(200);
     expect(testAfterReenable.body.data.delivered).toBe(true);
@@ -525,7 +552,8 @@ describe('per-seller webhook destinations', () => {
 
   it('preserves the global operator webhook alongside per-seller destinations', async () => {
     process.env.WEBHOOK_URL = 'https://93.184.216.34/global';
-    process.env.WEBHOOK_SECRET = 'global-operator-secret';
+    process.env.WEBHOOK_SECRET = 'global-operator-secret-with-sufficient-length';
+    resetConfigForTests();
 
     const created = await createDestination({ eventTypes: ['invoice.paid'] });
     expect(created.status).toBe(201);
@@ -550,13 +578,13 @@ describe('per-seller webhook destinations', () => {
         globalCall.headers['x-quittance-signature-v1'],
         globalCall.body,
         globalCall.headers['x-quittance-timestamp'],
-        'global-operator-secret',
+        'global-operator-secret-with-sufficient-length',
       ),
     ).toBe(true);
 
     const deliveries = await call(
       'GET',
-      `/api/webhooks/deliveries?sellerPublicKey=${SELLER}&status=delivered`,
+      '/api/webhooks/deliveries?status=delivered',
     );
     const paidRows = deliveries.body.data.filter((row: any) => row.type === 'invoice.paid');
     expect(paidRows).toHaveLength(2);

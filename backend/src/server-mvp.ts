@@ -267,7 +267,7 @@ app.use('/api', invoiceEventRouter);
 export { invoiceEventHub };
 
 // Webhook deliveries and per-seller destinations
-app.use('/api/webhooks', webhookRouter);
+app.use('/api/webhooks', sellerOnly, webhookRouter);
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
