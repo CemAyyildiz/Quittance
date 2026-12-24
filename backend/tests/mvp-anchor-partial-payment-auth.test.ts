@@ -62,6 +62,7 @@ function anchorReceipt(overrides: { source?: string; invoiceId?: string; digest?
             contract_id: CONTRACT_ID,
             function_name: 'anchor',
             args: [
+              StellarSdk.Address.fromString(overrides.source ?? SELLER).toScVal().toXDR('base64'),
               StellarSdk.nativeToScVal(invoiceId, { type: 'string' }).toXDR('base64'),
               StellarSdk.nativeToScVal(Buffer.from(digest!, 'hex'), { type: 'bytes' }).toXDR('base64'),
             ],

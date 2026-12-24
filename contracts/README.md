@@ -102,3 +102,48 @@ for changes to the workflow itself. It checks formatting and clippy across the
 whole workspace, shards tests across four jobs, and builds and size-checks all
 `cdylib` members for WebAssembly. Cargo registry and build artifacts are
 cached, and each job has a timeout.
+
+### Receipt anchor deployment
+
+Install Stellar CLI 27.0.0, Rust 1.91.1 with the `wasm32v1-none` target
+(Stellar CLI refuses the workspace's 1.91.0 pin for contract builds; set
+`QUITTANCE_CONTRACT_TOOLCHAIN` to use another supported toolchain), Node and
+jq. Run `npm ci --prefix backend` for the SDK used to read the instance
+ledger. The deployment scripts build only the receipt anchor
+(`quittance_receipt_hash`) from the workspace, using the shared
+`contracts/Cargo.lock`; the other members are example contracts and
+application-specific helpers.
+
+```sh
+scripts/contracts/build.sh
+scripts/contracts/bindings.sh
+QUITTANCE_DEPLOYER_IDENTITY=my-testnet-key scripts/contracts/deploy.sh testnet quittance_receipt_hash
+scripts/contracts/verify.sh testnet quittance_receipt_hash
+```
+
+The deployer can be a Stellar CLI identity or a seed in the
+`STELLAR_ACCOUNT` environment variable. Use a funded account on the
+selected network. `scripts/contracts/config.json` holds the RPC defaults
+and per-network constructor arguments. Set `STELLAR_RPC_URL` to use a
+different RPC on the same network. For local verification, start a
+Stellar Quickstart instance in local mode and use the `local` network argument.
+
+The manifests in `deployments/` record the current contract and its
+deployment history. Repeated deployment reuses an existing instance when the
+Wasm and constructor settings match. Set `QUITTANCE_DEPLOYMENT_MANIFEST` to
+use an alternate manifest in a temporary environment. The testnet entry in
+`deployments/testnet.json` is written by
+`scripts/contracts/deploy.sh testnet quittance_receipt_hash` and must be
+redeployed for the seller-keyed `anchor(seller, invoice_id, digest)` contract
+before it is used.
+
+The applications do not read the manifests. The backend takes the contract ID
+from `RECEIPT_ANCHOR_CONTRACT_ID` and returns it to the frontend with the
+prepared anchor; the browser simulates and submits the call through
+`NEXT_PUBLIC_SOROBAN_RPC_URL` (testnet default
+`https://soroban-testnet.stellar.org`).
+
+`.github/workflows/receipt-anchor.yml` checks that
+`contracts/bindings/receipt-anchor.json` matches the interface of the
+compiled Wasm, then deploys twice and verifies the contract on its own local
+Quickstart container.

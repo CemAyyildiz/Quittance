@@ -112,6 +112,20 @@ describe('production profile', () => {
     expect(config.horizonUrl).toBe('https://horizon.example.com');
   });
 
+  it('defaults the Soroban RPC on testnet only and requires https for an explicit one', () => {
+    expect(validatePublicConfig(prod).config.sorobanRpcUrl).toBe('https://soroban-testnet.stellar.org');
+    expect(
+      validatePublicConfig({ ...prod, NEXT_PUBLIC_STELLAR_NETWORK: 'PUBLIC' }).config.sorobanRpcUrl,
+    ).toBe('');
+    expect(
+      validatePublicConfig({ ...prod, NEXT_PUBLIC_SOROBAN_RPC_URL: 'https://rpc.example.com/' }).config
+        .sorobanRpcUrl,
+    ).toBe('https://rpc.example.com');
+    expect(variables({ ...prod, NEXT_PUBLIC_SOROBAN_RPC_URL: 'http://rpc.example.com' })).toEqual([
+      'NEXT_PUBLIC_SOROBAN_RPC_URL',
+    ]);
+  });
+
   it('rejects values that are not URLs or not http(s)', () => {
     expect(variables({ ...prod, NEXT_PUBLIC_API_URL: 'api.example.com/api' })).toEqual([
       'NEXT_PUBLIC_API_URL',
@@ -265,6 +279,7 @@ describe('getPublicConfig (reads process.env on each call)', () => {
     'NEXT_PUBLIC_APP_URL',
     'NEXT_PUBLIC_STELLAR_NETWORK',
     'NEXT_PUBLIC_HORIZON_URL',
+    'NEXT_PUBLIC_SOROBAN_RPC_URL',
     'NEXT_PUBLIC_USE_MOCK',
     'NEXT_PUBLIC_FEEDBACK_EMAIL',
     'NEXT_PUBLIC_DEPLOY_PROFILE',

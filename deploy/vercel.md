@@ -20,6 +20,7 @@ You deploy this part in the Vercel dashboard or CLI. API stays on your VPS — s
 | `NEXT_PUBLIC_APP_URL` | `https://YOUR-PROJECT.vercel.app` (update after first deploy if needed) | yes |
 | `NEXT_PUBLIC_STELLAR_NETWORK` | `TESTNET` or `PUBLIC` | yes |
 | `NEXT_PUBLIC_HORIZON_URL` | `https://horizon-testnet.stellar.org` | no (defaults from the network) |
+| `NEXT_PUBLIC_SOROBAN_RPC_URL` | `https://soroban-testnet.stellar.org` | no on testnet; set it on the public network to enable receipt anchoring |
 | `NEXT_PUBLIC_APP_NAME` | `Quittance` | no |
 | `NEXT_PUBLIC_USE_MOCK` | `false` (`true` is rejected in a deployed build) | no |
 | `NEXT_PUBLIC_FEEDBACK_EMAIL` | an inbox for `/feedback` | no |
@@ -48,7 +49,7 @@ A Vercel preview (`VERCEL_ENV=preview`) uses the **preview profile**: no variabl
 
 ## Security headers and the Content-Security-Policy
 
-Every page response carries a Content-Security-Policy with a per-request script nonce (no `'unsafe-inline'` for scripts), plus `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and, in production, HSTS. `connect-src` is built from the validated `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_HORIZON_URL`, so changing those changes the policy; no extra step is needed.
+Every page response carries a Content-Security-Policy with a per-request script nonce (no `'unsafe-inline'` for scripts), plus `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and, in production, HSTS. `connect-src` is built from the validated `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_HORIZON_URL` and `NEXT_PUBLIC_SOROBAN_RPC_URL`, so changing those changes the policy; no extra step is needed.
 
 The policy ships as **Report-Only**. To enforce it:
 

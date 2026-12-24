@@ -21,6 +21,7 @@ const nextConfig = {
     NEXT_PUBLIC_APP_URL: config.appUrl,
     NEXT_PUBLIC_STELLAR_NETWORK: config.network,
     NEXT_PUBLIC_HORIZON_URL: config.horizonUrl,
+    NEXT_PUBLIC_SOROBAN_RPC_URL: config.sorobanRpcUrl,
     NEXT_PUBLIC_USE_MOCK: String(config.useMock),
     NEXT_PUBLIC_FEEDBACK_EMAIL: config.feedbackEmail,
     NEXT_PUBLIC_APP_NAME: config.appName,
