@@ -25,6 +25,7 @@ import { useSellerSession } from '@/lib/seller-session';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
+import { assembleAndSignEscrow } from '@/lib/escrow';
 
 export default function InvoiceDetailPage() {
   const params = useParams();
@@ -48,6 +49,7 @@ export default function InvoiceDetailPage() {
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
+  const [escrowActing, setEscrowActing] = useState(false);
   // Seller actions call seller routes, which need the wallet's session.
   const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
   const isOwnerWallet =
@@ -142,6 +144,38 @@ export default function InvoiceDetailPage() {
       }
     } catch (error) {
       toast.error(proofDownloadErrorMessage(error));
+    }
+  };
+
+  const handleEscrowAction = async (method: 'release' | 'refund') => {
+    if (!invoice || invoice.settlement !== 'escrow' || !isSeller || escrowActing) return;
+    const releaseAfter = invoice.releaseAfter
+      ? new Date(Number(invoice.releaseAfter) * 1000)
+      : null;
+    if (releaseAfter && releaseAfter.getTime() > Date.now()) {
+      toast.error(`Escrow actions are disabled while the hold period runs. Available after ${releaseAfter.toLocaleString()}.`);
+      return;
+    }
+    setEscrowActing(true);
+    try {
+      const submitted = await assembleAndSignEscrow(invoice, method, userWallet ?? undefined);
+      if (method === 'refund') {
+        // The owner-only refund route checks the Soroban refund event over RPC
+        // and moves an escrowed invoice to REFUNDED.
+        await invoiceApi.refund(id, {
+          sellerPublicKey: userWallet ?? '',
+          refundTxHash: submitted.hash,
+        });
+      } else {
+        // Verify reads the release event for this invoice key and moves it to PAID.
+        await invoiceApi.verify(id, submitted.hash);
+      }
+      await loadInvoice(userWallet ?? undefined);
+      toast.success(method === 'release' ? 'Escrow released' : 'Escrow refunded');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || error?.message || `Could not ${method} escrow`);
+    } finally {
+      setEscrowActing(false);
     }
   };
 
@@ -673,6 +707,39 @@ export default function InvoiceDetailPage() {
 
               {invoice.status === 'PAID' && (
                 <PaymentReceipt invoice={invoice} userWallet={userWallet} />
+              )}
+
+              {invoice.settlement === 'escrow' && invoice.status === 'ESCROWED' && isSeller && (
+                <div className="card">
+                  <h3 className="text-lg font-semibold mb-2">{t('ui.escrow.actions.title')}</h3>
+                  {(() => {
+                    const releaseAt = invoice.releaseAfter ? Number(invoice.releaseAfter) * 1000 : 0;
+                    const held = releaseAt > Date.now();
+                    return (
+                      <>
+                        <p className="text-sm text-gray-600 mb-3">
+                          {held
+                            ? t('ui.escrow.actions.holdRunning', { date: new Date(releaseAt).toLocaleString() })
+                            : t('ui.escrow.actions.holdElapsed')}
+                        </p>
+                        <div className="grid gap-2">
+                          <button type="button" className="btn btn-primary w-full" disabled={escrowActing || held}
+                            aria-disabled={escrowActing || held}
+                            title={held ? t('ui.escrow.actions.releaseTitle', { date: new Date(releaseAt).toLocaleString() }) : undefined}
+                            onClick={() => void handleEscrowAction('release')}>
+                            {escrowActing ? t('ui.escrow.actions.submitting') : t('ui.escrow.actions.release')}
+                          </button>
+                          <button type="button" className="btn btn-outline w-full" disabled={escrowActing || held}
+                            aria-disabled={escrowActing || held}
+                            title={held ? t('ui.escrow.actions.refundTitle', { date: new Date(releaseAt).toLocaleString() }) : undefined}
+                            onClick={() => void handleEscrowAction('refund')}>
+                            {t('ui.escrow.actions.refund')}
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
               )}
 
               {invoice.status === 'PAID' && isSeller && (

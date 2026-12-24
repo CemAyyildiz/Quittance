@@ -11,11 +11,14 @@ export interface SorobanEventRecord {
   topics: string[];
   value: string;
   closedAt?: string;
+  pagingToken?: string;
 }
 
 export interface GetEventsResponse {
   events: SorobanEventRecord[];
   latestLedger?: number;
+  /** Pagination cursor for the next call (last event paging token). */
+  cursor?: string;
 }
 
 /**
@@ -27,8 +30,36 @@ export class SorobanRpcClient {
     private readonly url: string = getConfig().sorobanRpcUrl || DEFAULT_RPC_URL,
   ) {}
 
+  private async rpc(method: string, params: Record<string, unknown>): Promise<any> {
+    const response = await fetch(this.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`Soroban RPC ${method} failed with status ${response.status}`);
+    }
+    const payload = (await response.json()) as any;
+    if (payload.error) {
+      throw new Error(payload.error.message || `Soroban RPC ${method} failed`);
+    }
+    return payload.result ?? {};
+  }
+
+  async getLatestLedger(): Promise<number> {
+    const result = await this.rpc('getLatestLedger', {});
+    const ledger = Number(result.sequence ?? result.latestLedger ?? 0);
+    return Number.isFinite(ledger) ? ledger : 0;
+  }
+
   async getEvents(params: {
-    startLedger: number;
+    startLedger?: number;
+    cursor?: string;
     contractIds?: string[];
     topics?: string[][];
     limit?: number;
@@ -37,31 +68,18 @@ export class SorobanRpcClient {
     if (params.contractIds?.length) filters.contractIds = params.contractIds;
     if (params.topics?.length) filters.topics = params.topics;
 
-    const response = await fetch(this.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'getEvents',
-        params: {
-          startLedger: params.startLedger,
-          filters: Object.keys(filters).length ? [filters] : [],
-          pagination: { limit: params.limit ?? 100 },
-        },
-      }),
-    });
+    const pagination: Record<string, unknown> = { limit: params.limit ?? 100 };
+    if (params.cursor) pagination.cursor = params.cursor;
 
-    if (!response.ok) {
-      throw new Error(`Soroban RPC getEvents failed with status ${response.status}`);
+    const requestParams: Record<string, unknown> = {
+      filters: Object.keys(filters).length ? [filters] : [],
+      pagination,
+    };
+    if (!params.cursor && params.startLedger !== undefined) {
+      requestParams.startLedger = params.startLedger;
     }
 
-    const payload = (await response.json()) as any;
-    if (payload.error) {
-      throw new Error(payload.error.message || 'Soroban RPC getEvents failed');
-    }
-
-    const result = payload.result ?? {};
+    const result = await this.rpc('getEvents', requestParams);
     const events: SorobanEventRecord[] = (result.events ?? []).map((event: any) => ({
       id: event.id,
       contractId: event.contractId,
@@ -69,10 +87,16 @@ export class SorobanRpcClient {
       txHash: event.txHash ?? event.transactionHash ?? '',
       topics: Array.isArray(event.topic) ? event.topic : Array.isArray(event.topics) ? event.topics : [],
       value: event.value ?? '',
-      closedAt: event.closedAt,
+      closedAt: event.closedAt ?? event.ledgerClosedAt,
+      pagingToken: event.pagingToken ?? event.paging_token,
     }));
 
-    return { events, latestLedger: result.latestLedger };
+    const lastCursor = events[events.length - 1]?.pagingToken;
+    return {
+      events,
+      latestLedger: result.latestLedger,
+      ...(result.cursor || lastCursor ? { cursor: result.cursor ?? lastCursor } : {}),
+    };
   }
 }
 

@@ -43,6 +43,9 @@ export const CONFIG_KEYS = [
   'SOROBAN_RPC_URL',
   'RECURRING_CONTRACT_ID',
   'RECURRING_SYNC_TOKEN',
+  'ESCROW_CONTRACT_ID',
+  'ESCROW_TOKEN_CONTRACTS',
+  'ESCROW_SYNC_TOKEN',
   'AUTH_SIGNING_SECRET',
   'AUTH_TOKEN_SECRET',
   'AUTH_HOME_DOMAIN',
@@ -174,6 +177,10 @@ export interface AppConfig {
   readonly webhookUrl: string | undefined;
   /** Soroban RPC endpoint for contract event indexing (recurring charges). */
   readonly sorobanRpcUrl: string | undefined;
+  readonly escrowContractId: string | undefined;
+  /** JSON map of asset code to token contract id, e.g. {"USDC":"C..."}. */
+  readonly escrowTokenContracts: string | undefined;
+  readonly escrowSyncToken: string | undefined;
   readonly webhookSecret: string | undefined;
   readonly anchorContractId: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
@@ -277,6 +284,9 @@ const rawSchema = z.object({
   SOROBAN_RPC_URL: optionalUrl,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
+  ESCROW_CONTRACT_ID: optionalString,
+  ESCROW_TOKEN_CONTRACTS: optionalString,
+  ESCROW_SYNC_TOKEN: optionalString,
   // Seller sign-in; validated by services/auth.service.ts (required in production).
   AUTH_SIGNING_SECRET: optionalString,
   AUTH_TOKEN_SECRET: optionalString,
@@ -556,6 +566,9 @@ export function loadConfig(
     email: Object.freeze(email),
     webhookUrl: data.WEBHOOK_URL,
     sorobanRpcUrl: data.SOROBAN_RPC_URL,
+    escrowContractId: data.ESCROW_CONTRACT_ID,
+    escrowTokenContracts: data.ESCROW_TOKEN_CONTRACTS,
+    escrowSyncToken: data.ESCROW_SYNC_TOKEN,
     webhookSecret: data.WEBHOOK_SECRET,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,

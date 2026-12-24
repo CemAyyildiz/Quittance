@@ -7,6 +7,10 @@ import { getPublicConfig } from '@/lib/config';
 
 interface Invoice {
   id: string;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   amount: number;
   assetCode: string;
   assetIssuer?: string;
@@ -397,6 +401,10 @@ export function downloadJSON(transactions: Transaction[], filename?: string) {
 interface Invoice {
   id: string;
   network?: string;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   amount: number;
   assetCode: string;
   assetIssuer?: string;

@@ -186,6 +186,12 @@ export function sumLineItems(lineItems: InvoiceLineItem[]): number {
 // amountSchema) instead of being rounded or shown as zero later.
 const createInvoiceObjectSchema = z.object({
   amount: amountSchema,
+  settlement: z.enum(['classic', 'escrow']).default('classic'),
+  escrowContractId: z.string().trim().min(1).optional(),
+  tokenContractAddress: z.string().trim().min(1).optional(),
+  escrowInvoiceKey: z.string().trim().length(64).regex(/^[0-9a-fA-F]{64}$/).optional(),
+  holdSecs: z.number().int().nonnegative().optional(),
+  escrowCreateTxHash: z.string().trim().length(64).regex(/^[0-9a-fA-F]{64}$/).optional(),
   lineItems: z
     .array(lineItemSchema)
     .max(MAX_LINE_ITEMS, `Line items list is too long (maximum ${MAX_LINE_ITEMS} items)`)

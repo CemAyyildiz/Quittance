@@ -6,7 +6,7 @@ import { CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 
 interface PaymentStatusProps {
-  status: 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+  status: 'PENDING' | 'ESCROWED' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
   txHash?: string;
 }
 
@@ -19,6 +19,8 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
         return <XCircle aria-hidden="true" className="w-16 h-16 text-red-500" />;
       case 'CANCELLED':
         return <XCircle aria-hidden="true" className="w-16 h-16 text-gray-500" />;
+      case 'ESCROWED':
+        return <Clock aria-hidden="true" className="w-16 h-16 text-cyan-500" />;
       case 'REFUNDED':
         return <CheckCircle aria-hidden="true" className="w-16 h-16 text-blue-500" />;
       default:
@@ -45,6 +47,12 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
           title: 'Invoice Cancelled',
           description: 'This invoice has been cancelled.',
           color: 'text-gray-600',
+        };
+      case 'ESCROWED':
+        return {
+          title: 'Funds in Escrow',
+          description: 'This payment is held in escrow until the seller releases it or refunds it.',
+          color: 'text-cyan-700',
         };
       case 'REFUNDED':
         return {

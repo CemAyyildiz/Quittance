@@ -109,6 +109,8 @@ export default function PaymentPage() {
   }, [flow.context.submittedTxHash, flow.state, id]);
   const verifiedRef = useRef(false);
   const invoiceStatusRef = useRef<string | null>(null);
+  const escrowSetupPending =
+    invoice?.settlement === 'escrow' && !invoice?.escrowCreateTxHash;
   const [txHash, setTxHash] = useState('');
   const verifying = flow.state === 'verifying' && flow.context.manualVerification;
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -177,6 +179,9 @@ export default function PaymentPage() {
     }
     if (next.status === 'PAID') {
       dispatch({ type: 'INVOICE_SETTLED_EXTERNALLY' });
+    } else if (next.status === 'ESCROWED') {
+      if (next.settlement === 'escrow') toast.success('Escrow funded');
+      dispatch({ type: 'VERIFY_SUCCEEDED', partiallyPaid: false });
     } else if (next.status === 'CANCELLED') {
       dispatch({ type: 'INVOICE_VOIDED' });
     } else if (next.status === 'EXPIRED') {
@@ -591,6 +596,12 @@ export default function PaymentPage() {
                       <span className="text-red-700 font-semibold">{t('ui.expired.a689a9')}</span>
                     </>
                   )}
+                  {invoice.status === 'ESCROWED' && (
+                    <>
+                      <div className="w-2 h-2 bg-cyan-500 rounded-full"></div>
+                      <span className="text-cyan-700 font-semibold">{t('ui.escrow.status.inEscrow')}</span>
+                    </>
+                  )}
                   {invoice.status === 'CANCELLED' && (
                     <>
                       <div className="w-2 h-2 bg-gray-500 rounded-full"></div>
@@ -631,6 +642,25 @@ export default function PaymentPage() {
                 </p>
               )}
 
+              {invoice.status === 'PENDING' && escrowSetupPending && !countdownExpired && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4" role="status">
+                  <p className="text-sm text-amber-900 font-semibold mb-1">{t('ui.escrow.setup.pendingTitle')}</p>
+                  <p className="text-sm text-amber-800">
+                    {t('ui.escrow.setup.pendingDetail')}
+                  </p>
+                </div>
+              )}
+              {invoice.status === 'ESCROWED' && (
+                <div className="bg-cyan-50 border border-cyan-200 rounded-lg p-4" role="status">
+                  <p className="text-sm text-cyan-900 font-semibold mb-1">{t('ui.escrow.status.heldTitle')}</p>
+                  <p className="text-sm text-cyan-800">
+                    {t('ui.escrow.status.heldDetail')}
+                  </p>
+                  {invoice.fundingTxHash && (
+                    <code className="mt-2 block break-all text-xs font-mono text-cyan-900">{invoice.fundingTxHash}</code>
+                  )}
+                </div>
+              )}
               {invoice.status === 'PAID' && (
                 <div className="bg-green-50 border border-green-200 rounded-lg p-4">
                   <p className="text-sm text-green-800 font-semibold mb-1">{t('ui.payment.completed.4abf18')}</p>
@@ -701,6 +731,10 @@ export default function PaymentPage() {
                   </button>
                 )}
               </div>
+            )}
+
+            {invoice.status === 'ESCROWED' && (
+              <PaymentStatus status="ESCROWED" txHash={invoice.fundingTxHash} />
             )}
 
             {invoice.status === 'REFUNDED' && (
@@ -1015,24 +1049,31 @@ export default function PaymentPage() {
                     <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
                   </div>
 
-                  <PaymentButton
-                    destination={invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
-                    amount={payableAmount}
-                    memo={invoice.memo}
-                    assetCode={invoice.assetCode}
-                    assetIssuer={invoice.assetIssuer}
-                    invoiceId={invoice.id}
-                    sponsorshipEnabled={invoice.sponsorshipEnabled === true}
-                    feeSponsorshipEnabled={invoice.feeSponsorshipEnabled === true}
-                    walletAddress={userWallet}
-                    expiresAt={invoice.expiresAt}
-                    disabled={verifying || countdownExpired || effectiveFlow.context.manualVerification}
-                    flow={flow}
-                    dispatchFlow={dispatch}
-                    explorerBaseUrl={horizonUrl}
-                    onSuccess={handlePaymentSuccess}
-                    onError={handlePaymentError}
-                  />
+                  {escrowSetupPending ? (
+                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                      {t('ui.escrow.setup.notConfirmed')}
+                    </p>
+                  ) : (
+                    <PaymentButton
+                      destination={invoice.sellerMuxedAddress ?? invoice.sellerPublicKey}
+                      amount={payableAmount}
+                      memo={invoice.memo}
+                      assetCode={invoice.assetCode}
+                      assetIssuer={invoice.assetIssuer}
+                      invoiceId={invoice.id}
+                      sponsorshipEnabled={invoice.sponsorshipEnabled === true}
+                      feeSponsorshipEnabled={invoice.feeSponsorshipEnabled === true}
+                      escrow={invoice.settlement === 'escrow' ? invoice : undefined}
+                      walletAddress={userWallet}
+                      expiresAt={invoice.expiresAt}
+                      disabled={verifying || countdownExpired || effectiveFlow.context.manualVerification || escrowSetupPending}
+                      flow={flow}
+                      dispatchFlow={dispatch}
+                      explorerBaseUrl={horizonUrl}
+                      onSuccess={handlePaymentSuccess}
+                      onError={handlePaymentError}
+                    />
+                  )}
 
                   <div className="mt-6 pt-4 border-t text-center">
                     <p className="text-xs text-gray-500">{t('ui.secure.payment.on.stellar.blockchain.79f9ea')}</p>
