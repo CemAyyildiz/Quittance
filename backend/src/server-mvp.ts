@@ -96,6 +96,12 @@ import { getSellerProfileHandler, putSellerProfileHandler } from './routes/selle
 import { readSellerProfile } from './storage/seller-profile-storage';
 import { applySellerProfile } from './utils/seller-profile';
 import {
+  FeeSponsorError,
+  feeSponsorService,
+  feeSponsorshipConfigured,
+  feeSponsorshipEnabled,
+} from './services/fee-sponsor.service';
+import {
   confirmSponsoredTrustline,
   issueSponsoredTrustline,
   sponsorshipConfigured,
@@ -187,6 +193,7 @@ function toInvoiceDTO(
 ) {
   return { ...mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK }),
     ...(sponsorshipEnabled(invoice as Invoice) ? { sponsorshipEnabled: true } : {}),
+    ...(feeSponsorshipEnabled(invoice as Invoice) ? { feeSponsorshipEnabled: true } : {}),
   };
 }
 
@@ -374,6 +381,7 @@ registerRoute(app, defs.invoices.createInvoice, sellerOnly, sellerCreateRateLimi
         assetCode: validatedData.assetCode,
         assetIssuer: validatedData.assetIssuer,
         payees: validatedData.payees,
+        feeSponsorshipEnabled: validatedData.feeSponsorshipEnabled,
       });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
@@ -582,6 +590,41 @@ registerRoute(app, defs.invoices.lookupInvoices, sellerOnly, async (req: Request
 
 registerRoute(app, defs.invoices.exportInvoicesCsv, sellerOnly, handleInvoiceCsvExport);
 registerRoute(app, defs.invoices.exportInvoicesCsvAlias, sellerOnly, handleInvoiceCsvExport);
+
+// Server-sponsored network fee for an opted-in invoice payment (#1241).
+// The route answers 404, as if absent, without a sponsor key and a database.
+registerRoute(app, defs.invoices.sponsorFee, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+  if (!feeSponsorshipConfigured()) {
+    return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
+  }
+  try {
+    const { innerTransactionXdr, payerAddress } = req.body as { innerTransactionXdr: string; payerAddress: string };
+    const invoice = await invoiceService.expireIfDue(await invoiceService.getInvoiceById(req.params.id));
+    if (!invoice) {
+      return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+    }
+    const settleable = assertInvoiceSettleable(invoice);
+    if (!settleable.ok) {
+      return res.status(409).json({
+        success: false,
+        code: settleable.code,
+        error: VerifyErrorMessages[settleable.code],
+      });
+    }
+    const data = await feeSponsorService.sponsor(invoice, innerTransactionXdr, payerAddress);
+    return res.json({ success: true, data });
+  } catch (error) {
+    if (error instanceof FeeSponsorError && error.status !== 503) {
+      return res.status(error.status).json({ success: false, code: 'FEE_SPONSORSHIP_REJECTED', error: error.message });
+    }
+    logger.warn('Fee sponsorship failed', { requestId: req.requestId, invoiceId: req.params.id, ...errorFields(error) });
+    return res.status(503).json({
+      success: false,
+      code: 'FEE_SPONSORSHIP_UNAVAILABLE',
+      error: 'Fee sponsorship is temporarily unavailable.',
+    });
+  }
+});
 
 // Get invoice by ID
 registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Request, res: Response) => {

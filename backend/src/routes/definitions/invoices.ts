@@ -187,6 +187,31 @@ export const createInvoice = defineRoute({
   },
 });
 
+export const sponsorFee = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/sponsor-fee',
+  operationId: 'sponsorInvoiceFee',
+  summary: 'Wrap the payer-signed invoice payment in a sponsor-paid fee bump',
+  description:
+    'Available only when the deployment configures a fee sponsor; otherwise 404. ' +
+    'The inner transaction must be exactly one payment of the remaining invoice amount ' +
+    'to the invoice destination, with the invoice memo, signed by the payer and valid for at most five minutes. ' +
+    'The response is not submitted; the payer submits it.',
+  tags: TAGS,
+  params: invoiceIdParams,
+  body: z.object({
+    innerTransactionXdr: z.string().min(1).max(20_000),
+    payerAddress: stellarPublicKeySchema,
+  }).strict(),
+  responses: {
+    200: {
+      description: 'Signed fee-bump envelope.',
+      schema: success(z.object({ signedXdr: z.string(), hash: z.string() })),
+    },
+    ...errors(400, 404, 409, 429, 503),
+  },
+});
+
 export const importInvoices = defineRoute({
   method: 'post',
   path: '/api/invoices/import',

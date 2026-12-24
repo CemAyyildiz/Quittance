@@ -282,10 +282,18 @@ export function buildPathPaymentTransaction(
     .build();
 }
 
+/** Validity of a payment offered for fee sponsorship; the server accepts at most 300 s. */
+export const FEE_SPONSOR_WINDOW_SECONDS = 120;
+
 export interface SendPaymentOptions {
   pathPayment?: { quote: PathQuote; slippageBps: number };
   /** Account that pays the network fee by wrapping the payment in a fee bump. */
   feeSource?: string;
+  /**
+   * Asks the server to wrap the signed payment in a sponsor-paid fee bump.
+   * Resolving to undefined submits the payment with payer-paid fees.
+   */
+  sponsorFee?: (innerTransactionXdr: string, payer: string) => Promise<string | undefined>;
   /** Invoice expiry in unix seconds; bounds the payment transaction. */
   maxTime?: number;
 }
@@ -308,8 +316,8 @@ export const buildFeeBumpPaymentTransaction = (
 };
 
 /**
- * Send payment with memo. When `options.feeSource` is set, the payer signs the
- * inner payment and the fee source signs the wrapping fee bump.
+ * Send payment with memo. A manual fee source signs a fee-bump envelope; an
+ * opted-in invoice can instead request a server-sponsored fee bump.
  *
  * The sixth argument accepts either the invoice expiry in unix seconds (the
  * original calling convention) or an options object carrying both the expiry
@@ -329,7 +337,12 @@ export const sendPayment = async (
     typeof maxTimeOrOptions === 'number'
       ? { ...extraOptions, maxTime: maxTimeOrOptions }
       : { ...extraOptions, ...maxTimeOrOptions };
-  const maxTime = options.maxTime;
+  // A sponsored payment is only signed for a short window (#1241).
+  const sponsored = Boolean(options.sponsorFee) && !options.feeSource?.trim();
+  const sponsorDeadline = Math.floor(Date.now() / 1000) + FEE_SPONSOR_WINDOW_SECONDS;
+  const maxTime = sponsored
+    ? Math.min(options.maxTime ?? sponsorDeadline, sponsorDeadline)
+    : options.maxTime;
   try {
     const feeSourceOption = options;
 
@@ -390,11 +403,23 @@ export const sendPayment = async (
     const feeSource = feeSourceOption?.feeSource?.trim();
     const signedTxXdr = await signWalletTransaction(transaction.toXDR(), {
       networkPassphrase: NETWORK_PASSPHRASE,
-      ...(feeSource ? { accountToSign: userPublicKey } : {}),
+      ...(feeSource || sponsored ? { accountToSign: userPublicKey } : {}),
     });
 
     let submitTx: StellarSdk.Transaction | StellarSdk.FeeBumpTransaction =
       StellarSdk.TransactionBuilder.fromXDR(signedTxXdr, NETWORK_PASSPHRASE);
+
+    if (sponsored && options.sponsorFee && submitTx instanceof StellarSdk.Transaction) {
+      const inner: StellarSdk.Transaction = submitTx;
+      const sponsoredXdr = await options.sponsorFee(inner.toXDR(), userPublicKey).catch(() => undefined);
+      if (sponsoredXdr) {
+        const bump = StellarSdk.TransactionBuilder.fromXDR(sponsoredXdr, NETWORK_PASSPHRASE);
+        // Only submit the sponsor's envelope when it wraps the payment the payer signed.
+        if (bump instanceof StellarSdk.FeeBumpTransaction && bump.innerTransaction.hash().equals(inner.hash())) {
+          submitTx = bump;
+        }
+      }
+    }
 
     if (feeSource) {
       if (!(submitTx instanceof StellarSdk.Transaction)) {

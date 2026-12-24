@@ -24,7 +24,7 @@ import {
 } from '@/lib/stellar';
 import { toast } from 'sonner';
 import { Wallet, Loader2 } from 'lucide-react';
-import { invoiceApi, requestTrustlineSponsorship, confirmTrustlineSponsorship } from '@/lib/api';
+import { invoiceApi, requestFeeSponsorship, requestTrustlineSponsorship, confirmTrustlineSponsorship } from '@/lib/api';
 import { getAssetByCode } from '@/lib/assets';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
@@ -40,6 +40,8 @@ interface PaymentButtonProps {
   assetIssuer?: string;
   invoiceId?: string;
   sponsorshipEnabled?: boolean;
+  /** The server can sponsor this invoice payment's network fee (#1241). */
+  feeSponsorshipEnabled?: boolean;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
   walletAddress?: string | null;
@@ -69,6 +71,7 @@ export default function PaymentButton({
   assetIssuer,
   invoiceId,
   sponsorshipEnabled = false,
+  feeSponsorshipEnabled = false,
   expiresAt,
   walletAddress,
   payerName,
@@ -261,7 +264,7 @@ export default function PaymentButton({
           return;
         }
       }
-      if (checkFeeBalance && !feeBumpEnabled && (await needsTestnetFunding())) {
+      if (checkFeeBalance && !feeBumpEnabled && !feeSponsorshipEnabled && (await needsTestnetFunding())) {
         dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
@@ -296,15 +299,21 @@ export default function PaymentButton({
       dispatch({ type: 'SIGNATURE_REQUESTED' });
       toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
+      // A manual fee source wins; otherwise an opted-in invoice asks the server.
+      const sponsorInvoiceId = feeSponsorshipEnabled && !feeBumpEnabled ? invoiceId : undefined;
+      const paymentOptions = feeBumpEnabled
+        ? { feeSource: feeSourceAccount }
+        : sponsorInvoiceId
+          ? { sponsorFee: (innerXdr: string, payer: string) => requestFeeSponsorship(sponsorInvoiceId, innerXdr, payer) }
+          : undefined;
       const txHash = quote
         ? await sendPayment(destination, amount, memo, assetCode, issuer, {
-            maxTime, feeSource: feeBumpEnabled ? feeSourceAccount : undefined,
+            maxTime, ...paymentOptions,
             pathPayment: { quote, slippageBps },
           })
-        : maxTime !== undefined && feeBumpEnabled
-          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, { feeSource: feeSourceAccount })
-          : await sendPayment(destination, amount, memo, assetCode, issuer,
-              feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime);
+        : maxTime !== undefined && paymentOptions
+          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, paymentOptions)
+          : await sendPayment(destination, amount, memo, assetCode, issuer, paymentOptions ?? maxTime);
       dispatch({ type: 'SUBMIT_STARTED' });
       dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
@@ -484,6 +493,9 @@ export default function PaymentButton({
         </div>
       )}
       <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+        {feeSponsorshipEnabled && (
+          <p className="mb-3 text-sm text-green-800">{t('sponsor.fee.notice')}</p>
+        )}
         <label className="flex items-start gap-3 text-sm font-medium text-gray-900">
           <input
             type="checkbox"

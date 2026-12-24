@@ -10,6 +10,7 @@
 import * as path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { StrKey } from '@stellar/stellar-sdk';
 import logger from '../utils/log';
 
 // Load .env once, from the backend directory, without overriding real env.
@@ -28,6 +29,12 @@ export const CONFIG_KEYS = [
   'SELLER_PUBLIC_KEY',
   'SELLER_SECRET_KEY',
   'ALLOW_SIMULATE',
+  'FEE_SPONSOR_SECRET_KEY',
+  'FEE_SPONSOR_SELLER_ALLOWLIST',
+  'FEE_SPONSOR_MAX_FEE_STROOPS',
+  'FEE_SPONSOR_DAILY_BUDGET_STROOPS',
+  'FEE_SPONSOR_MAX_INVOICE_ATTEMPTS',
+  'FEE_SPONSOR_MAX_PAYER_DAILY',
   'RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
@@ -140,6 +147,18 @@ export interface AppConfig {
   readonly sellerPublicKey: string;
   readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
+  /** Signing seed of the fee-bump sponsor account; unset disables fee sponsorship. */
+  readonly feeSponsorSecretKey: string | undefined;
+  /** Seller accounts whose invoices may have their network fee sponsored. */
+  readonly feeSponsorSellerAllowlist: readonly string[];
+  /** Highest per-operation fee the sponsor pays, in stroops. */
+  readonly feeSponsorMaxFeeStroops: number;
+  /** Total sponsored fees per UTC day, in stroops. */
+  readonly feeSponsorDailyBudgetStroops: number;
+  /** Sponsored envelopes per invoice. */
+  readonly feeSponsorMaxInvoiceAttempts: number;
+  /** Sponsored envelopes per payer account per UTC day. */
+  readonly feeSponsorMaxPayerDaily: number;
   readonly rateLimitEnabled: boolean;
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
@@ -244,6 +263,12 @@ const rawSchema = z.object({
   SELLER_PUBLIC_KEY: optionalString,
   SELLER_SECRET_KEY: optionalString,
   ALLOW_SIMULATE: booleanFlag(false),
+  FEE_SPONSOR_SECRET_KEY: optionalString,
+  FEE_SPONSOR_SELLER_ALLOWLIST: optionalString,
+  FEE_SPONSOR_MAX_FEE_STROOPS: integerValue(10_000, 100, 10_000_000),
+  FEE_SPONSOR_DAILY_BUDGET_STROOPS: integerValue(5_000_000),
+  FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(3, 1, 100),
+  FEE_SPONSOR_MAX_PAYER_DAILY: integerValue(5, 1, 1_000),
   RATE_LIMIT_ENABLED: booleanFlag(false),
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
@@ -370,6 +395,19 @@ export function loadConfig(
         message: `must be at least ${MIN_WEBHOOK_SECRET_LENGTH} characters when WEBHOOK_URL is set`,
       });
     }
+  }
+
+  // The fee sponsor seed must decode; errors name the variable, not the value.
+  if (data.FEE_SPONSOR_SECRET_KEY !== undefined &&
+      !StrKey.isValidEd25519SecretSeed(data.FEE_SPONSOR_SECRET_KEY)) {
+    issues.push({ variable: 'FEE_SPONSOR_SECRET_KEY', message: 'must be a valid Stellar secret seed' });
+  }
+  const feeSponsorSellers = (data.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
+    .split(',')
+    .map((key) => key.trim())
+    .filter(Boolean);
+  if (feeSponsorSellers.some((key) => !StrKey.isValidEd25519PublicKey(key))) {
+    issues.push({ variable: 'FEE_SPONSOR_SELLER_ALLOWLIST', message: 'must list Stellar public keys' });
   }
 
   const origins = data.FRONTEND_URL.split(',')
@@ -500,6 +538,12 @@ export function loadConfig(
     sellerPublicKey: data.SELLER_PUBLIC_KEY ?? '',
     sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,
+    feeSponsorSecretKey: data.FEE_SPONSOR_SECRET_KEY,
+    feeSponsorSellerAllowlist: Object.freeze(feeSponsorSellers),
+    feeSponsorMaxFeeStroops: data.FEE_SPONSOR_MAX_FEE_STROOPS,
+    feeSponsorDailyBudgetStroops: data.FEE_SPONSOR_DAILY_BUDGET_STROOPS,
+    feeSponsorMaxInvoiceAttempts: data.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS,
+    feeSponsorMaxPayerDaily: data.FEE_SPONSOR_MAX_PAYER_DAILY,
     rateLimitEnabled: data.RATE_LIMIT_ENABLED,
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,

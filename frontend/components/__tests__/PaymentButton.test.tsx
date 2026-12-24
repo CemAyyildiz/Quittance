@@ -12,6 +12,7 @@ const {
   mockOpenSponsoredTrustline,
   mockRequestTrustlineSponsorship,
   mockConfirmTrustlineSponsorship,
+  mockRequestFeeSponsorship,
   mockCheckWalletConnection,
   mockRequestWalletAccess,
   mockGetUserPublicKey,
@@ -29,6 +30,7 @@ const {
   mockOpenSponsoredTrustline: vi.fn(),
   mockRequestTrustlineSponsorship: vi.fn(),
   mockConfirmTrustlineSponsorship: vi.fn(),
+  mockRequestFeeSponsorship: vi.fn(),
   mockCheckWalletConnection: vi.fn(),
   mockRequestWalletAccess: vi.fn(),
   mockGetUserPublicKey: vi.fn(),
@@ -74,6 +76,7 @@ vi.mock('@/lib/stellar', () => ({
 vi.mock('@/lib/api', () => ({
   requestTrustlineSponsorship: mockRequestTrustlineSponsorship,
   confirmTrustlineSponsorship: mockConfirmTrustlineSponsorship,
+  requestFeeSponsorship: mockRequestFeeSponsorship,
   invoiceApi: {
     verify: mockVerify,
   },
@@ -249,6 +252,34 @@ describe('PaymentButton', () => {
       ),
     );
     expect(mockIsValidPublicKey).toHaveBeenCalledWith(FEE_SOURCE);
+  });
+
+  it('requests server sponsorship for an opted-in invoice without asking for a second fee source', async () => {
+    renderButton({ invoiceId: 'inv-sponsor', feeSponsorshipEnabled: true });
+
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+
+    await waitFor(() => expect(mockSendPayment).toHaveBeenCalled());
+    const call = mockSendPayment.mock.calls[0];
+    expect(call.slice(0, 5)).toEqual([DESTINATION, '10', 'memo-482', 'XLM', undefined]);
+    const options = call[5] as { sponsorFee?: (xdr: string, payer: string) => Promise<string | undefined> };
+    expect(options).toEqual({ sponsorFee: expect.any(Function) });
+
+    mockRequestFeeSponsorship.mockResolvedValue('fee-bump-xdr');
+    await expect(options.sponsorFee!('inner-xdr', PAYER_PUBLIC_KEY)).resolves.toBe('fee-bump-xdr');
+    expect(mockRequestFeeSponsorship).toHaveBeenCalledWith('inv-sponsor', 'inner-xdr', PAYER_PUBLIC_KEY);
+    expect(screen.queryByLabelText('Fee source account')).not.toBeInTheDocument();
+    expect(screen.getByText(/network fee for this payment may be sponsored/)).toBeInTheDocument();
+  });
+
+  it('does not ask for fee sponsorship when the invoice has not opted in', async () => {
+    renderButton({ invoiceId: 'inv-plain' });
+
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+
+    await waitFor(() => expect(mockSendPayment).toHaveBeenCalled());
+    expect(mockSendPayment.mock.calls[0][5]).toBeUndefined();
+    expect(mockRequestFeeSponsorship).not.toHaveBeenCalled();
   });
 
   it('rejects an invalid fee source without sending anything', async () => {

@@ -21,6 +21,8 @@ export const en = {
   'sponsor.needsFee': "Fund enough XLM for the trustline transaction fee first.",
   'sponsor.selfFunded': "Your XLM reserve can cover a trustline. Open the {asset} trustline in your wallet, fund it, then pay.",
   'sponsor.invoiceOption': "Allow eligible payers to open a sponsored trustline, when available",
+  'sponsor.fee.invoiceOption': "Allow the payer's network fee to be sponsored, when available",
+  'sponsor.fee.notice': "The network fee for this payment may be sponsored. You still sign the payment in your wallet.",
   'session.signIn': 'Sign in with wallet',
   'session.signingIn': 'Signing in…',
   'session.required': 'Sign in with your wallet to manage your invoices. Freighter signs a one-time challenge; nothing is submitted to the network.',

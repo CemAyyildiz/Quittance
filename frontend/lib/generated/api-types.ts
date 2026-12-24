@@ -29,6 +29,7 @@ export type CreateInvoiceRequest = {
   expiresAt?: string;
   sellerPublicKey: string;
   memo?: string;
+  feeSponsorshipEnabled?: boolean;
   payees?: Array<{
     address: string;
     bps: number;
@@ -143,6 +144,8 @@ export type Invoice = {
   expiryExtended: boolean;
   /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
   sponsorshipEnabled?: boolean;
+  /** Present when this deployment can sponsor the network fee of this invoice's payment. */
+  feeSponsorshipEnabled?: boolean;
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
@@ -225,6 +228,8 @@ export type InvoiceBackupRecord = {
   expiryExtended: boolean;
   /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
   sponsorshipEnabled?: boolean;
+  /** Present when this deployment can sponsor the network fee of this invoice's payment. */
+  feeSponsorshipEnabled?: boolean;
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
@@ -1252,6 +1257,43 @@ export interface SimulatePaymentOperation {
   };
 }
 
+export type SponsorInvoiceFeeParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type SponsorInvoiceFeeBody = {
+  innerTransactionXdr: string;
+  payerAddress: string;
+};
+/** POST /api/invoices/{id}/sponsor-fee: Wrap the payer-signed invoice payment in a sponsor-paid fee bump */
+export type SponsorInvoiceFeeResponse = {
+  success: true;
+  data: {
+    signedXdr: string;
+    hash: string;
+  };
+};
+export interface SponsorInvoiceFeeOperation {
+  method: "post";
+  path: "/api/invoices/{id}/sponsor-fee";
+  params: SponsorInvoiceFeeParams;
+  body: SponsorInvoiceFeeBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        signedXdr: string;
+        hash: string;
+      };
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type SponsorTrustlineParams = {
   /** Invoice id. */
   id: string;
@@ -1588,6 +1630,7 @@ export interface Operations {
   refundInvoice: RefundInvoiceOperation;
   sendInvoice: SendInvoiceOperation;
   simulatePayment: SimulatePaymentOperation;
+  sponsorInvoiceFee: SponsorInvoiceFeeOperation;
   sponsorTrustline: SponsorTrustlineOperation;
   confirmSponsoredTrustline: ConfirmSponsoredTrustlineOperation;
   markUncollectible: MarkUncollectibleOperation;

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '7 days',
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
+  fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
   payees JSONB,
   metadata JSONB
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS invoices (
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (

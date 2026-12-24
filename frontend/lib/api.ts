@@ -239,6 +239,30 @@ export async function requestTrustlineSponsorship(invoiceId: string, payerAddres
   return response.data;
 }
 
+/**
+ * Ask the API to wrap the payer-signed invoice payment in a sponsor-paid fee
+ * bump (#1241). Resolves to undefined when sponsorship declines, so the caller
+ * submits the payment with payer-paid fees instead.
+ */
+export async function requestFeeSponsorship(
+  invoiceId: string,
+  innerTransactionXdr: string,
+  payerAddress: string,
+): Promise<string | undefined> {
+  if (USE_MOCK_API) return undefined;
+  try {
+    const response = await data<Api.SponsorInvoiceFeeResponse>(
+      api.post(
+        invoicePath(invoiceId, '/sponsor-fee'),
+        { innerTransactionXdr, payerAddress } satisfies Api.SponsorInvoiceFeeBody,
+      ),
+    );
+    return typeof response.data?.signedXdr === 'string' ? response.data.signedXdr : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Report the submitted sponsored trustline so the operator can track it. */
 export async function confirmTrustlineSponsorship(invoiceId: string, txHash: string) {
   return data<Api.ConfirmSponsoredTrustlineResponse>(

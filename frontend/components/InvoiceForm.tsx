@@ -164,6 +164,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [trustlineWarning, setTrustlineWarning] = useState<string | null>(null);
   const [serverWarning, setServerWarning] = useState<string | null>(null);
   const [acknowledgedWarning, setAcknowledgedWarning] = useState(false);
+  const [feeSponsorshipEnabled, setFeeSponsorshipEnabled] = useState(false);
   const [amountError, setAmountError] = useState('');
   const [emailError, setEmailError] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
@@ -523,6 +524,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         memo: memo || undefined,
         customerName: customerName.trim() || undefined,
         customerEmail: customerEmail.trim() || undefined,
+        ...(feeSponsorshipEnabled ? { feeSponsorshipEnabled: true } : {}),
         ...(acknowledgedWarning ? { acknowledgeNoTrustline: true } : {}),
       }, { idempotencyKey });
 
@@ -561,6 +563,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       setSellerName('');
       setMuxedAddress('');
       setMuxedAddressError('');
+      setFeeSponsorshipEnabled(false);
       setAmountError('');
       setEmailError('');
       setMuxedAddressError('');
@@ -678,6 +681,10 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             </label>
           </div>
         )}
+        <label className="flex items-center gap-2 text-sm mt-3">
+          <input type="checkbox" checked={feeSponsorshipEnabled} onChange={(event) => setFeeSponsorshipEnabled(event.target.checked)} />
+          {t('sponsor.fee.invoiceOption')}
+        </label>
       </div>
 
       <div>

@@ -207,6 +207,7 @@ const createInvoiceObjectSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }).optional(),
   sellerPublicKey: sellerAddressSchema,
   memo: memoByteLengthSchema.optional(),
+  feeSponsorshipEnabled: z.boolean().optional(),
   payees: z.array(
     z.object({
       address: stellarPublicKeySchema,
