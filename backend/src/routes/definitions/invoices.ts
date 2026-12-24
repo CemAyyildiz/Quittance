@@ -466,7 +466,47 @@ export const anchorInvoice = defineRoute({
   ],
   responses: {
     200: { description: 'Anchored invoice.', schema: success(Invoice) },
-    ...errors(400, 404, 409, 500),
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(400, 404, 409, 500, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const verifyAnchor = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/anchor/verify',
+  operationId: 'verifyAnchor',
+  summary: 'Recheck a recorded receipt anchor against Soroban RPC',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  params: invoiceIdParams,
+  responses: {
+    200: {
+      description: 'Recorded anchor verification result.',
+      schema: success(z.object({
+        verified: z.boolean(),
+        txHash: z.string(),
+        reason: z.string().optional(),
+      })),
+    },
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(404, 409, 503),
     ...sessionErrors(),
   },
 });

@@ -32,6 +32,7 @@ function mockInvoice(
 
 const MOCK_QR =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const mockAnchorHashes = new Map<string, string>();
 
 function notFound(): never {
   throw new Error('Invoice not found');
@@ -226,10 +227,25 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: { invoiceId: id, digest, contractId: null } };
   },
 
-  anchorProof: async (id, _payload) => {
+  anchorProof: async (id, payload) => {
     await delay(200);
-    // The real endpoint returns the anchored invoice (the mock returned {}).
-    return { success: true as const, data: mockInvoices.find((inv) => inv.id === id) ?? notFound() };
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice) return notFound();
+    mockAnchorHashes.set(id, payload.txHash);
+    return { success: true as const, data: invoice };
+  },
+
+  verifyAnchor: async (id: string, _sellerPublicKey: string) => {
+    await delay(200);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    const txHash = mockAnchorHashes.get(id);
+    if (!invoice || !txHash) {
+      throw new Error('Invoice has no recorded anchor');
+    }
+    return {
+      success: true as const,
+      data: { verified: true, txHash },
+    };
   },
 
   getPaymentInfo: async (id: string) => {
