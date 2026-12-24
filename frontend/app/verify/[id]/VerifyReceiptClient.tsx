@@ -387,7 +387,7 @@ function ReportView({ report }: { report: ReceiptVerificationReport }) {
               <h3 className="text-lg font-semibold text-gray-900">{t('verify.horizon.title')}</h3>
               <p className="text-xs text-gray-600">{t('verify.horizon.subtitle')}</p>
             </div>
-            {report.receipt.paymentTxHash && (
+            {report.receipt.paymentTxHash && report.configuredNetwork !== 'LOCAL' && (
               <a
                 href={explorerTxUrl(report.receipt.paymentTxHash, report.configuredNetwork)}
                 target="_blank"

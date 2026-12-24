@@ -35,11 +35,13 @@ export const DIGEST_HEX_LENGTH = 64;
 
 export const TESTNET_PASSPHRASE = Networks.TESTNET;
 export const PUBLIC_PASSPHRASE = Networks.PUBLIC;
+/** The Compose development chain (`next dev` only), as in `stellar.ts`. */
+export const LOCAL_PASSPHRASE = Networks.STANDALONE;
 
 const TX_HASH = /^[0-9a-fA-F]{64}$/;
 const utf8Encoder = new TextEncoder();
 
-export type StellarNetworkName = 'TESTNET' | 'PUBLIC';
+export type StellarNetworkName = 'TESTNET' | 'PUBLIC' | 'LOCAL';
 
 export interface CanonicalReceiptInput {
   id?: string | null;
@@ -73,15 +75,19 @@ export interface CanonicalDigestFields {
   invoiceId: string | null;
 }
 
-/** `TESTNET` / `PUBLIC` (case-insensitive) or undefined for anything else. */
+/** `TESTNET` / `PUBLIC` / `LOCAL` (case-insensitive) or undefined for anything else. */
 export function normalizeNetworkName(network?: string | null): StellarNetworkName | undefined {
   if (typeof network !== 'string') return undefined;
   const normalized = network.trim().toUpperCase();
-  return normalized === 'TESTNET' || normalized === 'PUBLIC' ? normalized : undefined;
+  return normalized === 'TESTNET' || normalized === 'PUBLIC' || normalized === 'LOCAL'
+    ? normalized
+    : undefined;
 }
 
 export function networkPassphraseFor(network: StellarNetworkName): string {
-  return network === 'PUBLIC' ? PUBLIC_PASSPHRASE : TESTNET_PASSPHRASE;
+  if (network === 'PUBLIC') return PUBLIC_PASSPHRASE;
+  if (network === 'LOCAL') return LOCAL_PASSPHRASE;
+  return TESTNET_PASSPHRASE;
 }
 
 /** The network this app is configured for (validated public config). */
