@@ -29,6 +29,7 @@ import {
   StatusHistoryEntry,
   errors,
   invoiceIdParams,
+  isoDateTime,
   success,
 } from './schemas';
 
@@ -655,6 +656,47 @@ export const verifyPayment = defineRoute({
       },
     },
     ...errors(404, 429, 500),
+  },
+});
+
+export const sponsorTrustline = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/sponsor-trustline',
+  operationId: 'sponsorTrustline',
+  summary: 'Get a reserve-sponsored trustline transaction for a payer',
+  description:
+    'Answers 404 unless a sponsor is configured. Returns a transaction, already signed by the sponsor, that opens the payer\'s trustline for the invoice asset with the reserve sponsored (begin sponsoring, change trust, end sponsoring). It does not pay the invoice. Per-payer and daily caps apply.',
+  tags: TAGS,
+  params: invoiceIdParams,
+  body: z.object({ payerAddress: stellarPublicKeySchema }).strict(),
+  responses: {
+    200: {
+      description: 'Sponsor-signed transaction for the payer to sign and submit.',
+      schema: success(z.object({
+        xdr: z.string(),
+        txHash: z.string(),
+        sponsor: z.string(),
+        expiresAt: isoDateTime,
+      })),
+    },
+    ...errors(400, 404, 409, 429, 503),
+  },
+});
+
+export const confirmSponsoredTrustline = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/sponsor-trustline/confirm',
+  operationId: 'confirmSponsoredTrustline',
+  summary: 'Record the ledger of a submitted sponsored trustline',
+  tags: TAGS,
+  params: invoiceIdParams,
+  body: z.object({ txHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+  responses: {
+    200: {
+      description: 'Sponsorship recorded.',
+      schema: success(z.object({ txHash: z.string(), ledger: z.number().int() })),
+    },
+    ...errors(400, 404, 409, 429, 503),
   },
 });
 

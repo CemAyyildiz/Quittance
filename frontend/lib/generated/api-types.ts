@@ -19,6 +19,7 @@ export type CreateInvoiceRequest = {
   }>;
   assetCode?: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   description?: string;
   customerName?: string;
   customerEmail?: string;
@@ -140,6 +141,8 @@ export type Invoice = {
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
+  /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
+  sponsorshipEnabled?: boolean;
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
@@ -220,6 +223,8 @@ export type InvoiceBackupRecord = {
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
+  /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
+  sponsorshipEnabled?: boolean;
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
@@ -1117,6 +1122,82 @@ export interface SimulatePaymentOperation {
   };
 }
 
+export type SponsorTrustlineParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type SponsorTrustlineBody = {
+  payerAddress: string;
+};
+/** POST /api/invoices/{id}/sponsor-trustline: Get a reserve-sponsored trustline transaction for a payer */
+export type SponsorTrustlineResponse = {
+  success: true;
+  data: {
+    xdr: string;
+    txHash: string;
+    sponsor: string;
+    expiresAt: string;
+  };
+};
+export interface SponsorTrustlineOperation {
+  method: "post";
+  path: "/api/invoices/{id}/sponsor-trustline";
+  params: SponsorTrustlineParams;
+  body: SponsorTrustlineBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        xdr: string;
+        txHash: string;
+        sponsor: string;
+        expiresAt: string;
+      };
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ConfirmSponsoredTrustlineParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type ConfirmSponsoredTrustlineBody = {
+  txHash: string;
+};
+/** POST /api/invoices/{id}/sponsor-trustline/confirm: Record the ledger of a submitted sponsored trustline */
+export type ConfirmSponsoredTrustlineResponse = {
+  success: true;
+  data: {
+    txHash: string;
+    ledger: number;
+  };
+};
+export interface ConfirmSponsoredTrustlineOperation {
+  method: "post";
+  path: "/api/invoices/{id}/sponsor-trustline/confirm";
+  params: ConfirmSponsoredTrustlineParams;
+  body: ConfirmSponsoredTrustlineBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        txHash: string;
+        ledger: number;
+      };
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type MarkUncollectibleParams = {
   /** Invoice id. */
   id: string;
@@ -1320,6 +1401,8 @@ export interface Operations {
   refundInvoice: RefundInvoiceOperation;
   sendInvoice: SendInvoiceOperation;
   simulatePayment: SimulatePaymentOperation;
+  sponsorTrustline: SponsorTrustlineOperation;
+  confirmSponsoredTrustline: ConfirmSponsoredTrustlineOperation;
   markUncollectible: MarkUncollectibleOperation;
   verifyPayment: VerifyPaymentOperation;
   getOpenApiDocument: GetOpenApiDocumentOperation;

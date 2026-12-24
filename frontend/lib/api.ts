@@ -230,3 +230,21 @@ export const healthCheck: HealthCheck = USE_MOCK_API
   : () => data(api.get('/health'));
 
 export default api;
+
+/** Ask the API for a sponsor-signed transaction that opens the payer's trustline (#1242). */
+export async function requestTrustlineSponsorship(invoiceId: string, payerAddress: string) {
+  const response = await data<Api.SponsorTrustlineResponse>(
+    api.post(invoicePath(invoiceId, '/sponsor-trustline'), { payerAddress } satisfies Api.SponsorTrustlineBody),
+  );
+  return response.data;
+}
+
+/** Report the submitted sponsored trustline so the operator can track it. */
+export async function confirmTrustlineSponsorship(invoiceId: string, txHash: string) {
+  return data<Api.ConfirmSponsoredTrustlineResponse>(
+    api.post(
+      invoicePath(invoiceId, '/sponsor-trustline/confirm'),
+      { txHash } satisfies Api.ConfirmSponsoredTrustlineBody,
+    ),
+  );
+}

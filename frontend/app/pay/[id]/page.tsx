@@ -1022,6 +1022,7 @@ export default function PaymentPage() {
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    sponsorshipEnabled={invoice.sponsorshipEnabled === true}
                     walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
                     disabled={verifying || countdownExpired || effectiveFlow.context.manualVerification}
