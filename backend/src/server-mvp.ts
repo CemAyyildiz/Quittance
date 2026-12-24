@@ -95,6 +95,9 @@ import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
+import { getSellerProfileHandler, putSellerProfileHandler } from './routes/seller-profile';
+import { readSellerProfile } from './storage/seller-profile-storage';
+import { applySellerProfile } from './utils/seller-profile';
 import {
   confirmSponsoredTrustline,
   issueSponsoredTrustline,
@@ -222,7 +225,7 @@ app.use('/api/auth', createSellerAuthRouter(authConfig));
 
 // Seller delegation (issue #1209): memberships of the session account, and
 // the owner's delegate list. Delegates cannot manage delegates.
-registerRoute(app, defs.seller.listSellerMemberships, sellerSessionOnly, async (req: Request, res: Response, next: NextFunction) => {
+registerRoute(app, defs.delegation.listSellerMemberships, sellerSessionOnly, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const account = req.sellerAccount as string;
     const delegated = await getSellerDelegateStore().listForDelegate(account);
@@ -244,7 +247,7 @@ const delegateDTO = (row: { delegateAccount: string; role: string; createdAt: Da
   createdAt: row.createdAt.toISOString(),
 });
 
-registerRoute(app, defs.seller.listSellerDelegates, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+registerRoute(app, defs.delegation.listSellerDelegates, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const rows = await getSellerDelegateStore().list(req.sellerAccount as string);
     res.json({ success: true, data: rows.map(delegateDTO) });
@@ -253,7 +256,7 @@ registerRoute(app, defs.seller.listSellerDelegates, sellerOnly, async (req: Requ
   }
 });
 
-registerRoute(app, defs.seller.putSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+registerRoute(app, defs.delegation.putSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const seller = req.sellerAccount as string;
     const account = req.body?.account;
@@ -279,7 +282,7 @@ registerRoute(app, defs.seller.putSellerDelegate, sellerOnly, async (req: Reques
   }
 });
 
-registerRoute(app, defs.seller.deleteSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+registerRoute(app, defs.delegation.deleteSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const account = req.params.account;
     if (!StrKey.isValidEd25519PublicKey(account)) {
@@ -442,7 +445,10 @@ registerRoute(app, defs.invoices.createInvoice, sellerOnly, sellerCreateRateLimi
       });
     }
 
-    const validatedData = createInvoiceSchema.parse(req.body);
+    // Saved seller settings fill in defaults (asset, expiry, name, muxed
+    // address) and limit the accepted assets. Looked up for the session seller.
+    const profile = await readSellerProfile(STELLAR_NETWORK, req.sellerAccount!);
+    const validatedData = createInvoiceSchema.parse(applySellerProfile(req.body ?? {}, profile));
 
     let invoice: any;
     let replayed = false;
@@ -681,6 +687,11 @@ registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Reques
     // Owner-only fields need the owner's session; anyone else gets the
     // public view the pay page shows.
     const isSeller = invoiceBelongsToSeller(invoice, req.sellerAccount);
+    // Older invoices without a stored seller name show the profile's name.
+    const profile = !invoice.sellerName
+      ? await readSellerProfile(STELLAR_NETWORK, invoice.sellerPublicKey).catch(() => undefined)
+      : undefined;
+    const shown = profile?.displayName ? { ...invoice, sellerName: profile.displayName } : invoice;
 
     // The email delivery summary is seller-only, like the contact fields.
     const emailDelivery = isSeller
@@ -689,7 +700,7 @@ registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Reques
     res.json({
       success: true,
       data: {
-        ...toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        ...toInvoiceDTO(shown, { includePrivateContacts: isSeller }),
         ...(emailDelivery ? { emailDelivery } : {}),
       },
     });
@@ -1166,6 +1177,10 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
 
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).
+// Seller settings and invoice defaults (issue #1269), for the session seller.
+registerRoute(app, defs.seller.getSellerProfile, sellerOnly, getSellerProfileHandler);
+registerRoute(app, defs.seller.updateSellerProfile, sellerOnly, putSellerProfileHandler);
+
 registerRoute(app, defs.recurring.listRecurringSubscriptions, sellerOnly, async (req: Request, res: Response) => {
   try {
     const data = await recurringIndexingService.listSellerSubscriptions(req.sellerAccount!);

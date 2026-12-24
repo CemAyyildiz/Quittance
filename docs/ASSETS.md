@@ -63,3 +63,19 @@ trustline is still sponsored by the listed account on Horizon before
 preparing a separate revoke-sponsorship operation. The payer must be able
 to carry its own reserve when sponsorship ends. Revocation is an explicit
 operator action.
+
+## Seller profiles
+
+Seller settings live in the `seller_profiles` table (`db/schema.sql`). For an
+existing database apply `db/migrations/20261222_seller_profiles.sql`. To
+import historical seller contact rows, set `quittance.stellar_network` to
+`TESTNET` or `PUBLIC` in the migration session. Without `DATABASE_URL`,
+profiles live in memory.
+
+Open Settings, connect the seller wallet and sign in with the same seller
+session the dashboard uses. Profile, Assets and Defaults are read and saved
+for the signed-in account only. Credit assets are validated against the
+configured network and identified by code and issuer. The create form
+imports the browser's remembered asset on the first signed-in visit with no
+profile. Profile changes apply to new invoices, and older invoices without a
+written seller name can display the current profile name.

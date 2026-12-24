@@ -1,93 +1,66 @@
 /**
- * Route definitions for /api/seller/* (seller delegation, issue #1209).
- * Handlers live in src/server-mvp.ts.
+ * Route definitions for /api/seller/* (seller settings, issue #1269).
+ * Handlers live in src/routes/seller-profile.ts and are registered in
+ * src/server-mvp.ts behind the seller session.
  */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';
-import { EXAMPLE_PAYER, EXAMPLE_SELLER, errors, success } from './schemas';
+import { sellerProfileSchema } from '../../utils/seller-profile';
+import { errors, success } from './schemas';
 
-const TAGS = ['Seller delegation'];
+const TAGS = ['Seller'];
 
-const session = {
+const sellerSession = {
   Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
+  'X-Acting-For': { description: 'Optional seller account (G...) to act for as its delegate. Reading needs any role; saving is owner only.' },
 };
 
-const Role = z.enum(['owner', 'manager', 'operator', 'viewer']).meta({ id: 'SellerRole' });
-const DelegateRole = z.enum(['manager', 'operator', 'viewer']).meta({ id: 'SellerDelegateRole' });
+const SellerAsset = z.object({ code: z.string(), issuer: z.string().optional() });
 
-const Delegate = z
+const SellerProfile = z
   .object({
-    account: z.string().meta({ description: 'Delegate wallet (G...).', example: EXAMPLE_PAYER }),
-    role: DelegateRole,
-    createdAt: z.string().meta({ description: 'ISO 8601 time the delegation was first granted.' }),
+    displayName: z.string(),
+    contactEmail: z.string().nullable(),
+    defaultAsset: SellerAsset,
+    defaultExpiryDays: z.number().int(),
+    acceptedAssets: z.array(SellerAsset),
+    receiptEmail: z.boolean(),
+    preferredMuxedAddress: z.string().nullable(),
   })
-  .meta({ id: 'SellerDelegate' });
+  .meta({ id: 'SellerProfile' });
 
-export const listSellerMemberships = defineRoute({
-  method: 'get',
-  path: '/api/seller/memberships',
-  operationId: 'listSellerMemberships',
-  summary: 'Sellers the session account can act for',
-  description: 'The session account itself (owner), then every seller that delegated a role to it. X-Acting-For is ignored.',
-  tags: TAGS,
-  headers: session,
-  responses: {
-    200: {
-      description: 'Memberships.',
-      schema: success(z.array(z.object({
-        sellerAccount: z.string().meta({ example: EXAMPLE_SELLER }),
-        role: Role,
-      }))),
-    },
-    ...errors(401, 503),
-  },
-});
+const SellerSettings = z
+  .object({
+    profile: SellerProfile,
+    hasProfile: z.boolean(),
+    assets: z.array(SellerAsset.extend({ hasTrustline: z.boolean() })),
+  })
+  .meta({ id: 'SellerSettings' });
 
-export const listSellerDelegates = defineRoute({
+export const getSellerProfile = defineRoute({
   method: 'get',
-  path: '/api/seller/delegates',
-  operationId: 'listSellerDelegates',
-  summary: "List the session seller's delegates",
-  description: 'Owner only: a delegate acting for the seller gets 403.',
+  path: '/api/seller/profile',
+  operationId: 'getSellerProfile',
+  summary: "The session seller's settings and invoice defaults",
   tags: TAGS,
-  headers: session,
+  headers: sellerSession,
   responses: {
-    200: { description: 'Delegates, oldest first.', schema: success(z.array(Delegate)) },
+    200: { description: 'Settings (defaults when none are saved).', schema: success(SellerSettings) },
     ...errors(401, 403, 503),
   },
 });
 
-export const putSellerDelegate = defineRoute({
-  method: 'post',
-  path: '/api/seller/delegates',
-  operationId: 'putSellerDelegate',
-  summary: 'Grant or change a delegate role',
-  description: 'Owner only. Granting again changes the role. A seller can have at most 50 delegates.',
+export const updateSellerProfile = defineRoute({
+  method: 'put',
+  path: '/api/seller/profile',
+  operationId: 'updateSellerProfile',
+  summary: "Save the session seller's settings and invoice defaults",
+  description: 'Credit asset issuers are checked on the configured Stellar network. New invoices use the saved defaults.',
   tags: TAGS,
-  headers: session,
-  body: z.object({
-    account: z.unknown().optional().meta({ description: 'Delegate wallet (G...).', example: EXAMPLE_PAYER }),
-    role: z.unknown().optional().meta({ description: 'viewer, operator or manager.' }),
-  }),
+  headers: sellerSession,
+  body: sellerProfileSchema,
   responses: {
-    201: { description: 'The delegation.', schema: success(Delegate) },
-    ...errors(400, 401, 403, 409, 503),
-  },
-});
-
-export const deleteSellerDelegate = defineRoute({
-  method: 'delete',
-  path: '/api/seller/delegates/:account',
-  operationId: 'deleteSellerDelegate',
-  summary: 'Revoke a delegate',
-  description: 'Owner only. Sessions the delegate already holds stay valid, but every call acting for the seller is refused from now on.',
-  tags: TAGS,
-  headers: session,
-  params: z.object({
-    account: z.string().min(1).meta({ description: 'Delegate wallet (G...).', example: EXAMPLE_PAYER }),
-  }),
-  responses: {
-    200: { description: 'Revoked.', schema: success(z.object({ account: z.string() })) },
-    ...errors(400, 401, 403, 404, 503),
+    200: { description: 'Saved settings.', schema: success(SellerSettings) },
+    ...errors(400, 401, 403, 503),
   },
 });

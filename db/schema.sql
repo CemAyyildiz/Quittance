@@ -194,3 +194,12 @@ CREATE TABLE IF NOT EXISTS email_preferences (
   notify_seller_on_paid BOOLEAN NOT NULL DEFAULT true,
   updated_at TIMESTAMPTZ NOT NULL
 );
+
+-- Seller settings and invoice defaults (issue #1269), per network and account.
+CREATE TABLE IF NOT EXISTS seller_profiles (
+  network TEXT NOT NULL,
+  wallet VARCHAR(56) NOT NULL,
+  settings JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (network, wallet)
+);

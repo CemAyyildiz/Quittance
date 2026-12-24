@@ -44,6 +44,8 @@ const ROUTE_ROLES: Record<string, DelegateRole> = {
   'GET /api/invoices/:id/proof-digest': 'viewer',
   'GET /api/invoices/:id/proof.pdf': 'viewer',
   'GET /api/recurring/subscriptions': 'viewer',
+  // Settings: delegates read them (invoice defaults); only the owner saves.
+  'GET /api/seller/profile': 'viewer',
   'POST /api/invoices': 'operator',
   'PATCH /api/invoices/:id': 'operator',
   'POST /api/invoices/:id/duplicate': 'operator',
