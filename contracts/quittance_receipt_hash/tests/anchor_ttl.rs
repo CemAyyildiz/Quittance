@@ -1,5 +1,7 @@
-//! Ledger-time manipulation: TTL extension and archival of anchors
-//! (issue #1277).
+//! Ledger-time manipulation: TTL extension and archival of anchors.
+//!
+//! Writes and `extend_anchor_ttl` extend the entry and the instance. Reads
+//! (`get_anchor`, `anchor_count`) never write and never extend TTL.
 //!
 //! Ledger sequence numbers are advanced directly; nothing here depends on
 //! wall-clock time.
@@ -45,21 +47,50 @@ fn read_above_threshold_leaves_ttl_alone() {
 }
 
 #[test]
-fn read_below_threshold_bumps_ttl_back_to_full() {
+fn read_below_threshold_does_not_extend_ttl() {
     let h = anchored(0, 0);
     advance(&h, TTL_EXTEND_TO - TTL_THRESHOLD + 1);
-    assert!(h.ttl(0, 0) < TTL_THRESHOLD);
+    let ttl = h.ttl(0, 0);
+    let instance_ttl = h.instance_ttl();
     let record = h.stored(0, 0);
+    assert!(ttl < TTL_THRESHOLD);
 
     assert!(h
         .client()
         .get_anchor(&h.sellers[0], &h.invoices[0])
         .is_some());
+    assert_eq!(h.client().anchor_count(&h.sellers[0]), 1);
+
+    // Read paths never write: neither the entry nor the instance is bumped.
+    assert_eq!(h.ttl(0, 0), ttl);
+    assert_eq!(h.instance_ttl(), instance_ttl);
+    assert_eq!(h.stored(0, 0), record);
+}
+
+#[test]
+fn extend_anchor_ttl_bumps_entry_and_instance_from_any_caller() {
+    let h = anchored(0, 0);
+    advance(&h, TTL_EXTEND_TO - TTL_THRESHOLD + 1);
+    assert!(h.ttl(0, 0) < TTL_THRESHOLD);
+
+    // No auth is needed: any caller can pay to keep the entry alive.
+    h.client().extend_anchor_ttl(&h.sellers[0], &h.invoices[0]);
 
     assert_eq!(h.ttl(0, 0), TTL_EXTEND_TO);
     assert!(h.instance_ttl() >= TTL_EXTEND_TO);
-    // The bump is the only side effect: the record itself is unchanged.
-    assert_eq!(h.stored(0, 0), record);
+}
+
+#[test]
+fn extend_anchor_ttl_on_a_missing_entry_returns_anchor_not_found() {
+    let h = anchored(0, 0);
+
+    assert_eq!(
+        h.client()
+            .try_extend_anchor_ttl(&h.sellers[1], &h.invoices[0])
+            .unwrap_err()
+            .unwrap(),
+        AnchorError::AnchorNotFound
+    );
 }
 
 #[test]
@@ -104,8 +135,9 @@ fn restored_ttl(h: &AnchorHarness) -> u32 {
 /// archived. Since Protocol 23 a transaction that touches an archived entry
 /// restores it automatically (simulation puts it in the footprint and the
 /// transaction pays the restore fee); soroban-sdk 25 testutils emulate this.
-/// The read therefore returns the original record, not `None`, and then bumps
-/// it back to the full TTL.
+/// The read therefore returns the original record, not `None`. Because reads
+/// perform no TTL extension, the restored entry stays at the network minimum
+/// until a write or `extend_anchor_ttl` extends it.
 #[test]
 fn reading_an_archived_anchor_restores_it_with_the_original_record() {
     let h = with_archived_anchor();
@@ -116,6 +148,11 @@ fn reading_an_archived_anchor_restores_it_with_the_original_record() {
         .expect("archived anchor is restored, not lost");
 
     assert_eq!(record.digest.to_array(), [0xab; DIGEST_LEN]);
+    assert_eq!(h.stored(0, 0).unwrap().seller, h.sellers[0]);
+    assert_eq!(h.ttl(0, 0), restored_ttl(&h));
+
+    // Anyone can still pay to extend the restored entry.
+    h.client().extend_anchor_ttl(&h.sellers[0], &h.invoices[0]);
     assert_eq!(h.ttl(0, 0), TTL_EXTEND_TO);
 }
 

@@ -16,6 +16,16 @@ export interface SorobanEventRecord {
 export interface GetEventsResponse {
   events: SorobanEventRecord[];
   latestLedger?: number;
+  /** Opaque pagination token for the next page, when the RPC returns one. */
+  cursor?: string;
+}
+
+export interface SorobanHealth {
+  status?: string;
+  latestLedger?: number;
+  /** Oldest ledger still inside the RPC retention window. */
+  oldestLedger?: number;
+  ledgerRetentionWindow?: number;
 }
 
 /**
@@ -32,10 +42,14 @@ export class SorobanRpcClient {
     contractIds?: string[];
     topics?: string[][];
     limit?: number;
+    cursor?: string;
+    signal?: AbortSignal;
   }): Promise<GetEventsResponse> {
     const filters: Record<string, unknown> = {};
     if (params.contractIds?.length) filters.contractIds = params.contractIds;
     if (params.topics?.length) filters.topics = params.topics;
+    const pagination: Record<string, unknown> = { limit: params.limit ?? 100 };
+    if (params.cursor) pagination.cursor = params.cursor;
 
     const response = await fetch(this.url, {
       method: 'POST',
@@ -47,9 +61,10 @@ export class SorobanRpcClient {
         params: {
           startLedger: params.startLedger,
           filters: Object.keys(filters).length ? [filters] : [],
-          pagination: { limit: params.limit ?? 100 },
+          pagination,
         },
       }),
+      ...(params.signal ? { signal: params.signal } : {}),
     });
 
     if (!response.ok) {
@@ -72,7 +87,38 @@ export class SorobanRpcClient {
       closedAt: event.closedAt,
     }));
 
-    return { events, latestLedger: result.latestLedger };
+    return {
+      events,
+      latestLedger: result.latestLedger,
+      cursor: result.cursor ?? result.pagination?.cursor,
+    };
+  }
+
+  /** `getHealth` reports the ledger retention window (`oldestLedger`). */
+  async getHealth(signal?: AbortSignal): Promise<SorobanHealth> {
+    const response = await fetch(this.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getHealth' }),
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok) {
+      throw new Error(`Soroban RPC getHealth failed with status ${response.status}`);
+    }
+    const payload = (await response.json()) as any;
+    if (payload.error) {
+      throw new Error(payload.error.message || 'Soroban RPC getHealth failed');
+    }
+    const result = payload.result ?? {};
+    return {
+      status: result.status,
+      latestLedger: typeof result.latestLedger === 'number' ? result.latestLedger : undefined,
+      oldestLedger: typeof result.oldestLedger === 'number' ? result.oldestLedger : undefined,
+      ledgerRetentionWindow:
+        typeof result.ledgerRetentionWindow === 'number'
+          ? result.ledgerRetentionWindow
+          : undefined,
+    };
   }
 }
 

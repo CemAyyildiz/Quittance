@@ -5,7 +5,12 @@ import { normalizeAssetCode } from '../utils/asset-helpers';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
-import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
+import type {
+  AnchorMismatchFinding,
+  Invoice,
+  StatusEvent,
+  StatusEventStatus,
+} from './memory-storage';
 
 export class PostgresStorage {
   constructor(private readonly db: Pick<typeof pool, 'query'> = pool) {}
@@ -79,6 +84,25 @@ export class PostgresStorage {
         $$;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS event_cursors (
+          contract_id TEXT PRIMARY KEY,
+          last_ledger BIGINT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS anchor_mismatch_findings (
+          id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          invoice_id TEXT NOT NULL,
+          seller_public_key TEXT NOT NULL,
+          claimed_digest VARCHAR(64) NOT NULL,
+          expected_digest VARCHAR(64),
+          tx_hash VARCHAR(64) NOT NULL,
+          ledger BIGINT NOT NULL,
+          contract_id TEXT NOT NULL,
+          detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (contract_id, tx_hash, invoice_id, claimed_digest)
+        );
+        CREATE INDEX IF NOT EXISTS idx_anchor_mismatch_findings_invoice
+          ON anchor_mismatch_findings(invoice_id, detected_at);
       `).then(() => undefined).catch((error) => {
         // Do not cache a failed setup: the next call tries again.
         this.schemaReady = null;
@@ -466,6 +490,77 @@ export class PostgresStorage {
     }
 
     return count;
+  }
+
+  async getEventCursor(contractId: string): Promise<number | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      'SELECT last_ledger FROM event_cursors WHERE contract_id = $1',
+      [contractId],
+    );
+    return result.rows[0] ? Number(result.rows[0].last_ledger) : undefined;
+  }
+
+  async setEventCursor(contractId: string, lastLedger: number): Promise<number> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `INSERT INTO event_cursors (contract_id, last_ledger, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (contract_id) DO UPDATE
+       SET last_ledger = GREATEST(event_cursors.last_ledger, EXCLUDED.last_ledger),
+           updated_at = NOW()
+       RETURNING last_ledger`,
+      [contractId, lastLedger],
+    );
+    return Number(result.rows[0].last_ledger);
+  }
+
+  async recordAnchorMismatch(finding: AnchorMismatchFinding): Promise<void> {
+    await this.ensureSchema();
+    await this.db.query(
+      `INSERT INTO anchor_mismatch_findings (
+        invoice_id, seller_public_key, claimed_digest, expected_digest,
+        tx_hash, ledger, contract_id, detected_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      ON CONFLICT (contract_id, tx_hash, invoice_id, claimed_digest) DO NOTHING`,
+      [
+        finding.invoiceId,
+        finding.sellerPublicKey,
+        finding.claimedDigest,
+        finding.expectedDigest ?? null,
+        finding.txHash,
+        finding.ledger,
+        finding.contractId,
+        finding.detectedAt,
+      ],
+    );
+  }
+
+  async getAnchorMismatchFindings(filter?: { invoiceId?: string }): Promise<AnchorMismatchFinding[]> {
+    await this.ensureSchema();
+    const result = filter?.invoiceId
+      ? await this.db.query(
+          `SELECT invoice_id, seller_public_key, claimed_digest, expected_digest,
+                  tx_hash, ledger, contract_id, detected_at
+           FROM anchor_mismatch_findings WHERE invoice_id = $1
+           ORDER BY detected_at, id`,
+          [filter.invoiceId],
+        )
+      : await this.db.query(
+          `SELECT invoice_id, seller_public_key, claimed_digest, expected_digest,
+                  tx_hash, ledger, contract_id, detected_at
+           FROM anchor_mismatch_findings ORDER BY detected_at, id`,
+        );
+    return result.rows.map((row) => ({
+      invoiceId: row.invoice_id,
+      sellerPublicKey: row.seller_public_key,
+      claimedDigest: row.claimed_digest,
+      expectedDigest: row.expected_digest ?? undefined,
+      txHash: row.tx_hash,
+      ledger: Number(row.ledger),
+      contractId: row.contract_id,
+      detectedAt: new Date(row.detected_at),
+    }));
   }
 
   // Map database row to Invoice interface

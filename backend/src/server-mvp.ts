@@ -24,7 +24,12 @@ import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
-import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
+import {
+  createContractEventIndexerJob,
+  createExpirySweepJob,
+  createPaymentMonitorJob,
+  createSessionSweepJob,
+} from './jobs/mvp-jobs';
 import { startServer } from './lifecycle/server-lifecycle';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService, {
@@ -78,6 +83,7 @@ import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
 import { SorobanRpcClient } from './services/soroban-rpc-client';
+import { ContractEventIndexer } from './services/contract-event-indexer';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
@@ -2125,12 +2131,18 @@ if (!config.testMode && config.nodeEnv !== 'test') {
   // The outbox worker sends queued email in the background.
   getEmailOutbox().start(config.email.workerIntervalMs);
 
+  const anchorIndexer = new ContractEventIndexer(new SorobanRpcClient(), {
+    contractId: config.anchorContractId,
+  });
+  const anchorIndexerJob = createContractEventIndexerJob(anchorIndexer);
+
   startServer(app, {
     port: PORT,
     jobs: [
       createExpirySweepJob(invoiceService),
       createPaymentMonitorJob(invoiceService, stellarService),
       createSessionSweepJob(getSessionStore),
+      ...(anchorIndexerJob ? [anchorIndexerJob] : []),
     ],
     onListening: (port) => {
       logger.info('Quittance backend (MVP mode) listening', {

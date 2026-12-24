@@ -20,10 +20,31 @@ import {
   SESSION_SWEEP_INTERVAL_MS,
   type SessionStore,
 } from '../storage/session-store';
+import {
+  CONTRACT_EVENT_INDEXER_INTERVAL_MS,
+  CONTRACT_EVENT_INDEXER_JOB,
+  type ContractEventIndexer,
+} from '../services/contract-event-indexer';
 
 export const EXPIRY_SWEEP_JOB = 'invoice-expiry-sweep';
 export const PAYMENT_MONITOR_JOB = 'mvp-payment-monitor';
 export const SESSION_SWEEP_JOB = 'seller-session-sweep';
+export { CONTRACT_EVENT_INDEXER_JOB };
+
+export function createContractEventIndexerJob(
+  indexer: Pick<ContractEventIndexer, 'enabled' | 'runOnce'>,
+  intervalMs: number = CONTRACT_EVENT_INDEXER_INTERVAL_MS,
+): JobDefinition | null {
+  // Disabled when no anchor contract id is configured.
+  if (!indexer.enabled) return null;
+  return {
+    name: CONTRACT_EVENT_INDEXER_JOB,
+    intervalMs,
+    timeoutMs: Math.max(intervalMs * 2, 30_000),
+    initialDelayMs: 0,
+    run: (signal) => indexer.runOnce(signal),
+  };
+}
 
 export function createExpirySweepJob(
   sweeper: ExpirySweeper,

@@ -16,3 +16,24 @@ ALTER TABLE invoices ADD CONSTRAINT invoices_status_check CHECK (
 );
 CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+
+-- Contract event indexer cursor and anchor mismatch findings (issue #1232).
+CREATE TABLE IF NOT EXISTS event_cursors (
+  contract_id TEXT PRIMARY KEY,
+  last_ledger BIGINT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS anchor_mismatch_findings (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  invoice_id TEXT NOT NULL,
+  seller_public_key TEXT NOT NULL,
+  claimed_digest VARCHAR(64) NOT NULL,
+  expected_digest VARCHAR(64),
+  tx_hash VARCHAR(64) NOT NULL,
+  ledger BIGINT NOT NULL,
+  contract_id TEXT NOT NULL,
+  detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (contract_id, tx_hash, invoice_id, claimed_digest)
+);
+CREATE INDEX IF NOT EXISTS idx_anchor_mismatch_findings_invoice
+  ON anchor_mismatch_findings(invoice_id, detected_at);
