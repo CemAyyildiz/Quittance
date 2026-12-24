@@ -6,6 +6,9 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import {
   sendPayment,
   checkWalletConnection,
+  checkAssetReadiness,
+  getTrustlineReserveRisk,
+  openSponsoredTrustline,
   requestWalletAccess,
   getWalletNetwork,
   getConfiguredNetwork,
@@ -21,7 +24,7 @@ import {
 } from '@/lib/stellar';
 import { toast } from 'sonner';
 import { Wallet, Loader2 } from 'lucide-react';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, requestFeeSponsorship, requestTrustlineSponsorship, confirmTrustlineSponsorship } from '@/lib/api';
 import { getAssetByCode } from '@/lib/assets';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
@@ -36,6 +39,8 @@ interface PaymentButtonProps {
   assetCode?: string;
   assetIssuer?: string;
   invoiceId?: string;
+  sponsorshipEnabled?: boolean;
+  /** The server can sponsor this invoice payment's network fee (#1241). */
   feeSponsorshipEnabled?: boolean;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
@@ -65,6 +70,7 @@ export default function PaymentButton({
   assetCode = 'XLM',
   assetIssuer,
   invoiceId,
+  sponsorshipEnabled = false,
   feeSponsorshipEnabled = false,
   expiresAt,
   walletAddress,
@@ -77,6 +83,9 @@ export default function PaymentButton({
   dispatchFlow: controlledDispatch,
   explorerBaseUrl = 'https://stellar.expert/explorer/public',
 }: PaymentButtonProps) {
+  const [offerSponsorship, setOfferSponsorship] = useState(false);
+  const [sponsoring, setSponsoring] = useState(false);
+  const [sponsoredTrustline, setSponsoredTrustline] = useState(false);
   // The pay flow is an explicit machine (#1271): once a hash is submitted,
   // no state re-enables building a second payment. The button starts
   // payable; the page owns loading/not-found for the invoice itself.
@@ -259,6 +268,23 @@ export default function PaymentButton({
         dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
+      // Without a trustline the payer cannot receive the invoice asset path; when
+      // this deployment sponsors reserves, offer that instead of failing on-chain.
+      if (sponsorshipEnabled && !selectedAsset && invoiceId && issuer && assetCode !== 'XLM') {
+        const payer = await getUserPublicKey();
+        if (payer && (await checkAssetReadiness(payer, assetCode, issuer, amount)) === 'no-trustline') {
+          const risk = await getTrustlineReserveRisk(payer);
+          dispatch({ type: 'BUILD_FAILED', message: 'Trustline required' });
+          if (risk === 'needs-sponsor') {
+            setOfferSponsorship(true);
+          } else if (risk === 'needs-fee') {
+            toast.error(t('sponsor.needsFee'), { id: PAY_TOAST_ID });
+          } else {
+            toast.error(t('sponsor.selfFunded', { asset: assetCode }), { id: PAY_TOAST_ID });
+          }
+          return;
+        }
+      }
       let quote = activeQuote;
       if (selectedAsset && !quote) throw new RequotePathPayment('The selected asset no longer has a quote. Refresh quotes.');
       if (quote && isQuoteStale(quote)) {
@@ -273,19 +299,21 @@ export default function PaymentButton({
       dispatch({ type: 'SIGNATURE_REQUESTED' });
       toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
-      const paymentOptions = {
-        ...(feeBumpEnabled ? { feeSource: feeSourceAccount } : {}),
-        ...(feeSponsorshipEnabled && !feeBumpEnabled && invoiceId ? { sponsorInvoiceId: invoiceId } : {}),
-      };
+      // A manual fee source wins; otherwise an opted-in invoice asks the server.
+      const sponsorInvoiceId = feeSponsorshipEnabled && !feeBumpEnabled ? invoiceId : undefined;
+      const paymentOptions = feeBumpEnabled
+        ? { feeSource: feeSourceAccount }
+        : sponsorInvoiceId
+          ? { sponsorFee: (innerXdr: string, payer: string) => requestFeeSponsorship(sponsorInvoiceId, innerXdr, payer) }
+          : undefined;
       const txHash = quote
         ? await sendPayment(destination, amount, memo, assetCode, issuer, {
             maxTime, ...paymentOptions,
             pathPayment: { quote, slippageBps },
           })
-        : maxTime !== undefined
+        : maxTime !== undefined && paymentOptions
           ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, paymentOptions)
-          : await sendPayment(destination, amount, memo, assetCode, issuer,
-              paymentOptions);
+          : await sendPayment(destination, amount, memo, assetCode, issuer, paymentOptions ?? maxTime);
       dispatch({ type: 'SUBMIT_STARTED' });
       dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
@@ -319,6 +347,31 @@ export default function PaymentButton({
           description: horizonStatus(error) || error.message || 'Try again',
         });
       }
+    }
+  };
+
+  const handleSponsorTrustline = async () => {
+    if (!invoiceId || !issuer || !sponsorshipEnabled || sponsoring) return;
+    setSponsoring(true);
+    try {
+      const network = await getWalletNetwork();
+      if (getNetworkMismatch(network, configuredNetwork)) throw new Error(t('sponsor.networkMismatch'));
+      const payer = await getUserPublicKey();
+      if (!payer) throw new Error(t('sponsor.connectFirst'));
+      const grant = await requestTrustlineSponsorship(invoiceId, payer);
+      const hash = await openSponsoredTrustline(grant, payer, assetCode, issuer);
+      setSponsoredTrustline(true);
+      setOfferSponsorship(false);
+      toast.success(t('sponsor.openedToast'));
+      try {
+        await confirmTrustlineSponsorship(invoiceId, hash);
+      } catch {
+        // The confirmed on-chain grant can be reconciled by hash later.
+      }
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || error.message || t('sponsor.failed'));
+    } finally {
+      setSponsoring(false);
     }
   };
 
@@ -363,6 +416,18 @@ export default function PaymentButton({
             least {amount} {assetCode}. Without it the payment cannot go through.
           </p>
         </div>
+      )}
+      {offerSponsorship && (
+        <div className="rounded-lg border border-gray-200 p-3 mb-4" role="status">
+          <p className="text-sm mb-2">{t('sponsor.offer', { asset: assetCode })}</p>
+          <button type="button" className="btn btn-outline w-full" onClick={handleSponsorTrustline}
+            disabled={sponsoring || loading || networkMismatch || disabled}>
+            {sponsoring ? t('sponsor.opening') : t('sponsor.open')}
+          </button>
+        </div>
+      )}
+      {sponsoredTrustline && (
+        <p role="status" className="text-sm text-green-700 mb-3">{t('sponsor.opened', { asset: assetCode })}</p>
       )}
       {(quotes.length > 0 || selectedAsset) && (
         <div className="mb-4 space-y-3 rounded-lg border border-gray-200 p-4">
@@ -429,9 +494,7 @@ export default function PaymentButton({
       )}
       <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
         {feeSponsorshipEnabled && (
-          <p className="mb-3 text-sm text-green-800">
-          {t('payment.feeSponsorshipNotice')}
-          </p>
+          <p className="mb-3 text-sm text-green-800">{t('sponsor.fee.notice')}</p>
         )}
         <label className="flex items-start gap-3 text-sm font-medium text-gray-900">
           <input
@@ -489,6 +552,7 @@ export default function PaymentButton({
         onClick={handlePayment}
         disabled={
           !canBuildPayment(flow) ||
+          sponsoring ||
           disabled ||
           networkMismatch ||
           (timeBounds !== undefined && !timeBounds.ok)

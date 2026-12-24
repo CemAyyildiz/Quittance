@@ -11,6 +11,8 @@ import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
 import { useWalletStore } from '@/lib/store';
+import { useSellerSession } from '@/lib/seller-session';
+import SellerSignIn from '@/components/SellerSignIn';
 import NetworkBadge from '@/components/NetworkBadge';
 import Link from 'next/link';
 import {
@@ -33,6 +35,11 @@ const STATUS_FILTERS = ['all', 'pending', 'paid', 'expired', 'cancelled', 'uncol
 
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();
+  // Seller routes need a signed-in wallet session (the backend rejects
+  // them without one); a rejected session is cleared and this turns false.
+  const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
+    connected ? publicKey : null,
+  );
   const [invoices, setInvoices] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -90,7 +97,7 @@ export default function DashboardPage() {
   }, [publicKey]);
 
   const loadPage = useCallback(async (cursor?: string, silent = false) => {
-    if (!publicKey) return;
+    if (!publicKey || !signedIn) return;
     const sellerPublicKey = publicKey;
     const requestId = ++loadRequestId.current;
     try {
@@ -138,12 +145,12 @@ export default function DashboardPage() {
         setLoading(false);
       }
     }
-  }, [assetCode, createdFrom, createdTo, filter, publicKey, searchQuery]);
+  }, [assetCode, createdFrom, createdTo, filter, publicKey, searchQuery, signedIn]);
 
   useEffect(() => {
     activeSeller.current = publicKey;
 
-    if (!connected || !publicKey) {
+    if (!connected || !publicKey || !signedIn) {
       loadRequestId.current += 1;
       setInvoices([]);
       setStats(null);
@@ -166,7 +173,7 @@ export default function DashboardPage() {
     setPageIndex(0);
     setNextCursor(undefined);
     loadPage(undefined);
-  }, [connected, publicKey, filter, loadPage]);
+  }, [connected, publicKey, signedIn, filter, loadPage]);
 
   // Live updates for every invoice of this seller. A change reloads the page
   // being viewed (and the stats) once, coalescing bursts such as an expiry
@@ -190,8 +197,8 @@ export default function DashboardPage() {
   );
 
   useInvoiceEvents({
-    url: sellerEventsUrl(publicKey),
-    enabled: connected && Boolean(publicKey),
+    url: signedIn ? sellerEventsUrl(publicKey) : null,
+    enabled: connected && Boolean(publicKey) && signedIn,
     // Also on (re)connect: anything that changed while disconnected is caught.
     onSnapshot: scheduleRefresh,
     onEvent: scheduleRefresh,
@@ -403,6 +410,12 @@ export default function DashboardPage() {
               <WalletConnect />
             </div>
           </div>
+        ) : !signedIn ? (
+          <SellerSignIn
+            onSignIn={() => void signIn()}
+            signingIn={signingIn}
+            failed={signInFailed}
+          />
         ) : (
           <>
         {connected && publicKey && (

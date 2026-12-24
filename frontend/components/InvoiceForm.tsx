@@ -140,6 +140,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     { label: '', quantity: '1', unitPrice: '' },
   ]);
   const [assetCode, setAssetCode] = useState('XLM');
+  const [sponsorshipEnabled, setSponsorshipEnabled] = useState(false);
   const [description, setDescription] = useState('');
   const [memo, setMemo] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -444,6 +445,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         lineItems: submittedLineItems,
         assetCode: assetCode,
         assetIssuer: chosenAsset.issuer,
+        ...(chosenAsset.issuer && sponsorshipEnabled ? { sponsorshipEnabled: true } : {}),
         expiresInDays: 7,
         ...(expiryMs !== undefined && expiryValue
           ? { expiresAt: new Date(expiryMs).toISOString() }
@@ -575,6 +577,12 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
           </p>
         )}
         {selectedAsset?.issuer && (
+          <label className="flex items-center gap-2 text-sm mt-3">
+            <input type="checkbox" checked={sponsorshipEnabled} onChange={(event) => setSponsorshipEnabled(event.target.checked)} />
+            {t('sponsor.invoiceOption')}
+          </label>
+        )}
+        {selectedAsset?.issuer && (
           <div className="text-xs text-gray-500 mt-2 break-all">
             <p>
               {t('invoiceForm.trustlineNote', { code: selectedAsset.code, issuer: selectedAsset.issuer })}
@@ -602,14 +610,9 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             </label>
           </div>
         )}
-        <label className="mt-4 flex items-start gap-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            checked={feeSponsorshipEnabled}
-            onChange={(event) => setFeeSponsorshipEnabled(event.target.checked)}
-            aria-label={t('invoiceForm.feeSponsorshipLabel')}
-          />
-          <span>{t('invoiceForm.feeSponsorshipDescription')}</span>
+        <label className="flex items-center gap-2 text-sm mt-3">
+          <input type="checkbox" checked={feeSponsorshipEnabled} onChange={(event) => setFeeSponsorshipEnabled(event.target.checked)} />
+          {t('sponsor.fee.invoiceOption')}
         </label>
       </div>
 

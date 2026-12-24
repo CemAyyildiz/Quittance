@@ -53,7 +53,7 @@ describe('InvoiceForm remembered asset', () => {
     render(<InvoiceForm userWallet="GABC1234567890" />);
 
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
-    fireEvent.click(screen.getByLabelText("Allow the service to sponsor this invoice's network fee"));
+    fireEvent.click(screen.getByLabelText("Allow the payer's network fee to be sponsored, when available"));
     fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
 
     await waitFor(() => {

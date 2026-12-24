@@ -118,6 +118,8 @@ class InvoiceMemoryService {
       assetCode,
       // Native XLM has no issuer; never persist one even if a caller sends it.
       assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer,
+      sponsorshipEnabled: assetCode !== NATIVE_ASSET_CODE && input.sponsorshipEnabled === true,
+      ...(input.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo,
       description: input.description,
       customerName: input.customerName,

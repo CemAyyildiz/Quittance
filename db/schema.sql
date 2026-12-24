@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount DECIMAL(20, 7) NOT NULL,
   asset_code VARCHAR(12) DEFAULT 'XLM',
   asset_issuer VARCHAR(56),
+  sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   memo TEXT NOT NULL,
   description TEXT,
   customer_name VARCHAR(255),
@@ -44,21 +45,8 @@ CREATE TABLE IF NOT EXISTS invoices (
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
-
-CREATE TABLE IF NOT EXISTS fee_sponsor_usage (
-  invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
-  inner_hash VARCHAR(64) NOT NULL,
-  client_hash VARCHAR(64) NOT NULL,
-  usage_day DATE NOT NULL,
-  fee_stroops BIGINT NOT NULL DEFAULT 0,
-  status TEXT NOT NULL,
-  signed_xdr TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (invoice_id, inner_hash)
-);
-CREATE INDEX IF NOT EXISTS idx_fee_sponsor_daily_client
-  ON fee_sponsor_usage (usage_day, client_hash);
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (
@@ -104,6 +92,7 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
 CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 

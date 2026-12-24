@@ -14,6 +14,8 @@ vi.mock('@stellar/freighter-api', () => ({
 
 import {
   formatStellarAmount,
+  verifySponsoredTrustlineEnvelope,
+  NETWORK_PASSPHRASE,
   isValidPublicKey,
   checkWalletConnection,
   requestWalletAccess,
@@ -21,7 +23,6 @@ import {
   buildPaymentTransaction,
   buildPathPaymentTransaction,
   buildFeeBumpPaymentTransaction,
-  requestSponsoredFeeBump,
   getWalletNetwork,
   getConfiguredNetwork,
   getNetworkMismatch,
@@ -365,36 +366,27 @@ it('builds one strict-receive operation with exact delivery, bounded spend and i
   expect(tx.timeBounds?.maxTime).toBe(String(maxTime));
 });
 
-describe('server-sponsored fee bump request', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it('returns the sponsor-signed envelope for a successful request', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ success: true, data: { signedXdr: 'fee-bump-xdr' } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+describe('sponsored trustline envelope validation', () => {
+  it('accepts the exact signed three-operation envelope and rejects a different asset or hash', () => {
+    const payer = StellarSdk.Keypair.random();
+    const sponsor = StellarSdk.Keypair.random();
+    const issuer = StellarSdk.Keypair.random().publicKey();
+    const tx = new StellarSdk.TransactionBuilder(new StellarSdk.Account(payer.publicKey(), '10'), {
+      fee: StellarSdk.BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(StellarSdk.Operation.beginSponsoringFutureReserves({
+        source: sponsor.publicKey(), sponsoredId: payer.publicKey(),
+      }))
+      .addOperation(StellarSdk.Operation.changeTrust({ asset: new StellarSdk.Asset('USDC', issuer) }))
+      .addOperation(StellarSdk.Operation.endSponsoringFutureReserves({}))
+      .setTimeout(120)
+      .build();
+    tx.sign(sponsor);
+    const verify = (hash: string, code = 'USDC') => verifySponsoredTrustlineEnvelope(
+      tx.toXDR(), hash, sponsor.publicKey(), payer.publicKey(), code, issuer,
     );
-    vi.stubGlobal('fetch', fetchMock);
-
-    await expect(requestSponsoredFeeBump('invoice/1', 'inner-xdr', VALID_KEY)).resolves.toBe('fee-bump-xdr');
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/invoices/invoice%2F1/sponsor-fee'),
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ innerTransactionXdr: 'inner-xdr', clientPublicKey: VALID_KEY }),
-      }),
-    );
-  });
-
-  it('returns no envelope when sponsorship declines so the signed inner payment can submit normally', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 503 })));
-
-    await expect(requestSponsoredFeeBump('invoice-1', 'inner-xdr', VALID_KEY)).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalled();
+    expect(verify(tx.hash().toString('hex')).transaction.source).toBe(payer.publicKey());
+    expect(() => verify(tx.hash().toString('hex'), 'EURC')).toThrow(/match this trustline/);
+    expect(() => verify('a'.repeat(64))).toThrow(/Invalid sponsorship envelope/);
   });
 });

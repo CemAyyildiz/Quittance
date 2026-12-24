@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { recurringApi } from '@/lib/api';
 import { useWalletStore } from '@/lib/store';
 import WalletConnect from '@/components/WalletConnect';
+import SellerSignIn from '@/components/SellerSignIn';
+import { useSellerSession } from '@/lib/seller-session';
 import { t } from '@/lib/i18n/format';
 
 interface RecurringCharge {
@@ -29,12 +31,15 @@ interface RecurringSubscription {
 
 export default function RecurringPage() {
   const { publicKey, connected } = useWalletStore();
+  const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
+    connected ? publicKey : null,
+  );
   const [subscriptions, setSubscriptions] = useState<RecurringSubscription[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
 
   const load = useCallback(async () => {
-    if (!publicKey) return;
+    if (!publicKey || !signedIn) return;
     setLoading(true);
     setError(false);
     try {
@@ -46,15 +51,15 @@ export default function RecurringPage() {
     } finally {
       setLoading(false);
     }
-  }, [publicKey]);
+  }, [publicKey, signedIn]);
 
   useEffect(() => {
-    if (!connected || !publicKey) {
+    if (!connected || !publicKey || !signedIn) {
       setSubscriptions([]);
       return;
     }
     void load();
-  }, [connected, publicKey, load]);
+  }, [connected, publicKey, signedIn, load]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -80,6 +85,12 @@ export default function RecurringPage() {
               <WalletConnect />
             </div>
           </div>
+        ) : !signedIn ? (
+          <SellerSignIn
+            onSignIn={() => void signIn()}
+            signingIn={signingIn}
+            failed={signInFailed}
+          />
         ) : loading ? (
           <div className="card py-10 text-center text-gray-600" role="status">
             {t('recurring.loading')}

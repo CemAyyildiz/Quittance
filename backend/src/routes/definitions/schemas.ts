@@ -75,10 +75,15 @@ export const Invoice = z
     expiresAt: isoDateTime,
     originalExpiresAt: isoDateTime,
     expiryExtended: z.boolean(),
+    sponsorshipEnabled: z.boolean().optional().meta({
+      description: 'Present when this deployment can sponsor the payer\'s trustline reserve for this invoice.',
+    }),
+    feeSponsorshipEnabled: z.boolean().optional().meta({
+      description: 'Present when this deployment can sponsor the network fee of this invoice\'s payment.',
+    }),
     payments: z.array(InvoicePayment),
     receivedAmount: z.string(),
     remainingAmount: z.string(),
-    feeSponsorshipEnabled: z.boolean(),
     proofDigest: z.string().optional().meta({ description: 'Hex SHA-256 of proofCanonical; only set when the invoice is paid.' }),
     proofCanonical: z.string().optional().meta({ description: 'Canonical proof string; only set when the invoice is paid.' }),
   })

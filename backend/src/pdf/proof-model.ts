@@ -178,7 +178,7 @@ export function buildProofModel(invoice: Invoice, options: ProofModelOptions): P
       paidAt: iso(payment.paidAt) ?? '',
     })),
     digest: { scheme: RECEIPT_DOMAIN, hex: digestHex },
-    verifyUrl: `${base}/pay/${encodeURIComponent(invoice.id)}`,
+    verifyUrl: `${base}/verify/${encodeURIComponent(invoice.id)}`,
     explorerUrl: explorerTxUrl(network, paymentTxHash)!,
     createdAt: paidAt,
     modifiedAt: refundedAt && refundedAt > paidAt ? refundedAt : paidAt,

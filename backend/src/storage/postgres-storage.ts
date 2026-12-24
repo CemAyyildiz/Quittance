@@ -14,6 +14,7 @@ export class PostgresStorage {
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
       this.schemaReady = this.db.query(`
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
         DO $$
         BEGIN
           IF EXISTS (
@@ -99,8 +100,9 @@ export class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended, payees, fee_sponsorship_enabled
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        status, created_at, expires_at, original_expires_at, expiry_extended, payees,
+        sponsorship_enabled, fee_sponsorship_enabled
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
       RETURNING *`,
       [
         id,
@@ -120,7 +122,8 @@ export class PostgresStorage {
         originalExpiresAt,
         data.expiryExtended ?? false,
         data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
-        data.feeSponsorshipEnabled ?? false,
+        data.sponsorshipEnabled === true,
+        data.feeSponsorshipEnabled === true,
       ]
     );
 
@@ -142,14 +145,11 @@ export class PostgresStorage {
       refund_tx_hash: 'refundTxHash', refunded_at: 'refundedAt', refund_ledger: 'refundLedger',
       expires_at: 'expiresAt', original_expires_at: 'originalExpiresAt', expiry_extended: 'expiryExtended',
       anchoring_tx_hash: 'anchoringTxHash', payments: 'payments', received_amount: 'receivedAmount',
-      fee_sponsorship_enabled: 'feeSponsorshipEnabled',
     } as const;
     const columns = [...Object.keys(fields), 'metadata'];
     const rows = invoices.map(invoice => ({
       ...Object.fromEntries(Object.entries(fields).map(([column, field]) => {
-        const value = field === 'feeSponsorshipEnabled'
-          ? invoice.feeSponsorshipEnabled ?? false
-          : invoice[field];
+        const value = invoice[field];
         // Match pg's Date parameter serialization for the legacy TIMESTAMP columns.
         const localTimestamp = value instanceof Date
           ? new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
@@ -493,11 +493,12 @@ export class PostgresStorage {
       expiresAt: new Date(row.expires_at),
       originalExpiresAt: row.original_expires_at ? new Date(row.original_expires_at) : new Date(row.expires_at),
       expiryExtended: Boolean(row.expiry_extended),
+      ...(row.sponsorship_enabled ? { sponsorshipEnabled: true } : {}),
       payments: Array.isArray(row.payments)
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],
       receivedAmount: String(row.received_amount ?? '0'),
-      feeSponsorshipEnabled: Boolean(row.fee_sponsorship_enabled),
+      ...(row.fee_sponsorship_enabled ? { feeSponsorshipEnabled: true } : {}),
       ...(Array.isArray(row.payees) && row.payees.length > 0 ? { payees: row.payees } : {}),
     };
   }

@@ -10,6 +10,7 @@
 import * as path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { StrKey } from '@stellar/stellar-sdk';
 import logger from '../utils/log';
 
 // Load .env once, from the backend directory, without overriding real env.
@@ -33,7 +34,7 @@ export const CONFIG_KEYS = [
   'FEE_SPONSOR_MAX_FEE_STROOPS',
   'FEE_SPONSOR_DAILY_BUDGET_STROOPS',
   'FEE_SPONSOR_MAX_INVOICE_ATTEMPTS',
-  'FEE_SPONSOR_MAX_CLIENT_DAILY',
+  'FEE_SPONSOR_MAX_PAYER_DAILY',
   'RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
@@ -46,6 +47,8 @@ export const CONFIG_KEYS = [
   'AUTH_TOKEN_SECRET',
   'AUTH_HOME_DOMAIN',
   'AUTH_TOKEN_LIFETIME_SECONDS',
+  'SPONSORED_TRUSTLINE_SEED',
+  'SPONSORED_TRUSTLINE_SELLERS',
   'IDEMPOTENCY_MAX_KEYS',
   'SMTP_HOST',
   'SMTP_PORT',
@@ -130,6 +133,10 @@ export interface AppConfig {
   readonly frontendUrl: string;
   readonly frontendOrigins: readonly string[];
   readonly databaseUrl: string | undefined;
+  /** Sponsor signing seed for payer trustlines; unset disables sponsorship. */
+  readonly sponsoredTrustlineSeed: string | undefined;
+  /** Seller accounts whose invoices may offer sponsored trustlines. */
+  readonly sponsoredTrustlineSellers: readonly string[];
   readonly databaseSslCa: string | undefined;
   readonly redisHost: string;
   readonly redisPort: number;
@@ -139,12 +146,18 @@ export interface AppConfig {
   readonly sellerPublicKey: string;
   readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
+  /** Signing seed of the fee-bump sponsor account; unset disables fee sponsorship. */
   readonly feeSponsorSecretKey: string | undefined;
+  /** Seller accounts whose invoices may have their network fee sponsored. */
   readonly feeSponsorSellerAllowlist: readonly string[];
+  /** Highest per-operation fee the sponsor pays, in stroops. */
   readonly feeSponsorMaxFeeStroops: number;
+  /** Total sponsored fees per UTC day, in stroops. */
   readonly feeSponsorDailyBudgetStroops: number;
+  /** Sponsored envelopes per invoice. */
   readonly feeSponsorMaxInvoiceAttempts: number;
-  readonly feeSponsorMaxClientDaily: number;
+  /** Sponsored envelopes per payer account per UTC day. */
+  readonly feeSponsorMaxPayerDaily: number;
   readonly rateLimitEnabled: boolean;
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
@@ -251,10 +264,10 @@ const rawSchema = z.object({
   ALLOW_SIMULATE: booleanFlag(false),
   FEE_SPONSOR_SECRET_KEY: optionalString,
   FEE_SPONSOR_SELLER_ALLOWLIST: optionalString,
-  FEE_SPONSOR_MAX_FEE_STROOPS: integerValue(100_000),
+  FEE_SPONSOR_MAX_FEE_STROOPS: integerValue(10_000, 100, 10_000_000),
   FEE_SPONSOR_DAILY_BUDGET_STROOPS: integerValue(5_000_000),
-  FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(10),
-  FEE_SPONSOR_MAX_CLIENT_DAILY: integerValue(10),
+  FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(3, 1, 100),
+  FEE_SPONSOR_MAX_PAYER_DAILY: integerValue(5, 1, 1_000),
   RATE_LIMIT_ENABLED: booleanFlag(false),
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
@@ -268,6 +281,10 @@ const rawSchema = z.object({
   AUTH_TOKEN_SECRET: optionalString,
   AUTH_HOME_DOMAIN: optionalString,
   AUTH_TOKEN_LIFETIME_SECONDS: optionalString,
+  // Reserve-sponsored payer trustlines (#1242): a dedicated sponsor seed and a
+  // comma-separated allowlist of seller accounts. Requires DATABASE_URL.
+  SPONSORED_TRUSTLINE_SEED: optionalString,
+  SPONSORED_TRUSTLINE_SELLERS: optionalString,
   IDEMPOTENCY_MAX_KEYS: integerValue(50_000, 1),
   SMTP_HOST: optionalString,
   SMTP_PORT: integerValue(587, 1, 65535).optional(),
@@ -378,6 +395,19 @@ export function loadConfig(
     }
   }
 
+  // The fee sponsor seed must decode; errors name the variable, not the value.
+  if (data.FEE_SPONSOR_SECRET_KEY !== undefined &&
+      !StrKey.isValidEd25519SecretSeed(data.FEE_SPONSOR_SECRET_KEY)) {
+    issues.push({ variable: 'FEE_SPONSOR_SECRET_KEY', message: 'must be a valid Stellar secret seed' });
+  }
+  const feeSponsorSellers = (data.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
+    .split(',')
+    .map((key) => key.trim())
+    .filter(Boolean);
+  if (feeSponsorSellers.some((key) => !StrKey.isValidEd25519PublicKey(key))) {
+    issues.push({ variable: 'FEE_SPONSOR_SELLER_ALLOWLIST', message: 'must list Stellar public keys' });
+  }
+
   const origins = data.FRONTEND_URL.split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
@@ -405,6 +435,20 @@ export function loadConfig(
       if (isLoopbackHost(parsedOrigin.hostname)) {
         issues.push({ variable: 'FRONTEND_URL', message: 'must not point to a loopback host in production' });
       }
+    }
+  }
+
+  // TESTNET, PUBLIC, or LOCAL (the Compose development chain). Unknown values
+  // stay visible to health reporting in development but stop production.
+  const requestedNetwork = data.STELLAR_NETWORK.trim().toUpperCase();
+  if (data.NODE_ENV === 'production') {
+    if (!['TESTNET', 'PUBLIC', 'LOCAL'].includes(requestedNetwork)) {
+      issues.push({ variable: 'STELLAR_NETWORK', message: 'must be TESTNET, PUBLIC or LOCAL' });
+    } else if (requestedNetwork === 'LOCAL') {
+      issues.push({ variable: 'STELLAR_NETWORK', message: 'LOCAL requires a development server' });
+    }
+    if (data.STELLAR_HORIZON_URL && !data.STELLAR_HORIZON_URL.startsWith('https://')) {
+      issues.push({ variable: 'STELLAR_HORIZON_URL', message: 'must use HTTPS in production' });
     }
   }
 
@@ -439,7 +483,9 @@ export function loadConfig(
     data.STELLAR_HORIZON_URL ??
     (stellarNetwork === 'PUBLIC'
       ? 'https://horizon.stellar.org'
-      : 'https://horizon-testnet.stellar.org');
+      : stellarNetwork === 'LOCAL'
+        ? 'http://localhost:8000'
+        : 'https://horizon-testnet.stellar.org');
 
   const smtp: SmtpConfig | null =
     smtpPresent.length === REQUIRED_SMTP_KEYS.length
@@ -476,6 +522,11 @@ export function loadConfig(
     frontendUrl,
     frontendOrigins: Object.freeze([...origins]),
     databaseUrl: data.DATABASE_URL,
+    sponsoredTrustlineSeed: data.SPONSORED_TRUSTLINE_SEED,
+    sponsoredTrustlineSellers: (data.SPONSORED_TRUSTLINE_SELLERS ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean),
     databaseSslCa: data.DATABASE_SSL_CA,
     redisHost: data.REDIS_HOST,
     redisPort: data.REDIS_PORT,
@@ -486,16 +537,11 @@ export function loadConfig(
     sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,
     feeSponsorSecretKey: data.FEE_SPONSOR_SECRET_KEY,
-    feeSponsorSellerAllowlist: Object.freeze(
-      (data.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
-        .split(',')
-        .map((key) => key.trim())
-        .filter(Boolean),
-    ),
+    feeSponsorSellerAllowlist: Object.freeze(feeSponsorSellers),
     feeSponsorMaxFeeStroops: data.FEE_SPONSOR_MAX_FEE_STROOPS,
     feeSponsorDailyBudgetStroops: data.FEE_SPONSOR_DAILY_BUDGET_STROOPS,
     feeSponsorMaxInvoiceAttempts: data.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS,
-    feeSponsorMaxClientDaily: data.FEE_SPONSOR_MAX_CLIENT_DAILY,
+    feeSponsorMaxPayerDaily: data.FEE_SPONSOR_MAX_PAYER_DAILY,
     rateLimitEnabled: data.RATE_LIMIT_ENABLED,
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,

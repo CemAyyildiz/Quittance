@@ -35,7 +35,6 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         expiresAt,
         originalExpiresAt: expiresAt,
         expiryExtended: false,
-        feeSponsorshipEnabled: false,
         payments: [],
         receivedAmount: '0',
       });
@@ -91,7 +90,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       const invoice: Invoice = {
         ...input, id: randomUUID(), status: 'REFUNDED', createdAt: paidAt,
         expiresAt, originalExpiresAt: expiresAt, expiryExtended: false,
-        payments: [], receivedAmount: '0', feeSponsorshipEnabled: false, sellerName: 'Example shop',
+        payments: [], receivedAmount: '0', sellerName: 'Example shop',
         lineItems: [{ label: 'Service', quantity: 1, unitPrice: input.amount }],
         paymentTxHash: 'imported-payment', refundTxHash: 'imported-refund',
         refundedAt: paidAt, refundLedger: 123,

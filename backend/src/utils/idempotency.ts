@@ -57,7 +57,8 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();
-  const base = `${stroops}|${assetCode}|${assetIssuer}|${payload.feeSponsorshipEnabled === true ? 'sponsored' : 'unsponsored'}`;
+  const sponsored = payload.feeSponsorshipEnabled === true ? '|fee-sponsored' : '';
+  const base = `${stroops}|${assetCode}|${assetIssuer}${sponsored}`;
   if (!payload.payees || payload.payees.length === 0) return base;
   const payees = payload.payees
     .map((payee) => `${payee.address}:${payee.bps}`)

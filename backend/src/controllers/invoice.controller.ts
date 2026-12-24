@@ -64,14 +64,11 @@ class InvoiceController {
         });
       }
 
-      const sellerPublicKey = req.query.sellerPublicKey;
-      const isSeller =
-        typeof sellerPublicKey === 'string' &&
-        sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
-
+      // The legacy server has no seller sign-in, so it only serves the
+      // public view; owner-only fields need the MVP server's seller session.
       res.json({
         success: true,
-        data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        data: toInvoiceDTO(invoice, { includePrivateContacts: false }),
       });
     } catch (error: any) {
       res.status(500).json({
@@ -91,15 +88,10 @@ class InvoiceController {
         parseInt(limit as string),
         parseInt(offset as string)
       );
-      const requestedSellerPublicKey = req.query.sellerPublicKey;
-      const includePrivateContacts =
-        typeof requestedSellerPublicKey === 'string' &&
-        requestedSellerPublicKey.toLowerCase() === SELLER_PUBLIC_KEY.toLowerCase();
-
       res.json({
         success: true,
         data: invoices.map((invoice) =>
-          toInvoiceDTO(invoice, { includePrivateContacts }),
+          toInvoiceDTO(invoice, { includePrivateContacts: false }),
         ),
         pagination: {
           limit: parseInt(limit as string),

@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'http';
 
@@ -46,7 +47,8 @@ describe('MVP invoice CSV export', () => {
     seedInvoice('OTHER-SELLER', OTHER_SELLER);
 
     const response = await fetch(
-      `${baseUrl}/api/invoices/export.csv?sellerPublicKey=${SELLER}&status=all`,
+      `${baseUrl}/api/invoices/export.csv?status=all&sellerPublicKey=${OTHER_SELLER}`,
+      { headers: sellerHeaders(SELLER) },
     );
     const csv = (await response.text()).replace(/^\uFEFF/, '');
 
@@ -62,7 +64,8 @@ describe('MVP invoice CSV export', () => {
     seedInvoice('PENDING-CSV');
 
     const response = await fetch(
-      `${baseUrl}/api/invoices/export.csv?sellerPublicKey=${SELLER}`,
+      `${baseUrl}/api/invoices/export.csv`,
+      { headers: sellerHeaders(SELLER) },
     );
     const csv = (await response.text()).replace(/^\uFEFF/, '');
 
@@ -71,7 +74,8 @@ describe('MVP invoice CSV export', () => {
     expect(csv).not.toContain('PENDING-CSV');
 
     const emptyResponse = await fetch(
-      `${baseUrl}/api/invoices/export.csv?sellerPublicKey=${OTHER_SELLER}`,
+      `${baseUrl}/api/invoices/export.csv`,
+      { headers: sellerHeaders(OTHER_SELLER) },
     );
     const emptyCsv = (await emptyResponse.text()).replace(/^\uFEFF/, '');
 

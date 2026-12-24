@@ -1,0 +1,33 @@
+name: Local development stack
+
+on:
+  pull_request:
+    paths: ['compose.yaml', 'Makefile', 'db/**', 'scripts/dev/**', 'backend/**', 'frontend/**', '.github/workflows/local-stack.yml']
+  push:
+    branches: [main]
+    paths: ['compose.yaml', 'Makefile', 'db/**', 'scripts/dev/**', 'backend/**', 'frontend/**', '.github/workflows/local-stack.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the local stack
+        run: make dev
+      - name: Verify the frontend
+        run: curl -fsS --retry 12 --retry-all-errors --retry-delay 5 --max-time 60 http://localhost:3000/ -o /dev/null
+      - name: Seed all invoice states
+        run: docker compose exec -T backend node /app/scripts/dev/seed.mjs
+      - name: Pay and verify another invoice
+        run: make dev-smoke
+      - name: Print service logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Clean up
+        if: always()
+        run: make dev-down VOLUMES=1

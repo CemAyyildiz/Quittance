@@ -1,5 +1,6 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { StrKey, extractBaseAddress } from '@stellar/stellar-sdk';
 import cors from 'cors';
 import { createHash, timingSafeEqual } from 'crypto';
 import { requestId } from './middleware/request-id';
@@ -82,12 +83,25 @@ import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { getConfig } from './config/env';
 import { createSellerAuthRouter } from './routes/seller-auth';
-import { loadAuthConfig } from './services/auth.service';
+import { loadAuthConfig, verifySellerToken } from './services/auth.service';
+import { optionalSellerSession, requireSellerSession } from './middleware/seller-session';
 import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
-import { FeeSponsorError, feeSponsorService } from './services/fee-sponsor.service';
+import {
+  FeeSponsorError,
+  feeSponsorService,
+  feeSponsorshipConfigured,
+  feeSponsorshipEnabled,
+} from './services/fee-sponsor.service';
+import {
+  confirmSponsoredTrustline,
+  issueSponsoredTrustline,
+  sponsorshipConfigured,
+  sponsorshipEnabled,
+  SponsorshipError,
+} from './services/trustline-sponsor';
 import {
   IDEMPOTENCY_KEY_HEADER,
   IdempotencyConflictError,
@@ -99,6 +113,54 @@ import {
 const config = getConfig();
 
 const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
+
+// Seller routes take the seller from a verified wallet session (see
+// routes/seller-auth.ts), never from a sellerPublicKey in the request.
+const sellerOnly = requireSellerSession(authConfig);
+// Public routes that show extra fields to the signed-in owner.
+const sellerIfPresent = optionalSellerSession(authConfig);
+
+/** The session account itself, or a muxed (M...) address of that account. */
+function isOwnedSellerAddress(address: unknown, account: string | undefined): boolean {
+  if (!account || typeof address !== 'string') return false;
+  if (address === account) return true;
+  return StrKey.isValidMed25519PublicKey(address) && extractBaseAddress(address) === account;
+}
+
+function invoiceBelongsToSeller(
+  invoice: { sellerPublicKey: string } | null | undefined,
+  account: string | undefined,
+): boolean {
+  return Boolean(invoice && account && invoice.sellerPublicKey === account);
+}
+
+const INVOICE_NOT_FOUND_BODY = {
+  success: false,
+  code: 'INVOICE_NOT_FOUND',
+  error: 'Invoice not found',
+} as const;
+
+/** The invoice in `:id` when it belongs to the session seller, else null. */
+async function loadOwnedInvoice(req: Request): Promise<Invoice | null> {
+  const invoice = await invoiceService.getInvoiceById(req.params.id);
+  return invoiceBelongsToSeller(invoice, req.sellerAccount) ? (invoice as Invoice) : null;
+}
+
+/**
+ * Runs after sellerOnly on `/api/invoices/:id/...` seller routes, before the
+ * input is validated. A missing invoice and another seller's invoice get the
+ * same 404, so the response does not reveal which ids exist.
+ */
+function ownedInvoice(req: Request, res: Response, next: NextFunction): void {
+  loadOwnedInvoice(req).then((invoice) => {
+    if (!invoice) {
+      res.status(404).json(INVOICE_NOT_FOUND_BODY);
+      return;
+    }
+    res.locals.invoice = invoice;
+    next();
+  }, next);
+}
 
 const app: Application = express();
 const PORT = config.port;
@@ -122,7 +184,10 @@ function toInvoiceDTO(
   invoice: Parameters<typeof mapInvoiceDTO>[0],
   options?: Parameters<typeof mapInvoiceDTO>[1],
 ) {
-  return mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK });
+  return { ...mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK }),
+    ...(sponsorshipEnabled(invoice as Invoice) ? { sponsorshipEnabled: true } : {}),
+    ...(feeSponsorshipEnabled(invoice as Invoice) ? { feeSponsorshipEnabled: true } : {}),
+  };
 }
 
 // Do not advertise the framework.
@@ -172,12 +237,18 @@ const { router: invoiceEventRouter, hub: invoiceEventHub } = createInvoiceEventR
   getSellerSnapshot: async (seller) => ({
     stats: (await invoiceService.getInvoiceStats(seller))[0] ?? {},
   }),
-  // The MVP has no seller session yet: seller routes identify the seller by
-  // public key, and this stream follows the same model. Replace this one
-  // function when a real session (#1214 follow-ups) exists.
+  // The seller stream needs a seller session. EventSource cannot send
+  // headers, so this route also reads the token from `access_token`.
   authenticateSeller: (req) => {
-    const parsed = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
-    return parsed.success ? parsed.data : null;
+    if (!authConfig) return null;
+    const header = /^Bearer ([^\s]+)$/i.exec(req.get('Authorization') ?? '');
+    const token = header ? header[1] : req.query.access_token;
+    if (typeof token !== 'string' || !token) return null;
+    try {
+      return verifySellerToken(authConfig, token);
+    } catch {
+      return null;
+    }
   },
 });
 app.use('/api', invoiceEventRouter);
@@ -272,8 +343,16 @@ async function buildCreateInvoiceResponse(invoice: any) {
 // Create invoice (per-seller rate limit on by default).
 // An optional Idempotency-Key header makes a double submit safe: the same
 // seller and key return the original invoice instead of minting a new memo.
-registerRoute(app, defs.invoices.createInvoice, sellerCreateRateLimit(), async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.createInvoice, sellerOnly, sellerCreateRateLimit(), async (req: Request, res: Response) => {
   try {
+    if (!isOwnedSellerAddress(req.body?.sellerPublicKey, req.sellerAccount)) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELLER_MISMATCH',
+        error: 'sellerPublicKey must be the signed-in seller account',
+      });
+    }
+
     const parsedKey = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER));
     if (!parsedKey.ok) {
       return res.status(400).json({
@@ -339,16 +418,16 @@ registerRoute(app, defs.invoices.createInvoice, sellerCreateRateLimit(), async (
 // so the OpenAPI document and this handler share it.
 // The request body is the JSON array saved by the dashboard. Validate every
 // row and every conflict before writing any row to the in-memory store.
-registerRoute(app, defs.invoices.importInvoices, (req: Request, res: Response) => {
-  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
+registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res: Response) => {
+  const seller = req.sellerAccount;
   const parsed = z.array(backupInvoice).safeParse(req.body);
-  if (!seller.success || !parsed.success) {
-    return res.status(400).json({ success: false, error: 'Invalid invoice backup or sellerPublicKey' });
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, code: 'INVALID_BACKUP', error: 'Invalid invoice backup' });
   }
 
   const rows = parsed.data;
-  if (rows.some((row) => row.sellerPublicKey !== seller.data)) {
-    return res.status(400).json({ success: false, error: 'Backup contains invoices for another seller' });
+  if (rows.some((row) => row.sellerPublicKey !== seller)) {
+    return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Backup contains invoices for another seller' });
   }
 
   const ids = new Set<string>();
@@ -406,19 +485,10 @@ registerRoute(app, defs.invoices.importInvoices, (req: Request, res: Response) =
 // order, so with `:id` first this route was shadowed and every request for
 // it returned "Invoice not found".
 // Get stats (scoped to seller)
-registerRoute(app, defs.invoices.getInvoiceStats, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoiceStats, sellerOnly, async (req: Request, res: Response) => {
   try {
     // Stats count a past-due PENDING invoice as expired by themselves.
-    const { sellerPublicKey } = req.query;
-
-    if (!sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-
-    const stats = await invoiceService.getInvoiceStats(sellerPublicKey as string);
+    const stats = await invoiceService.getInvoiceStats(req.sellerAccount!);
 
     res.json({
       success: true,
@@ -435,23 +505,9 @@ registerRoute(app, defs.invoices.getInvoiceStats, async (req: Request, res: Resp
 
 // Register static export routes before `/api/invoices/:id` so their paths are
 // not treated as invoice IDs.
-registerRoute(app, defs.invoices.exportInvoices, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.exportInvoices, sellerOnly, async (req: Request, res: Response) => {
   try {
-    const sellerPublicKey = req.query.sellerPublicKey;
-    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-    const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
-    if (!seller.success) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid sellerPublicKey',
-      });
-    }
-
+    const seller = req.sellerAccount!;
     const includeCustomerEmail = req.query.includeCustomerEmail;
     if (
       includeCustomerEmail !== undefined &&
@@ -465,13 +521,13 @@ registerRoute(app, defs.invoices.exportInvoices, async (req: Request, res: Respo
     }
 
     const { invoices } = await invoiceService.getInvoicesBySeller(
-      seller.data,
+      seller,
       undefined,
       MAX_PAGE_LIMIT,
     );
     const backup = createInvoiceBackup(
       invoices,
-      seller.data,
+      seller,
       includeCustomerEmail === 'true',
     );
 
@@ -487,17 +543,12 @@ registerRoute(app, defs.invoices.exportInvoices, async (req: Request, res: Respo
     });
   }
 });
-// Map transaction hashes to the seller's own invoices in one call (#1270).
-// Seller identity follows the existing MVP pattern (sellerPublicKey in the
-// body, as on the partial-payment and anchor routes); hashes belonging to
-// another seller return nothing, so the response never leaks across sellers.
+// Map transaction hashes to the session seller's own invoices in one call
+// (#1270); hashes belonging to another seller return nothing.
 const MAX_LOOKUP_HASHES = 100;
-registerRoute(app, defs.invoices.lookupInvoices, async (req: Request, res: Response) => {
-  const { sellerPublicKey, txHashes } = req.body ?? {};
-  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
-  if (!seller.success) {
-    return res.status(400).json({ success: false, error: 'Invalid sellerPublicKey' });
-  }
+registerRoute(app, defs.invoices.lookupInvoices, sellerOnly, async (req: Request, res: Response) => {
+  const { txHashes } = req.body ?? {};
+  const seller = req.sellerAccount!;
   if (!Array.isArray(txHashes) || txHashes.length === 0) {
     return res.status(400).json({ success: false, error: 'txHashes must be a non-empty array' });
   }
@@ -514,7 +565,7 @@ registerRoute(app, defs.invoices.lookupInvoices, async (req: Request, res: Respo
       const invoice = (await invoiceService.getInvoiceByTxHash(hash))
         ?? (await invoiceService.getInvoiceByTxHash(hash.toLowerCase()));
       if (!invoice) continue;
-      if (invoice.sellerPublicKey.toLowerCase() !== seller.data.toLowerCase()) continue;
+      if (!invoiceBelongsToSeller(invoice, seller)) continue;
       const dto = mapInvoiceDTO(invoice as any, { includePrivateContacts: false });
       data[hash] = {
         invoiceId: invoice.id,
@@ -527,20 +578,18 @@ registerRoute(app, defs.invoices.lookupInvoices, async (req: Request, res: Respo
   }
 });
 
-registerRoute(app, defs.invoices.exportInvoicesCsv, handleInvoiceCsvExport);
-registerRoute(app, defs.invoices.exportInvoicesCsvAlias, handleInvoiceCsvExport);
+registerRoute(app, defs.invoices.exportInvoicesCsv, sellerOnly, handleInvoiceCsvExport);
+registerRoute(app, defs.invoices.exportInvoicesCsvAlias, sellerOnly, handleInvoiceCsvExport);
 
+// Server-sponsored network fee for an opted-in invoice payment (#1241).
+// The route answers 404, as if absent, without a sponsor key and a database.
 registerRoute(app, defs.invoices.sponsorFee, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
-  if (!getConfig().feeSponsorSecretKey) {
+  if (!feeSponsorshipConfigured()) {
     return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
   }
   try {
-    const { id } = req.params;
-    const { innerTransactionXdr, clientPublicKey } = req.body as {
-      innerTransactionXdr: string;
-      clientPublicKey: string;
-    };
-    const invoice = await invoiceService.expireIfDue(await invoiceService.getInvoiceById(id));
+    const { innerTransactionXdr, payerAddress } = req.body as { innerTransactionXdr: string; payerAddress: string };
+    const invoice = await invoiceService.expireIfDue(await invoiceService.getInvoiceById(req.params.id));
     if (!invoice) {
       return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
     }
@@ -552,36 +601,23 @@ registerRoute(app, defs.invoices.sponsorFee, invoiceVerifyRateLimit(), async (re
         error: VerifyErrorMessages[settleable.code],
       });
     }
-    const result = await feeSponsorService.sponsor(
-      invoice,
-      innerTransactionXdr,
-      req.ip ?? 'unknown',
-      clientPublicKey,
-    );
-    return res.json({ success: true, data: result });
+    const data = await feeSponsorService.sponsor(invoice, innerTransactionXdr, payerAddress);
+    return res.json({ success: true, data });
   } catch (error) {
-    if (error instanceof FeeSponsorError) {
-      return res.status(error.statusCode).json({
-        success: false,
-        code: 'FEE_SPONSOR_DECLINED',
-        error: error.message,
-      });
+    if (error instanceof FeeSponsorError && error.status !== 503) {
+      return res.status(error.status).json({ success: false, code: 'FEE_SPONSORSHIP_REJECTED', error: error.message });
     }
-    logger.error('Fee sponsorship failed', {
-      requestId: req.requestId,
-      invoiceId: req.params.id,
-      ...errorFields(error),
-    });
+    logger.warn('Fee sponsorship failed', { requestId: req.requestId, invoiceId: req.params.id, ...errorFields(error) });
     return res.status(503).json({
       success: false,
-      code: 'FEE_SPONSOR_UNAVAILABLE',
-      error: 'Fee sponsorship is temporarily unavailable',
+      code: 'FEE_SPONSORSHIP_UNAVAILABLE',
+      error: 'Fee sponsorship is temporarily unavailable.',
     });
   }
 });
 
 // Get invoice by ID
-registerRoute(app, defs.invoices.getInvoice, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Request, res: Response) => {
   try {
     // Only this invoice is expired on read (if it is past due), so a lookup
     // one second after expiry cannot report a stale PENDING while waiting
@@ -597,10 +633,9 @@ registerRoute(app, defs.invoices.getInvoice, async (req: Request, res: Response)
       });
     }
 
-    const sellerPublicKey = req.query.sellerPublicKey;
-    const isSeller =
-      typeof sellerPublicKey === 'string' &&
-      sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
+    // Owner-only fields need the owner's session; anyone else gets the
+    // public view the pay page shows.
+    const isSeller = invoiceBelongsToSeller(invoice, req.sellerAccount);
 
     // The email delivery summary is seller-only, like the contact fields.
     const emailDelivery = isSeller
@@ -622,8 +657,8 @@ registerRoute(app, defs.invoices.getInvoice, async (req: Request, res: Response)
   }
 });
 
-// Get all invoices (scoped by sellerPublicKey when provided)
-registerRoute(app, defs.invoices.listInvoices, async (req: Request, res: Response) => {
+// List the session seller's invoices
+registerRoute(app, defs.invoices.listInvoices, sellerOnly, async (req: Request, res: Response) => {
   try {
     // getInvoicesBySeller expires the seller's past-due invoices itself.
     const {
@@ -632,16 +667,8 @@ registerRoute(app, defs.invoices.listInvoices, async (req: Request, res: Respons
       createdFrom,
       createdTo,
       cursor,
-      sellerPublicKey,
       search,
     } = req.query;
-
-    if (!sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
 
     const validStatuses = new Set([
       'PENDING',
@@ -737,7 +764,7 @@ registerRoute(app, defs.invoices.listInvoices, async (req: Request, res: Respons
     const { limit } = parsePaginationQuery(req.query);
 
     const result = await invoiceService.getInvoicesBySeller(
-      sellerPublicKey as string,
+      req.sellerAccount!,
       typeof status === 'string' ? status.toUpperCase() : undefined,
       limit,
       cursor,
@@ -785,26 +812,9 @@ registerRoute(app, defs.invoices.listInvoices, async (req: Request, res: Respons
 
 // Append-only status history. Seller-scoped: the payer's payment page never
 // calls this endpoint and the rows deliberately carry no customer email.
-registerRoute(app, defs.invoices.getInvoiceHistory, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoiceHistory, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
-
-    if (!sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
-
     const history = await invoiceService.getStatusHistory(id);
     return res.json({ success: true, data: history.map(toStatusHistoryDTO) });
   } catch (error: any) {
@@ -820,22 +830,11 @@ registerRoute(app, defs.invoices.getInvoiceHistory, async (req: Request, res: Re
 // the full amount; this endpoint is the explicit partial-payment transition.
 // It is a seller-only write AND the hash must be a real, confirmed partial
 // payment to this invoice, otherwise anyone could pad the seller's history.
-registerRoute(app, defs.invoices.recordPartialPayment, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.recordPartialPayment, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { txHash, sellerPublicKey } = req.body ?? {};
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({
-        success: false,
-        code: VerifyErrorCode.INVOICE_NOT_FOUND,
-        error: VerifyErrorMessages[VerifyErrorCode.INVOICE_NOT_FOUND],
-      });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const { txHash } = req.body ?? {};
+    const invoice = res.locals.invoice as Invoice;
     if (invoice.status !== 'PENDING') {
       return res.status(400).json({
         success: false,
@@ -971,18 +970,9 @@ registerRoute(app, defs.invoices.recordPartialPayment, async (req: Request, res:
 
 // Canonical digest the seller must write on chain. Offered only after payment
 // and only to the owning seller; the server never signs anything.
-registerRoute(app, defs.invoices.getProofDigest, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getProofDigest, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const sellerPublicKey = req.query.sellerPublicKey as string | undefined;
-    const invoice = await invoiceService.getInvoiceById(id);
-
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const invoice = res.locals.invoice as Invoice;
     if (invoice.status !== 'PAID') {
       return res.status(400).json({
         success: false,
@@ -1006,22 +996,18 @@ registerRoute(app, defs.invoices.getProofDigest, async (req: Request, res: Respo
 });
 
 // Server-rendered proof PDF and signed payer links (issue #1262).
-registerProofPdfRoutes(app, { getInvoice: (id) => invoiceService.getInvoiceById(id) });
+registerProofPdfRoutes(app, {
+  getInvoice: (id) => invoiceService.getInvoiceById(id),
+  sellerOnly,
+  sellerIfPresent,
+});
 
 // Validate a proposed digest BEFORE the wallet is asked to sign anything.
 // The frontend calls this with the digest it intends to submit on chain.
-registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const { digest, sellerPublicKey } = req.body;
-    const invoice = await invoiceService.getInvoiceById(id);
-
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const { digest } = req.body ?? {};
+    const invoice = res.locals.invoice as Invoice;
     if (invoice.status !== 'PAID') {
       return res.status(400).json({
         success: false,
@@ -1062,18 +1048,11 @@ registerRoute(app, defs.invoices.prepareAnchor, async (req: Request, res: Respon
 // Seller-only, and the hash must be a confirmed anchor call for THIS invoice
 // and digest: an unverified hash would let a caller record a fake anchor and
 // permanently block the real one (an invoice anchors at most once).
-registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { digest, txHash, sellerPublicKey } = req.body ?? {};
-
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-    if (!sellerPublicKey || invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, error: 'Not the owning seller' });
-    }
+    const { digest, txHash } = req.body ?? {};
+    const invoice = res.locals.invoice as Invoice;
     if (!txHash || !/^[0-9a-fA-F]{64}$/.test(txHash)) {
       return res.status(400).json({
         success: false,
@@ -1105,7 +1084,7 @@ registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Respon
     const check = verifyAnchorTransaction({
       transaction: txDetails.transaction,
       operations: txDetails.operations,
-      sellerPublicKey,
+      sellerPublicKey: invoice.sellerPublicKey,
       contractId,
       invoiceId: invoice.id,
       digest,
@@ -1142,16 +1121,9 @@ registerRoute(app, defs.invoices.anchorInvoice, async (req: Request, res: Respon
 
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).
-registerRoute(app, defs.recurring.listRecurringSubscriptions, async (req: Request, res: Response) => {
+registerRoute(app, defs.recurring.listRecurringSubscriptions, sellerOnly, async (req: Request, res: Response) => {
   try {
-    const sellerPublicKey = req.query.sellerPublicKey;
-    if (typeof sellerPublicKey !== 'string' || !sellerPublicKey) {
-      return res.status(400).json({
-        success: false,
-        error: 'sellerPublicKey query parameter is required',
-      });
-    }
-    const data = await recurringIndexingService.listSellerSubscriptions(sellerPublicKey);
+    const data = await recurringIndexingService.listSellerSubscriptions(req.sellerAccount!);
     return res.json({ success: true, data });
   } catch (error: any) {
     logger.error('List recurring subscriptions error', errorFields(error));
@@ -1261,18 +1233,11 @@ registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Respo
 });
 
 // Duplicate an invoice (owner only). The new invoice is always pending and unpaid.
-registerRoute(app, defs.invoices.duplicateInvoice, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.duplicateInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey, copyCustomerEmail = false } = req.body ?? {};
+    const { copyCustomerEmail = false } = req.body ?? {};
 
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({
-        success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'sellerPublicKey is required',
-      });
-    }
     if (typeof copyCustomerEmail !== 'boolean') {
       return res.status(400).json({
         success: false,
@@ -1281,7 +1246,7 @@ registerRoute(app, defs.invoices.duplicateInvoice, async (req: Request, res: Res
       });
     }
 
-    const invoice = await invoiceService.duplicateInvoice(id, sellerPublicKey, copyCustomerEmail);
+    const invoice = await invoiceService.duplicateInvoice(id, req.sellerAccount!, copyCustomerEmail);
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerPublicKey,
@@ -1310,21 +1275,12 @@ registerRoute(app, defs.invoices.duplicateInvoice, async (req: Request, res: Res
 });
 
 // Cancel invoice
-registerRoute(app, defs.invoices.cancelInvoice, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.cancelInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     await runExpirySweep(invoiceService);
 
     const { id } = req.params;
-    const { sellerPublicKey } = req.body ?? {};
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({
-        success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'sellerPublicKey is required',
-      });
-    }
-
-    const invoice = await invoiceService.cancelInvoice(id, sellerPublicKey);
+    const invoice = await invoiceService.cancelInvoice(id, req.sellerAccount!);
 
     res.json({
       success: true,
@@ -1342,16 +1298,10 @@ registerRoute(app, defs.invoices.cancelInvoice, async (req: Request, res: Respon
 });
 
 // Mark an invoice uncollectible (owning seller only; idempotent).
-registerRoute(app, defs.invoices.markUncollectible, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.markUncollectible, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey } = req.body ?? {};
-
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(404).json({ success: false, error: 'Invoice not found' });
-    }
-
-    const invoice = await invoiceService.markUncollectible(id, sellerPublicKey);
+    const invoice = await invoiceService.markUncollectible(id, req.sellerAccount!);
     res.json({ success: true, data: toInvoiceDTO(invoice) });
   } catch (error: any) {
     const status = typeof error.status === 'number' ? error.status : 400;
@@ -1362,20 +1312,10 @@ registerRoute(app, defs.invoices.markUncollectible, async (req: Request, res: Re
 // Send invoice via email (SMTP). Email is delivery only, not a login.
 // Queues the email (issue #1261): the response never waits on SMTP. 202
 // carries the message id; repeating the request returns the same message.
-registerRoute(app, defs.invoices.sendInvoice, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const { sellerPublicKey, template, resend } = req.body ?? {};
-    const invoice = await invoiceService.getInvoiceById(id);
-
-    // Owning seller only; anyone else learns nothing about the invoice.
-    if (!invoice || typeof sellerPublicKey !== 'string' || sellerPublicKey !== invoice.sellerPublicKey) {
-      return res.status(404).json({
-        success: false,
-        code: 'INVOICE_NOT_FOUND',
-        error: 'Invoice not found',
-      });
-    }
+    const { template, resend } = req.body ?? {};
+    const invoice = res.locals.invoice as Invoice;
 
     if (
       template !== undefined &&
@@ -1446,14 +1386,10 @@ app.get('/api/email/unsubscribe', handleUnsubscribe);
 app.post('/api/email/unsubscribe', handleUnsubscribe);
 
 // Seller email preferences: receipt to the customer and notice to the seller
-// when an invoice is paid. Seller-identified like the other seller routes.
-app.get('/api/email/preferences', async (req: Request, res: Response) => {
-  const seller = stellarPublicKeySchema.safeParse(req.query.sellerPublicKey);
-  if (!seller.success) {
-    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
-  }
+// when an invoice is paid. For the session seller only.
+app.get('/api/email/preferences', sellerOnly, async (req: Request, res: Response) => {
   try {
-    const preferences = await getEmailOutbox().getPreferences(seller.data);
+    const preferences = await getEmailOutbox().getPreferences(req.sellerAccount!);
     res.json({ success: true, data: { ...preferences, smtpConfigured: getEmailOutbox().isConfigured() } });
   } catch (error) {
     logger.error('Get email preferences failed', errorFields(error));
@@ -1461,12 +1397,8 @@ app.get('/api/email/preferences', async (req: Request, res: Response) => {
   }
 });
 
-app.put('/api/email/preferences', async (req: Request, res: Response) => {
-  const { sellerPublicKey, receiptOnPaid, notifySellerOnPaid } = req.body ?? {};
-  const seller = stellarPublicKeySchema.safeParse(sellerPublicKey);
-  if (!seller.success) {
-    return res.status(400).json({ success: false, code: 'SELLER_REQUIRED', error: 'sellerPublicKey is required' });
-  }
+app.put('/api/email/preferences', sellerOnly, async (req: Request, res: Response) => {
+  const { receiptOnPaid, notifySellerOnPaid } = req.body ?? {};
   if (
     (receiptOnPaid !== undefined && typeof receiptOnPaid !== 'boolean') ||
     (notifySellerOnPaid !== undefined && typeof notifySellerOnPaid !== 'boolean')
@@ -1474,7 +1406,7 @@ app.put('/api/email/preferences', async (req: Request, res: Response) => {
     return res.status(400).json({ success: false, code: 'INVALID_PREFERENCES', error: 'Preferences must be booleans' });
   }
   try {
-    const preferences = await getEmailOutbox().setPreferences(seller.data, {
+    const preferences = await getEmailOutbox().setPreferences(req.sellerAccount!, {
       ...(receiptOnPaid !== undefined ? { receiptOnPaid } : {}),
       ...(notifySellerOnPaid !== undefined ? { notifySellerOnPaid } : {}),
     });
@@ -1486,18 +1418,10 @@ app.put('/api/email/preferences', async (req: Request, res: Response) => {
 });
 
 // Extend invoice expiry once (owning seller only; pending or expired unpaid)
-registerRoute(app, defs.invoices.extendInvoiceExpiry, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.extendInvoiceExpiry, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey, expiresAt } = req.body ?? {};
-
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({
-        success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'sellerPublicKey is required',
-      });
-    }
+    const { expiresAt } = req.body ?? {};
 
     if (!expiresAt) {
       return res.status(400).json({
@@ -1507,7 +1431,7 @@ registerRoute(app, defs.invoices.extendInvoiceExpiry, async (req: Request, res: 
       });
     }
 
-    const invoice = await invoiceService.extendExpiry(id, sellerPublicKey, expiresAt);
+    const invoice = await invoiceService.extendExpiry(id, req.sellerAccount!, expiresAt);
 
     res.json({
       success: true,
@@ -1523,6 +1447,46 @@ registerRoute(app, defs.invoices.extendInvoiceExpiry, async (req: Request, res: 
     });
   }
 });
+
+// The routes exist only on configured sponsor deployments. The signed
+// envelope opens a trustline; it does not settle an invoice.
+function sponsorshipFailure(res: Response, error: unknown, unavailable: string) {
+  if (error instanceof SponsorshipError && error.status !== 503) {
+    return res.status(error.status).json({ success: false, code: 'SPONSORSHIP_REJECTED', error: error.message });
+  }
+  logger.warn('Trustline sponsorship failed', errorFields(error));
+  return res.status(503).json({ success: false, code: 'SPONSORSHIP_UNAVAILABLE', error: unavailable });
+}
+
+// Without a sponsor seed and a database both routes answer 404, as if absent.
+function sponsorshipAbsent(res: Response) {
+  return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
+}
+
+{
+  registerRoute(app, defs.invoices.sponsorTrustline, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    if (!sponsorshipConfigured()) return sponsorshipAbsent(res);
+    try {
+      const invoice = await invoiceService.getInvoiceById(req.params.id);
+      if (!invoice) {
+        return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+      }
+      const data = await issueSponsoredTrustline(invoice, req.body.payerAddress);
+      return res.json({ success: true, data: { ...data, expiresAt: data.expiresAt.toISOString() } });
+    } catch (error) {
+      return sponsorshipFailure(res, error, 'Trustline sponsorship is temporarily unavailable.');
+    }
+  });
+  registerRoute(app, defs.invoices.confirmSponsoredTrustline, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    if (!sponsorshipConfigured()) return sponsorshipAbsent(res);
+    try {
+      const data = await confirmSponsoredTrustline(req.params.id, req.body.txHash);
+      return res.json({ success: true, data });
+    } catch (error) {
+      return sponsorshipFailure(res, error, 'Trustline confirmation is temporarily unavailable.');
+    }
+  });
+}
 
 // Verify payment against Horizon (memo + amount + destination).
 // Per-invoice rate limit is on by default and short-circuits before Horizon.
@@ -1555,9 +1519,10 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
             reportedNetwork === 'Public Global Stellar Network; September 2015' ||
             (reportedNetwork?.includes?.('PUBLIC') ?? false)
           ? 'PUBLIC'
-          : undefined;
+          : reportedNetwork === 'LOCAL' || reportedNetwork === 'Standalone Network ; February 2017'
+            ? 'LOCAL' : undefined;
     const configuredKind =
-      STELLAR_NETWORK?.trim().toUpperCase() === 'PUBLIC' ? 'PUBLIC' : 'TESTNET';
+      ['PUBLIC', 'LOCAL'].includes(STELLAR_NETWORK) ? STELLAR_NETWORK : 'TESTNET';
     if (reportedKind && reportedKind !== configuredKind) {
       return res.status(400).json({
         success: false,
@@ -1838,24 +1803,18 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
   }
 });
 
-// Record an on-chain reversal. The connected seller identity is supplied in
-// the request and every payment field is independently checked against the
-// original paid invoice before its status changes.
-registerRoute(app, defs.invoices.refundInvoice, async (req: Request, res: Response) => {
+// Record an on-chain reversal by the session seller. Every payment field is
+// independently checked against the original paid invoice before its status
+// changes.
+registerRoute(app, defs.invoices.refundInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sellerPublicKey, refundTxHash } = req.body ?? {};
-    if (!sellerPublicKey || !refundTxHash) {
-      return res.status(400).json({ success: false, code: 'REFUND_FIELDS_REQUIRED', error: 'sellerPublicKey and refundTxHash are required' });
+    const { refundTxHash } = req.body ?? {};
+    if (!refundTxHash) {
+      return res.status(400).json({ success: false, code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash is required' });
     }
 
-    const invoice = await invoiceService.getInvoiceById(id);
-    if (!invoice) {
-      return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
-    }
-    if (invoice.sellerPublicKey !== sellerPublicKey) {
-      return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Only the invoice seller can record a refund' });
-    }
+    const invoice = res.locals.invoice as Invoice;
     if (invoice.status === 'REFUNDED') {
       return res.status(400).json({ success: false, code: 'ALREADY_REFUNDED', error: 'Invoice has already been refunded' });
     }
@@ -1982,7 +1941,7 @@ registerRoute(app, defs.system.getStellarAccount, (req: Request, res: Response) 
   });
 });
 
-// Export invoices as CSV (scoped to sellerPublicKey)
+// Export the session seller's invoices as CSV
 function csvEscapeBackend(value: unknown): string {
   if (value === null || value === undefined) return '';
   const str = String(value);
@@ -1994,10 +1953,8 @@ function csvEscapeBackend(value: unknown): string {
 
 async function handleInvoiceCsvExport(req: Request, res: Response) {
   try {
-    const { sellerPublicKey, status } = req.query;
-    if (!sellerPublicKey || typeof sellerPublicKey !== 'string') {
-      return res.status(400).json({ success: false, error: 'sellerPublicKey query parameter is required' });
-    }
+    const { status } = req.query;
+    const sellerPublicKey = req.sellerAccount!;
 
     const exportStatus = typeof status === 'string' && status ? status.toLowerCase() : 'paid';
     if (exportStatus !== 'paid' && exportStatus !== 'all') {

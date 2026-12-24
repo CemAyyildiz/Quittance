@@ -61,7 +61,6 @@ export interface InvoiceDTO {
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: string }>;
   receivedAmount: string;
   remainingAmount: string;
-  feeSponsorshipEnabled: boolean;
   /** Hex SHA-256 of the canonical proof string; only set when the invoice is paid. */
   proofDigest?: string;
   /** Documented canonical field string used to compute proofDigest; only set when paid. */
@@ -169,7 +168,6 @@ export function toInvoiceDTO(
     expiryExtended?: boolean;
     payments?: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
     receivedAmount?: string;
-    feeSponsorshipEnabled?: boolean;
   },
   options?: ToInvoiceDTOOptions,
 ): InvoiceDTO {
@@ -219,7 +217,6 @@ export function toInvoiceDTO(
     })),
     receivedAmount: invoice.receivedAmount ?? '0',
     remainingAmount: remainingInvoiceAmount(invoice.amount, invoice.receivedAmount),
-    feeSponsorshipEnabled: invoice.feeSponsorshipEnabled ?? false,
   };
 
   // The label belongs to this invoice; it must never become payment identity.

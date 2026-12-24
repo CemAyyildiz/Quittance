@@ -22,6 +22,7 @@ export interface Invoice {
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   memo: string;
   description?: string;
   customerName?: string;
@@ -113,6 +114,8 @@ export class MemoryStorage {
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
+      ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
+      ...(data.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
       lineItems: data.lineItems ? [...data.lineItems] : undefined,
@@ -128,7 +131,6 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
-      feeSponsorshipEnabled: data.feeSponsorshipEnabled ?? false,
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 

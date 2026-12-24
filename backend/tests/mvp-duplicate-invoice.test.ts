@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Server } from 'http';
 
@@ -10,10 +11,10 @@ const { default: memoryStorage } = await import('../src/storage/memory-storage')
 let server: Server;
 let baseUrl: string;
 
-async function call(path: string, body: unknown) {
+async function call(path: string, body: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() as any };
@@ -73,7 +74,7 @@ describe('MVP duplicate invoice', () => {
 
   it('returns 404 when another wallet tries to duplicate the invoice', async () => {
     const source = memoryStorage.createInvoice({ sellerPublicKey: SELLER, amount: 1, memo: 'owner-only' });
-    const result = await call(`/api/invoices/${source.id}/duplicate`, { sellerPublicKey: OTHER_SELLER });
+    const result = await call(`/api/invoices/${source.id}/duplicate`, {}, OTHER_SELLER);
     expect(result.status).toBe(404);
     expect(result.body.data).toBeUndefined();
   });
