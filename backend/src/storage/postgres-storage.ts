@@ -38,6 +38,7 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_ledger BIGINT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS batch_anchor JSONB;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
@@ -144,11 +145,13 @@ export class PostgresStorage {
       payer_public_key: 'payerPublicKey', ledger: 'ledger', created_at: 'createdAt', paid_at: 'paidAt',
       refund_tx_hash: 'refundTxHash', refunded_at: 'refundedAt', refund_ledger: 'refundLedger',
       expires_at: 'expiresAt', original_expires_at: 'originalExpiresAt', expiry_extended: 'expiryExtended',
-      anchoring_tx_hash: 'anchoringTxHash', payments: 'payments', received_amount: 'receivedAmount',
+      anchoring_tx_hash: 'anchoringTxHash', batch_anchor: 'batchAnchor',
+      payments: 'payments', received_amount: 'receivedAmount',
     } as const;
     const columns = [...Object.keys(fields), 'metadata'];
     const rows = invoices.map(invoice => ({
       ...Object.fromEntries(Object.entries(fields).map(([column, field]) => {
+        if (column === 'batch_anchor') return [column, invoice.batchAnchor ?? null];
         const value = invoice[field];
         // Match pg's Date parameter serialization for the legacy TIMESTAMP columns.
         const localTimestamp = value instanceof Date
@@ -285,6 +288,10 @@ export class PostgresStorage {
     if (updates.anchoringTxHash !== undefined) {
       fields.push(`anchoring_tx_hash = $${paramIndex++}`);
       values.push(updates.anchoringTxHash);
+    }
+    if (updates.batchAnchor !== undefined) {
+      fields.push(`batch_anchor = $${paramIndex++}`);
+      values.push(updates.batchAnchor ? JSON.stringify(updates.batchAnchor) : null);
     }
     if (updates.description !== undefined) {
       fields.push(`description = $${paramIndex++}`);
@@ -487,6 +494,7 @@ export class PostgresStorage {
       status: row.status,
       paymentTxHash: row.payment_tx_hash || undefined,
       anchoringTxHash: row.anchoring_tx_hash || undefined,
+      batchAnchor: row.batch_anchor ?? undefined,
       payerPublicKey: row.payer_public_key || undefined,
       ledger: row.ledger === null || row.ledger === undefined ? undefined : Number(row.ledger),
       createdAt: new Date(row.created_at),

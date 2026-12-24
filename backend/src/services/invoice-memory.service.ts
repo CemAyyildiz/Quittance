@@ -596,6 +596,9 @@ class InvoiceMemoryService {
     if (invoice.anchoringTxHash) {
       throw new AnchorError(AnchorErrorCode.ALREADY_ANCHORED, 'Invoice is already anchored');
     }
+    if (invoice.batchAnchor) {
+      throw new AnchorError(AnchorErrorCode.ALREADY_ANCHORED, 'Invoice is already batch anchored');
+    }
     if (!canonicalDigestMatches(invoice, digest)) {
       throw new AnchorError(AnchorErrorCode.DIGEST_MISMATCH, 'Digest does not match the invoice');
     }

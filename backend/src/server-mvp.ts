@@ -73,7 +73,12 @@ import {
   computeCanonicalDigest,
   getAnchorContractId,
 } from './utils/canonical-proof';
-import { verifyAnchorTransaction } from './utils/anchor-transaction';
+import { verifyAnchorTransaction, verifyBatchAnchorTransaction } from './utils/anchor-transaction';
+import {
+  getBatchAnchorProof,
+  planBatchAnchor,
+  recordBatchAnchor,
+} from './services/batch-anchor.service';
 import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
@@ -1030,7 +1035,7 @@ registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async 
         error: 'Only a paid invoice can be anchored',
       });
     }
-    if (invoice.anchoringTxHash) {
+    if (invoice.anchoringTxHash || invoice.batchAnchor) {
       return res.status(409).json({
         success: false,
         code: AnchorErrorCode.ALREADY_ANCHORED,
@@ -1131,6 +1136,135 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
     }
     logger.error('Anchor proof error', { err: error });
     return res.status(500).json({ success: false, error: error.message || 'Failed to anchor proof' });
+  }
+});
+
+// Merkle batch anchoring: one root for many paid invoices, with an inclusion
+// proof stored per invoice only after the seller's `anchor_batch` transaction
+// is confirmed on chain.
+registerRoute(app, defs.invoices.getAnchorProof, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
+  try {
+    const proof = await getBatchAnchorProof(req.sellerAccount!, req.params.id);
+    if (!proof) {
+      return res.status(404).json({
+        success: false,
+        code: AnchorErrorCode.NOT_BATCH_ANCHORED,
+        error: 'Invoice is not batch anchored',
+      });
+    }
+    return res.json({
+      success: true,
+      data: {
+        invoiceId: proof.invoice.id,
+        digest: proof.digest,
+        root: proof.batchAnchor.root,
+        txHash: proof.batchAnchor.txHash,
+        leafIndex: proof.batchAnchor.leafIndex,
+        leafCount: proof.batchAnchor.leafCount,
+        proof: proof.batchAnchor.proof,
+        contractId: getAnchorContractId() ?? null,
+      },
+    });
+  } catch (error: any) {
+    logger.error('Get batch anchor proof error', { err: error });
+    return res.status(500).json({ success: false, error: error.message || 'Failed to get anchor proof' });
+  }
+});
+
+function batchErrorStatus(code: AnchorErrorCode): number {
+  if (code === AnchorErrorCode.INVOICE_NOT_FOUND || code === AnchorErrorCode.NOT_BATCH_ANCHORED) return 404;
+  if (code === AnchorErrorCode.ALREADY_ANCHORED) return 409;
+  return 400;
+}
+
+registerRoute(app, defs.invoices.prepareBatchAnchor, sellerOnly, async (req: Request, res: Response) => {
+  try {
+    const plan = await planBatchAnchor(req.sellerAccount!, req.body?.invoiceIds);
+    return res.json({
+      success: true,
+      data: {
+        seller: plan.seller,
+        root: plan.root,
+        leafCount: plan.leafCount,
+        leaves: plan.leaves,
+        contractId: getAnchorContractId() ?? null,
+      },
+    });
+  } catch (error: any) {
+    if (error instanceof AnchorError) {
+      return res.status(batchErrorStatus(error.code)).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+      });
+    }
+    logger.error('Prepare batch anchor error', { err: error });
+    return res.status(500).json({ success: false, error: error.message || 'Failed to prepare batch' });
+  }
+});
+
+registerRoute(app, defs.invoices.anchorBatch, sellerOnly, async (req: Request, res: Response) => {
+  try {
+    const { invoiceIds, txHash } = req.body ?? {};
+    const contractId = getAnchorContractId();
+    if (!contractId) {
+      return res.status(409).json({
+        success: false,
+        code: 'ANCHOR_CONTRACT_NOT_CONFIGURED',
+        error: 'Receipt anchoring contract is not configured',
+      });
+    }
+
+    const plan = await planBatchAnchor(req.sellerAccount!, invoiceIds, txHash);
+
+    let txDetails: any;
+    try {
+      txDetails = await stellarService.getTransaction(txHash);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        code: 'ANCHOR_TX_NOT_FOUND',
+        error: 'Batch anchoring transaction was not found on chain',
+      });
+    }
+
+    const check = verifyBatchAnchorTransaction({
+      transaction: txDetails.transaction,
+      operations: txDetails.operations,
+      sellerPublicKey: req.sellerAccount!,
+      contractId,
+      root: plan.root,
+      leafCount: plan.leafCount,
+    });
+    if (!check.ok) {
+      return res.status(400).json({
+        success: false,
+        code: 'ANCHOR_TX_MISMATCH',
+        error: 'Transaction does not contain the expected batch anchor call',
+        reason: check.reason,
+      });
+    }
+
+    const updated = await recordBatchAnchor(plan, txHash);
+    return res.json({
+      success: true,
+      data: {
+        root: plan.root,
+        leafCount: plan.leafCount,
+        txHash,
+        invoices: updated.map((invoice) => toInvoiceDTO(invoice)),
+      },
+    });
+  } catch (error: any) {
+    if (error instanceof AnchorError) {
+      return res.status(batchErrorStatus(error.code)).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+      });
+    }
+    logger.error('Anchor batch error', { err: error });
+    return res.status(500).json({ success: false, error: error.message || 'Failed to anchor batch' });
   }
 });
 

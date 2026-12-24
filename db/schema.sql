@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
   fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
+  batch_anchor JSONB,
   payees JSONB,
   metadata JSONB
 );

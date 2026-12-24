@@ -22,7 +22,7 @@ import {
   nativeToScVal,
   rpc,
   scValToNative,
-  type xdr,
+  xdr,
 } from '@stellar/stellar-sdk';
 import { signTransaction } from '@stellar/freighter-api';
 
@@ -43,6 +43,45 @@ export function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
+/** Receipt fields accepted by `anchor_receipt(seller, fields)`. */
+export interface ReceiptFieldsInput {
+  networkPassphrase: string;
+  txHash: string;
+  ledger: number;
+  seller: string;
+  payer: string;
+  /** Signed 64-bit amount in stroops, decimal string. */
+  amountStroops: string;
+  assetCode: string;
+  assetIssuer?: string | null;
+  memo?: string | null;
+  invoiceId?: string | null;
+}
+
+function optionalString(value: string | null | undefined): xdr.ScVal {
+  return value === undefined || value === null
+    ? xdr.ScVal.scvVoid()
+    : nativeToScVal(value, { type: 'string' });
+}
+
+/** `ReceiptProofFields` as a Soroban struct (a map with symbol keys). */
+export function receiptFieldsScVal(fields: ReceiptFieldsInput): xdr.ScVal {
+  const entry = (name: string, val: xdr.ScVal) =>
+    new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(name), val });
+  return xdr.ScVal.scvMap([
+    entry('network_passphrase', nativeToScVal(fields.networkPassphrase, { type: 'string' })),
+    entry('tx_hash', nativeToScVal(hexToBytes(fields.txHash), { type: 'bytes' })),
+    entry('ledger', nativeToScVal(fields.ledger, { type: 'u32' })),
+    entry('seller', nativeToScVal(fields.seller, { type: 'string' })),
+    entry('payer', nativeToScVal(fields.payer, { type: 'string' })),
+    entry('amount_stroops', nativeToScVal(BigInt(fields.amountStroops), { type: 'i64' })),
+    entry('asset_code', nativeToScVal(fields.assetCode, { type: 'string' })),
+    entry('asset_issuer', optionalString(fields.assetIssuer)),
+    entry('memo', optionalString(fields.memo)),
+    entry('invoice_id', optionalString(fields.invoiceId)),
+  ]);
+}
+
 /** The unsigned `anchor(seller, invoice_id, digest)` transaction. */
 export function buildAnchorTransaction(
   account: Account,
@@ -61,6 +100,55 @@ export function buildAnchorTransaction(
         new Address(account.accountId()).toScVal(),
         nativeToScVal(invoiceId, { type: 'string' }),
         nativeToScVal(hexToBytes(digestHex), { type: 'bytes' }),
+      ),
+    )
+    .setTimeout(180)
+    .build();
+}
+
+/** The unsigned `anchor_receipt(seller, fields)` transaction. */
+export function buildReceiptAnchorTransaction(
+  account: Account,
+  contractId: string,
+  fields: ReceiptFieldsInput,
+): Transaction {
+  const receiptAnchor = new Contract(contractId);
+  return new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(
+      receiptAnchor.call(
+        'anchor_receipt',
+        new Address(account.accountId()).toScVal(),
+        receiptFieldsScVal(fields),
+      ),
+    )
+    .setTimeout(180)
+    .build();
+}
+
+/** The unsigned `anchor_batch(seller, root, leaf_count)` transaction. */
+export function buildBatchAnchorTransaction(
+  account: Account,
+  contractId: string,
+  rootHex: string,
+  leafCount: number,
+): Transaction {
+  if (!Number.isInteger(leafCount) || leafCount <= 0) {
+    throw new Error('A batch needs at least one leaf');
+  }
+  const receiptAnchor = new Contract(contractId);
+  return new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(
+      receiptAnchor.call(
+        'anchor_batch',
+        new Address(account.accountId()).toScVal(),
+        nativeToScVal(hexToBytes(rootHex), { type: 'bytes' }),
+        nativeToScVal(leafCount, { type: 'u32' }),
       ),
     )
     .setTimeout(180)
@@ -93,22 +181,16 @@ function sorobanServer(): rpc.Server {
  * wait until Horizon has indexed it so the API can verify the receipt.
  * Returns the transaction hash.
  */
-export async function submitAnchorTransaction(
-  contractId: string,
-  invoiceId: string,
-  digestHex: string,
+async function submitWalletTransaction(
+  build: (account: Account) => Transaction,
 ): Promise<string> {
-  if (!contractId) throw new Error('Receipt anchoring contract is not configured');
-
   const publicKey = await getUserPublicKey();
   if (!publicKey) throw new Error('Connect your wallet first');
 
   const rpcServer = sorobanServer();
   const loaded = await loadAccount(publicKey);
   const account = new Account(loaded.accountId(), loaded.sequenceNumber());
-  const prepared = await rpcServer.prepareTransaction(
-    buildAnchorTransaction(account, contractId, invoiceId, digestHex),
-  );
+  const prepared = await rpcServer.prepareTransaction(build(account));
 
   const signedXdr = await signTransaction(prepared.toXDR(), {
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -135,6 +217,41 @@ export async function submitAnchorTransaction(
     await new Promise((resolve) => setTimeout(resolve, HORIZON_POLL_INTERVAL_MS));
   }
   throw new Error(`Anchor transaction ${result.hash} is awaiting Horizon confirmation`);
+}
+
+/** Submit `anchor(seller, invoice_id, digest)` and return its hash. */
+export async function submitAnchorTransaction(
+  contractId: string,
+  invoiceId: string,
+  digestHex: string,
+): Promise<string> {
+  if (!contractId) throw new Error('Receipt anchoring contract is not configured');
+  return submitWalletTransaction((account) =>
+    buildAnchorTransaction(account, contractId, invoiceId, digestHex),
+  );
+}
+
+/** Submit `anchor_receipt(seller, fields)` and return its hash. */
+export async function submitReceiptAnchorTransaction(
+  contractId: string,
+  fields: ReceiptFieldsInput,
+): Promise<string> {
+  if (!contractId) throw new Error('Receipt anchoring contract is not configured');
+  return submitWalletTransaction((account) =>
+    buildReceiptAnchorTransaction(account, contractId, fields),
+  );
+}
+
+/** Submit `anchor_batch(seller, root, leaf_count)` and return its hash. */
+export async function submitBatchAnchorTransaction(
+  contractId: string,
+  rootHex: string,
+  leafCount: number,
+): Promise<string> {
+  if (!contractId) throw new Error('Receipt anchoring contract is not configured');
+  return submitWalletTransaction((account) =>
+    buildBatchAnchorTransaction(account, contractId, rootHex, leafCount),
+  );
 }
 
 // ---------------------------------------------------------------------------

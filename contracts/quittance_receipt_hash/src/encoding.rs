@@ -4,6 +4,7 @@
 //! deterministic byte layout documented in the crate `README.md` so a
 //! future Soroban contract can reproduce the same hash byte-for-byte.
 
+#[cfg(test)]
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -46,43 +47,79 @@ pub(crate) const VERSION: u32 = 1;
 /// )
 /// ```
 pub(crate) fn build_preimage(domain: &DomainSeparator, fields: &ReceiptFields) -> Vec<u8> {
+    build_preimage_from_parts(
+        domain.as_bytes(),
+        &PreimageParts {
+            network_passphrase: fields.network_passphrase.as_bytes(),
+            tx_hash: &fields.tx_hash,
+            ledger: fields.ledger,
+            seller: fields.seller.as_bytes(),
+            payer: fields.payer.as_bytes(),
+            amount_stroops: fields.amount_stroops,
+            asset_code: fields.asset.code.as_bytes(),
+            asset_issuer: fields.asset.issuer.as_deref().map(str::as_bytes),
+            memo: fields.memo.as_deref().map(str::as_bytes),
+            invoice_id: fields.invoice_id.as_deref().map(str::as_bytes),
+        },
+    )
+}
+
+/// Borrowed receipt fields, so the same encoder can serve the off-chain
+/// `ReceiptFields` and the on-chain contract-type struct.
+pub(crate) struct PreimageParts<'a> {
+    pub network_passphrase: &'a [u8],
+    pub tx_hash: &'a [u8; 32],
+    pub ledger: u32,
+    pub seller: &'a [u8],
+    pub payer: &'a [u8],
+    pub amount_stroops: i64,
+    pub asset_code: &'a [u8],
+    pub asset_issuer: Option<&'a [u8]>,
+    pub memo: Option<&'a [u8]>,
+    pub invoice_id: Option<&'a [u8]>,
+}
+
+/// Build the SHA-256 preimage from already-decoded field bytes.
+///
+/// This is the single implementation used by both the Rust hash API and the
+/// Soroban contract, so the two paths cannot drift.
+pub(crate) fn build_preimage_from_parts(domain: &[u8], parts: &PreimageParts<'_>) -> Vec<u8> {
     // 512 bytes is enough for the typical Quittance receipt; worst case we
     // reallocate once. The preimage is bounded because every field value is
     // length-prefixed by the writer and limited by Stellar / UUID sizes.
     let mut out = Vec::with_capacity(512);
 
     // Domain block: u32_be(len(domain)) || domain_bytes
-    let domain_bytes = domain.as_bytes();
-    out.extend_from_slice(&(domain_bytes.len() as u32).to_be_bytes());
-    out.extend_from_slice(domain_bytes);
+    out.extend_from_slice(&(domain.len() as u32).to_be_bytes());
+    out.extend_from_slice(domain);
 
     // Version block
     out.extend_from_slice(&VERSION.to_be_bytes());
 
     // Per-field tagged writes
-    write_field(&mut out, b"network", fields.network_passphrase.as_bytes());
-    write_field(&mut out, b"tx_hash", &fields.tx_hash);
+    write_field(&mut out, b"network", parts.network_passphrase);
+    write_field(&mut out, b"tx_hash", parts.tx_hash);
 
-    let ledger_bytes = fields.ledger.to_be_bytes();
+    let ledger_bytes = parts.ledger.to_be_bytes();
     write_field(&mut out, b"ledger", &ledger_bytes);
 
-    write_field(&mut out, b"seller", fields.seller.as_bytes());
-    write_field(&mut out, b"payer", fields.payer.as_bytes());
+    write_field(&mut out, b"seller", parts.seller);
+    write_field(&mut out, b"payer", parts.payer);
 
-    let amount_bytes = fields.amount_stroops.to_be_bytes();
+    let amount_bytes = parts.amount_stroops.to_be_bytes();
     write_field(&mut out, b"amount", &amount_bytes);
 
-    write_field(&mut out, b"asset_code", fields.asset.code.as_bytes());
+    write_field(&mut out, b"asset_code", parts.asset_code);
     write_field(
         &mut out,
         b"asset_issuer",
-        &encode_optional(&fields.asset.issuer),
+        &encode_optional_bytes(parts.asset_issuer),
     );
-    write_field(&mut out, b"memo", &encode_optional(&fields.memo));
+    write_field(&mut out, b"memo", &encode_optional_bytes(parts.memo));
     write_field(
         &mut out,
         b"invoice_id",
-        &encode_optional(&fields.invoice_id),
+        &encode_optional_bytes(parts.invoice_id),
     );
 
     out
@@ -111,13 +148,18 @@ pub(crate) fn write_field(out: &mut Vec<u8>, tag: &[u8], value: &[u8]) {
 /// The leading `0x00`/`0x01` flag prevents the empty-string-in-Some case from
 /// being encoded identically to None, while the embedded length prefix
 /// preserves uniqueness for any non-empty string.
+#[cfg(test)]
 pub(crate) fn encode_optional(maybe: &Option<String>) -> Vec<u8> {
+    encode_optional_bytes(maybe.as_deref().map(str::as_bytes))
+}
+
+/// Byte-slice variant used by the shared preimage builder.
+pub(crate) fn encode_optional_bytes(maybe: Option<&[u8]>) -> Vec<u8> {
     let mut out = Vec::with_capacity(8);
     match maybe {
         None => out.push(0x00),
-        Some(value) => {
+        Some(bytes) => {
             out.push(0x01);
-            let bytes = value.as_bytes();
             out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
             out.extend_from_slice(bytes);
         }
