@@ -2,7 +2,7 @@ mod common;
 
 use common::{deploy, key};
 
-use invoice_escrow::EscrowState;
+use invoice_escrow::{EscrowState, DISPUTE_WINDOW_SECS};
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
@@ -45,15 +45,7 @@ fn create_fund_release_lifecycle() {
 
     let token_address = token_setup(&env, &payer, amount);
 
-    client.create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &10_000,
-        &0,
-        &None,
-    );
+    client.create(&seller, &invoice_key, &token_address, &amount, &10_000, &0);
 
     let record = client.invoice(&invoice_key).unwrap();
 
@@ -77,6 +69,7 @@ fn create_fund_release_lifecycle() {
 
     assert_eq!(token.balance(&client.address), amount);
 
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     client.release(&invoice_key);
 
     let record = client.invoice(&invoice_key).unwrap();
@@ -111,15 +104,7 @@ fn cancel_only_when_unfunded() {
 
     let token_address = token_setup(&env, &payer, amount);
 
-    client.create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &10_000,
-        &0,
-        &None,
-    );
+    client.create(&seller, &invoice_key, &token_address, &amount, &10_000, &0);
 
     client.cancel(&invoice_key);
 
@@ -132,15 +117,7 @@ fn cancel_only_when_unfunded() {
 
     let invoice_key2 = key(&env, 3);
 
-    client.create(
-        &seller,
-        &invoice_key2,
-        &token_address,
-        &amount,
-        &10_000,
-        &0,
-        &None,
-    );
+    client.create(&seller, &invoice_key2, &token_address, &amount, &10_000, &0);
 
     client.fund(&payer, &invoice_key2, &amount);
 
@@ -168,15 +145,7 @@ fn reclaim_after_expiry() {
 
     let token_address = token_setup(&env, &payer, amount);
 
-    client.create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &200,
-        &0,
-        &None,
-    );
+    client.create(&seller, &invoice_key, &token_address, &amount, &200, &0);
 
     client.fund(&payer, &invoice_key, &120);
 
@@ -224,15 +193,7 @@ fn refund_returns_funds_to_contributors() {
 
     sac.mint(&payer_b, &400);
 
-    client.create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &10_000,
-        &0,
-        &None,
-    );
+    client.create(&seller, &invoice_key, &token_address, &amount, &10_000, &0);
 
     client.fund(&payer_a, &invoice_key, &500);
 

@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk = { workspace = true }
+quittance-fee-bps-clamp = { path = "../fee_bps_clamp" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

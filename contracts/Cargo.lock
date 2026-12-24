@@ -687,6 +687,7 @@ dependencies = [
 name = "dispute-flag"
 version = "0.1.0"
 dependencies = [
+ "quittance-fee-bps-clamp",
  "quittance-invoice-key",
  "soroban-sdk",
 ]
@@ -1137,6 +1138,7 @@ name = "invoice-escrow"
 version = "0.1.0"
 dependencies = [
  "confirmation-quorum",
+ "dispute-flag",
  "soroban-sdk",
 ]
 

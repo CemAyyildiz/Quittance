@@ -4,7 +4,7 @@ use common::{deploy, key};
 use confirmation_quorum::{
     ActionDescriptor, ActionKind, ConfirmationQuorum, ConfirmationQuorumClient,
 };
-use invoice_escrow::EscrowState;
+use invoice_escrow::{EscrowState, DISPUTE_WINDOW_SECS};
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
@@ -47,16 +47,17 @@ fn release_fails_with_one_of_two_confirmations_and_succeeds_with_two() {
         address
     };
 
-    let _ = escrow.try_create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &10_000,
-        &0,
-        &Some(quorum_id.clone()),
-    );
+    let _ = escrow.try_create(&seller, &invoice_key, &token_address, &amount, &10_000, &0);
+    escrow.set_quorum(&invoice_key, &Some(quorum_id.clone()));
     let _ = escrow.try_fund(&payer, &invoice_key, &amount);
+    // The quorum cannot change once funding started.
+    assert_eq!(
+        escrow
+            .try_set_quorum(&invoice_key, &None)
+            .unwrap_err()
+            .unwrap(),
+        invoice_escrow::EscrowError::InvalidState
+    );
 
     // No confirmations yet.
     assert_eq!(
@@ -79,6 +80,7 @@ fn release_fails_with_one_of_two_confirmations_and_succeeds_with_two() {
     );
 
     quorum.confirm(&second, &release_action);
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     let _ = escrow.try_release(&invoice_key);
 
     let record = escrow.invoice(&invoice_key).unwrap();
@@ -110,7 +112,7 @@ fn refund_requires_refund_confirmations_not_release_confirmations() {
         address
     };
 
-    let _ = escrow.try_create(
+    let _ = escrow.try_create_with_quorum(
         &seller,
         &invoice_key,
         &token_address,
