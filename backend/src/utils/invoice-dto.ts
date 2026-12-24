@@ -48,6 +48,13 @@ export interface InvoiceDTO {
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
+  batchAnchor?: {
+    root: string;
+    txHash: string;
+    leafIndex: number;
+    leafCount: number;
+    proof: string[];
+  };
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -156,6 +163,13 @@ export function toInvoiceDTO(
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
     paymentTxHash?: string;
+    batchAnchor?: {
+      root: string;
+      txHash: string;
+      leafIndex: number;
+      leafCount: number;
+      proof: string[];
+    };
     payerPublicKey?: string;
     ledger?: number;
     createdAt: Date;
@@ -201,6 +215,7 @@ export function toInvoiceDTO(
     customerName: invoice.customerName,
     status: invoice.status,
     paymentTxHash: invoice.paymentTxHash,
+    batchAnchor: invoice.batchAnchor,
     payerPublicKey: invoice.payerPublicKey,
     ledger: invoice.ledger,
     createdAt: invoice.createdAt.toISOString(),

@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
 import invoiceMemoryService from '../src/services/invoice-memory.service';
-import { computeCanonicalDigest } from '../src/utils/canonical-proof';
+import { computeCanonicalDigest, computeReceiptDigest } from '../src/utils/canonical-proof';
+import { NETWORK_PASSPHRASE } from '../src/config/stellar';
 import { AnchorError, AnchorErrorCode } from '../src/utils/canonical-proof';
 
 const seller = 'G' + 'A'.repeat(55);
@@ -62,6 +63,30 @@ describe('proof anchoring', () => {
     await expect(
       invoiceMemoryService.anchorProof(invoice.id, '00'.repeat(32), anchorTxHash),
     ).rejects.toMatchObject({ code: AnchorErrorCode.INVOICE_NOT_PAID });
+  });
+
+  it('recomputes the same pinned digest from submitted receipt fields', () => {
+    const fields = {
+      networkPassphrase: NETWORK_PASSPHRASE,
+      txHash,
+      ledger: 12345,
+      seller: 'SellerA-PubKey-1234567890123456789012345678901234',
+      payer: 'PayerA-PubKey-123456789012345678901234567890123456',
+      amountStroops: '100000000',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      memo: 'Invoice INV-001',
+      invoiceId: '11111111-1111-1111-1111-111111111111',
+    };
+    expect(computeReceiptDigest(fields)).toBe(
+      '45d16a23e4b9492ccd2d36951094398064db488e804d2e975f0222c4fdde8e31',
+    );
+    expect(computeReceiptDigest({ ...fields, memo: null })).not.toBe(
+      computeReceiptDigest({ ...fields, memo: '' }),
+    );
+    expect(computeReceiptDigest({ ...fields, assetIssuer: 'GISSUER' })).not.toBe(
+      computeReceiptDigest(fields),
+    );
   });
 
   it('matches the canonical Rust regression vector byte for byte', () => {

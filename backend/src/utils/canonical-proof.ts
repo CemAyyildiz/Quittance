@@ -22,6 +22,11 @@ export enum AnchorErrorCode {
   DIGEST_MISMATCH = 'DIGEST_MISMATCH',
   INVALID_TX_HASH = 'INVALID_TX_HASH',
   INVOICE_NOT_FOUND = 'INVOICE_NOT_FOUND',
+  INVALID_RECEIPT_FIELDS = 'INVALID_RECEIPT_FIELDS',
+  NOT_BATCH_ANCHORED = 'NOT_BATCH_ANCHORED',
+  DUPLICATE_DIGEST = 'DUPLICATE_DIGEST',
+  BATCH_TOO_LARGE = 'BATCH_TOO_LARGE',
+  BATCH_INELIGIBLE = 'BATCH_INELIGIBLE',
 }
 
 export class AnchorError extends Error {
@@ -102,6 +107,113 @@ export function computeCanonicalDigest(invoice: CanonicalProofInvoice): string {
   ]);
 
   return createHash('sha256').update(preimage).digest('hex');
+}
+
+/** Maximum bytes for every free-form receipt field (matches `MAX_FIELD_LEN`). */
+export const MAX_RECEIPT_FIELD_BYTES = 256;
+/** Maximum bytes for the invoice id (matches `MAX_INVOICE_ID_LEN`). */
+export const MAX_INVOICE_ID_BYTES = 128;
+
+/**
+ * Receipt fields submitted for on-chain recomputation.
+ *
+ * This is the TypeScript mirror of `ReceiptProofFields` in
+ * `contracts/quittance_receipt_hash/src/anchor.rs`. Optional values are
+ * `null`/`undefined` when absent; an empty string is a present empty value and
+ * encodes differently.
+ */
+export interface ReceiptProofFieldsInput {
+  networkPassphrase: string;
+  txHash: string;
+  ledger: number;
+  seller: string;
+  payer: string;
+  /** Signed 64-bit amount in stroops, decimal string or bigint. */
+  amountStroops: string | bigint;
+  assetCode: string;
+  assetIssuer?: string | null;
+  memo?: string | null;
+  invoiceId?: string | null;
+}
+
+function byteLength(value: string): number {
+  return Buffer.byteLength(value, 'utf8');
+}
+
+/** Return a human-readable problem, or `undefined` when the fields are valid. */
+export function validateReceiptFields(fields: ReceiptProofFieldsInput): string | undefined {
+  const bounded: Array<[string, string | null | undefined, number]> = [
+    ['networkPassphrase', fields.networkPassphrase, MAX_RECEIPT_FIELD_BYTES],
+    ['seller', fields.seller, MAX_RECEIPT_FIELD_BYTES],
+    ['payer', fields.payer, MAX_RECEIPT_FIELD_BYTES],
+    ['assetCode', fields.assetCode, MAX_RECEIPT_FIELD_BYTES],
+    ['assetIssuer', fields.assetIssuer, MAX_RECEIPT_FIELD_BYTES],
+    ['memo', fields.memo, MAX_RECEIPT_FIELD_BYTES],
+    ['invoiceId', fields.invoiceId, MAX_INVOICE_ID_BYTES],
+  ];
+  for (const [name, value, limit] of bounded) {
+    if (value === undefined || value === null) continue;
+    if (byteLength(value) > limit) return `${name} exceeds ${limit} bytes`;
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(fields.txHash ?? '')) return 'txHash must be 32 bytes of hexadecimal';
+  if (!Number.isInteger(fields.ledger) || fields.ledger < 0 || fields.ledger > 0xffff_ffff) {
+    return 'ledger must be an unsigned 32-bit integer';
+  }
+  try {
+    const amount = BigInt(fields.amountStroops);
+    if (amount < -(2n ** 63n) || amount > 2n ** 63n - 1n) {
+      return 'amountStroops must fit in a signed 64-bit integer';
+    }
+  } catch {
+    return 'amountStroops must be an integer';
+  }
+  return undefined;
+}
+
+/** Canonical preimage for receipt fields; shared by the digest and tests. */
+export function receiptPreimage(fields: ReceiptProofFieldsInput): Buffer {
+  const domainBytes = Buffer.from(RECEIPT_DOMAIN, 'utf8');
+  return Buffer.concat([
+    u32be(domainBytes.length),
+    domainBytes,
+    u32be(RECEIPT_VERSION),
+    field('network', Buffer.from(fields.networkPassphrase, 'utf8')),
+    field('tx_hash', Buffer.from(fields.txHash, 'hex')),
+    field('ledger', u32be(fields.ledger)),
+    field('seller', Buffer.from(fields.seller, 'utf8')),
+    field('payer', Buffer.from(fields.payer, 'utf8')),
+    field('amount', i64be(BigInt(fields.amountStroops))),
+    field('asset_code', Buffer.from(fields.assetCode, 'utf8')),
+    field('asset_issuer', optional(fields.assetIssuer)),
+    field('memo', optional(fields.memo)),
+    field('invoice_id', optional(fields.invoiceId)),
+  ]);
+}
+
+/** Recompute the on-chain receipt digest from submitted fields. */
+export function computeReceiptDigest(fields: ReceiptProofFieldsInput): string {
+  const problem = validateReceiptFields(fields);
+  if (problem) throw new AnchorError(AnchorErrorCode.INVALID_RECEIPT_FIELDS, problem);
+  return createHash('sha256').update(receiptPreimage(fields)).digest('hex');
+}
+
+/** Build receipt fields from a stored paid invoice. */
+export function receiptFieldsFromInvoice(invoice: CanonicalProofInvoice): ReceiptProofFieldsInput {
+  if (!invoice.paymentTxHash || !/^[0-9a-fA-F]{64}$/.test(invoice.paymentTxHash)) {
+    throw new Error('Invoice has no valid payment transaction hash');
+  }
+  return {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    txHash: invoice.paymentTxHash,
+    ledger: invoice.paymentLedger ?? invoice.ledger ?? 0,
+    seller: invoice.sellerPublicKey ?? '',
+    payer: invoice.payerPublicKey ?? '',
+    amountStroops: amountToStroops(invoice.amount).toString(),
+    assetCode: invoice.assetCode || 'XLM',
+    assetIssuer: invoice.assetIssuer ?? null,
+    memo: invoice.memo ?? null,
+    invoiceId: invoice.id ?? null,
+  };
 }
 
 /** True when a submitted digest is exactly the invoice's canonical digest. */

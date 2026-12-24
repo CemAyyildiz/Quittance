@@ -172,6 +172,11 @@ const realInvoiceApi: InvoiceApi = {
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
 
+  // Merkle batch anchoring.
+  getAnchorProof: (id) => data(sellerApi.get(invoicePath(id, '/anchor-proof'))),
+  prepareBatchAnchor: (invoiceIds) => data(sellerApi.post('/anchors/batch/prepare', { invoiceIds })),
+  anchorBatch: (payload) => data(sellerApi.post('/anchors/batch', withoutSeller(payload))),
+
   // Edit the description of a pending invoice (owner only).
   updateDescription: (id, body) => data(sellerApi.patch(invoicePath(id), withoutSeller(body))),
 

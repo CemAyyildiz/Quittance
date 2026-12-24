@@ -37,3 +37,7 @@ npm-debug.log*
 # Local Wave / GrantFox tooling (do not commit)
 scripts/wave-*
 scripts/wave-*/
+
+# Two-build upgrade test fixture (source only; build output stays local)
+contracts/quittance_receipt_hash/tests/fixtures/legacy_anchor/target/
+contracts/quittance_receipt_hash/tests/fixtures/legacy_anchor/Cargo.lock

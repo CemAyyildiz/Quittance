@@ -13,6 +13,8 @@ import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
 import {
   AnchorDigest,
+  BatchAnchorPlan,
+  BatchAnchorProof,
   CreateInvoiceRequest,
   CreateInvoiceResult,
   DuplicateInvoiceResult,
@@ -491,6 +493,69 @@ export const anchorInvoice = defineRoute({
   ],
   responses: {
     200: { description: 'Anchored invoice.', schema: success(Invoice) },
+    ...errors(400, 404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const getAnchorProof = defineRoute({
+  method: 'get',
+  path: '/api/invoices/:id/anchor-proof',
+  operationId: 'getAnchorProof',
+  summary: 'Merkle inclusion proof for a batch-anchored invoice (owner only)',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  params: invoiceIdParams,
+  responses: {
+    200: { description: 'Batch root, leaf index and inclusion proof.', schema: success(BatchAnchorProof) },
+    ...errors(404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const prepareBatchAnchor = defineRoute({
+  method: 'post',
+  path: '/api/anchors/batch/prepare',
+  operationId: 'prepareBatchAnchor',
+  summary: 'Build the Merkle root and proofs for a seller batch',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  body: z.object({ invoiceIds: z.array(z.string()).min(1) }),
+  inputErrors: [
+    { in: 'body', field: 'invoiceIds', code: 'BATCH_INELIGIBLE', error: 'Select at least one paid invoice' },
+  ],
+  responses: {
+    200: { description: 'Prepared root and per-invoice proofs.', schema: success(BatchAnchorPlan) },
+    ...errors(400, 404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const anchorBatch = defineRoute({
+  method: 'post',
+  path: '/api/anchors/batch',
+  operationId: 'anchorBatch',
+  summary: 'Record a confirmed anchor_batch transaction',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  body: z.object({
+    invoiceIds: z.array(z.string()).min(1),
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
+  }),
+  inputErrors: [
+    { in: 'body', field: 'invoiceIds', code: 'BATCH_INELIGIBLE', error: 'Select at least one paid invoice' },
+    { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },
+  ],
+  responses: {
+    200: {
+      description: 'Invoices marked with their batch proof.',
+      schema: success(z.object({
+        root: z.string(),
+        leafCount: z.number().int().positive(),
+        txHash: z.string(),
+        invoices: z.array(Invoice),
+      })),
+    },
     ...errors(400, 404, 409, 500),
     ...sessionErrors(),
   },

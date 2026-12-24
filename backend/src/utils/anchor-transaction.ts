@@ -56,16 +56,24 @@ function sameArguments(expected: string[], observed: unknown[]): boolean {
   );
 }
 
-function operationsMatch(expected: string[], input: AnchorArguments & { operations: any[] }): boolean {
+function operationsMatchFunction(
+  expected: string[],
+  input: { contractId: string; operations: any[] },
+  functionName: string,
+): boolean {
   for (const operation of input.operations ?? []) {
     if (operation?.type !== 'invoke_host_function') continue;
     const call = operation.function?.invoke_contract;
     if (!call) continue;
     if ((call.contract_id ?? call.contract) !== input.contractId) continue;
-    if (call.function_name !== 'anchor') continue;
+    if (call.function_name !== functionName) continue;
     if (sameArguments(expected, call.args ?? [])) return true;
   }
   return false;
+}
+
+function operationsMatch(expected: string[], input: AnchorArguments & { operations: any[] }): boolean {
+  return operationsMatchFunction(expected, input, 'anchor');
 }
 
 /**
@@ -84,8 +92,66 @@ export function anchorOperationMatches(
   }
 }
 
+/**
+ * Validate a Horizon transaction receipt as a `anchor_batch(seller, root,
+ * leaf_count)` call for this contract.
+ *
+ * Batch anchors are write-once per `(seller, root)`, so the backend must see
+ * the real transaction before it marks invoices as anchored.
+ */
+export function verifyBatchAnchorTransaction(input: {
+  transaction: any;
+  operations: any[];
+  sellerPublicKey: string;
+  contractId: string;
+  root: string;
+  leafCount: number;
+}): AnchorTransactionCheck {
+  const { transaction } = input;
+
+  if (!transaction || transaction.successful !== true) {
+    return { ok: false, reason: 'TRANSACTION_FAILED' };
+  }
+
+  if (transaction.source_account !== input.sellerPublicKey) {
+    return { ok: false, reason: 'WRONG_SOURCE' };
+  }
+
+  let expected: string[];
+  try {
+    if (typeof input.root !== 'string' || !DIGEST_HEX.test(input.root.trim())) {
+      throw new Error('Root must be 32 bytes of hexadecimal');
+    }
+    if (!Number.isInteger(input.leafCount) || input.leafCount <= 0) {
+      throw new Error('Leaf count must be a positive integer');
+    }
+    expected = [
+      new StellarSdk.Address(input.sellerPublicKey).toScVal(),
+      StellarSdk.nativeToScVal(Buffer.from(input.root.trim(), 'hex'), { type: 'bytes' }),
+      StellarSdk.nativeToScVal(input.leafCount, { type: 'u32' }),
+    ].map((argument) => argument.toXDR('base64'));
+  } catch {
+    return { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+  }
+
+  try {
+    const matched =
+      typeof transaction.envelope_xdr === 'string'
+        ? envelopeMatchesFunction(expected, input, transaction.envelope_xdr, 'anchor_batch')
+        : operationsMatchFunction(expected, input, 'anchor_batch');
+    return matched ? { ok: true } : { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+  } catch {
+    return { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+  }
+}
+
 /** Decode the signed envelope and look for the exact anchor invocation. */
-function envelopeMatches(expected: string[], input: AnchorArguments, envelope: string): boolean {
+function envelopeMatchesFunction(
+  expected: string[],
+  input: { sellerPublicKey: string; contractId: string },
+  envelope: string,
+  functionName: string,
+): boolean {
   const decoded = StellarSdk.TransactionBuilder.fromXDR(envelope, NETWORK_PASSPHRASE);
   const transaction =
     decoded instanceof StellarSdk.FeeBumpTransaction ? decoded.innerTransaction : decoded;
@@ -96,13 +162,17 @@ function envelopeMatches(expected: string[], input: AnchorArguments, envelope: s
     const call = operation.func.invokeContract();
     return (
       StellarSdk.Address.fromScAddress(call.contractAddress()).toString() === input.contractId &&
-      call.functionName().toString() === 'anchor' &&
+      call.functionName().toString() === functionName &&
       sameArguments(
         expected,
         call.args().map((argument) => argument.toXDR('base64')),
       )
     );
   });
+}
+
+function envelopeMatches(expected: string[], input: AnchorArguments, envelope: string): boolean {
+  return envelopeMatchesFunction(expected, input, envelope, 'anchor');
 }
 
 /**
