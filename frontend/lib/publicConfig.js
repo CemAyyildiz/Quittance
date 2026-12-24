@@ -23,6 +23,7 @@ const NETWORK_IDS = ['TESTNET', 'PUBLIC'];
 const DEFAULT_HORIZON_URLS = {
   TESTNET: 'https://horizon-testnet.stellar.org',
   PUBLIC: 'https://horizon.stellar.org',
+  LOCAL: 'http://localhost:8000',
 };
 
 // Soroban RPC used to simulate and submit contract calls (the receipt anchor).
@@ -30,7 +31,11 @@ const DEFAULT_HORIZON_URLS = {
 const DEFAULT_SOROBAN_RPC_URLS = {
   TESTNET: 'https://soroban-testnet.stellar.org',
   PUBLIC: '',
+  LOCAL: 'http://localhost:8000/soroban/rpc',
 };
+
+/** The Compose development chain; accepted only by `next dev`. */
+const LOCAL_NETWORK_ID = 'LOCAL';
 
 const DEV_API_URL = 'http://localhost:3001/api';
 const DEV_APP_URL = 'http://localhost:3000';
@@ -147,10 +152,11 @@ function checkUrl(name, raw, rules, errors) {
  *     profile: Profile,
  *     apiUrl: string,
  *     appUrl: string,
- *     network: 'TESTNET' | 'PUBLIC',
+ *     network: 'TESTNET' | 'PUBLIC' | 'LOCAL',
  *     horizonUrl: string,
  *     sorobanRpcUrl: string,
  *     useMock: boolean,
+ *     devWallet: boolean,
  *     feedbackEmail: string,
  *     appName: string,
  *   },
@@ -187,6 +193,13 @@ function validatePublicConfig(env) {
   if (networkRaw) {
     if (NETWORK_IDS.includes(networkRaw)) {
       network = networkRaw;
+    } else if (networkRaw === LOCAL_NETWORK_ID && isDev) {
+      network = LOCAL_NETWORK_ID;
+    } else if (networkRaw === LOCAL_NETWORK_ID) {
+      errors.push({
+        variable: 'NEXT_PUBLIC_STELLAR_NETWORK',
+        message: 'LOCAL is only available in local development',
+      });
     } else {
       errors.push({
         variable: 'NEXT_PUBLIC_STELLAR_NETWORK',
@@ -251,6 +264,8 @@ function validatePublicConfig(env) {
       horizonUrl,
       sorobanRpcUrl,
       useMock: isDev && mockRequested,
+      // Seed-based development wallet for the Compose stack (lib/dev-wallet.ts).
+      devWallet: isDev && network === LOCAL_NETWORK_ID && env.NEXT_PUBLIC_DEV_WALLET === 'true',
       feedbackEmail,
       appName: clean(env.NEXT_PUBLIC_APP_NAME) || 'Quittance',
     },
