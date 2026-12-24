@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-invoice-extend-expiry.test.ts
  *
@@ -42,10 +43,10 @@ function seedInvoice(overrides: { expiresAt?: Date; status?: 'PENDING' | 'PAID' 
   return invoice;
 }
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -176,11 +177,10 @@ describe('MVP invoice expiry extension', () => {
     const later = new Date(invoice.expiresAt.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString();
 
     const { status, body } = await call('POST', `/api/invoices/${invoice.id}/extend-expiry`, {
-      sellerPublicKey: OTHER,
       expiresAt: later,
-    });
+    }, OTHER);
 
-    expect(status).toBe(400);
-    expect(body.code).toBe('NOT_OWNER');
+    expect(status).toBe(404);
+    expect(body.code).toBe('INVOICE_NOT_FOUND');
   });
 });

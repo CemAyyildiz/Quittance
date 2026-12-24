@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount DECIMAL(20, 7) NOT NULL,
   asset_code VARCHAR(12) DEFAULT 'XLM',
   asset_issuer VARCHAR(56),
+  sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   memo TEXT NOT NULL,
   description TEXT,
   customer_name VARCHAR(255),
@@ -104,6 +105,7 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
 CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 

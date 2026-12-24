@@ -19,6 +19,7 @@ export type CreateInvoiceRequest = {
   }>;
   assetCode?: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   description?: string;
   customerName?: string;
   customerEmail?: string;
@@ -141,6 +142,8 @@ export type Invoice = {
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
+  /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
+  sponsorshipEnabled?: boolean;
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
@@ -223,6 +226,8 @@ export type InvoiceBackupRecord = {
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
+  /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
+  sponsorshipEnabled?: boolean;
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
@@ -525,8 +530,6 @@ export interface GetHealthReadyOperation {
 }
 
 export type ListInvoicesQuery = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   /** PENDING, PAID, EXPIRED or CANCELLED (case-insensitive). */
   status?: string;
   assetCode?: string;
@@ -542,7 +545,7 @@ export type ListInvoicesQuery = {
   /** Ignored by cursor pagination; accepted for compatibility. */
   offset?: string;
 };
-/** GET /api/invoices: List a seller's invoices (cursor pagination) */
+/** GET /api/invoices: List the session seller's invoices (cursor pagination) */
 export type ListInvoicesResponse = {
   success: true;
   data: Invoice[];
@@ -559,7 +562,9 @@ export interface ListInvoicesOperation {
       pagination: Pagination;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -579,6 +584,8 @@ export interface CreateInvoiceOperation {
       data: CreateInvoiceResult;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
     409: ErrorEnvelope;
     429: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -586,8 +593,6 @@ export interface CreateInvoiceOperation {
 }
 
 export type ExportInvoicesCsvAliasQuery = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   /** "paid" (default) or "all", case-insensitive. */
   status?: string;
 };
@@ -600,15 +605,16 @@ export interface ExportInvoicesCsvAliasOperation {
   responses: {
     200: string;
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
 export type ExportInvoicesQuery = {
-  sellerPublicKey: string;
   includeCustomerEmail?: "true" | "false";
 };
-/** GET /api/invoices/export: Download a JSON backup of the seller's invoices */
+/** GET /api/invoices/export: Download a JSON backup of the session seller's invoices */
 export type ExportInvoicesResponse = InvoiceBackupRecord[];
 export interface ExportInvoicesOperation {
   method: "get";
@@ -617,17 +623,17 @@ export interface ExportInvoicesOperation {
   responses: {
     200: InvoiceBackupRecord[];
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
 export type ExportInvoicesCsvQuery = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   /** "paid" (default) or "all", case-insensitive. */
   status?: string;
 };
-/** GET /api/invoices/export.csv: Download invoices as CSV */
+/** GET /api/invoices/export.csv: Download the session seller's invoices as CSV */
 export type ExportInvoicesCsvResponse = string;
 export interface ExportInvoicesCsvOperation {
   method: "get";
@@ -636,13 +642,12 @@ export interface ExportInvoicesCsvOperation {
   responses: {
     200: string;
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
-export type ImportInvoicesQuery = {
-  sellerPublicKey: string;
-};
 export type ImportInvoicesBody = InvoiceBackupImportRow[];
 /** POST /api/invoices/import: Import a JSON invoice backup */
 export type ImportInvoicesResponse = {
@@ -652,7 +657,6 @@ export type ImportInvoicesResponse = {
 export interface ImportInvoicesOperation {
   method: "post";
   path: "/api/invoices/import";
-  query: ImportInvoicesQuery;
   body: ImportInvoicesBody;
   responses: {
     200: {
@@ -660,16 +664,17 @@ export interface ImportInvoicesOperation {
       data: ImportResult;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
 export type LookupInvoicesBody = {
-  /** Seller whose invoices are searched. */
-  sellerPublicKey: string;
   /** Transaction hashes (64 hex characters). */
   txHashes: string[];
 };
-/** POST /api/invoices/lookup: Map transaction hashes to the seller's own invoices */
+/** POST /api/invoices/lookup: Map transaction hashes to the session seller's own invoices */
 export type LookupInvoicesResponse = {
   success: true;
   data: Record<string, {
@@ -690,15 +695,13 @@ export interface LookupInvoicesOperation {
       }>;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
-export type GetInvoiceStatsQuery = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
-};
-/** GET /api/invoices/stats: Invoice statistics for a seller */
+/** GET /api/invoices/stats: Invoice statistics for the session seller */
 export type GetInvoiceStatsResponse = {
   success: true;
   data: InvoiceStats[];
@@ -706,24 +709,21 @@ export type GetInvoiceStatsResponse = {
 export interface GetInvoiceStatsOperation {
   method: "get";
   path: "/api/invoices/stats";
-  query: GetInvoiceStatsQuery;
   responses: {
     200: {
       success: true;
       data: InvoiceStats[];
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
 export type GetInvoiceParams = {
   /** Invoice id. */
   id: string;
-};
-export type GetInvoiceQuery = {
-  /** Pass the seller key to receive owner-only fields. */
-  sellerPublicKey?: string;
 };
 /** GET /api/invoices/{id}: Get an invoice */
 export type GetInvoiceResponse = {
@@ -734,7 +734,6 @@ export interface GetInvoiceOperation {
   method: "get";
   path: "/api/invoices/{id}";
   params: GetInvoiceParams;
-  query: GetInvoiceQuery;
   responses: {
     200: {
       success: true;
@@ -750,8 +749,6 @@ export type AnchorInvoiceParams = {
   id: string;
 };
 export type AnchorInvoiceBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   txHash: string;
   digest: string;
 };
@@ -771,10 +768,11 @@ export interface AnchorInvoiceOperation {
       data: Invoice;
     };
     400: ErrorEnvelope;
-    403: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -783,8 +781,6 @@ export type PrepareAnchorParams = {
   id: string;
 };
 export type PrepareAnchorBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   /** Hex SHA-256 digest from proof-digest. */
   digest: string;
 };
@@ -804,20 +800,17 @@ export interface PrepareAnchorOperation {
       data: AnchorDigest;
     };
     400: ErrorEnvelope;
-    403: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
 export type CancelInvoiceParams = {
   /** Invoice id. */
   id: string;
-};
-export type CancelInvoiceBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
 };
 /** POST /api/invoices/{id}/cancel: Void a pending invoice (owner only; idempotent) */
 export type CancelInvoiceResponse = {
@@ -828,15 +821,16 @@ export interface CancelInvoiceOperation {
   method: "post";
   path: "/api/invoices/{id}/cancel";
   params: CancelInvoiceParams;
-  body: CancelInvoiceBody;
   responses: {
     200: {
       success: true;
       data: Invoice;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -845,8 +839,6 @@ export type DuplicateInvoiceParams = {
   id: string;
 };
 export type DuplicateInvoiceBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   copyCustomerEmail?: boolean;
 };
 /** POST /api/invoices/{id}/duplicate: Duplicate an invoice as a new pending invoice (owner only) */
@@ -865,8 +857,10 @@ export interface DuplicateInvoiceOperation {
       data: DuplicateInvoiceResult;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -875,8 +869,6 @@ export type ExtendInvoiceExpiryParams = {
   id: string;
 };
 export type ExtendInvoiceExpiryBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   /** New expiry; must be later than the current one. */
   expiresAt: string;
 };
@@ -896,18 +888,16 @@ export interface ExtendInvoiceExpiryOperation {
       data: Invoice;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
 export type GetInvoiceHistoryParams = {
   /** Invoice id. */
   id: string;
-};
-export type GetInvoiceHistoryQuery = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
 };
 /** GET /api/invoices/{id}/history: Append-only status history (owning seller only) */
 export type GetInvoiceHistoryResponse = {
@@ -918,16 +908,16 @@ export interface GetInvoiceHistoryOperation {
   method: "get";
   path: "/api/invoices/{id}/history";
   params: GetInvoiceHistoryParams;
-  query: GetInvoiceHistoryQuery;
   responses: {
     200: {
       success: true;
       data: StatusHistoryEntry[];
     };
     400: ErrorEnvelope;
-    403: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -936,8 +926,6 @@ export type RecordPartialPaymentParams = {
   id: string;
 };
 export type RecordPartialPaymentBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   /** 64-character hex transaction hash. */
   txHash: string;
 };
@@ -957,8 +945,10 @@ export interface RecordPartialPaymentOperation {
       data: Invoice;
     };
     400: ErrorEnvelope;
-    403: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -989,10 +979,6 @@ export type GetProofDigestParams = {
   /** Invoice id. */
   id: string;
 };
-export type GetProofDigestQuery = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
-};
 /** GET /api/invoices/{id}/proof-digest: Canonical digest the seller anchors on chain (paid invoices, owner only) */
 export type GetProofDigestResponse = {
   success: true;
@@ -1002,16 +988,16 @@ export interface GetProofDigestOperation {
   method: "get";
   path: "/api/invoices/{id}/proof-digest";
   params: GetProofDigestParams;
-  query: GetProofDigestQuery;
   responses: {
     200: {
       success: true;
       data: AnchorDigest;
     };
     400: ErrorEnvelope;
-    403: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1020,8 +1006,6 @@ export type RefundInvoiceParams = {
   id: string;
 };
 export type RefundInvoiceBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
   refundTxHash: string;
 };
 /** POST /api/invoices/{id}/refund: Record an on-chain refund of a paid invoice (owner only) */
@@ -1042,9 +1026,10 @@ export interface RefundInvoiceOperation {
       message: string;
     };
     400: ErrorEnvelope;
-    403: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1077,6 +1062,7 @@ export interface SendInvoiceOperation {
       };
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     429: ErrorEnvelope;
@@ -1150,12 +1136,85 @@ export interface SponsorInvoiceFeeOperation {
 }
 
 export type MarkUncollectibleParams = {
+export type SponsorTrustlineParams = {
   /** Invoice id. */
   id: string;
 };
-export type MarkUncollectibleBody = {
-  /** Stellar public key (G...) of the seller. */
-  sellerPublicKey: string;
+export type SponsorTrustlineBody = {
+  payerAddress: string;
+};
+/** POST /api/invoices/{id}/sponsor-trustline: Get a reserve-sponsored trustline transaction for a payer */
+export type SponsorTrustlineResponse = {
+  success: true;
+  data: {
+    xdr: string;
+    txHash: string;
+    sponsor: string;
+    expiresAt: string;
+  };
+};
+export interface SponsorTrustlineOperation {
+  method: "post";
+  path: "/api/invoices/{id}/sponsor-trustline";
+  params: SponsorTrustlineParams;
+  body: SponsorTrustlineBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        xdr: string;
+        txHash: string;
+        sponsor: string;
+        expiresAt: string;
+      };
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ConfirmSponsoredTrustlineParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type ConfirmSponsoredTrustlineBody = {
+  txHash: string;
+};
+/** POST /api/invoices/{id}/sponsor-trustline/confirm: Record the ledger of a submitted sponsored trustline */
+export type ConfirmSponsoredTrustlineResponse = {
+  success: true;
+  data: {
+    txHash: string;
+    ledger: number;
+  };
+};
+export interface ConfirmSponsoredTrustlineOperation {
+  method: "post";
+  path: "/api/invoices/{id}/sponsor-trustline/confirm";
+  params: ConfirmSponsoredTrustlineParams;
+  body: ConfirmSponsoredTrustlineBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        txHash: string;
+        ledger: number;
+      };
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type MarkUncollectibleParams = {
+  /** Invoice id. */
+  id: string;
 };
 /** POST /api/invoices/{id}/uncollectible: Mark an invoice uncollectible (owner only; idempotent) */
 export type MarkUncollectibleResponse = {
@@ -1166,15 +1225,16 @@ export interface MarkUncollectibleOperation {
   method: "post";
   path: "/api/invoices/{id}/uncollectible";
   params: MarkUncollectibleParams;
-  body: MarkUncollectibleBody;
   responses: {
     200: {
       success: true;
       data: Invoice;
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1235,11 +1295,7 @@ export interface GetOpenApiDocumentOperation {
   };
 }
 
-export type ListRecurringSubscriptionsQuery = {
-  /** Seller whose subscriptions are listed. */
-  sellerPublicKey?: string;
-};
-/** GET /api/recurring/subscriptions: List a seller's recurring subscriptions and their indexed charges */
+/** GET /api/recurring/subscriptions: List the session seller's recurring subscriptions and their indexed charges */
 export type ListRecurringSubscriptionsResponse = {
   success: true;
   data: RecurringSubscription[];
@@ -1247,14 +1303,14 @@ export type ListRecurringSubscriptionsResponse = {
 export interface ListRecurringSubscriptionsOperation {
   method: "get";
   path: "/api/recurring/subscriptions";
-  query: ListRecurringSubscriptionsQuery;
   responses: {
     200: {
       success: true;
       data: RecurringSubscription[];
     };
-    400: ErrorEnvelope;
+    401: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1359,6 +1415,8 @@ export interface Operations {
   sendInvoice: SendInvoiceOperation;
   simulatePayment: SimulatePaymentOperation;
   sponsorInvoiceFee: SponsorInvoiceFeeOperation;
+  sponsorTrustline: SponsorTrustlineOperation;
+  confirmSponsoredTrustline: ConfirmSponsoredTrustlineOperation;
   markUncollectible: MarkUncollectibleOperation;
   verifyPayment: VerifyPaymentOperation;
   getOpenApiDocument: GetOpenApiDocumentOperation;

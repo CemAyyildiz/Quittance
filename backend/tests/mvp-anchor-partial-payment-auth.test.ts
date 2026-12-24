@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * The anchor and partial-payment writes are seller-only and only accept a
  * confirmed on-chain transaction. These tests drive the HTTP endpoints and
@@ -72,10 +73,10 @@ function anchorReceipt(overrides: { source?: string; invoiceId?: string; digest?
   };
 }
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -101,16 +102,16 @@ afterEach(async () => {
 });
 
 describe('POST /api/invoices/:id/anchor', () => {
-  it('refuses a caller that omits sellerPublicKey', async () => {
+  it('refuses a caller that has no seller session', async () => {
     const invoice = seedPaidInvoice();
     const digest = computeCanonicalDigest(invoice);
 
     const { status } = await call('POST', `/api/invoices/${invoice.id}/anchor`, {
       digest,
       txHash: ANCHOR_TX_HASH,
-    });
+    }, null);
 
-    expect(status).toBe(403);
+    expect(status).toBe(401);
     expect(getTransaction).not.toHaveBeenCalled();
     expect(memoryStorage.getInvoiceById(invoice.id)?.anchoringTxHash).toBeUndefined();
   });
@@ -122,10 +123,10 @@ describe('POST /api/invoices/:id/anchor', () => {
     const { status } = await call('POST', `/api/invoices/${invoice.id}/anchor`, {
       digest,
       txHash: ANCHOR_TX_HASH,
-      sellerPublicKey: OTHER_SELLER,
-    });
+      sellerPublicKey: SELLER,
+    }, OTHER_SELLER);
 
-    expect(status).toBe(403);
+    expect(status).toBe(404);
     expect(memoryStorage.getInvoiceById(invoice.id)?.anchoringTxHash).toBeUndefined();
   });
 
@@ -182,14 +183,14 @@ describe('POST /api/invoices/:id/anchor', () => {
 });
 
 describe('POST /api/invoices/:id/partial-payment', () => {
-  it('refuses a caller that omits sellerPublicKey and appends no history', async () => {
+  it('refuses a caller that has no seller session and appends no history', async () => {
     const invoice = seedInvoice();
 
     const { status } = await call('POST', `/api/invoices/${invoice.id}/partial-payment`, {
       txHash: PAYMENT_TX_HASH,
-    });
+    }, null);
 
-    expect(status).toBe(403);
+    expect(status).toBe(401);
     expect(memoryStorage.getStatusHistory(invoice.id).map((row) => row.status)).toEqual([
       'CREATED',
     ]);
@@ -200,10 +201,10 @@ describe('POST /api/invoices/:id/partial-payment', () => {
 
     const { status } = await call('POST', `/api/invoices/${invoice.id}/partial-payment`, {
       txHash: PAYMENT_TX_HASH,
-      sellerPublicKey: OTHER_SELLER,
-    });
+      sellerPublicKey: SELLER,
+    }, OTHER_SELLER);
 
-    expect(status).toBe(403);
+    expect(status).toBe(404);
     expect(memoryStorage.getStatusHistory(invoice.id).map((row) => row.status)).toEqual([
       'CREATED',
     ]);

@@ -46,6 +46,8 @@ export const CONFIG_KEYS = [
   'AUTH_TOKEN_SECRET',
   'AUTH_HOME_DOMAIN',
   'AUTH_TOKEN_LIFETIME_SECONDS',
+  'SPONSORED_TRUSTLINE_SEED',
+  'SPONSORED_TRUSTLINE_SELLERS',
   'IDEMPOTENCY_MAX_KEYS',
   'SMTP_HOST',
   'SMTP_PORT',
@@ -130,6 +132,10 @@ export interface AppConfig {
   readonly frontendUrl: string;
   readonly frontendOrigins: readonly string[];
   readonly databaseUrl: string | undefined;
+  /** Sponsor signing seed for payer trustlines; unset disables sponsorship. */
+  readonly sponsoredTrustlineSeed: string | undefined;
+  /** Seller accounts whose invoices may offer sponsored trustlines. */
+  readonly sponsoredTrustlineSellers: readonly string[];
   readonly databaseSslCa: string | undefined;
   readonly redisHost: string;
   readonly redisPort: number;
@@ -268,6 +274,10 @@ const rawSchema = z.object({
   AUTH_TOKEN_SECRET: optionalString,
   AUTH_HOME_DOMAIN: optionalString,
   AUTH_TOKEN_LIFETIME_SECONDS: optionalString,
+  // Reserve-sponsored payer trustlines (#1242): a dedicated sponsor seed and a
+  // comma-separated allowlist of seller accounts. Requires DATABASE_URL.
+  SPONSORED_TRUSTLINE_SEED: optionalString,
+  SPONSORED_TRUSTLINE_SELLERS: optionalString,
   IDEMPOTENCY_MAX_KEYS: integerValue(50_000, 1),
   SMTP_HOST: optionalString,
   SMTP_PORT: integerValue(587, 1, 65535).optional(),
@@ -408,6 +418,20 @@ export function loadConfig(
     }
   }
 
+  // TESTNET, PUBLIC, or LOCAL (the Compose development chain). Unknown values
+  // stay visible to health reporting in development but stop production.
+  const requestedNetwork = data.STELLAR_NETWORK.trim().toUpperCase();
+  if (data.NODE_ENV === 'production') {
+    if (!['TESTNET', 'PUBLIC', 'LOCAL'].includes(requestedNetwork)) {
+      issues.push({ variable: 'STELLAR_NETWORK', message: 'must be TESTNET, PUBLIC or LOCAL' });
+    } else if (requestedNetwork === 'LOCAL') {
+      issues.push({ variable: 'STELLAR_NETWORK', message: 'LOCAL requires a development server' });
+    }
+    if (data.STELLAR_HORIZON_URL && !data.STELLAR_HORIZON_URL.startsWith('https://')) {
+      issues.push({ variable: 'STELLAR_HORIZON_URL', message: 'must use HTTPS in production' });
+    }
+  }
+
   if (data.NODE_ENV === 'production') {
     if (data.ALLOW_SIMULATE) {
       issues.push({ variable: 'ALLOW_SIMULATE', message: 'must be false in production' });
@@ -439,7 +463,9 @@ export function loadConfig(
     data.STELLAR_HORIZON_URL ??
     (stellarNetwork === 'PUBLIC'
       ? 'https://horizon.stellar.org'
-      : 'https://horizon-testnet.stellar.org');
+      : stellarNetwork === 'LOCAL'
+        ? 'http://localhost:8000'
+        : 'https://horizon-testnet.stellar.org');
 
   const smtp: SmtpConfig | null =
     smtpPresent.length === REQUIRED_SMTP_KEYS.length
@@ -476,6 +502,11 @@ export function loadConfig(
     frontendUrl,
     frontendOrigins: Object.freeze([...origins]),
     databaseUrl: data.DATABASE_URL,
+    sponsoredTrustlineSeed: data.SPONSORED_TRUSTLINE_SEED,
+    sponsoredTrustlineSellers: (data.SPONSORED_TRUSTLINE_SELLERS ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean),
     databaseSslCa: data.DATABASE_SSL_CA,
     redisHost: data.REDIS_HOST,
     redisPort: data.REDIS_PORT,

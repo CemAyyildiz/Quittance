@@ -14,6 +14,7 @@ export class PostgresStorage {
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
       this.schemaReady = this.db.query(`
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
         DO $$
         BEGIN
           IF EXISTS (
@@ -493,6 +494,7 @@ export class PostgresStorage {
       expiresAt: new Date(row.expires_at),
       originalExpiresAt: row.original_expires_at ? new Date(row.original_expires_at) : new Date(row.expires_at),
       expiryExtended: Boolean(row.expiry_extended),
+      ...(row.sponsorship_enabled ? { sponsorshipEnabled: true } : {}),
       payments: Array.isArray(row.payments)
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],

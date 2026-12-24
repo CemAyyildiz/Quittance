@@ -9,6 +9,7 @@ import {
 } from '@stellar/freighter-api';
 import { hasAssetTrustline } from './assets';
 import { getPublicConfig } from './config';
+import { readLocalWallet } from './dev-wallet';
 import {
   createHorizonPaymentSource,
   getSharedAccountStreamManager,
@@ -21,24 +22,30 @@ import { findPathQuotes, isPathQuoteFailure, isQuoteStale, pathSendMax, RequoteP
 const { network: STELLAR_NETWORK, horizonUrl: HORIZON_URL } = getPublicConfig();
 
 export const NETWORK_PASSPHRASE =
-  STELLAR_NETWORK === 'TESTNET'
-    ? StellarSdk.Networks.TESTNET
-    : StellarSdk.Networks.PUBLIC;
+  STELLAR_NETWORK === 'PUBLIC'
+    ? StellarSdk.Networks.PUBLIC
+    : STELLAR_NETWORK === 'LOCAL'
+      ? StellarSdk.Networks.STANDALONE
+      : StellarSdk.Networks.TESTNET;
 
-export const server = new StellarSdk.Horizon.Server(HORIZON_URL);
+export const server = new StellarSdk.Horizon.Server(HORIZON_URL, {
+  allowHttp: STELLAR_NETWORK === 'LOCAL',
+});
 
 /** The app-wide payments stream manager (one Horizon stream per account). */
 export const getAccountStreams = (): AccountStreamManager =>
   getSharedAccountStreamManager(() => createHorizonPaymentSource(server));
 
-const FRIENDBOT_URL = 'https://friendbot.stellar.org';
+const FRIENDBOT_URL =
+  STELLAR_NETWORK === 'LOCAL' ? new URL('/friendbot', HORIZON_URL).href : 'https://friendbot.stellar.org';
+
 
 /** XLM a single-operation payment needs to cover the base network fee. */
 export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
 
-export type WalletNetwork = 'TESTNET' | 'PUBLIC' | 'UNKNOWN';
+export type WalletNetwork = 'TESTNET' | 'PUBLIC' | 'LOCAL' | 'UNKNOWN';
 
-export const getConfiguredNetwork = (): 'TESTNET' | 'PUBLIC' => getPublicConfig().network;
+export const getConfiguredNetwork = (): Exclude<WalletNetwork, 'UNKNOWN'> => getPublicConfig().network;
 
 export const isTestnetNetwork = (): boolean => getConfiguredNetwork() === 'TESTNET';
 
@@ -50,7 +57,7 @@ export const hasEnoughXlmForFee = (
 };
 
 export const requestFriendbotFunding = async (publicKey: string): Promise<void> => {
-  if (!isTestnetNetwork()) {
+  if (!isTestnetNetwork() && getConfiguredNetwork() !== 'LOCAL') {
     throw new Error('Friendbot funding is only available on testnet');
   }
   if (!isValidPublicKey(publicKey)) {
@@ -66,11 +73,13 @@ export const requestFriendbotFunding = async (publicKey: string): Promise<void> 
 };
 
 export const getWalletNetwork = async (): Promise<WalletNetwork> => {
+  if (readLocalWallet()) return 'LOCAL';
   try {
     const details = await getNetworkDetails();
     const passphrase = details.networkPassphrase?.trim();
     if (passphrase === StellarSdk.Networks.TESTNET) return 'TESTNET';
     if (passphrase === StellarSdk.Networks.PUBLIC) return 'PUBLIC';
+    if (passphrase === StellarSdk.Networks.STANDALONE) return 'LOCAL';
 
     // Some locked or older wallets do not expose a passphrase. Do not guess:
     // UNKNOWN only blocks actions that explicitly require a confirmed match.
@@ -82,7 +91,7 @@ export const getWalletNetwork = async (): Promise<WalletNetwork> => {
 
 export const getNetworkMismatch = (
   walletNetwork: WalletNetwork,
-  configuredNetwork: 'TESTNET' | 'PUBLIC' = getConfiguredNetwork(),
+  configuredNetwork: Exclude<WalletNetwork, 'UNKNOWN'> = getConfiguredNetwork(),
 ): boolean =>
   walletNetwork !== 'UNKNOWN' && walletNetwork !== configuredNetwork;
 
@@ -90,6 +99,7 @@ export const getNetworkMismatch = (
  * Check if Freighter wallet is available and connected
  */
 export const checkWalletConnection = async (): Promise<boolean> => {
+  if (readLocalWallet()) return true;
   try {
     return await isConnected();
   } catch (error) {
@@ -102,6 +112,7 @@ export const checkWalletConnection = async (): Promise<boolean> => {
  * Request permission to access wallet
  */
 export const requestWalletAccess = async (): Promise<boolean> => {
+  if (readLocalWallet()) return true;
   try {
     await setAllowed();
     return await isAllowed();
@@ -115,6 +126,8 @@ export const requestWalletAccess = async (): Promise<boolean> => {
  * Get user's public key from wallet
  */
 export const getUserPublicKey = async (): Promise<string | null> => {
+  const local = readLocalWallet();
+  if (local) return local.publicKey();
   try {
     const publicKey = await getPublicKey();
     return publicKey;
@@ -407,7 +420,7 @@ export const sendPayment = async (
     // The fee source pays the fee but is not the payer: sign the inner
     // payment with the payer first, then wrap and sign with the fee source.
     const feeSource = feeSourceOption?.feeSource?.trim();
-    const signedTxXdr = await signTransaction(transaction.toXDR(), {
+    const signedTxXdr = await signWalletTransaction(transaction.toXDR(), {
       networkPassphrase: NETWORK_PASSPHRASE,
       ...(feeSource || feeSourceOption?.sponsorInvoiceId ? { accountToSign: userPublicKey } : {}),
     });
@@ -432,7 +445,7 @@ export const sendPayment = async (
       }
 
       const feeBumpTx = buildFeeBumpPaymentTransaction(submitTx, feeSource);
-      const signedFeeBumpXdr = await signTransaction(feeBumpTx.toXDR(), {
+      const signedFeeBumpXdr = await signWalletTransaction(feeBumpTx.toXDR(), {
         networkPassphrase: NETWORK_PASSPHRASE,
         accountToSign: feeSource,
       });
@@ -568,3 +581,86 @@ export default {
   formatStellarAmount,
   isValidPublicKey,
 };
+
+export async function signWalletTransaction(envelope: string, options: NonNullable<Parameters<typeof signTransaction>[1]>) {
+  const local = readLocalWallet();
+  if (!local) return signTransaction(envelope, options);
+  if (options.networkPassphrase !== StellarSdk.Networks.STANDALONE) {
+    throw new Error('The development wallet only signs for the local Stellar network');
+  }
+  const transaction = StellarSdk.TransactionBuilder.fromXDR(envelope, options.networkPassphrase);
+  const source = transaction instanceof StellarSdk.FeeBumpTransaction ? transaction.feeSource : transaction.source;
+  if (source !== local.publicKey()) throw new Error('The local wallet does not own the transaction source');
+  transaction.sign(local);
+  return transaction.toXDR();
+}
+
+/** Check the sponsor's envelope before requesting the payer's signature. */
+export function verifySponsoredTrustlineEnvelope(
+  xdr: string, hash: string, sponsor: string, payer: string, assetCode: string, assetIssuer: string,
+) {
+  const transaction = StellarSdk.TransactionBuilder.fromXDR(xdr, NETWORK_PASSPHRASE);
+  if (!(transaction instanceof StellarSdk.Transaction) || transaction.source !== payer ||
+      transaction.hash().toString('hex') !== hash || transaction.operations.length !== 3 ||
+      transaction.memo.type !== 'none' || Number(transaction.fee) !== Number(StellarSdk.BASE_FEE) * 3) {
+    throw new Error('Invalid sponsorship envelope.');
+  }
+  const [begin, trust, end] = transaction.operations;
+  if (begin.type !== 'beginSponsoringFutureReserves' || begin.source !== sponsor || begin.sponsoredId !== payer ||
+      trust.type !== 'changeTrust' || (trust.source && trust.source !== payer) ||
+      !(trust.line instanceof StellarSdk.Asset) || trust.line.getCode() !== assetCode || trust.line.getIssuer() !== assetIssuer ||
+      end.type !== 'endSponsoringFutureReserves' || (end.source && end.source !== payer)) {
+    throw new Error('The sponsorship does not match this trustline.');
+  }
+  const expires = Number(transaction.timeBounds?.maxTime);
+  if (!Number.isFinite(expires) || expires <= Date.now() / 1000 || expires > Date.now() / 1000 + 150) {
+    throw new Error('The sponsorship has expired or has invalid time bounds.');
+  }
+  const sponsorKey = StellarSdk.Keypair.fromPublicKey(sponsor);
+  const signature = transaction.signatures.find((sig) => sponsorKey.verify(transaction.hash(), sig.signature()));
+  if (!signature) throw new Error('The sponsor signature is missing.');
+  return { transaction, signature: signature.signature().toString('base64') };
+}
+
+export async function openSponsoredTrustline(
+  grant: { xdr: string; txHash: string; sponsor: string },
+  payer: string, assetCode: string, assetIssuer: string,
+) {
+  const { transaction, signature } = verifySponsoredTrustlineEnvelope(
+    grant.xdr, grant.txHash, grant.sponsor, payer, assetCode, assetIssuer,
+  );
+  const signedXdr = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE, accountToSign: payer,
+  });
+  const signed = StellarSdk.TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  if (!(signed instanceof StellarSdk.Transaction) || signed.hash().toString('hex') !== grant.txHash) {
+    throw new Error('The wallet changed the sponsorship envelope.');
+  }
+  const sponsorKey = StellarSdk.Keypair.fromPublicKey(grant.sponsor);
+  if (!signed.signatures.some((sig) => sponsorKey.verify(signed.hash(), sig.signature()))) {
+    signed.addSignature(grant.sponsor, signature);
+  }
+  const receipt = await server.submitTransaction(signed);
+  if (!receipt.successful || receipt.hash !== grant.txHash) throw new Error('Trustline confirmation failed.');
+  return receipt.hash;
+}
+
+/** Compare the available native balance with the extra trustline reserve. */
+export async function getTrustlineReserveRisk(payer: string): Promise<'needs-sponsor' | 'self-funded' | 'needs-fee'> {
+  const [account, ledgers] = await Promise.all([loadAccount(payer), server.ledgers().order('desc').limit(1).call()]);
+  const reserve = BigInt(ledgers.records[0].base_reserve_in_stroops);
+  const details = account as typeof account & { num_sponsoring?: number; num_sponsored?: number };
+  const native = account.balances.find(line => line.asset_type === 'native');
+  if (!native || !Number.isSafeInteger(details.num_sponsoring) || !Number.isSafeInteger(details.num_sponsored) || reserve <= 0n) {
+    throw new Error('Could not determine the wallet reserve.');
+  }
+  const stroops = (amount: string) => {
+    const [whole, fraction = ''] = amount.split('.');
+    return BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, '0'));
+  };
+  const entries = 2 + account.subentry_count + Number(details.num_sponsoring) - Number(details.num_sponsored);
+  const available = stroops(native.balance) - stroops(native.selling_liabilities ?? '0') - BigInt(entries) * reserve;
+  const fee = BigInt(StellarSdk.BASE_FEE) * 3n;
+  if (available < fee) return 'needs-fee';
+  return available < fee + reserve ? 'needs-sponsor' : 'self-funded';
+}

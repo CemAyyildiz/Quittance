@@ -13,10 +13,13 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
+import { sellerAuthorization } from './seller-session-fixture';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const TX_HASH = 'c'.repeat(64);
+/** The seller session header for SELLER. */
+const AUTH = () => sellerAuthorization(SELLER);
 
 const getTransaction = vi.fn();
 vi.mock('../src/services/stellar.service', async (importOriginal) => {
@@ -98,6 +101,7 @@ function horizonPayment(memo: string, amount: string) {
 async function createInvoice(extra: Record<string, unknown> = {}) {
   const res = await request(app)
     .post('/api/invoices')
+    .set('Authorization', AUTH())
     .send({ amount: 2.5, sellerPublicKey: SELLER, customerEmail: 'ada@example.com', description: 'Design', ...extra });
   expect(res.status).toBe(201);
   return res.body.data.invoice as { id: string; memo: string };
@@ -133,11 +137,11 @@ describe('responses match the declared schemas', () => {
     const publicView = await request(app).get(`/api/invoices/${invoice.id}`);
     expect(publicView.status).toBe(200);
     expect(publicView.body.data.customerEmail).toBeUndefined();
-    const ownerView = await request(app).get(`/api/invoices/${invoice.id}`).query({ sellerPublicKey: SELLER });
+    const ownerView = await request(app).get(`/api/invoices/${invoice.id}`).set('Authorization', AUTH());
     expect(ownerView.body.data.customerEmail).toBe('ada@example.com');
 
-    expect((await request(app).get('/api/invoices').query({ sellerPublicKey: SELLER, status: 'pending', createdFrom: '2020-01-01' })).status).toBe(200);
-    expect((await request(app).get('/api/invoices/stats').query({ sellerPublicKey: SELLER })).status).toBe(200);
+    expect((await request(app).get('/api/invoices').set('Authorization', AUTH()).query({ status: 'pending', createdFrom: '2020-01-01' })).status).toBe(200);
+    expect((await request(app).get('/api/invoices/stats').set('Authorization', AUTH())).status).toBe(200);
     expect((await request(app).get(`/api/invoices/${invoice.id}/payment-info`)).status).toBe(200);
 
     getTransaction.mockResolvedValue(horizonPayment(invoice.memo, '2.5000000'));
@@ -145,9 +149,9 @@ describe('responses match the declared schemas', () => {
     expect(verified.status).toBe(200);
     expect(verified.body.data.status).toBe('PAID');
 
-    const history = await request(app).get(`/api/invoices/${invoice.id}/history`).query({ sellerPublicKey: SELLER });
+    const history = await request(app).get(`/api/invoices/${invoice.id}/history`).set('Authorization', AUTH());
     expect(history.status).toBe(200);
-    expect((await request(app).get(`/api/invoices/${invoice.id}/proof-digest`).query({ sellerPublicKey: SELLER })).status).toBe(200);
+    expect((await request(app).get(`/api/invoices/${invoice.id}/proof-digest`).set('Authorization', AUTH())).status).toBe(200);
 
     // Re-verifying a paid invoice is a declared 400.
     const again = await request(app).post(`/api/invoices/${invoice.id}/verify`).send({ txHash: TX_HASH });
@@ -157,22 +161,22 @@ describe('responses match the declared schemas', () => {
 
   it('seller actions: duplicate, extend expiry, cancel, uncollectible, export, import', async () => {
     const invoice = await createInvoice();
-    const dup = await request(app).post(`/api/invoices/${invoice.id}/duplicate`).send({ sellerPublicKey: SELLER });
+    const dup = await request(app).post(`/api/invoices/${invoice.id}/duplicate`).set('Authorization', AUTH()).send({});
     expect(dup.status).toBe(201);
 
     const later = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-    expect((await request(app).post(`/api/invoices/${invoice.id}/extend-expiry`).send({ sellerPublicKey: SELLER, expiresAt: later })).status).toBe(200);
-    expect((await request(app).post(`/api/invoices/${invoice.id}/cancel`).send({ sellerPublicKey: SELLER })).status).toBe(200);
-    expect((await request(app).post(`/api/invoices/${dup.body.data.invoice.id}/uncollectible`).send({ sellerPublicKey: SELLER })).status).toBe(200);
+    expect((await request(app).post(`/api/invoices/${invoice.id}/extend-expiry`).set('Authorization', AUTH()).send({ expiresAt: later })).status).toBe(200);
+    expect((await request(app).post(`/api/invoices/${invoice.id}/cancel`).set('Authorization', AUTH())).status).toBe(200);
+    expect((await request(app).post(`/api/invoices/${dup.body.data.invoice.id}/uncollectible`).set('Authorization', AUTH())).status).toBe(200);
 
-    const backup = await request(app).get('/api/invoices/export').query({ sellerPublicKey: SELLER });
+    const backup = await request(app).get('/api/invoices/export').set('Authorization', AUTH());
     expect(backup.status).toBe(200);
     expect(backup.headers['content-disposition']).toContain('attachment');
-    const csv = await request(app).get('/api/invoices/export.csv').query({ sellerPublicKey: SELLER, status: 'all' });
+    const csv = await request(app).get('/api/invoices/export.csv').set('Authorization', AUTH()).query({ status: 'all' });
     expect(csv.headers['content-type']).toContain('text/csv');
 
     memoryStorage.clear();
-    const imported = await request(app).post('/api/invoices/import').query({ sellerPublicKey: SELLER }).send(backup.body);
+    const imported = await request(app).post('/api/invoices/import').set('Authorization', AUTH()).send(backup.body);
     expect(imported.status).toBe(200);
     expect(imported.body.data.imported).toBe(2);
   });
@@ -198,18 +202,33 @@ describe('responses match the declared schemas', () => {
     expect(noHash.body).toMatchObject({ success: false, code: 'TX_HASH_REQUIRED' });
     expect(typeof noHash.body.requestId).toBe('string');
 
-    const invalid = await request(app).post('/api/invoices').send({ amount: -1, sellerPublicKey: SELLER });
+    const invalid = await request(app).post('/api/invoices').set('Authorization', AUTH()).send({ amount: -1, sellerPublicKey: SELLER });
     expect(invalid.status).toBe(400);
     expect(invalid.body).toMatchObject({ success: false, code: 'VALIDATION_FAILED', error: 'Validation failed' });
     expect(invalid.body.fields.amount).toBeDefined();
 
-    // A body that never had a code gets a status-derived one.
-    const noSeller = await request(app).get('/api/invoices/stats');
-    expect(noSeller.body).toMatchObject({ success: false, code: 'SELLER_PUBLIC_KEY_REQUIRED', error: 'sellerPublicKey query parameter is required' });
+    // Seller routes need a session; a seller key in the query is not one.
+    const noSession = await request(app).get('/api/invoices/stats').query({ sellerPublicKey: SELLER }).set('x-request-id', 'contract-401');
+    expect(noSession.status).toBe(401);
+    expect(noSession.body).toEqual({
+      success: false,
+      code: 'SESSION_REQUIRED',
+      error: 'A seller session is required',
+      requestId: 'contract-401',
+    });
 
-    const notOwner = await request(app).get(`/api/invoices/${(await createInvoice()).id}/history`).query({ sellerPublicKey: PAYER });
-    expect(notOwner.status).toBe(403);
-    expect(notOwner.body.code).toBe('FORBIDDEN');
+    // Another seller's invoice is answered like a missing one.
+    const notOwner = await request(app)
+      .get(`/api/invoices/${(await createInvoice()).id}/history`)
+      .set('Authorization', sellerAuthorization(PAYER))
+      .set('x-request-id', 'contract-foreign');
+    expect(notOwner.status).toBe(404);
+    expect(notOwner.body).toEqual({
+      success: false,
+      code: 'INVOICE_NOT_FOUND',
+      error: 'Invoice not found',
+      requestId: 'contract-foreign',
+    });
 
     const unknown = await request(app).get('/api/nope');
     expect(unknown.body).toMatchObject({ success: false, code: 'ENDPOINT_NOT_FOUND' });
