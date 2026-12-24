@@ -31,6 +31,7 @@ import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
 import { amountToStroops } from '@/lib/formatStroops';
 import { canBuildPayment, initialPayFlow, isBusy, payFlowReducer, type PayFlowEvent, type PayFlowMachine } from '@/lib/payFlow';
 import { assetId, DEFAULT_SLIPPAGE_BPS, isQuoteStale, MAX_SLIPPAGE_BPS, pathSendMax, RequotePathPayment, type PathQuote } from '@/lib/pathPayment';
+import { getActiveWalletAdapter } from '@/lib/wallet/registry';
 
 interface PaymentButtonProps {
   destination: string;
@@ -108,8 +109,12 @@ export default function PaymentButton({
   const [funding, setFunding] = useState(false);
   const fundingError = offerFunding ? flow.context.error : null;
   const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
+  // The registry starts on the Freighter adapter; the effect below swaps in
+  // the active adapter's name once one is chosen.
+  const [walletName, setWalletName] = useState('Freighter');
   const [networkMismatch, setNetworkMismatch] = useState(false);
   const configuredNetwork = getConfiguredNetwork();
+  const networkUnconfirmed = Boolean(walletAddress) && walletNetwork === 'UNKNOWN';
   const [quotes, setQuotes] = useState<PathQuote[]>([]);
   const [selectedAsset, setSelectedAsset] = useState('');
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
@@ -117,6 +122,18 @@ export default function PaymentButton({
   const [refreshCount, setRefreshCount] = useState(0);
   const quoteRequest = useRef<AbortController | undefined>();
   const activeQuote = quotes.find(quote => assetId(quote.source) === selectedAsset);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getActiveWalletAdapter()
+      .then((adapter) => {
+        if (!cancelled) setWalletName(adapter.name);
+      })
+      .catch((error) => console.error('Could not load the active wallet adapter:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,7 +156,7 @@ export default function PaymentButton({
 
   const issuer = assetIssuer || getAssetByCode(assetCode)?.issuer;
   const timeBounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
-  const canQuote = !!walletAddress && !networkMismatch && !settled && !loading && !verifying &&
+  const canQuote = !!walletAddress && !networkMismatch && !networkUnconfirmed && !settled && !loading && !verifying &&
     (!timeBounds || timeBounds.ok) && (assetCode === 'XLM' || !!issuer);
 
   useEffect(() => {
@@ -244,11 +261,16 @@ export default function PaymentButton({
       const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
       setWalletNetwork(liveWalletNetwork);
       setNetworkMismatch(mismatch);
+      if (liveWalletNetwork === 'UNKNOWN') {
+        dispatch({ type: 'BUILD_FAILED', message: 'Wallet network is unknown' });
+        toast.error('The selected wallet cannot confirm its Stellar network.');
+        return;
+      }
       dispatch({ type: 'NETWORK_CHANGED', mismatch });
       if (mismatch) {
         dispatch({ type: 'BUILD_FAILED', message: 'Network mismatch' });
         toast.error(
-          `Network mismatch: Freighter is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
+          `Network mismatch: wallet is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
         );
         return;
       }
@@ -394,7 +416,12 @@ export default function PaymentButton({
     <div>
       {networkMismatch && (
         <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 mb-4 text-sm text-red-800">
-          Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+          Network mismatch: wallet is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+        </div>
+      )}
+      {networkUnconfirmed && (
+        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 mb-4 text-sm text-amber-900">
+          The selected wallet has not confirmed its Stellar network. Payment actions stay disabled until it does.
         </div>
       )}
       {assetCode !== 'XLM' && issuer && !activeQuote && (
@@ -403,7 +430,7 @@ export default function PaymentButton({
             Paying with {assetCode}{isTestnetNetwork() ? ' (testnet)' : ''}
           </p>
           <p className="text-xs text-amber-700 break-all">
-            Your Freighter wallet needs a {assetCode} trustline to issuer {issuer} and at
+            Your {walletName} wallet needs a {assetCode} trustline to issuer {issuer} and at
             least {amount} {assetCode}. Without it the payment cannot go through.
           </p>
         </div>
@@ -543,6 +570,7 @@ export default function PaymentButton({
           sponsoring ||
           disabled ||
           networkMismatch ||
+          networkUnconfirmed ||
           (timeBounds !== undefined && !timeBounds.ok)
         }
         aria-busy={loading}
@@ -556,7 +584,7 @@ export default function PaymentButton({
         ) : (
           <>
             <Wallet aria-hidden="true" className="w-5 h-5" />
-            {t('ui.pay.with.freighter.0309a2')}
+            {t('ui.pay.with.wallet.adapter', { wallet: walletName })}
           </>
         )}
       </button>

@@ -1,12 +1,4 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
-import {
-  isConnected,
-  getPublicKey,
-  signTransaction,
-  isAllowed,
-  setAllowed,
-  getNetworkDetails,
-} from '@stellar/freighter-api';
 import { hasAssetTrustline } from './assets';
 import { getPublicConfig } from './config';
 import { readLocalWallet } from './dev-wallet';
@@ -17,6 +9,7 @@ import {
 } from './account-stream-manager';
 import { amountToStroops } from './formatStroops';
 import { findPathQuotes, isPathQuoteFailure, isQuoteStale, pathSendMax, RequotePathPayment, type PathQuote } from './pathPayment';
+import { getActiveWalletAdapter } from './wallet/registry';
 
 // Network configuration
 const { network: STELLAR_NETWORK, horizonUrl: HORIZON_URL } = getPublicConfig();
@@ -75,8 +68,7 @@ export const requestFriendbotFunding = async (publicKey: string): Promise<void> 
 export const getWalletNetwork = async (): Promise<WalletNetwork> => {
   if (readLocalWallet()) return 'LOCAL';
   try {
-    const details = await getNetworkDetails();
-    const passphrase = details.networkPassphrase?.trim();
+    const passphrase = (await (await getActiveWalletAdapter()).getNetwork())?.trim();
     if (passphrase === StellarSdk.Networks.TESTNET) return 'TESTNET';
     if (passphrase === StellarSdk.Networks.PUBLIC) return 'PUBLIC';
     if (passphrase === StellarSdk.Networks.STANDALONE) return 'LOCAL';
@@ -96,12 +88,12 @@ export const getNetworkMismatch = (
   walletNetwork !== 'UNKNOWN' && walletNetwork !== configuredNetwork;
 
 /**
- * Check if Freighter wallet is available and connected
+ * Check whether the selected wallet has an active account.
  */
 export const checkWalletConnection = async (): Promise<boolean> => {
   if (readLocalWallet()) return true;
   try {
-    return await isConnected();
+    return Boolean(await (await getActiveWalletAdapter()).getAddress());
   } catch (error) {
     console.error('Error checking wallet connection:', error);
     return false;
@@ -114,8 +106,7 @@ export const checkWalletConnection = async (): Promise<boolean> => {
 export const requestWalletAccess = async (): Promise<boolean> => {
   if (readLocalWallet()) return true;
   try {
-    await setAllowed();
-    return await isAllowed();
+    return Boolean(await (await getActiveWalletAdapter()).connect());
   } catch (error) {
     console.error('Error requesting wallet access:', error);
     return false;
@@ -129,8 +120,7 @@ export const getUserPublicKey = async (): Promise<string | null> => {
   const local = readLocalWallet();
   if (local) return local.publicKey();
   try {
-    const publicKey = await getPublicKey();
-    return publicKey;
+    return await (await getActiveWalletAdapter()).getAddress();
   } catch (error) {
     console.error('Error getting public key:', error);
     return null;
@@ -191,7 +181,7 @@ const getAssetReadiness = (
 
 /**
  * Check whether an account holds a trustline (and optionally enough balance)
- * for a non-native asset. Used to guide USDC payers before Freighter fails.
+ * for a non-native asset. Used to guide payers before a payment fails.
  */
 export const checkAssetReadiness = async (
   publicKey: string,
@@ -539,9 +529,19 @@ export default {
   isValidPublicKey,
 };
 
-export async function signWalletTransaction(envelope: string, options: NonNullable<Parameters<typeof signTransaction>[1]>) {
+export async function signWalletTransaction(
+  envelope: string,
+  options: { networkPassphrase: string; address?: string; accountToSign?: string },
+) {
   const local = readLocalWallet();
-  if (!local) return signTransaction(envelope, options);
+  const address = options.address ?? options.accountToSign ?? (await getUserPublicKey());
+  if (!address) throw new Error('Connect your wallet first');
+  if (!local) {
+    return (await getActiveWalletAdapter()).signTransaction(envelope, {
+      networkPassphrase: options.networkPassphrase,
+      address,
+    });
+  }
   if (options.networkPassphrase !== StellarSdk.Networks.STANDALONE) {
     throw new Error('The development wallet only signs for the local Stellar network');
   }

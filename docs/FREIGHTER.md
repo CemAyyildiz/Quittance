@@ -1,10 +1,12 @@
-# Freighter Wallet Guide
+# Wallet Guide
 
 ## Overview
 
-[Freighter](https://freighter.app/) is a non-custodial browser extension wallet for the Stellar network, developed by the Stellar Development Foundation. It stores your keys locally in the browser and signs transactions without exposing your secret key to any website.
+[Freighter](https://freighter.app/) is a non-custodial browser extension wallet for the Stellar network, developed by the Stellar Development Foundation. Quittance accesses wallet features through a `WalletAdapter`; Freighter is the default adapter.
 
-In Quittance, Freighter serves as the user's wallet identity. You use it to create invoices (as a seller) and to pay invoices (as a payer). The application never sees or stores your private keys; all signing happens inside the extension.
+Quittance also supports compatible mobile wallets through WalletConnect. The deployment must set `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` to its WalletConnect project ID. The mobile wallet confirms the account and network in its approval flow.
+
+The application never sees or stores private keys; all signing happens inside the selected wallet. The selected wallet adapter is remembered in this browser.
 
 ## Installation
 
@@ -18,35 +20,36 @@ Refer to the [official Freighter documentation](https://docs.freighter.app/) for
 
 ## Connecting
 
-1. Install the Freighter extension for your browser.
+1. Install Freighter, or use a compatible mobile wallet when WalletConnect is configured.
 2. Create a new wallet (or import an existing one using your recovery phrase).
 3. Unlock Freighter by entering your password.
-4. Open Quittance and click the connect button. Freighter will prompt you to approve the connection.
-5. Once approved, your Stellar public key is shared with Quittance and you are ready to use the application.
+4. Open Quittance, choose an available wallet, and click the connect button.
+5. Approve the connection request in the selected wallet.
+6. Once connected, your Stellar public key is shared with Quittance and you are ready to use the application.
 
 ## Identity
 
-Your connected Freighter wallet is your identity in Quittance:
+Your connected wallet is your identity in Quittance:
 
 - **Creating invoices** — When you create an invoice, your wallet's public key is recorded as the seller. The invoice directs the payer to send the payment to this account.
-- **Paying invoices** — When you pay an invoice, the wallet you use to sign the payment transaction identifies you as the payer.
+- **Paying invoices** — When you pay an invoice, your selected wallet signs the payment transaction, identifying you as the payer.
 
-The same wallet can be used for both roles. You can also switch between multiple wallets by disconnecting and reconnecting a different account.
+The same wallet can be used for both roles. You can switch wallet adapters from the connect control; the selection is remembered locally. The public key is the only identifier used; there is no login provider.
 
 ## Troubleshooting
 
 ### Wallet not detected
 
-Ensure Freighter is installed and unlocked. If the extension is installed but not detected, try refreshing the page. Check that the extension is enabled in your browser's extension manager.
+Ensure Freighter is installed and unlocked, or confirm that WalletConnect is configured for this deployment. If the extension is installed but not detected, try refreshing the page and check that the extension is enabled in your browser.
 
 ### Wallet locked
 
-Freighter must be unlocked before Quittance can read your public key or sign transactions. Open the extension and enter your password.
+Freighter must be unlocked before Quittance can read your public key or sign transactions. Open the extension and enter your password. A WalletConnect wallet must be connected and approve each request.
 
 ### Wrong network selected
 
-Quittance's network badge uses the `NEXT_PUBLIC_STELLAR_NETWORK` environment variable to show the network it expects. When this variable is unset or empty, the badge shows TESTNET; when it is set to `PUBLIC`, the badge shows PUBLIC. Make sure the network selected in Freighter matches the network shown in the badge.
+Quittance's network badge uses the `NEXT_PUBLIC_STELLAR_NETWORK` environment variable to show the network it expects. When this variable is unset or empty, the badge shows TESTNET; when it is set to `PUBLIC`, the badge shows PUBLIC. Make sure the selected wallet's network matches the network shown in the badge.
 
 ### Permission request dismissed
 
-If you accidentally dismiss the Freighter connection prompt, click the connect button again in Quittance to trigger a new request.
+If you dismiss a wallet connection prompt, click the connect button again in Quittance to trigger a new request.

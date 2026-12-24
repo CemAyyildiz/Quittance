@@ -273,7 +273,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       .then((readiness) => {
         if (!cancelled && readiness === 'no-trustline') {
           setTrustlineWarning(
-            `Your wallet has no ${asset.code} trustline yet, so it cannot receive ${asset.code}. Add the asset in Freighter before sharing this invoice.`
+            `Your wallet has no ${asset.code} trustline yet, so it cannot receive ${asset.code}. Add the asset in your selected wallet before sharing this invoice.`
           );
         }
       })
