@@ -22,10 +22,12 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: backend/package-lock.json
+      # Stellar CLI 27 refuses Rust 1.91.0 for contract builds, so the
+      # deployable artifact uses the 1.91.1 point release (see common.sh).
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: 1.91.0
+          toolchain: 1.91.1
           targets: wasm32v1-none
       - uses: Swatinem/rust-cache@v2
         with:

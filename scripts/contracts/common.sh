@@ -2,6 +2,7 @@
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cli_version="27.0.0"
+contract_toolchain="1.91.1"
 contract="quittance_receipt_hash"
 package="quittance-receipt-hash"
 workspace="$root/contracts"
@@ -20,8 +21,11 @@ check_cli() {
 
 build_contract() {
   # The receipt anchor is one member of the contracts workspace; build only
-  # that package against the shared contracts/Cargo.lock.
-  (cd "$workspace" && CARGO_TARGET_DIR="$target_dir" stellar contract build --package "$package" --locked)
+  # that package against the shared contracts/Cargo.lock. Stellar CLI refuses
+  # Rust 1.91.0 (the workspace's rust-toolchain.toml pin) for contract builds,
+  # so deployable artifacts use the 1.91.1 point release unless overridden.
+  (cd "$workspace" && RUSTUP_TOOLCHAIN="${QUITTANCE_CONTRACT_TOOLCHAIN:-$contract_toolchain}" \
+    CARGO_TARGET_DIR="$target_dir" stellar contract build --package "$package" --locked)
 }
 
 load_network() {

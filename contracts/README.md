@@ -105,8 +105,9 @@ cached, and each job has a timeout.
 
 ### Receipt anchor deployment
 
-Install Stellar CLI 27.0.0, the Rust toolchain pinned in
-`contracts/rust-toolchain.toml` (with the `wasm32v1-none` target), Node and
+Install Stellar CLI 27.0.0, Rust 1.91.1 with the `wasm32v1-none` target
+(Stellar CLI refuses the workspace's 1.91.0 pin for contract builds; set
+`QUITTANCE_CONTRACT_TOOLCHAIN` to use another supported toolchain), Node and
 jq. Run `npm ci --prefix backend` for the SDK used to read the instance
 ledger. The deployment scripts build only the receipt anchor
 (`quittance_receipt_hash`) from the workspace, using the shared
