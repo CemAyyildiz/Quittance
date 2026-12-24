@@ -3,8 +3,9 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/server-mvp';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
+import stellarService from '../src/services/stellar.service';
 import {
-  issueSellerToken, loadAuthConfig, verifySellerToken, type AuthConfig,
+  issueSellerToken, loadAuthConfig, UNFUNDED_ACCOUNT, verifySellerToken, type AuthConfig,
 } from '../src/services/auth.service';
 
 const config = loadAuthConfig({ VITEST: 'true' }, Networks.TESTNET) as AuthConfig;
@@ -20,7 +21,11 @@ async function challenge() {
 }
 
 describe('seller wallet authentication', () => {
-  beforeEach(clearRateLimitStore);
+  beforeEach(() => {
+    clearRateLimitStore();
+    // The test accounts are not on the ledger: the master key signs alone.
+    vi.spyOn(stellarService, 'loadAccountAuthState').mockResolvedValue(UNFUNDED_ACCOUNT);
+  });
   afterEach(() => vi.useRealTimers());
 
   it('exchanges a verified wallet signature for a session once', async () => {

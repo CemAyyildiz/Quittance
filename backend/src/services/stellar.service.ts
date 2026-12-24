@@ -3,6 +3,8 @@ import { server, NETWORK_PASSPHRASE, getSellerKeypair, STELLAR_HORIZON_URL } fro
 import { VerifyErrorCode } from '../utils/verify-errors';
 import logger from '../utils/log';
 import { metrics, observeUpstream, secondsSince } from '../utils/metrics';
+import { BoundedMap } from '../utils/bounded-map';
+import type { AccountAuthState } from './auth.service';
 
 const log = logger.child({ component: 'stellar' });
 
@@ -96,21 +98,12 @@ const HORIZON_HEALTH_TIMEOUT_MS = 3000;
 
 /** Brief per-account cache so repeated sign-ins do not multiply Horizon traffic. */
 const ACCOUNT_AUTH_CACHE_TTL_MS = 15_000;
-
-/** On-ledger signers and thresholds used to authenticate a seller account. */
-export interface AccountAuthState {
-  exists: boolean;
-  medThreshold: number;
-  signers: Array<{ key: string; weight: number; type: string }>;
-}
-
-interface AccountAuthCacheEntry {
-  expiresAt: number;
-  state: AccountAuthState;
-}
+const ACCOUNT_AUTH_CACHE_MAX = 10_000;
 
 class StellarService {
-  private readonly accountAuthCache = new Map<string, AccountAuthCacheEntry>();
+  private readonly accountAuthCache = new BoundedMap<string, AccountAuthState>(
+    ACCOUNT_AUTH_CACHE_MAX, ACCOUNT_AUTH_CACHE_TTL_MS,
+  );
 
   /** Drop cached signer lookups. Used by tests and after a known ledger change. */
   clearAccountAuthCache(): void {
@@ -126,13 +119,11 @@ class StellarService {
    */
   async loadAccountAuthState(publicKey: string): Promise<AccountAuthState> {
     const cached = this.accountAuthCache.get(publicKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.state;
-    }
+    if (cached) return cached;
 
     let state: AccountAuthState;
     try {
-      const account = await server.loadAccount(publicKey);
+      const account = await horizon('loadAccount', () => server.loadAccount(publicKey));
       state = {
         exists: true,
         medThreshold: Number(account.thresholds?.med_threshold ?? 0),
@@ -143,20 +134,17 @@ class StellarService {
         })),
       };
     } catch (error: any) {
+      // Only a real 404 means unfunded; anything else must not fall back to
+      // the master key.
       const status = error?.response?.status ?? error?.status;
-      const notFound =
-        status === 404 || /not\s*found|not_found/i.test(String(error?.message ?? ''));
-      if (notFound) {
+      if (status === 404 || error?.name === 'NotFoundError') {
         state = { exists: false, medThreshold: 0, signers: [] };
       } else {
         throw new HorizonUnavailableError(error);
       }
     }
 
-    this.accountAuthCache.set(publicKey, {
-      expiresAt: Date.now() + ACCOUNT_AUTH_CACHE_TTL_MS,
-      state,
-    });
+    this.accountAuthCache.set(publicKey, state);
     return state;
   }
 
