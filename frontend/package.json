@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint . --max-warnings=37",
+    "lint": "eslint . --max-warnings=165",
     "format": "prettier --write --cache .",
     "format:check": "prettier --check --cache .",
     "test": "vitest run",

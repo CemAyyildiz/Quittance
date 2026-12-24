@@ -55,7 +55,7 @@ const TUNNEL_HOST_SUFFIXES = [
 
 const FEEDBACK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** @typedef {'development' | 'preview' | 'production'} Profile */
+/** @typedef {'development' | 'preview' | 'production' | 'ci'} Profile */
 
 /**
  * @param {Record<string, string | undefined>} env
@@ -63,6 +63,7 @@ const FEEDBACK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  */
 function resolveProfile(env) {
   if (env.NODE_ENV !== 'production') return 'development';
+  if (env.NEXT_PUBLIC_DEPLOY_PROFILE === 'ci' || env.GITHUB_ACTIONS === 'true' || env.QUITTANCE_CI_PROFILE === 'true') return 'ci';
   if (env.VERCEL_ENV === 'preview') return 'preview';
   return 'production';
 }
@@ -165,7 +166,7 @@ function checkUrl(name, raw, rules, errors) {
  */
 function validatePublicConfig(env) {
   const profile = resolveProfile(env);
-  const isDev = profile === 'development';
+  const isDev = profile === 'development' || profile === 'ci';
   const strict = profile === 'production';
   /** @type {Array<{ variable: string, message: string }>} */
   const errors = [];

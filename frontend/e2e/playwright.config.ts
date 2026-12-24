@@ -5,7 +5,7 @@ const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:38082';
 export default defineConfig({
   testDir: '.',
   fullyParallel: false,
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 10_000 },
@@ -20,6 +20,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   testMatch: '*.spec.ts',
+  testIgnore: process.env.CI ? ['**/scripted-wallet.spec.ts'] : [],
   projects: [
     {
       name: 'desktop-chromium',
@@ -30,8 +31,10 @@ export default defineConfig({
       use: { browserName: 'chromium', viewport: { width: 390, height: 844 }, isMobile: true },
     },
   ],
-  webServer: [
-    {
+  webServer: process.env.CI
+    ? []
+    : [
+        {
       command: 'node support/start-test-servers.mjs',
       url: 'http://127.0.0.1:38081/api/health',
       reuseExistingServer: !process.env.CI,

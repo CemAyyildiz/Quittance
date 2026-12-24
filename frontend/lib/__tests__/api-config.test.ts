@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { isMockEnabled } from '../api-config';
 
+const ORIGINAL_MOCK = process.env.NEXT_PUBLIC_USE_MOCK;
+const ORIGINAL_NODE_ENV = process.env.NODE_ENV;
+
 describe('isMockEnabled', () => {
   beforeEach(() => {
     delete process.env.NEXT_PUBLIC_USE_MOCK;
