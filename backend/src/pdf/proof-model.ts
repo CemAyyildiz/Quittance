@@ -9,7 +9,7 @@
 import { createHash } from 'crypto';
 
 import { computeCanonicalDigest, RECEIPT_DOMAIN } from '../utils/canonical-proof';
-import { amountToStroops, formatStroopsDecimal } from '../utils/amount-compare';
+import { amountToStroops, formatStroopsDecimal, normalizeStroops } from '../utils/amount-compare';
 import type { Invoice } from '../storage/memory-storage';
 
 /** Bump when the layout changes, so cached files and ETags roll over. */
@@ -150,12 +150,16 @@ export function buildProofModel(invoice: Invoice, options: ProofModelOptions): P
   const base = options.frontendUrl.replace(/\/+$/, '');
 
   const invoiceNumber = clean((invoice as { invoiceNumber?: string }).invoiceNumber);
-  const lineItems = (invoice.lineItems ?? []).map((line) => ({
-    label: clean(line.label) ?? 'Item',
-    quantity: String(line.quantity),
-    unitPrice: formatAmount(line.unitPrice),
-    total: formatAmount(Math.round(Number(line.quantity) * Number(line.unitPrice) * 1e7) / 1e7),
-  }));
+  const lineItems = (invoice.lineItems ?? []).map((line) => {
+    const unitPriceStroops = normalizeStroops(line.unitPrice);
+    const totalStroops = (normalizeStroops(line.quantity) * unitPriceStroops + 5_000_000n) / 10_000_000n;
+    return {
+      label: clean(line.label) ?? 'Item',
+      quantity: String(line.quantity),
+      unitPrice: formatAmount(unitPriceStroops),
+      total: formatAmount(totalStroops),
+    };
+  });
 
   const model: ProofModel = {
     layoutVersion: PROOF_LAYOUT_VERSION,

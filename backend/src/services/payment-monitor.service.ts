@@ -3,6 +3,7 @@ import invoiceService from './invoice.service';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { pool } from '../config/database';
 import logger from '../utils/log';
+import { formatStroopsDecimal, normalizeStroops } from '../utils/amount-compare';
 
 const log = logger.child({ component: 'payment-monitor' });
 
@@ -89,10 +90,12 @@ class PaymentMonitorService {
       }
 
       // Verify payment amount
-      const expectedAmount = invoice.amount.toFixed(7);
-      const receivedAmount = parseFloat(payment.amount).toFixed(7);
+      const expectedStroops = normalizeStroops(invoice.amount);
+      const receivedStroops = normalizeStroops(payment.amount);
+      const expectedAmount = formatStroopsDecimal(expectedStroops);
+      const receivedAmount = formatStroopsDecimal(receivedStroops);
 
-      if (expectedAmount !== receivedAmount) {
+      if (expectedStroops !== receivedStroops) {
         log.warn('Amount mismatch', {
           expected: expectedAmount,
           received: receivedAmount,
@@ -156,7 +159,7 @@ class PaymentMonitorService {
       invoiceId,
       payment.from,
       payment.to,
-      payment.amount,
+      normalizeStroops(payment.amount).toString(),
       payment.assetCode,
       payment.assetIssuer || null,
       payment.txHash,

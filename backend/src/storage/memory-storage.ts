@@ -105,7 +105,8 @@ export class MemoryStorage {
   private normalizeLineItems(
     lineItems: Invoice['lineItems'],
   ): Invoice['lineItems'] {
-    return lineItems?.map((line) => ({
+    if (!lineItems || lineItems.length === 0) return undefined;
+    return lineItems.map((line) => ({
       label: line.label,
       quantity: Number(line.quantity),
       unitPrice: normalizeStroops(line.unitPrice),
@@ -139,7 +140,7 @@ export class MemoryStorage {
       ...(data.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
-      lineItems: data.lineItems ? this.normalizeLineItems(data.lineItems) : undefined,
+      lineItems: data.lineItems?.length ? this.normalizeLineItems(data.lineItems) : undefined,
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
@@ -272,7 +273,20 @@ export class MemoryStorage {
     if (extending && (invoice.expiryExtended || (invoice.status !== 'PENDING' && invoice.status !== 'EXPIRED'))) {
       return undefined;
     }
-    const updated: Invoice = { ...invoice, ...updates };
+    const updated: Invoice = {
+      ...invoice,
+      ...updates,
+      ...(updates.lineItems !== undefined
+        ? { lineItems: this.normalizeLineItems(updates.lineItems) }
+        : {}),
+      ...(updates.payments !== undefined
+        ? { payments: this.normalizePayments(updates.payments) }
+        : {}),
+      ...(updates.amount !== undefined ? { amount: normalizeStroops(updates.amount) } : {}),
+      ...(updates.receivedAmount !== undefined
+        ? { receivedAmount: normalizeStroops(updates.receivedAmount) }
+        : {}),
+    };
     if (extending) updated.status = 'PENDING';
     const memoOwner = this.getInvoiceByMemo(updated.memo);
     if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {

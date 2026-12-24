@@ -12,9 +12,15 @@
  */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { Client, Pool } from 'pg';
+import type { Client, Pool } from 'pg';
 import { databaseSslOptions, getConfig } from '../backend/src/config/env';
+
+// db/migrate.ts runs from db/ with tsx, so bare imports resolve from db/
+// first. Resolve pg from backend/, where the dependency is installed.
+const backendRequire = createRequire(join(__dirname, '../backend/package.json'));
+const { Pool: PgPool } = backendRequire('pg') as typeof import('pg');
 
 export const SCHEMA_MIGRATIONS_TABLE = 'schema_migrations';
 export const MIGRATION_LOCK_KEY = 774422001;
@@ -210,7 +216,7 @@ export async function migrationStatus(
 ): Promise<MigrationStatusRow[]> {
   const files = loadMigrationFiles(migrationsDir);
   const applied = await getAppliedMigrations(client);
-  assertNoChecksumDrift(files, applied);
+  // Status reports drift instead of aborting so an operator can inspect it.
   return buildMigrationStatus(files, applied);
 }
 
@@ -236,7 +242,7 @@ async function main(): Promise<void> {
     throw new Error('DATABASE_URL is required to run migrations');
   }
 
-  const pool = new Pool({
+  const pool = new PgPool({
     connectionString: config.databaseUrl,
     ssl: databaseSslOptions(config),
   });

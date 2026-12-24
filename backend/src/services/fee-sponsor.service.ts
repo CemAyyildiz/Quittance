@@ -24,8 +24,8 @@ export type SponsorInvoice = {
   status: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
-  amount: number;
-  receivedAmount?: string;
+  amount: bigint | number | string;
+  receivedAmount?: bigint | number | string;
   assetCode: string;
   assetIssuer?: string;
   memo: string;

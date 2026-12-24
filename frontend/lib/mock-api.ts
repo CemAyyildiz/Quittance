@@ -47,7 +47,7 @@ function mockInvoice(
     amountNumeric: Number(amount),
     receivedAmount: paid ? trimmedAmount(amount) : '0',
     remainingAmount: paid ? '0' : trimmedAmount(amount),
-    lineItems: fields.lineItems
+    lineItems: fields.lineItems && fields.lineItems.length > 0
       ? fields.lineItems.map((line) => ({
           ...line,
           unitPrice: canonicalAmount(line.unitPrice),

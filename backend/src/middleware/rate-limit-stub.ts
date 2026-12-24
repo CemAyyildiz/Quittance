@@ -162,7 +162,7 @@ export class RedisRateLimitStore implements RateLimitStore {
 // ── Store selection ─────────────────────────────────────────────────────────
 
 let memoryStore: InMemoryRateLimitStore | null = null;
-let redisStoreCache: { url: string; store: RedisRateLimitStore } | null = null;
+let redisStoreCache: { url: string; store: RedisRateLimitStore; client: { disconnect(): void } } | null = null;
 let storeOverride: RateLimitStore | null = null;
 
 export function setRateLimitStore(store: RateLimitStore | null): void {
@@ -177,25 +177,31 @@ export function getRateLimitStore(): RateLimitStore {
   const config = getConfig();
   if (config.redisUrl) {
     if (!redisStoreCache || redisStoreCache.url !== config.redisUrl) {
+      redisStoreCache?.client.disconnect();
       // Lazy require keeps Redis out of the import path when it is not configured.
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const Redis = require('ioredis');
       const client = new Redis(config.redisUrl, {
-        lazyConnect: true,
-        enableOfflineQueue: false,
+        enableOfflineQueue: true,
+        connectTimeout: 1000,
         maxRetriesPerRequest: 1,
         retryStrategy(times: number) {
           return Math.min(times * 50, 2000);
         },
       });
-      client.on('error', (err: Error) => logger.error('Redis rate limit client error', { err }));
-      redisStoreCache = {
-        url: config.redisUrl,
-        store: new RedisRateLimitStore(client as unknown as RedisLikeClient, {
-          failurePolicy: config.rateLimitRedisFailurePolicy,
-          errorLogIntervalMs: config.rateLimitRedisLogIntervalMs,
-        }),
-      };
+      let lastErrorLogAt = Number.NEGATIVE_INFINITY;
+      client.on('error', (err: Error) => {
+        const now = Date.now();
+        if (now - lastErrorLogAt < config.rateLimitRedisLogIntervalMs) return;
+        lastErrorLogAt = now;
+        logger.error('Redis rate limit client error', { err: err instanceof Error ? err.message : String(err) });
+      });
+      const store = new RedisRateLimitStore(client as unknown as RedisLikeClient, {
+        failurePolicy: config.rateLimitRedisFailurePolicy,
+        errorLogIntervalMs: config.rateLimitRedisLogIntervalMs,
+      });
+      redisStoreCache = { url: config.redisUrl, store, client: client as { disconnect(): void } };
+      return store;
     }
     return redisStoreCache.store;
   }
@@ -233,7 +239,7 @@ function clientKeyFromRequest(req: Request): string {
 }
 
 function isPlatformProbePath(path: string): boolean {
-  return path === '/api/health/live' || path === '/api/health/ready';
+  return path === '/api/health' || path.startsWith('/api/health/');
 }
 
 // ── Headers and responses ───────────────────────────────────────────────────
@@ -558,12 +564,3 @@ export function anonymousReadRateLimit(options: RateLimitOptions = {}) {
     );
   };
 }
-
-/** Named policies for documentation and tests. */
-export const RATE_LIMIT_POLICIES = {
-  auth: { windowMs: 60_000, maxRequests: 20 },
-  invoiceCreate: { windowMs: 60_000, maxRequests: 60, perClientMultiplier: 4 },
-  invoiceVerify: { windowMs: 60_000, perClientMax: 60, perInvoiceMax: 240 },
-  anonymousRead: { windowMs: 60_000, maxRequests: 120 },
-  emailSend: { windowMs: 60_000, maxRequests: 10, perClientMultiplier: 4 },
-} as const;

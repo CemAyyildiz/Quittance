@@ -1,6 +1,10 @@
 -- Carry every invoice amount as an integer stroop total (issue #1213).
 -- Existing decimals are multiplied by 10,000,000 exactly.
 
+-- The stats view reads invoices.amount, so it must be dropped before changing
+-- the column type and recreated afterwards.
+DROP VIEW IF EXISTS invoice_stats;
+
 ALTER TABLE invoices
   ALTER COLUMN amount TYPE NUMERIC(20, 0)
   USING ROUND(amount * 10000000)::NUMERIC(20, 0);

@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS users (
   email VARCHAR(255) UNIQUE,
   stellar_public_key VARCHAR(56) UNIQUE NOT NULL,
   name VARCHAR(255),
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- Invoices Table (amounts are integer stroops: 1 XLM = 10,000,000 stroops)
@@ -35,15 +35,15 @@ CREATE TABLE IF NOT EXISTS invoices (
   payer_name VARCHAR(255),
   payer_email VARCHAR(255),
   ledger BIGINT,
-  created_at TIMESTAMP DEFAULT NOW(),
-  paid_at TIMESTAMP,
-  expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '7 days',
-  original_expires_at TIMESTAMP,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  paid_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ DEFAULT NOW() + INTERVAL '7 days',
+  original_expires_at TIMESTAMPTZ,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
   fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
   refund_tx_hash VARCHAR(64),
-  refunded_at TIMESTAMP,
+  refunded_at TIMESTAMPTZ,
   refund_ledger BIGINT,
   payments JSONB NOT NULL DEFAULT '[]'::jsonb,
   received_amount NUMERIC(20, 0) NOT NULL DEFAULT 0,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   tx_hash VARCHAR(64) UNIQUE NOT NULL,
   memo TEXT,
   ledger BIGINT,
-  processed_at TIMESTAMP DEFAULT NOW(),
+  processed_at TIMESTAMPTZ DEFAULT NOW(),
   metadata JSONB
 );
 
@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
   invoice_id UUID REFERENCES invoices(id),
   event_type VARCHAR(50) NOT NULL,
   event_data JSONB,
-  created_at TIMESTAMP DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- Indexes for performance

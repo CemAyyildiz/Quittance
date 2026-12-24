@@ -172,15 +172,17 @@ describe('rate limit stores and failure policy', () => {
     expect(next).toHaveBeenCalledTimes(1);
   });
 
-  it('does not consume a bucket for liveness/readiness probes', () => {
+  it('does not consume a bucket for health probes', () => {
     const middleware = rateLimitStub({ windowMs: 60_000, maxRequests: 1, keyPrefix: 'client' });
     const next = vi.fn();
-    for (let i = 0; i < 3; i += 1) {
-      const res = mockRes();
-      middleware(req({ path: '/api/health/ready', ip: '198.51.100.9' }), res, next);
-      expect(res.statusCode).toBe(200);
+    for (const path of ['/api/health', '/api/health/live', '/api/health/ready']) {
+      for (let i = 0; i < 3; i += 1) {
+        const res = mockRes();
+        middleware(req({ path, ip: '198.51.100.9' }), res, next);
+        expect(res.statusCode).toBe(200);
+      }
     }
-    expect(next).toHaveBeenCalledTimes(3);
+    expect(next).toHaveBeenCalledTimes(9);
   });
 });
 

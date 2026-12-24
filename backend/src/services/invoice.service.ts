@@ -13,7 +13,7 @@ export interface Invoice {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  amount: number;
+  amount: bigint;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -62,7 +62,7 @@ class InvoiceService {
       sellerMuxedAddress ? extractBaseAddress(sellerMuxedAddress) : input.sellerPublicKey,
       sellerMuxedAddress || null,
       input.sellerEmail || null,
-      input.amount,
+      input.amount.toString(),
       normalizeAssetCode(input.assetCode),
       input.assetIssuer || null,
       memo,
@@ -233,7 +233,7 @@ class InvoiceService {
         SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END) as paid_invoices,
         SUM(CASE WHEN status = 'PENDING' AND (expires_at IS NULL OR expires_at > NOW()) THEN 1 ELSE 0 END) as pending_invoices,
         SUM(CASE WHEN status = 'EXPIRED' OR (status = 'PENDING' AND expires_at IS NOT NULL AND expires_at <= NOW()) THEN 1 ELSE 0 END) as expired_invoices,
-        SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END) as total_revenue,
+        SUM(CASE WHEN status = 'PAID' THEN amount / 10000000.0 ELSE 0 END) as total_revenue,
         asset_code
       FROM invoices
       WHERE seller_public_key = $1
@@ -255,7 +255,7 @@ class InvoiceService {
       sellerMuxedAddress: row.seller_muxed_address || undefined,
       sellerName: row.seller_name,
       sellerEmail: row.seller_email,
-      amount: parseFloat(row.amount),
+      amount: BigInt(String(row.amount).replace(/\.0+$/, '')),
       assetCode: row.asset_code,
       assetIssuer: row.asset_issuer,
       memo: row.memo,

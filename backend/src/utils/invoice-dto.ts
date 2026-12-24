@@ -210,17 +210,19 @@ export function toInvoiceDTO(
     amount: formatStroopsFixed(amountStroops),
     amountStroops: amountStroops.toString(),
     amountNumeric: Number(formatStroopsDecimal(amountStroops)),
-    lineItems: invoice.lineItems?.map((line) => ({
-      label: line.label,
-      quantity: Number(line.quantity),
-      unitPrice: formatStroopsFixed(normalizeStroops(line.unitPrice)),
-    })) ?? [
-      {
-        label: invoice.description?.trim() || 'Item',
-        quantity: 1,
-        unitPrice: formatStroopsFixed(amountStroops),
-      },
-    ],
+    lineItems: invoice.lineItems && invoice.lineItems.length > 0
+      ? invoice.lineItems.map((line) => ({
+          label: line.label,
+          quantity: Number(line.quantity),
+          unitPrice: formatStroopsFixed(normalizeStroops(line.unitPrice)),
+        }))
+      : [
+          {
+            label: invoice.description?.trim() || 'Item',
+            quantity: 1,
+            unitPrice: formatStroopsFixed(amountStroops),
+          },
+        ],
     assetCode: invoice.assetCode,
     assetIssuer: invoice.assetIssuer,
     memo: invoice.memo,

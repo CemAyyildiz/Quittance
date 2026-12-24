@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { getServerApiUrl } from './config';
+import { amountToStroops, formatStroops } from './formatStroops';
 
 /**
  * Link-preview metadata for a payment link.
@@ -37,18 +38,20 @@ function cleanText(value: unknown): string {
  * Returns an empty string when the amount is missing or not a finite number.
  */
 export function formatPreviewAmount(amount: unknown): string {
-  const value =
-    typeof amount === 'number'
-      ? amount
-      : typeof amount === 'string' && amount.trim() !== ''
-        ? Number(amount)
-        : Number.NaN;
+  if (typeof amount !== 'string' && typeof amount !== 'number') return '';
+  const text = typeof amount === 'number' ? String(amount) : amount.trim();
+  if (text === '') return '';
 
-  if (!Number.isFinite(value)) {
-    return '';
+  const stroops = amountToStroops(amount);
+  if (!stroops) {
+    // Preserve a plain zero preview; amountToStroops only accepts positive values.
+    return /^0(?:\.0+)?$/.test(text) ? '0' : '';
   }
 
-  return value.toLocaleString('en-US', { maximumFractionDigits: 7 });
+  const formatted = formatStroops(stroops, 'en-US');
+  const [whole, fraction] = formatted.split('.');
+  const trimmed = fraction.replace(/0+$/, '');
+  return trimmed ? `${whole}.${trimmed}` : whole;
 }
 
 /**
