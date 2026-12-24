@@ -27,6 +27,7 @@ import {
 import { signTransaction } from '@stellar/freighter-api';
 
 import { getPublicConfig } from './config';
+import { getFeeStats } from './feeStats';
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE, server } from './stellar';
 
 const HORIZON_POLL_ATTEMPTS = 20;
@@ -49,10 +50,11 @@ export function buildAnchorTransaction(
   contractId: string,
   invoiceId: string,
   digestHex: string,
+  feePerOpStroops: number | string = BASE_FEE,
 ): Transaction {
   const receiptAnchor = new Contract(contractId);
   return new TransactionBuilder(account, {
-    fee: BASE_FEE,
+    fee: String(feePerOpStroops),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(
@@ -73,8 +75,9 @@ export function buildAnchorTransactionXdr(
   contractId: string,
   invoiceId: string,
   digestHex: string,
+  feePerOpStroops: number | string = BASE_FEE,
 ): string {
-  return buildAnchorTransaction(account, contractId, invoiceId, digestHex).toXDR();
+  return buildAnchorTransaction(account, contractId, invoiceId, digestHex, feePerOpStroops).toXDR();
 }
 
 function sorobanServer(): rpc.Server {
@@ -104,10 +107,13 @@ export async function submitAnchorTransaction(
   if (!publicKey) throw new Error('Connect your wallet first');
 
   const rpcServer = sorobanServer();
-  const loaded = await loadAccount(publicKey);
+  const [loaded, feeStats] = await Promise.all([
+    loadAccount(publicKey),
+    getFeeStats({ horizonUrl: getPublicConfig().horizonUrl }),
+  ]);
   const account = new Account(loaded.accountId(), loaded.sequenceNumber());
   const prepared = await rpcServer.prepareTransaction(
-    buildAnchorTransaction(account, contractId, invoiceId, digestHex),
+    buildAnchorTransaction(account, contractId, invoiceId, digestHex, feeStats.bids.typical),
   );
 
   const signedXdr = await signTransaction(prepared.toXDR(), {
