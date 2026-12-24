@@ -39,10 +39,7 @@ export const getAccountStreams = (): AccountStreamManager =>
 const FRIENDBOT_URL =
   STELLAR_NETWORK === 'LOCAL' ? new URL('/friendbot', HORIZON_URL).href : 'https://friendbot.stellar.org';
 
-export const NETWORK_PASSPHRASE = configured === 'PUBLIC' ? StellarSdk.Networks.PUBLIC
-  : configured === 'LOCAL' ? StellarSdk.Networks.STANDALONE : StellarSdk.Networks.TESTNET;
-export const server = new StellarSdk.Horizon.Server(HORIZON_URL, { allowHttp: configured === 'LOCAL' });
-const FRIENDBOT_URL = configured === 'LOCAL' ? new URL('/friendbot', HORIZON_URL).href : 'https://friendbot.stellar.org';
+
 /** XLM a single-operation payment needs to cover the base network fee. */
 export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
 
