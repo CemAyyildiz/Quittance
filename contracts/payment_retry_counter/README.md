@@ -40,5 +40,5 @@ cargo clippy --manifest-path contracts/payment_retry_counter/Cargo.toml --all-ta
 ```
 
 The four test files cover successful recording, cap boundaries, rejected
-attempts, and independent payment references. This crate declares its own
-`[workspace]` and is not a member of `contracts/Cargo.toml`.
+attempts, and independent payment references. This crate is a member of the
+shared `contracts/` workspace.

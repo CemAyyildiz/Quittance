@@ -1,16 +1,14 @@
 [package]
 name = "price-snapshot-guard"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 rust-version = "1.74"
 description = "Price snapshot staleness check for Quittance rate quotes."
-license = "MIT"
+license.workspace = true
 readme = "README.md"
 keywords = ["stellar", "soroban", "price", "snapshot", "quittance"]
 categories = ["finance"]
-publish = false
-
-[workspace]
+publish.workspace = true
 
 [lib]
 name = "price_snapshot_guard"

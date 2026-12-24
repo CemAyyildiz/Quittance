@@ -115,6 +115,11 @@ Ship plan: [`PLAN.md`](./PLAN.md).
 
 ## Receipt anchor on Stellar testnet
 
+This deployment was built from commit `982c5aa`, before anchors were keyed by
+seller (`get_anchor(seller, invoice_id)`). It does not match the current
+contract, so `deployments/testnet.json` is empty until the contract is
+redeployed with `scripts/contracts/deploy.sh testnet quittance_receipt_hash`.
+
 - Contract `CAHNOK7N5IAL7W3ICDHS4EE7PUZSY4CRRCCNUS7AVONFC7VHT4ULVC7N`
 - Deployment ledger `6376095`
 - Wasm SHA-256 `e164447ba619dc2035951d08661a5f61c2bb8cffd62ae7b7858dd4a9b6bdabd3`

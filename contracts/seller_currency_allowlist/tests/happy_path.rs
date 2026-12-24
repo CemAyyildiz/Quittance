@@ -6,21 +6,20 @@
 mod common;
 
 use common::{seller, setup};
-use soroban_sdk::{symbol_short, Symbol};
 
 #[test]
 fn a_currency_is_not_allowed_until_the_seller_opts_in() {
-    let (_env, client) = setup();
-    let s = seller(&_env);
+    let (env, client) = setup();
+    let s = seller(&env);
 
-    assert!(!client.is_allowed_currency(&s, &symbol_short!("XLM")));
+    assert!(!client.is_allowed_currency(&s, &soroban_sdk::String::from_str(&env, "XLM")));
 }
 
 #[test]
 fn a_seller_can_allow_a_currency_and_then_query_it() {
-    let (_env, client) = setup();
-    let s = seller(&_env);
-    let xlm = symbol_short!("XLM");
+    let (env, client) = setup();
+    let s = seller(&env);
+    let xlm = soroban_sdk::String::from_str(&env, "XLM");
 
     client.allow_currency(&s, &xlm);
 
@@ -29,11 +28,11 @@ fn a_seller_can_allow_a_currency_and_then_query_it() {
 
 #[test]
 fn a_seller_can_allow_multiple_currencies() {
-    let (_env, client) = setup();
-    let s = seller(&_env);
-    let xlm = symbol_short!("XLM");
-    let usdc = symbol_short!("USDC");
-    let eur = symbol_short!("EUR");
+    let (env, client) = setup();
+    let s = seller(&env);
+    let xlm = soroban_sdk::String::from_str(&env, "XLM");
+    let usdc = soroban_sdk::String::from_str(&env, "USDC");
+    let eur = soroban_sdk::String::from_str(&env, "EUR");
 
     client.allow_currency(&s, &xlm);
     client.allow_currency(&s, &usdc);
@@ -43,14 +42,14 @@ fn a_seller_can_allow_multiple_currencies() {
     assert!(client.is_allowed_currency(&s, &usdc));
     assert!(client.is_allowed_currency(&s, &eur));
     // A currency the seller never opted in to stays off the list.
-    assert!(!client.is_allowed_currency(&s, &symbol_short!("GBP")));
+    assert!(!client.is_allowed_currency(&s, &soroban_sdk::String::from_str(&env, "GBP")));
 }
 
 #[test]
 fn allowing_the_same_currency_twice_is_idempotent() {
-    let (_env, client) = setup();
-    let s = seller(&_env);
-    let usdc = symbol_short!("USDC");
+    let (env, client) = setup();
+    let s = seller(&env);
+    let usdc = soroban_sdk::String::from_str(&env, "USDC");
 
     client.allow_currency(&s, &usdc);
     // A retried allow transaction succeeds and does not duplicate anything.
@@ -61,10 +60,10 @@ fn allowing_the_same_currency_twice_is_idempotent() {
 
 #[test]
 fn allowlists_are_isolated_between_sellers() {
-    let (_env, client) = setup();
-    let alice = seller(&_env);
-    let bob = seller(&_env);
-    let xlm = symbol_short!("XLM");
+    let (env, client) = setup();
+    let alice = seller(&env);
+    let bob = seller(&env);
+    let xlm = soroban_sdk::String::from_str(&env, "XLM");
 
     client.allow_currency(&alice, &xlm);
 
@@ -75,10 +74,10 @@ fn allowlists_are_isolated_between_sellers() {
 
 #[test]
 fn different_sellers_can_allow_the_same_currency_independently() {
-    let (_env, client) = setup();
-    let alice = seller(&_env);
-    let bob = seller(&_env);
-    let usdc = symbol_short!("USDC");
+    let (env, client) = setup();
+    let alice = seller(&env);
+    let bob = seller(&env);
+    let usdc = soroban_sdk::String::from_str(&env, "USDC");
 
     client.allow_currency(&alice, &usdc);
     client.allow_currency(&bob, &usdc);
@@ -89,15 +88,15 @@ fn different_sellers_can_allow_the_same_currency_independently() {
 
 #[test]
 fn a_query_for_a_code_allowed_by_one_seller_does_not_leak_to_another() {
-    let (_env, client) = setup();
-    let alice = seller(&_env);
-    let stranger = seller(&_env);
+    let (env, client) = setup();
+    let alice = seller(&env);
+    let stranger = seller(&env);
 
-    client.allow_currency(&alice, &symbol_short!("EUR"));
-    client.allow_currency(&alice, &symbol_short!("GBP"));
+    client.allow_currency(&alice, &soroban_sdk::String::from_str(&env, "EUR"));
+    client.allow_currency(&alice, &soroban_sdk::String::from_str(&env, "GBP"));
 
     for code in ["EUR", "GBP"] {
-        let asset = Symbol::new(&_env, code);
+        let asset = soroban_sdk::String::from_str(&env, code);
         assert!(client.is_allowed_currency(&alice, &asset));
         assert!(!client.is_allowed_currency(&stranger, &asset));
     }

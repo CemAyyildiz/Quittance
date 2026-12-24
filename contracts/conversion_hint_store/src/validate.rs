@@ -1,6 +1,8 @@
 //! Core validation logic for the conversion hint store.
 
-use crate::types::{ConversionHintError, ConversionHintResult, MAX_CURRENCY_LEN, NON_AUTHORITATIVE};
+use crate::types::{
+    ConversionHintError, ConversionHintResult, MAX_CURRENCY_LEN, NON_AUTHORITATIVE,
+};
 
 /// Validate a currency symbol.
 /// - Must not be empty

@@ -15,7 +15,7 @@ assert_network
 build_contract
 hash="$(stellar contract info hash --wasm "$artifact")"
 revision="$(git -C "$root" rev-parse HEAD)"
-sdk="$(awk '/^name = "soroban-sdk"$/ { getline; gsub(/"/,"",$3); print $3; exit }' "$crate/Cargo.lock")"
+sdk="$(awk '/^name = "soroban-sdk"$/ { getline; gsub(/"/,"",$3); print $3; exit }' "$workspace/Cargo.lock")"
 constructor="$(jq -ce --arg network "$network" --arg contract "$contract" '.[$network].contracts[$contract]' "$root/scripts/contracts/config.json")"
 
 lock="$manifest.lock"

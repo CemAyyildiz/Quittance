@@ -1,55 +1,46 @@
-use confirmation_quorum::{ConfirmationQuorum, ConfirmationQuorumClient, Error};
-use soroban_sdk::{testutils::Address as _, vec, Address, Env, Symbol};
+mod common;
+
+use common::{action, deploy, setup_two_of_three};
+use confirmation_quorum::{ActionKind, Error};
+use soroban_sdk::{testutils::Address as _, vec, Address, Env};
 
 #[test]
-fn every_payment_reference_keeps_its_own_quorum() {
+fn every_action_descriptor_keeps_its_own_quorum() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
+    let (client, _admin, first, second, _third) = setup_two_of_three(&env);
+    let action_a = action(&env, 1, ActionKind::Release, 100);
+    let action_b = action(&env, 2, ActionKind::Release, 100);
 
-    let admin = Address::generate(&env);
-    let first = Address::generate(&env);
-    let second = Address::generate(&env);
-    let third = Address::generate(&env);
-    let invoice_a = Symbol::new(&env, "invoice_a");
-    let invoice_b = Symbol::new(&env, "invoice_b");
+    client.confirm(&first, &action_a);
+    client.confirm(&second, &action_a);
+    client.confirm(&first, &action_b);
 
-    client.initialize(
-        &admin,
-        &vec![&env, first.clone(), second.clone(), third.clone()],
-    );
-
-    client.confirm(&first, &invoice_a);
-    client.confirm(&second, &invoice_a);
-    client.confirm(&first, &invoice_b);
-
-    // The quorum on invoice A does not leak into invoice B.
-    assert!(client.is_confirmed(&invoice_a, &2));
-    assert!(!client.is_confirmed(&invoice_b, &2));
-    assert_eq!(client.confirmation_count(&invoice_a), 2);
-    assert_eq!(client.confirmation_count(&invoice_b), 1);
+    assert!(client.is_confirmed(&action_a));
+    assert!(!client.is_confirmed(&action_b));
+    assert_eq!(client.confirmation_count(&action_a), 2);
+    assert_eq!(client.confirmation_count(&action_b), 1);
 }
 
 #[test]
 fn any_subset_of_observers_can_form_the_quorum() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
-
+    let client = deploy(&env);
     let admin = Address::generate(&env);
     let first = Address::generate(&env);
     let second = Address::generate(&env);
     let third = Address::generate(&env);
-    let subset_one = Symbol::new(&env, "subset_one");
-    let subset_two = Symbol::new(&env, "subset_two");
-    let subset_three = Symbol::new(&env, "subset_three");
 
     client.initialize(
         &admin,
         &vec![&env, first.clone(), second.clone(), third.clone()],
+        &2,
     );
+
+    let subset_one = action(&env, 10, ActionKind::Release, 1);
+    let subset_two = action(&env, 11, ActionKind::Refund, 2);
+    let subset_three = action(&env, 12, ActionKind::Release, 3);
 
     client.confirm(&first, &subset_one);
     client.confirm(&second, &subset_one);
@@ -60,8 +51,8 @@ fn any_subset_of_observers_can_form_the_quorum() {
     client.confirm(&first, &subset_three);
     client.confirm(&third, &subset_three);
 
-    for reference in [subset_one, subset_two, subset_three] {
-        assert!(client.is_confirmed(&reference, &2));
+    for descriptor in [subset_one, subset_two, subset_three] {
+        assert!(client.is_confirmed(&descriptor));
     }
 }
 
@@ -69,80 +60,57 @@ fn any_subset_of_observers_can_form_the_quorum() {
 fn a_repeated_confirmation_cannot_inflate_the_count() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
+    let (client, _admin, first, _second, _third) = setup_two_of_three(&env);
+    let action = action(&env, 13, ActionKind::Release, 100);
 
-    let admin = Address::generate(&env);
-    let observer = Address::generate(&env);
-    let reference = Symbol::new(&env, "inflate_ref");
-
-    client.initialize(&admin, &vec![&env, observer.clone()]);
-    client.confirm(&observer, &reference);
-
-    assert!(client.try_confirm(&observer, &reference).is_err());
-    assert_eq!(client.confirmation_count(&reference), 1);
-    assert!(!client.is_confirmed(&reference, &2));
+    client.confirm(&first, &action);
+    assert!(client.try_confirm(&first, &action).is_err());
+    assert_eq!(client.confirmation_count(&action), 1);
+    assert!(!client.is_confirmed(&action));
 }
 
 #[test]
 fn a_quorum_is_reached_even_when_some_observers_stay_silent() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
+    let (client, _admin, first, second, silent) = setup_two_of_three(&env);
+    let action = action(&env, 14, ActionKind::Release, 100);
 
-    let admin = Address::generate(&env);
-    let first = Address::generate(&env);
-    let second = Address::generate(&env);
-    let silent = Address::generate(&env);
-    let reference = Symbol::new(&env, "silent_ref");
+    client.confirm(&first, &action);
+    client.confirm(&second, &action);
 
-    client.initialize(
-        &admin,
-        &vec![&env, first.clone(), second.clone(), silent.clone()],
-    );
-
-    client.confirm(&first, &reference);
-    client.confirm(&second, &reference);
-
-    // The silent observer does not block a quorum of two out of three.
-    assert!(client.is_confirmed(&reference, &2));
-    assert_eq!(client.confirmation_count(&reference), 2);
-    assert!(!client.has_confirmed(&silent, &reference));
+    assert!(client.is_confirmed(&action));
+    assert_eq!(client.confirmation_count(&action), 2);
+    assert!(!client.has_confirmed(&silent, &action));
 }
 
 #[test]
 fn confirming_requires_the_authorization_of_the_observer_itself() {
     let env = Env::default();
-    env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
-
+    let client = deploy(&env);
     let admin = Address::generate(&env);
     let observer = Address::generate(&env);
-    let reference = Symbol::new(&env, "auth_ref");
+    let action = action(&env, 15, ActionKind::Release, 100);
 
-    client.initialize(&admin, &vec![&env, observer.clone()]);
+    env.mock_all_auths();
+    client.initialize(&admin, &vec![&env, observer.clone()], &1);
     env.set_auths(&[]);
 
-    // Without the observer's own authorization the confirmation is rejected.
-    assert!(client.try_confirm(&observer, &reference).is_err());
-    assert_eq!(client.confirmation_count(&reference), 0);
+    assert!(client.try_confirm(&observer, &action).is_err());
+    assert_eq!(client.confirmation_count(&action), 0);
 }
 
 #[test]
 fn the_quorum_records_the_authorizing_observer() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
-
+    let client = deploy(&env);
     let admin = Address::generate(&env);
     let observer = Address::generate(&env);
-    let reference = Symbol::new(&env, "recorded_ref");
+    let action = action(&env, 16, ActionKind::Release, 100);
 
-    client.initialize(&admin, &vec![&env, observer.clone()]);
-    client.confirm(&observer, &reference);
+    client.initialize(&admin, &vec![&env, observer.clone()], &1);
+    client.confirm(&observer, &action);
 
     let auths = env.auths();
     assert!(!auths.is_empty());
@@ -154,22 +122,33 @@ fn the_quorum_records_the_authorizing_observer() {
 fn a_rejected_confirmation_leaves_the_quorum_untouched() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(ConfirmationQuorum, ());
-    let client = ConfirmationQuorumClient::new(&env, &contract_id);
-
-    let admin = Address::generate(&env);
-    let observer = Address::generate(&env);
+    let (client, _admin, first, _second, _third) = setup_two_of_three(&env);
     let outsider = Address::generate(&env);
-    let reference = Symbol::new(&env, "untouched_ref");
+    let action = action(&env, 17, ActionKind::Release, 100);
 
-    client.initialize(&admin, &vec![&env, observer.clone()]);
-    client.confirm(&observer, &reference);
-
-    let err = client
-        .try_confirm(&outsider, &reference)
-        .unwrap_err()
-        .unwrap();
+    client.confirm(&first, &action);
+    let err = client.try_confirm(&outsider, &action).unwrap_err().unwrap();
     assert_eq!(err, Error::NotObserver);
-    assert_eq!(client.confirmation_count(&reference), 1);
-    assert!(client.is_confirmed(&reference, &1));
+    assert_eq!(client.confirmation_count(&action), 1);
+    assert!(!client.is_confirmed(&action));
+}
+
+#[test]
+fn an_observer_can_only_revoke_its_own_confirmation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _admin, first, second, _third) = setup_two_of_three(&env);
+    let action = action(&env, 18, ActionKind::Release, 100);
+
+    client.confirm(&first, &action);
+    let err = client.try_revoke(&second, &action).unwrap_err().unwrap();
+    assert_eq!(err, Error::NotConfirmed);
+    assert!(client.has_confirmed(&first, &action));
+
+    client.revoke(&first, &action);
+    assert!(!client.has_confirmed(&first, &action));
+
+    // After revoking, the observer can confirm again.
+    client.confirm(&first, &action);
+    assert!(client.has_confirmed(&first, &action));
 }

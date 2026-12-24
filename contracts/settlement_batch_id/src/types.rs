@@ -1,27 +1,33 @@
 //! Type definitions for the `settlement-batch-id` crate.
 //!
-//! A settlement batch groups several invoice ids under one batch id. The
-//! batch id is derived from the batch contents, so the same set of invoices
-//! always maps to the same batch id.
+//! A settlement batch groups several invoice keys under one batch id. The
+//! batch id is derived from the batch contents, so the same set of invoice
+//! keys always maps to the same batch id.
 
-use soroban_sdk::{contracterror, contracttype, Symbol};
+use soroban_sdk::{contracterror, contracttype, BytesN, Symbol};
 
 /// Storage keys for the contract's instance state.
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
-    /// The invoices grouped under a batch.
+    /// Legacy v1 batch keyed by batch id, storing Symbol invoice ids.
+    #[allow(dead_code)]
     Batch(Symbol),
-    /// The number of batches started so far.
+    /// Legacy v1 batch counter.
+    #[allow(dead_code)]
     BatchCount,
+    /// v2 batch keyed by batch id, storing 32-byte invoice keys.
+    BatchV2(Symbol),
+    /// v2 batch counter.
+    BatchCountV2,
 }
 
-/// A settlement batch: the invoices it groups and the cap it was created with.
+/// A settlement batch: the invoice keys it groups and the cap it was created with.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Batch {
-    /// The invoice ids grouped under this batch.
-    pub invoices: soroban_sdk::Vec<Symbol>,
+    /// The 32-byte invoice keys grouped under this batch.
+    pub invoices: soroban_sdk::Vec<BytesN<32>>,
     /// The maximum number of invoices this batch may hold.
     pub max_size: u32,
 }
@@ -43,8 +49,10 @@ pub enum BatchError {
     MaxSizeTooLarge = 3,
     /// More invoices were supplied than the batch size allows.
     BatchTooLarge = 4,
-    /// The same invoice id appeared twice in one batch.
+    /// The same invoice key appeared twice in one batch.
     DuplicateInvoice = 5,
+    /// An invoice id must be 1–32 ASCII letters, digits, or underscores.
+    InvalidInvoiceId = 6,
 }
 
 impl BatchError {
@@ -56,6 +64,9 @@ impl BatchError {
             BatchError::MaxSizeTooLarge => "Maximum batch size exceeds the supported limit.",
             BatchError::BatchTooLarge => "Batch contains more invoices than its maximum size.",
             BatchError::DuplicateInvoice => "The same invoice id cannot appear twice in one batch.",
+            BatchError::InvalidInvoiceId => {
+                "Invoice ids must be 1-32 ASCII letters, digits, or underscores."
+            }
         }
     }
 }
@@ -63,7 +74,7 @@ impl BatchError {
 /// The largest batch size the crate supports.
 ///
 /// Soroban vectors are bounded on-chain, so a batch is capped rather than
-/// accepting an arbitrary number of invoice ids.
+/// accepting an arbitrary number of invoice keys.
 pub const MAX_BATCH_SIZE: u32 = 10;
 
 /// The number of hex characters of the digest kept in a batch id.

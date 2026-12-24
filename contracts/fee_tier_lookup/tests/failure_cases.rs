@@ -25,7 +25,10 @@ fn non_positive_amount_fails() {
     client.set_tier(&admin, &1_000, &50);
 
     assert_eq!(client.try_fee_bps_for(&0), Err(Ok(TierError::InvalidBound)));
-    assert_eq!(client.try_fee_bps_for(&-1), Err(Ok(TierError::InvalidBound)));
+    assert_eq!(
+        client.try_fee_bps_for(&-1),
+        Err(Ok(TierError::InvalidBound))
+    );
 }
 
 #[test]
@@ -86,8 +89,14 @@ fn set_tiers_rejects_overlapping_bounds() {
         &admin,
         &vec![
             &env,
-            Tier { upto_amount: 100, bps: 10 },
-            Tier { upto_amount: 100, bps: 20 },
+            Tier {
+                upto_amount: 100,
+                bps: 10,
+            },
+            Tier {
+                upto_amount: 100,
+                bps: 20,
+            },
         ],
     );
     assert_eq!(result, Err(Ok(TierError::InvalidBound)));
@@ -97,8 +106,16 @@ fn set_tiers_rejects_overlapping_bounds() {
 fn set_tiers_rejects_out_of_range_bps() {
     let (env, admin, client) = common::setup();
 
-    let result =
-        client.try_set_tiers(&admin, &vec![&env, Tier { upto_amount: 100, bps: 10_001 }]);
+    let result = client.try_set_tiers(
+        &admin,
+        &vec![
+            &env,
+            Tier {
+                upto_amount: 100,
+                bps: 10_001,
+            },
+        ],
+    );
     assert_eq!(result, Err(Ok(TierError::InvalidBps)));
 }
 

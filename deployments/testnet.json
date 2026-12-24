@@ -1,17 +1,4 @@
 {
   "network": "testnet",
-  "contracts": {
-    "quittance_receipt_hash": {
-      "current": {
-        "contractId": "CAHNOK7N5IAL7W3ICDHS4EE7PUZSY4CRRCCNUS7AVONFC7VHT4ULVC7N",
-        "artifactHash": "e164447ba619dc2035951d08661a5f61c2bb8cffd62ae7b7858dd4a9b6bdabd3",
-        "sourceCommit": "982c5aa89a17939ae8376846f2bb6c6f07c66bff",
-        "sdkVersion": "25.3.2",
-        "deployer": "GC2OTT63NNLY2RBQ7ETCKQ5726PDYJZIQTRPTP4CXC5NBAG75D5V5VHP",
-        "ledger": 6376095,
-        "constructor": {}
-      },
-      "history": []
-    }
-  }
+  "contracts": {}
 }

@@ -9,6 +9,8 @@ import { downloadAllInvoicesCSV, downloadPaidInvoiceCSV } from '@/lib/export';
 const SELLER = 'GSELLER';
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
@@ -79,7 +81,7 @@ describe('Dashboard CSV exports', () => {
     await waitFor(() => {
       expect(downloadPaidInvoiceCSV).toHaveBeenCalledWith(
         [paidFirstPage, paidSecondPage],
-        SELLER,
+        { sellerPublicKey: SELLER, includeCustomerEmail: false },
       );
     });
   });
@@ -108,7 +110,51 @@ describe('Dashboard CSV exports', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Export all CSV' }));
     await waitFor(() => {
-      expect(downloadAllInvoicesCSV).toHaveBeenCalledWith([pending, paid], SELLER);
+      expect(downloadAllInvoicesCSV).toHaveBeenCalledWith([pending, paid], {
+        sellerPublicKey: SELLER,
+        includeCustomerEmail: false,
+      });
+    });
+  });
+
+  it('includes customer emails only for the opted-in download', async () => {
+    const paid = {
+      ...invoice('paid-1', 'PAID'),
+      customerEmail: 'client@example.com',
+    };
+    vi.mocked(invoiceApi.getAll).mockImplementation(async (params) => {
+      if (params?.status === 'PAID') {
+        return { data: [paid], pagination: {} } as never;
+      }
+      return { data: [paid], pagination: {} } as never;
+    });
+
+    render(<DashboardPage />);
+    const optIn = await screen.findByRole('checkbox', {
+      name: 'Include customer emails in this CSV',
+    });
+    expect(optIn).not.toBeChecked();
+
+    fireEvent.click(optIn);
+    fireEvent.click(screen.getByRole('button', { name: 'Export paid CSV' }));
+
+    await waitFor(() => {
+      expect(downloadPaidInvoiceCSV).toHaveBeenCalledWith([paid], {
+        sellerPublicKey: SELLER,
+        includeCustomerEmail: true,
+      });
+    });
+    await waitFor(() => {
+      expect(optIn).not.toBeChecked();
+    });
+    expect(paid.customerEmail).toBe('client@example.com');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export paid CSV' }));
+    await waitFor(() => {
+      expect(downloadPaidInvoiceCSV).toHaveBeenLastCalledWith([paid], {
+        sellerPublicKey: SELLER,
+        includeCustomerEmail: false,
+      });
     });
   });
 });

@@ -182,7 +182,15 @@ export function isNestedFeeBump(
 export function feeBumpWrapsOnlyPayment(
   operations: Array<{ type?: string }> | null | undefined,
 ): boolean {
-  return Boolean(operations && operations.length === 1 && operations[0]?.type === 'payment');
+  return Boolean(operations && operations.length === 1 && invoicePaymentOperation(operations));
+}
+
+/** Strict-receive settlement is one operation. Preserve the established
+ * direct-payment lookup for transactions that open their own trustline. */
+export function invoicePaymentOperation<T extends { type?: string }>(operations: T[]): T | undefined {
+  const only = operations[0];
+  if (operations.length === 1 && only?.type === 'path_payment_strict_receive') return only;
+  return operations.find(op => op.type === 'payment');
 }
 
 /**

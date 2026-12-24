@@ -13,20 +13,24 @@ enforce those checks and consult `is_finalizable` before finalizing a payment.
 ## What it does
 
 At deployment, pass a `resolver: Address` to the constructor. The resolver
-records a confirmed payment with an invoice ID, payer, payment timestamp, and
-dispute window. Only that payer can flag the payment, and only the resolver can
-clear the flag. Records are kept in persistent Soroban storage by invoice ID.
-An absent or archived record is never considered finalizable; restore archived
-records before relying on their state.
+records a confirmed payment with a 32-byte invoice key, payer, payment
+timestamp, and dispute window. Only that payer can flag the payment, and only
+the resolver can clear the flag. Records are kept in persistent Soroban storage
+by invoice key (`DataKey::PaymentV2`). The invoice key is derived from the
+domain, network id and invoice id as documented in `contracts/invoice_key`;
+the legacy `DataKey::Payment(Symbol)` variant is retained in the enum so old
+Symbol-keyed entries cannot collide with v2 entries. An absent or archived
+record is never considered finalizable; restore archived records before
+relying on their state.
 
 ## Public API
 
 ```rust
 __constructor(env: Env, resolver: Address)
-record_payment(env: Env, invoice_id: Symbol, payer: Address, paid_at: u64, window_secs: u64) -> Result<(), Error>
-flag_dispute(env: Env, invoice_id: Symbol, payer: Address) -> Result<bool, Error>
-resolve_dispute(env: Env, invoice_id: Symbol) -> Result<bool, Error>
-is_finalizable(env: Env, invoice_id: Symbol) -> bool
+record_payment(env: Env, invoice_key: BytesN<32>, payer: Address, paid_at: u64, window_secs: u64) -> Result<(), Error>
+flag_dispute(env: Env, invoice_key: BytesN<32>, payer: Address) -> Result<bool, Error>
+resolve_dispute(env: Env, invoice_key: BytesN<32>) -> Result<bool, Error>
+is_finalizable(env: Env, invoice_key: BytesN<32>) -> bool
 ```
 
 `record_payment` and `resolve_dispute` require resolver authorization;
@@ -52,5 +56,5 @@ cargo clippy --manifest-path contracts/dispute_flag/Cargo.toml --all-targets -- 
 cargo build --manifest-path contracts/dispute_flag/Cargo.toml --target wasm32v1-none --release
 ```
 
-The final command requires the `wasm32v1-none` Rust target. This crate has
-its own `[workspace]` declaration and is not a member of `contracts/Cargo.toml`.
+The final command requires the `wasm32v1-none` target installed by the
+shared `contracts/rust-toolchain.toml`. This crate is a member of the workspace.

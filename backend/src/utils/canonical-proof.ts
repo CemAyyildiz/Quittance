@@ -8,11 +8,8 @@
  */
 import { createHash } from 'crypto';
 
-import testnetDeployment from '../../../deployments/testnet.json';
-import publicDeployment from '../../../deployments/public.json';
-import localDeployment from '../../../deployments/local.json';
-
-import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from '../config/stellar';
+import { NETWORK_PASSPHRASE } from '../config/stellar';
+import { getConfig } from '../config/env';
 import { amountToStroops } from './amount-compare';
 
 export const RECEIPT_DOMAIN = 'Quittance/ReceiptHash/v1/STELLAR';
@@ -35,17 +32,17 @@ export class AnchorError extends Error {
 }
 
 export interface CanonicalProofInvoice {
-  id: string;
+  id?: string;
   paymentTxHash?: string;
   paymentLedger?: number;
   /** Ledger sequence as stored on the invoice by `markAsPaid`. */
   ledger?: number;
   sellerPublicKey: string;
   payerPublicKey?: string;
-  amount: number;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
-  memo: string;
+  memo?: string;
 }
 
 function u32be(value: number): Buffer {
@@ -124,10 +121,5 @@ export function canonicalDigestMatches(
 
 /** Configured Soroban contract id the seller calls to write the anchor. */
 export function getAnchorContractId(): string | undefined {
-  const id = process.env.RECEIPT_ANCHOR_CONTRACT_ID || process.env.ANCHOR_CONTRACT_ID;
-  if (id?.trim()) return id.trim();
-  const manifests = { TESTNET: testnetDeployment, PUBLIC: publicDeployment, LOCAL: localDeployment };
-  const deployment = manifests[STELLAR_NETWORK as keyof typeof manifests] as
-    { contracts: Record<string, { current?: { contractId?: string } }> } | undefined;
-  return deployment?.contracts.quittance_receipt_hash?.current?.contractId;
+  return getConfig().anchorContractId;
 }

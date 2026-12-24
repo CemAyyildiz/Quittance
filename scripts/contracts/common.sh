@@ -3,8 +3,11 @@
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cli_version="27.0.0"
 contract="quittance_receipt_hash"
-crate="$root/contracts/$contract"
-artifact="$crate/target/wasm32v1-none/release/$contract.wasm"
+package="quittance-receipt-hash"
+workspace="$root/contracts"
+crate="$workspace/$contract"
+target_dir="$workspace/target"
+artifact="$target_dir/wasm32v1-none/release/$contract.wasm"
 
 check_cli() {
   local reported
@@ -16,7 +19,9 @@ check_cli() {
 }
 
 build_contract() {
-  (cd "$crate" && CARGO_TARGET_DIR="$crate/target" stellar contract build --locked)
+  # The receipt anchor is one member of the contracts workspace; build only
+  # that package against the shared contracts/Cargo.lock.
+  (cd "$workspace" && CARGO_TARGET_DIR="$target_dir" stellar contract build --package "$package" --locked)
 }
 
 load_network() {

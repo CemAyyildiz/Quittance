@@ -19,10 +19,15 @@
  * Unknown codes fall back to a safe generic message instead of throwing.
  */
 
+import { formatMessage, type Locale } from './i18n/format';
+import type { MessageDescriptor, MessageKey } from './i18n/en';
+
 /** A resolved, user-facing error message. */
 export interface HorizonErrorMessage {
   /** The normalized code we matched on (e.g. `op_underfunded`). */
   code: string;
+  /** Catalog descriptor formatted at the edge (#1267). */
+  descriptor: MessageDescriptor;
   /** Short English sentence safe to show to an end user. */
   message: string;
   /** Whether this code was recognized (`false` means the fallback was used). */
@@ -35,39 +40,34 @@ export interface HorizonErrorMessage {
  * Keep entries short and non-technical; the code itself is preserved on the
  * returned object for anyone who wants to log the raw value.
  */
-const HORIZON_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  // --- Transaction-level result codes ---------------------------------
-  tx_failed: 'The transaction failed. One or more of its operations did not succeed.',
-  tx_too_early: 'The transaction was submitted too early. Please try again shortly.',
-  tx_too_late: 'The transaction expired before it could be processed. Please retry.',
-  tx_missing_operation: 'The transaction had no operations to process.',
-  tx_bad_seq: 'The transaction sequence number was out of date. Please refresh and retry.',
-  tx_bad_auth: 'The transaction was not signed by the required account.',
-  tx_insufficient_balance: 'The account balance is too low to cover this transaction and its fee.',
-  tx_no_source_account: 'The source account does not exist on the network yet.',
-  tx_insufficient_fee: 'The offered fee was too low. Please retry with a higher fee.',
-  tx_bad_auth_extra: 'The transaction carried more signatures than it needed.',
-  tx_internal_error: 'Horizon reported an internal error. Please try again later.',
-
-  // --- Operation-level result codes -----------------------------------
-  op_underfunded: 'The sending account does not have enough balance for this payment.',
-  op_no_trust: 'The destination account has no trustline for this asset.',
-  op_no_destination: 'The destination account does not exist on the network.',
-  op_line_full: 'The destination cannot receive this amount; its balance limit would be exceeded.',
-  op_not_authorized: 'The account is not authorized to hold or send this asset.',
-  op_low_reserve: 'The account would drop below the minimum reserve required by the network.',
-  op_malformed: 'The payment was malformed. Please check the address, asset, and amount.',
-
-  // --- HTTP-style Horizon conditions ----------------------------------
-  not_found: 'The requested resource was not found on Horizon.',
-  rate_limit_exceeded: 'Too many requests were sent to Horizon. Please slow down and retry.',
-  timeout: 'The request to Horizon timed out. Please try again.',
-  bad_request: 'Horizon rejected the request as malformed.',
-  server_error: 'Horizon is currently unavailable. Please try again later.',
+const HORIZON_ERROR_KEYS: Readonly<Record<string, MessageKey>> = {
+  tx_failed: 'errors.horizon.tx_failed',
+  tx_too_early: 'errors.horizon.tx_too_early',
+  tx_too_late: 'errors.horizon.tx_too_late',
+  tx_missing_operation: 'errors.horizon.tx_missing_operation',
+  tx_bad_seq: 'errors.horizon.tx_bad_seq',
+  tx_bad_auth: 'errors.horizon.tx_bad_auth',
+  tx_insufficient_balance: 'errors.horizon.tx_insufficient_balance',
+  tx_no_source_account: 'errors.horizon.tx_no_source_account',
+  tx_insufficient_fee: 'errors.horizon.tx_insufficient_fee',
+  tx_bad_auth_extra: 'errors.horizon.tx_bad_auth_extra',
+  tx_internal_error: 'errors.horizon.tx_internal_error',
+  op_underfunded: 'errors.horizon.op_underfunded',
+  op_no_trust: 'errors.horizon.op_no_trust',
+  op_no_destination: 'errors.horizon.op_no_destination',
+  op_line_full: 'errors.horizon.op_line_full',
+  op_not_authorized: 'errors.horizon.op_not_authorized',
+  op_low_reserve: 'errors.horizon.op_low_reserve',
+  op_malformed: 'errors.horizon.op_malformed',
+  not_found: 'errors.horizon.not_found',
+  rate_limit_exceeded: 'errors.horizon.rate_limit_exceeded',
+  timeout: 'errors.horizon.timeout',
+  bad_request: 'errors.horizon.bad_request',
+  server_error: 'errors.horizon.server_error',
 };
 
 /** Message used when a code is missing or not recognized. */
-const FALLBACK_MESSAGE = 'An unknown Horizon error occurred. Please try again.';
+const FALLBACK_KEY: MessageKey = 'errors.horizon.fallback';
 
 /** Code reported when the caller provides no usable input. */
 const UNKNOWN_CODE = 'unknown';
@@ -98,19 +98,18 @@ function normalizeCode(code: unknown): string {
  * @example
  * mapHorizonError(undefined).known // false
  */
-export function mapHorizonError(code: unknown): HorizonErrorMessage {
+export function mapHorizonError(code: unknown, locale: Locale = 'en'): HorizonErrorMessage {
   const normalized = normalizeCode(code);
 
   if (normalized === '') {
-    return { code: UNKNOWN_CODE, message: FALLBACK_MESSAGE, known: false };
+    return { code: UNKNOWN_CODE, descriptor: { key: FALLBACK_KEY }, message: formatMessage(FALLBACK_KEY, {}, locale), known: false };
   }
 
-  const message = HORIZON_ERROR_MESSAGES[normalized];
-  if (message === undefined) {
-    return { code: normalized, message: FALLBACK_MESSAGE, known: false };
+  const key = HORIZON_ERROR_KEYS[normalized];
+  if (key === undefined) {
+    return { code: normalized, descriptor: { key: FALLBACK_KEY }, message: formatMessage(FALLBACK_KEY, {}, locale), known: false };
   }
-
-  return { code: normalized, message, known: true };
+  return { code: normalized, descriptor: { key }, message: formatMessage(key, {}, locale), known: true };
 }
 
 /**
@@ -122,8 +121,8 @@ export function mapHorizonError(code: unknown): HorizonErrorMessage {
  * horizonErrorMessage('op_no_trust')
  * // "The destination account has no trustline for this asset."
  */
-export function horizonErrorMessage(code: unknown): string {
-  return mapHorizonError(code).message;
+export function horizonErrorMessage(code: unknown, locale: Locale = 'en'): string {
+  return mapHorizonError(code, locale).message;
 }
 
 /**

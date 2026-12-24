@@ -8,46 +8,41 @@ import {
   sendEmail,
   generateInvoiceEmail,
 } from '../smtp';
+import { renderEmail, EMAIL_TEMPLATES } from '../../email/email-templates';
+import { loadConfig, setConfigForTests } from '../../config/env';
+
+const SMTP_ENV = {
+  SMTP_HOST: 'localhost',
+  SMTP_PORT: '1025',
+  SMTP_USER: 'test',
+  SMTP_PASS: 'test',
+  SMTP_FROM: 'noreply@quittance.test',
+};
 
 describe('SMTP Invoice Delivery (Issue #997)', () => {
-  const originalEnv = process.env;
-
   beforeEach(() => {
-    // Reset environment before each test
-    process.env = { ...originalEnv };
+    setConfigForTests({});
     vi.clearAllMocks();
   });
 
   afterEach(() => {
-    // Restore original environment
-    process.env = originalEnv;
+    setConfigForTests({});
   });
 
   describe('getSmtpConfig', () => {
     it('should return null when SMTP is not configured', () => {
-      delete process.env.SMTP_HOST;
-      delete process.env.SMTP_PORT;
-      delete process.env.SMTP_USER;
-      delete process.env.SMTP_PASS;
-      delete process.env.SMTP_FROM;
+      setConfigForTests({});
 
       expect(getSmtpConfig()).toBeNull();
     });
 
-    it('should return null when only some SMTP vars are set', () => {
-      process.env.SMTP_HOST = 'localhost';
-      process.env.SMTP_PORT = '1025';
-      // Missing other vars
-
+    it('should reject a partial SMTP configuration at load time', () => {
+      expect(() => loadConfig({ SMTP_HOST: 'localhost', SMTP_PORT: '1025' })).toThrow(/SMTP_USER/);
       expect(getSmtpConfig()).toBeNull();
     });
 
     it('should return config when all SMTP vars are set', () => {
-      process.env.SMTP_HOST = 'localhost';
-      process.env.SMTP_PORT = '1025';
-      process.env.SMTP_USER = 'test';
-      process.env.SMTP_PASS = 'test';
-      process.env.SMTP_FROM = 'noreply@quittance.test';
+      setConfigForTests(SMTP_ENV);
 
       const config = getSmtpConfig();
 
@@ -60,12 +55,7 @@ describe('SMTP Invoice Delivery (Issue #997)', () => {
     });
 
     it('should parse SMTP_SECURE correctly', () => {
-      process.env.SMTP_HOST = 'smtp.gmail.com';
-      process.env.SMTP_PORT = '465';
-      process.env.SMTP_USER = 'test';
-      process.env.SMTP_PASS = 'test';
-      process.env.SMTP_FROM = 'noreply@quittance.test';
-      process.env.SMTP_SECURE = 'true';
+      setConfigForTests({ ...SMTP_ENV, SMTP_HOST: 'smtp.gmail.com', SMTP_PORT: '465', SMTP_SECURE: 'true' });
 
       const config = getSmtpConfig();
 
@@ -73,12 +63,7 @@ describe('SMTP Invoice Delivery (Issue #997)', () => {
     });
 
     it('should default SMTP_SECURE to false', () => {
-      process.env.SMTP_HOST = 'localhost';
-      process.env.SMTP_PORT = '1025';
-      process.env.SMTP_USER = 'test';
-      process.env.SMTP_PASS = 'test';
-      process.env.SMTP_FROM = 'noreply@quittance.test';
-      delete process.env.SMTP_SECURE;
+      setConfigForTests(SMTP_ENV);
 
       const config = getSmtpConfig();
 
@@ -88,17 +73,13 @@ describe('SMTP Invoice Delivery (Issue #997)', () => {
 
   describe('isSmtpConfigured', () => {
     it('should return false when SMTP is not configured', () => {
-      delete process.env.SMTP_HOST;
+      setConfigForTests({});
 
       expect(isSmtpConfigured()).toBe(false);
     });
 
     it('should return true when SMTP is configured', () => {
-      process.env.SMTP_HOST = 'localhost';
-      process.env.SMTP_PORT = '1025';
-      process.env.SMTP_USER = 'test';
-      process.env.SMTP_PASS = 'test';
-      process.env.SMTP_FROM = 'noreply@quittance.test';
+      setConfigForTests(SMTP_ENV);
 
       expect(isSmtpConfigured()).toBe(true);
     });
@@ -192,7 +173,7 @@ describe('SMTP Invoice Delivery (Issue #997)', () => {
 
   describe('sendEmail', () => {
     it('should throw error when SMTP is not configured', async () => {
-      delete process.env.SMTP_HOST;
+      setConfigForTests({});
 
       await expect(
         sendEmail({
@@ -206,5 +187,80 @@ describe('SMTP Invoice Delivery (Issue #997)', () => {
     // Note: Full integration test with actual SMTP sending would require
     // a test SMTP server (like MailHog or smtp-server). This would be
     // added in an integration test suite.
+  });
+});
+
+describe('Email template escaping (issue #1261)', () => {
+  const hostile = {
+    name: 'Eve <script>alert(1)</script>\r\nBcc: victim@example.com',
+    memo: '"><img src=x onerror=alert(1)>',
+    description: "Tom & Jerry's <b>bold</b>\u0000\u0007",
+  };
+
+  it('escapes HTML and keeps the subject on one line in generateInvoiceEmail', () => {
+    const email = generateInvoiceEmail(
+      'abcdef12-3456',
+      10,
+      'XLM',
+      hostile.memo,
+      'https://app.example/pay/abc',
+      hostile.name,
+    );
+    expect(email.subject).not.toMatch(/[\r\n]/);
+    expect(email.html).not.toContain('<script>');
+    expect(email.html).not.toContain('<img');
+    expect(email.html).toContain('&lt;script&gt;');
+    expect(email.html).toContain('&quot;&gt;&lt;img');
+    expect(email.text).not.toMatch(/[\u0000-\u0008]/);
+  });
+
+  it('drops a non-http payment link', () => {
+    const email = generateInvoiceEmail('abcdef12', 1, 'XLM', 'M', 'javascript:alert(1)');
+    expect(email.html).not.toContain('javascript:');
+    expect(email.text).not.toContain('javascript:');
+  });
+
+  it('escapes every dynamic value in every template, in HTML and text', () => {
+    for (const template of EMAIL_TEMPLATES) {
+      const email = renderEmail(
+        template,
+        {
+          id: 'inv-1234567890',
+          amount: '10',
+          assetCode: 'XLM',
+          memo: hostile.memo,
+          description: hostile.description,
+          customerName: hostile.name,
+          sellerName: 'Shop\r\nX-Injected: yes',
+          expiresAt: new Date('2027-01-01T00:00:00Z'),
+          paidAt: new Date('2026-12-22T10:00:00Z'),
+          paymentTxHash: 'a'.repeat(64),
+          payerPublicKey: 'GPAYER',
+        },
+        {
+          invoiceUrl: 'https://app.example/pay/inv-1234567890?a=1&b="2"',
+          unsubscribeUrl: 'https://api.example/api/email/unsubscribe?token=t',
+        },
+      );
+      expect(email.subject, template).not.toMatch(/[\r\n]/);
+      expect(email.subject, template).not.toContain('X-Injected: yes\n');
+      expect(email.html, template).not.toMatch(/<script>|<img|<b>bold/);
+      expect(email.html, template).toContain('https://api.example/api/email/unsubscribe?token=t');
+      // The URL is normalised (quotes percent-encoded) and then HTML-escaped.
+      expect(email.html, template).toContain('?a=1&amp;b=%222%22');
+      expect(email.html, template).not.toContain('b="2"');
+      expect(email.text, template).not.toMatch(/[\u0000-\u0008]/);
+      expect(email.text, template).toContain('Stop these emails: https://api.example/api/email/unsubscribe?token=t');
+    }
+  });
+
+  it('puts the proof link in the receipt', () => {
+    const email = renderEmail(
+      'receipt',
+      { id: 'inv-1', amount: 5, assetCode: 'USDC', memo: 'M', paymentTxHash: 'b'.repeat(64) },
+      { invoiceUrl: 'https://app.example/pay/inv-1', unsubscribeUrl: 'https://api.example/u' },
+    );
+    expect(email.text).toContain('View payment proof:\nhttps://app.example/pay/inv-1');
+    expect(email.html).toContain('href="https://app.example/pay/inv-1"');
   });
 });
