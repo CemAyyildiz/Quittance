@@ -9,8 +9,9 @@ two different hashes. The encoding is documented in detail so that a Soroban
 contract can recompute the same hash on-chain.
 
 The crate also ships the `QuittanceAnchor` Soroban contract, which stores that
-digest together with the invoice id, one persistent ledger entry per
-`(seller, invoice_id)` (see [On-chain anchoring](#on-chain-anchoring)).
+digest together with the seller, invoice id, ledger and timestamp, one
+persistent ledger entry per `(seller, invoice_id)`, and emits typed `anchored`
+and `anchor_ttl_extended` events (see [On-chain anchoring](#on-chain-anchoring)).
 
 This crate is **not** wired into the Next.js / Express MVP demos in this PR.
 
@@ -163,44 +164,120 @@ environment, you should see this exact hex.
 ## On-chain anchoring
 
 The same crate also defines the Soroban contract that writes the record for a
-paid invoice (`src/anchor.rs`): the invoice id plus the canonical 32-byte
-digest. `QuittanceAnchor` exposes:
+paid invoice (`src/anchor.rs`). `QuittanceAnchor` exposes:
 
 ```text
 anchor(env, seller: Address, invoice_id: String, digest: Bytes) -> Result<(), AnchorError>
 get_anchor(env, seller: Address, invoice_id: String) -> Option<ReceiptAnchor>
+extend_anchor_ttl(env, seller: Address, invoice_id: String) -> Result<(), AnchorError>
+anchor_count(env, seller: Address) -> u32
 ```
 
 The seller's address authorizes the `anchor` host-function call — the backend
-never holds a signing key. `get_anchor` needs no authorization. The digest must
-be exactly 32 bytes (`AnchorError::InvalidDigest` otherwise, nothing written),
-and a second anchor by the same seller for the same invoice is rejected with
-`AnchorError::AlreadyAnchored`, leaving the first record unchanged.
+never holds a signing key. `get_anchor` and `anchor_count` are reads and need
+no authorization. `extend_anchor_ttl` also needs no authorization: anyone can
+pay to keep a known entry alive.
 
-Storage layout (changed in #1277):
+`ReceiptAnchor` (contract type change in #1231) now carries:
 
-- **Keyed by `(seller, invoice_id)`** (`DataKey::Anchor(Address, String)`).
-  Records used to be keyed by invoice id only, so any address could anchor
-  another seller's invoice id first and block the real seller for good. Now a
-  write can only occupy the caller's own slot; two sellers may anchor the same
-  invoice id independently. `get_anchor` therefore takes the seller too.
-  `ReceiptAnchor` itself (invoice id + digest) is unchanged on the wire.
-- **One persistent entry per record.** Records used to live in instance
-  storage, a single entry loaded on every invocation, so every call got more
-  expensive as anchors accumulated and the entry would eventually hit the size
-  limit. Each record is now its own persistent entry with its own TTL,
-  extended to ~90 days (`TTL_EXTEND_TO`) on write and on any successful read
-  that finds it below ~30 days (`TTL_THRESHOLD`). The contract instance, now a
-  small fixed-size entry, is bumped on the same calls so the contract stays
-  live while it is used.
-- Reads never change a stored record. Their only side effect is that TTL
-  extension (a footprint/rent change, not a value change).
+| Field | Type | Meaning |
+|-------|------|---------|
+| `invoice_id` | `String` | Invoice the proof belongs to. |
+| `seller` | `Address` | Seller that owns the slot and wrote the anchor. |
+| `digest` | `BytesN<32>` | Canonical receipt digest. |
+| `anchored_ledger` | `u32` | Ledger sequence of the anchoring call. |
+| `anchored_at` | `u64` | Host-ledger timestamp (seconds) of the anchoring call. |
 
-The backend recomputes the digest and checks the paid invoice before the
-wallet is asked to sign (rejecting unpaid invoices and mismatched digests off
-chain, where it can see invoice state), and stores the anchoring transaction
-hash on the invoice; the payer's proof page is unaffected. Nothing in the
-backend or frontend calls `get_anchor`.
+Validation, in this order: the invoice id must be 1..=128 bytes
+(`AnchorError::InvalidInvoiceId`, discriminant 5), a second anchor by the same
+seller for the same invoice is rejected with `AnchorError::AlreadyAnchored`,
+and the digest must be exactly 32 bytes (`AnchorError::InvalidDigest`). A
+rejected call writes nothing and emits no event. Existing error discriminants
+keep their values: `InvoiceNotPaid = 1`, `AlreadyAnchored = 2`,
+`DigestMismatch = 3`, `InvalidDigest = 4`; `AnchorNotFound = 6` is returned by
+`extend_anchor_ttl` when the entry does not exist.
+
+### Storage layout and key schema
+
+- **Anchors are persistent entries, one per key.**
+  `DataKey::Anchor(Address, String)` is `(seller, invoice_id)`. Each seller has
+  its own namespace, so two sellers can anchor the same invoice id
+  independently and one address can never occupy another seller's slot.
+- **Per-seller counter in persistent storage.**
+  `DataKey::AnchorCount(Address)` holds the number of successful anchors by
+  that seller and is read by `anchor_count`. `anchor` increments it in the same
+  call.
+- **Instance holds only configuration.** No anchor or counter is stored in
+  instance storage, so the instance stays a small fixed-size entry.
+- **Approximate entry size.** One anchor with a 36-byte UUID invoice id and an
+  account seller is about **250 bytes** of ledger entry (roughly a 90-byte key
+  plus a 160-byte value, before per-entry ledger overhead). The 128-byte id
+  bound keeps the key inside the network's 250-byte contract-data key limit.
+- An entry whose TTL lapses is archived, not deleted. Under Protocol 23 a
+  simulated transaction that touches it restores it automatically; before
+  Protocol 23 or without simulation, submit a `RestoreFootprint` for
+  `DataKey::anchor(seller, invoice_id)`. Archival never reopens the write-once
+  slot.
+
+### TTL policy
+
+`TTL_THRESHOLD = 30 * 17_280` (~30 days) and `TTL_EXTEND_TO = 90 * 17_280`
+(~90 days) are the named constants used for every bump.
+
+- `anchor` extends its new anchor entry, the seller's counter entry, and the
+  contract instance to `TTL_EXTEND_TO`.
+- `extend_anchor_ttl(seller, invoice_id)` extends the anchor entry and the
+  instance to `TTL_EXTEND_TO`. It returns `AnchorError::AnchorNotFound` when
+  the entry does not exist and `AnchorError::InvalidInvoiceId` for an empty or
+  oversized id.
+- `get_anchor` and `anchor_count` never write and never extend any TTL.
+  Readers do not keep entries alive; call `extend_anchor_ttl` (or index the
+  contract's events) to do that.
+
+### Events
+
+The `anchor` call publishes an `anchored` event and `extend_anchor_ttl`
+publishes an `anchor_ttl_extended` event, both following the topic convention
+of `contracts/event_invoice_*`: `(event name, seller, invoice_id)` as topics and
+a two-field tuple as data.
+
+| Event | Topics | Data |
+|-------|--------|------|
+| `anchored` | `Symbol("anchored")`, `seller: Address`, `invoice_id: String` | `(digest: BytesN<32>, ledger: u32)` |
+| `anchor_ttl_extended` | `Symbol("anchor_ttl_extended")`, `seller: Address`, `invoice_id: String` | `(extended_to: u32, ledger: u32)` |
+
+The payloads are typed as `AnchoredEvent` and `AnchorTtlExtendedEvent`.
+XDR example for one `anchored` event (base64 `ScVal`, test seller and sample
+digest, ledger 12345):
+
+```text
+topic[0] Symbol("anchored")      AAAADwAAAAhhbmNob3JlZA==
+topic[1] Address(GAAAA...WHF)    AAAAEgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+topic[2] String("11111111-...")  AAAADgAAACQxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTE=
+data     (digest, 12345u32)     AAAAEAAAAAEAAAACAAAADQAAACBF0Woj5LlJLM0tNpUQlDmAZNtIjoBNLpdfAiLE/d6OMQAAAAMAADA5
+```
+
+### Backend indexing
+
+`backend/src/services/contract-event-indexer.ts` pages events for the
+configured `RECEIPT_ANCHOR_CONTRACT_ID` through Soroban RPC and applies each
+`anchored` event:
+
+- it matches an invoice by id **and** seller, requires `PAID`, and calls
+  `invoiceMemoryService.anchorProof` only when the claimed digest equals the
+  canonical digest; already-recorded anchors are idempotent no-ops, so the
+explicit record route stays the fast path;
+- a differing digest is stored as an anchor mismatch finding and never written
+  to the invoice;
+- the cursor lives in the `event_cursors` table (memory and Postgres) and moves
+  only after the whole batch is applied;
+- a cursor older than the RPC retention window resumes from the oldest
+  available ledger and records the gap;
+- the interval job never overlaps itself and is disabled when no contract id
+  is configured.
+
+The backend still recomputes the digest and checks the paid invoice before the
+wallet is asked to sign; the payer's proof page is unaffected.
 
 ## Tests
 
@@ -213,11 +290,11 @@ cargo clippy --all-targets -- -D warnings
 | File | What it checks |
 |------|----------------|
 | `tests/stability.rs`, `domain_separation.rs`, `field_changes.rs`, `edge_cases.rs` | Hash stability, domain separation, field independence, optional-field edge cases. |
-| `src/anchor.rs` (unit) | Basic anchor/read flow, persistent (not instance) storage, a second seller cannot block an invoice id. |
-| `tests/anchor_model.rs` | Stateful property test: random `anchor` / `get_anchor` sequences over 3 sellers x 4 invoice ids (incl. the empty id) and digests of length 32, 0, 31, 33, 64 and random, against a `BTreeMap` model. After every step the whole contract state must equal the model: write-once per `(seller, invoice)`, seller isolation (also with every op on one shared invoice id), invalid digests write nothing, reads change no record. |
+| `src/anchor.rs` (unit) | Anchor/read flow, persistent (not instance) storage, seller isolation, per-seller count, empty and 256-byte invoice ids, error discriminants, TTL write/`extend_anchor_ttl`/read-only behaviour, exact event topics and data, owner/ledger/timestamp fields. |
+| `tests/anchor_model.rs` | Stateful property test: random `anchor` / `get_anchor` sequences over 3 sellers x 3 valid invoice ids and digests of length 32, 0, 31, 33, 64 and random, against a `BTreeMap` model. After every step the whole contract state must equal the model: write-once per `(seller, invoice)`, seller isolation (also with every op on one shared invoice id), invalid digests write nothing, reads change no record. |
 | `tests/anchor_auth.rs` | Authorization without `mock_all_auths`: no auth, a different signer, or the seller signing different args all fail and write nothing; the seller's exact auth succeeds and `env.auths()` is exactly one `anchor(seller, invoice_id, digest)` entry with no sub-invocations; `get_anchor` needs no auth. |
-| `tests/anchor_ttl.rs` | Ledger-sequence manipulation: TTLs after a write, a read above the threshold leaves the TTL alone, a read below it bumps back to the full TTL without changing the record, a miss bumps nothing, archived-entry behaviour (see Known limitations). |
-| `tests/anchor_edge_cases.rs` | Empty invoice id; the longest invoice id that fits (128 bytes) and ids beyond it. |
+| `tests/anchor_ttl.rs` | Ledger-sequence manipulation: TTLs after a write, reads leave the TTL and instance alone above or below the threshold, `extend_anchor_ttl` bumps from any caller, missing-entry error, archived-entry restore behaviour (see Known limitations). |
+| `tests/anchor_edge_cases.rs` | Empty id and ids over the 128-byte bound (including 256 bytes) return `InvalidInvoiceId` and write nothing; the longest fitting id (128 bytes) is accepted and distinct from its prefix. |
 | `tests/budget.rs` | Resource budget snapshot (below). |
 | `tests/fuzz_invariants.rs` | The fuzz targets' invariants as bounded proptests, so stable CI runs them. |
 
@@ -274,8 +351,9 @@ included; the figures track the host work the contract itself asks for.
 nightly toolchain and `cargo install cargo-fuzz`. Targets:
 
 - `decode_anchor_args` — arbitrary invoice id + hex string into
-  `ReceiptAnchor::new`: never panics; `Ok` exactly for 64 hex digits, with a
-  32-byte digest whose `digest_hex()` is the input lowercased.
+  `ReceiptAnchor::new(seller, invoice_id, digest_hex, ledger, at)`: never
+  panics; `Ok` exactly for 64 hex digits, with a 32-byte digest whose
+  `digest_hex()` is the input lowercased.
 - `digest_encoding` — arbitrary receipt fields via `ReceiptFieldsBuilder`:
   `compute` / `compute_hex` never panic, are deterministic, give 64 lowercase
   hex chars, and two different domain separators give different digests.
@@ -295,21 +373,21 @@ dispatch for 10 minutes each.
 
 ## Known limitations
 
-- **Archived anchors.** An anchor nobody reads for ~90 days is archived (not
-  deleted). Since Protocol 23 a transaction that touches an archived entry
-  restores it automatically when the entry is in its footprint (simulation
-  adds it, and the transaction pays the restore fee); soroban-sdk 25's test
-  host emulates this. So reading an archived anchor returns the original
-  record (and bumps it back to the full TTL), and anchoring the same
-  `(seller, invoice_id)` again still fails with `AlreadyAnchored` — archival
-  never reopens the slot. A client that submits without simulating, or a
-  network before Protocol 23, needs a `RestoreFootprint` operation for the
-  key (`DataKey::anchor(seller, invoice_id)`) first.
-- **Invoice ids are not validated.** The empty id is accepted and is
-  write-once like any other. Ids longer than **128 bytes** make the storage
-  key exceed the network's 250-byte contract-data key limit: the invocation
-  fails with `Error(Budget, ExceededLimit)` rather than an `AnchorError`, and
-  nothing is committed. Quittance ids are 36-byte UUIDs.
+- **Archived anchors.** An anchor nobody touches for ~90 days is archived
+  (not deleted). Since Protocol 23 a transaction that touches an archived
+  entry restores it automatically when the entry is in its footprint
+  (simulation adds it, and the transaction pays the restore fee); soroban-sdk
+  25's test host emulates this. Reading an archived anchor returns the
+  original record and leaves it at the restored minimum TTL because reads do
+  not write; call `extend_anchor_ttl` (or index events) to extend it again.
+  Anchoring the same `(seller, invoice_id)` again still fails with
+  `AlreadyAnchored` — archival never reopens the slot. A client that submits
+  without simulating, or a network before Protocol 23, needs a
+  `RestoreFootprint` operation for `DataKey::anchor(seller, invoice_id)` first.
+- **Invoice id bound.** Empty ids and ids longer than **128 bytes** are
+  rejected with `AnchorError::InvalidInvoiceId` before any storage key is
+  built, so oversized ids no longer hit the network's resource limit panic.
+  Quittance ids are 36-byte UUIDs.
 - **Escrow tests are blocked on #1248.** The escrow parts of #1277
   (escrow state-machine model, amounts at the upper bound, a misbehaving
   token contract) need the `invoice_escrow` contract from #1248, which is not

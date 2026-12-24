@@ -95,13 +95,12 @@ pub fn run_state_machine<M: StateMachine>(machine: &mut M, ops: &[M::Op]) {
     }
 }
 
-/// Invoice ids used by the anchor tests. Includes the empty id, which the
-/// contract accepts (see README "Known limitations").
-pub const INVOICE_IDS: [&str; 4] = [
+/// Valid invoice ids used by the anchor tests. Empty and oversized ids are
+/// rejected by the contract and covered separately in `anchor_edge_cases.rs`.
+pub const INVOICE_IDS: [&str; 3] = [
     "11111111-1111-1111-1111-111111111111",
     "22222222-2222-2222-2222-222222222222",
     "INV-0003",
-    "",
 ];
 
 /// Number of sellers in the anchor tests' address pool.

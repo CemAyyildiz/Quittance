@@ -31,8 +31,9 @@ mod hash;
 mod receipt;
 
 pub use crate::anchor::{
-    AnchorError, DataKey, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor, DIGEST_LEN,
-    TTL_EXTEND_TO, TTL_THRESHOLD,
+    AnchorError, AnchorTtlExtendedEvent, AnchoredEvent, DataKey, QuittanceAnchor,
+    QuittanceAnchorClient, ReceiptAnchor, ANCHORED_EVENT, ANCHOR_TTL_EXTENDED_EVENT, DIGEST_LEN,
+    MAX_INVOICE_ID_LEN, TTL_EXTEND_TO, TTL_THRESHOLD,
 };
 pub use crate::domain::DomainSeparator;
 pub use crate::hash::{compute, compute_hex, ReceiptHash};

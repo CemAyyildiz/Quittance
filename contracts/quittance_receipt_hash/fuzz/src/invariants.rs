@@ -8,8 +8,8 @@
 use quittance_receipt_hash::{
     compute, compute_hex, Asset, DomainSeparator, ReceiptAnchor, ReceiptFieldsBuilder, DIGEST_LEN,
 };
-use soroban_sdk::testutils::EnvTestConfig;
-use soroban_sdk::{Env, String as SorobanString};
+use soroban_sdk::testutils::{Address as _, EnvTestConfig};
+use soroban_sdk::{Address, Env, String as SorobanString};
 
 /// A fresh test `Env` that does not write SDK snapshot files on drop.
 pub fn env() -> Env {
@@ -27,7 +27,8 @@ pub fn check_decode_anchor_args(env: &Env, invoice_id: &str, digest_hex: &str) {
     let is_canonical_hex =
         digest_hex.len() == 2 * DIGEST_LEN && digest_hex.bytes().all(|b| b.is_ascii_hexdigit());
 
-    match ReceiptAnchor::new(env, invoice_id, digest_hex) {
+    let seller = Address::generate(env);
+    match ReceiptAnchor::new(env, seller.clone(), invoice_id, digest_hex, 7, 8) {
         Ok(record) => {
             assert!(
                 is_canonical_hex,
@@ -36,6 +37,9 @@ pub fn check_decode_anchor_args(env: &Env, invoice_id: &str, digest_hex: &str) {
             assert_eq!(record.digest.to_array().len(), DIGEST_LEN);
             assert_eq!(record.digest_hex(), digest_hex.to_ascii_lowercase());
             assert_eq!(record.invoice_id, SorobanString::from_str(env, invoice_id));
+            assert_eq!(record.seller, seller);
+            assert_eq!(record.anchored_ledger, 7);
+            assert_eq!(record.anchored_at, 8);
         }
         Err(_) => assert!(!is_canonical_hex, "rejected valid hex {digest_hex:?}"),
     }

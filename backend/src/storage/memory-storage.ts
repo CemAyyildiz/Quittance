@@ -74,6 +74,25 @@ export interface StatusEvent {
   detail?: string;
 }
 
+/** Persisted `event_cursors` row: last applied ledger per contract. */
+export interface EventCursor {
+  contractId: string;
+  lastLedger: number;
+  updatedAt: Date;
+}
+
+/** Recorded when an anchored event claims a digest that does not match. */
+export interface AnchorMismatchFinding {
+  invoiceId: string;
+  sellerPublicKey: string;
+  claimedDigest: string;
+  expectedDigest?: string;
+  txHash: string;
+  ledger: number;
+  contractId: string;
+  detectedAt: Date;
+}
+
 function statusEventFor(
   status: Invoice['status'],
 ): StatusEventStatus {
@@ -98,6 +117,8 @@ export class MemoryStorage {
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
   private statusHistory: Map<string, StatusEvent[]> = new Map();
+  private eventCursors: Map<string, EventCursor> = new Map();
+  private anchorMismatchFindings: AnchorMismatchFinding[] = [];
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
@@ -419,12 +440,53 @@ export class MemoryStorage {
     return count;
   }
 
+  /** Last ledger applied for `contractId`, or undefined when not seen yet. */
+  getEventCursor(contractId: string): number | undefined {
+    return this.eventCursors.get(contractId)?.lastLedger;
+  }
+
+  /** Persist the cursor for `contractId` (monotonic: never moves backward). */
+  setEventCursor(contractId: string, lastLedger: number): number {
+    const previous = this.eventCursors.get(contractId);
+    const next: EventCursor = {
+      contractId,
+      lastLedger: previous ? Math.max(previous.lastLedger, lastLedger) : lastLedger,
+      updatedAt: new Date(),
+    };
+    this.eventCursors.set(contractId, next);
+    return next.lastLedger;
+  }
+
+  /** Record an anchor mismatch finding, idempotently per tx/invoice/digest. */
+  recordAnchorMismatch(finding: AnchorMismatchFinding): AnchorMismatchFinding {
+    const existing = this.anchorMismatchFindings.find(
+      (item) =>
+        item.contractId === finding.contractId &&
+        item.txHash === finding.txHash &&
+        item.invoiceId === finding.invoiceId &&
+        item.claimedDigest === finding.claimedDigest,
+    );
+    if (existing) return { ...existing };
+    const stored = { ...finding, detectedAt: new Date(finding.detectedAt) };
+    this.anchorMismatchFindings.push(stored);
+    return { ...stored };
+  }
+
+  /** All recorded mismatch findings, optionally filtered by invoice id. */
+  getAnchorMismatchFindings(filter?: { invoiceId?: string }): AnchorMismatchFinding[] {
+    return this.anchorMismatchFindings
+      .filter((finding) => !filter?.invoiceId || finding.invoiceId === filter.invoiceId)
+      .map((finding) => ({ ...finding, detectedAt: new Date(finding.detectedAt) }));
+  }
+
   // Clear all data (for testing)
   clear() {
     this.invoices.clear();
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
     this.statusHistory.clear();
+    this.eventCursors.clear();
+    this.anchorMismatchFindings = [];
     logger.debug('Memory storage cleared');
   }
 

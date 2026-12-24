@@ -1,5 +1,5 @@
-//! Fuzz `ReceiptAnchor::new(invoice_id, digest_hex)`: never panics; `Ok`
-//! implies a 32-byte digest whose hex round-trips lowercased.
+//! Fuzz `ReceiptAnchor::new(seller, invoice_id, digest_hex, ledger, at)`:
+//! never panics; `Ok` implies a 32-byte digest whose hex round-trips lowercased.
 #![no_main]
 
 use arbitrary::Arbitrary;
