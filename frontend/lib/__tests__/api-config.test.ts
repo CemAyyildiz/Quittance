@@ -8,11 +8,7 @@ describe('isMockEnabled', () => {
   beforeEach(() => {
     delete process.env.NEXT_PUBLIC_USE_MOCK;
     // Keep non-production for most tests
-    Object.defineProperty(process.env, 'NODE_ENV', {
-      value: 'test',
-      configurable: true,
-      writable: true,
-    });
+    process.env.NODE_ENV = 'test';
   });
 
   afterEach(() => {
@@ -21,11 +17,7 @@ describe('isMockEnabled', () => {
     } else {
       process.env.NEXT_PUBLIC_USE_MOCK = ORIGINAL_MOCK;
     }
-    Object.defineProperty(process.env, 'NODE_ENV', {
-      value: ORIGINAL_NODE_ENV,
-      configurable: true,
-      writable: true,
-    });
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV ?? 'test';
   });
 
   it('returns true when NEXT_PUBLIC_USE_MOCK is exactly "true" in non-production', () => {
@@ -60,11 +52,7 @@ describe('isMockEnabled', () => {
 
   it('hard-blocks mock when NODE_ENV is production even if USE_MOCK=true', () => {
     process.env.NEXT_PUBLIC_USE_MOCK = 'true';
-    Object.defineProperty(process.env, 'NODE_ENV', {
-      value: 'production',
-      configurable: true,
-      writable: true,
-    });
+    process.env.NODE_ENV = 'production';
     expect(isMockEnabled()).toBe(false);
   });
 });

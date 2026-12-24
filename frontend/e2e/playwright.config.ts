@@ -8,7 +8,8 @@ export default defineConfig({
   timeout: 15_000,
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
   },
   // Fail the build if no tests are found.
   testMatch: '*.spec.ts',
