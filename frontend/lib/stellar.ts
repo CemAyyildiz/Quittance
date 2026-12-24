@@ -424,24 +424,63 @@ export const sendPayment = async (
     }
     if (error instanceof RequotePathPayment) throw error;
     console.error('Payment error:', error);
-    if (assetCode !== 'XLM') {
-      const opCodes: string[] =
-        error?.response?.data?.extras?.result_codes?.operations || [];
-      // Payer-side no_trust is caught above, so this one is the destination's
-      if (opCodes.includes('op_no_trust')) {
-        throw new Error(
-          `The destination account has no ${assetCode} trustline, so it cannot receive ${assetCode} yet.`
-        );
-      }
-      if (opCodes.includes('op_underfunded')) {
-        throw new Error(
-          `Insufficient ${assetCode} balance to send ${amount} ${assetCode}.`
-        );
-      }
+    const opCodes: string[] =
+      error?.response?.data?.extras?.result_codes?.operations || [];
+    if (
+      opCodes.includes('op_no_destination') ||
+      (assetCode !== 'XLM' && opCodes.includes('op_no_trust'))
+    ) {
+      throw Object.assign(
+        new Error(`The destination account cannot receive ${assetCode} yet. A claimable balance may be used instead.`),
+        { code: 'DESTINATION_CANNOT_RECEIVE' },
+      );
+    }
+    if (assetCode !== 'XLM' && opCodes.includes('op_underfunded')) {
+      throw new Error(
+        `Insufficient ${assetCode} balance to send ${amount} ${assetCode}.`
+      );
     }
     throw new Error(error.message || 'Payment failed');
   }
 };
+
+export async function sendRefundClaimableBalance(
+  destination: string,
+  amount: string,
+  memo: string,
+  assetCode: string,
+  assetIssuer?: string,
+): Promise<string> {
+  const connected = await checkWalletConnection();
+  if (!connected) throw new Error('Wallet not connected');
+  const seller = await getUserPublicKey();
+  if (!seller) throw new Error('Could not get user public key');
+  const account = await loadAccount(seller);
+  const asset = assetCode === 'XLM'
+    ? StellarSdk.Asset.native()
+    : new StellarSdk.Asset(assetCode, assetIssuer!);
+  const baseDestination = StellarSdk.StrKey.isValidMed25519PublicKey(destination)
+    ? StellarSdk.extractBaseAddress(destination)
+    : destination;
+  const claimants = [
+    new StellarSdk.Claimant(baseDestination, StellarSdk.Claimant.predicateUnconditional()),
+  ];
+  const transaction = new StellarSdk.TransactionBuilder(account, {
+    fee: StellarSdk.BASE_FEE,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(StellarSdk.Operation.createClaimableBalance({ asset, amount, claimants }))
+    .addMemo(StellarSdk.Memo.text(memo))
+    .setTimeout(180)
+    .build();
+  const signedXdr = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    accountToSign: seller,
+  });
+  const signed = StellarSdk.TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  const result = await server.submitTransaction(signed as StellarSdk.Transaction);
+  return result.hash;
+}
 
 /**
  * Get transaction details
@@ -532,6 +571,7 @@ export default {
   buildPaymentTransaction,
   buildFeeBumpPaymentTransaction,
   sendPayment,
+  sendRefundClaimableBalance,
   getTransaction,
   checkTransactionStatus,
   streamPayments,

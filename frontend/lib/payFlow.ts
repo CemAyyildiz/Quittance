@@ -36,7 +36,7 @@ export const PAY_FLOW_STATES = [
 export type PayFlowState = (typeof PAY_FLOW_STATES)[number];
 
 export type PayFlowEvent =
-  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
+  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'PARTIALLY_REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
   | { type: 'INVOICE_NOT_FOUND' }
   | { type: 'LOAD_FAILED'; recoverable: boolean; message: string }
   | { type: 'RETRY_LOAD' }
@@ -159,7 +159,7 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
     if (submitted && (state === 'confirming' || state === 'verifying')) return machine;
     return withState(machine, 'voided', { error: null, manualVerification: false });
   }
-  if (event.type === 'INVOICE_LOADED' && event.status === 'REFUNDED') {
+  if (event.type === 'INVOICE_LOADED' && (event.status === 'REFUNDED' || event.status === 'PARTIALLY_REFUNDED')) {
     return withState(machine, 'settled', { error: null, manualVerification: false });
   }
 

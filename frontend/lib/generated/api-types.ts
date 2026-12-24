@@ -138,6 +138,15 @@ export type Invoice = {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -169,13 +178,21 @@ export type InvoiceBackupImportRow = {
   description?: string;
   customerName?: string;
   customerEmail?: string;
-  status: "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+  status: "PENDING" | "PAID" | "REFUNDED" | "PARTIALLY_REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
   paymentTxHash?: string;
   payerPublicKey?: string;
   ledger?: number;
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds?: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount?: string;
   anchoringTxHash?: string;
   payments?: Array<{
     txHash: string;
@@ -220,6 +237,15 @@ export type InvoiceBackupRecord = {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -248,7 +274,7 @@ export type InvoiceStats = {
   asset_code: string;
 };
 
-export type InvoiceStatus = "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+export type InvoiceStatus = "PENDING" | "PAID" | "REFUNDED" | "PARTIALLY_REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
 
 export type JobStatus = {
   name: string;
@@ -329,7 +355,7 @@ export type RecurringSubscription = {
 };
 
 export type StatusHistoryEntry = {
-  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
+  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "PARTIALLY_REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
   txHash?: string;
 };
@@ -526,7 +552,7 @@ export interface GetHealthReadyOperation {
 }
 
 export type ListInvoicesQuery = {
-  /** PENDING, PAID, EXPIRED or CANCELLED (case-insensitive). */
+  /** PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED or UNCOLLECTIBLE (case-insensitive). */
   status?: string;
   assetCode?: string;
   /** YYYY-MM-DD (start of day, UTC) or an ISO date-time with Z or an offset. */
@@ -1032,6 +1058,10 @@ export type RefundInvoiceParams = {
 };
 export type RefundInvoiceBody = {
   refundTxHash: string;
+  /** Original payment being refunded. */
+  paymentTxHash: string;
+  /** Positive amount, at most the remaining refundable amount of that payment. */
+  refundAmount: string | number;
 };
 /** POST /api/invoices/{id}/refund: Record an on-chain refund of a paid invoice (owner only) */
 export type RefundInvoiceResponse = {
@@ -1053,6 +1083,7 @@ export interface RefundInvoiceOperation {
     400: ErrorEnvelope;
     401: ErrorEnvelope;
     404: ErrorEnvelope;
+    409: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };

@@ -58,6 +58,10 @@ An invoice is expired once `expiresAt` is strictly in the past, matching the sto
 
 An `expiresAt` value that cannot be parsed is not treated as expired.
 
+## Refunds
+
+`POST /api/invoices/:id/refund` verifies one successful payment (or one unconditional claimable balance) from the invoice seller to the recorded payer. The transaction memo must be a text memo equal to the invoice refund reference, `QRF-` plus the first 24 hex characters of `SHA-256(invoiceId)` (28 ASCII bytes). It can never equal the invoice memo, so a refund is not mistaken for a payment. Partial refunds accumulate per payment until the refunded total equals the invoice amount; the status is `PARTIALLY_REFUNDED` until then and `REFUNDED` after it. A repeated refund transaction hash returns the recorded result without changing totals.
+
 ## Error cases
 
 | Condition | Result |

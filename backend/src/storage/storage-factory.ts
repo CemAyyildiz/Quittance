@@ -26,6 +26,10 @@ export interface InvoiceStore {
     refundTxHash: string,
     meta?: { ledger?: number; refundedAt?: Date }
   ): Promise<any> | any;
+  recordRefund(
+    id: string,
+    refund: { txHash: string; paymentTxHash: string; amount: string; ledger: number; refundedAt: Date }
+  ): Promise<any> | any;
   recordPayment(
     invoiceId: string,
     payment: {

@@ -536,10 +536,10 @@
             "name": "status",
             "in": "query",
             "required": false,
-            "description": "PENDING, PAID, EXPIRED or CANCELLED (case-insensitive).",
+            "description": "PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED or UNCOLLECTIBLE (case-insensitive).",
             "schema": {
               "type": "string",
-              "pattern": "^(pending|paid|expired|cancelled)$"
+              "pattern": "^(pending|paid|refunded|partially_refunded|expired|cancelled|uncollectible)$"
             }
           },
           {
@@ -2746,6 +2746,7 @@
       "post": {
         "operationId": "refundInvoice",
         "summary": "Record an on-chain refund of a paid invoice (owner only)",
+        "description": "Verifies one successful Stellar payment or claimable-balance refund from the seller to the recorded payer, with the invoice refund reference as a text memo. Supports partial refunds up to the remaining refundable amount of the chosen payment; repeating the same transaction hash is idempotent.",
         "tags": [
           "Invoices"
         ],
@@ -2781,10 +2782,28 @@
                   "refundTxHash": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "paymentTxHash": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Original payment being refunded."
+                  },
+                  "refundAmount": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "description": "Positive amount, at most the remaining refundable amount of that payment."
                   }
                 },
                 "required": [
-                  "refundTxHash"
+                  "refundTxHash",
+                  "paymentTxHash",
+                  "refundAmount"
                 ]
               }
             }
@@ -2792,7 +2811,7 @@
         },
         "responses": {
           "200": {
-            "description": "Refunded invoice.",
+            "description": "Refund recorded; status is PARTIALLY_REFUNDED until the full amount is returned.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2841,6 +2860,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4527,6 +4556,46 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "refunds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "txHash": {
+                  "type": "string"
+                },
+                "paymentTxHash": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "ledger": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "refundedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "txHash",
+                "paymentTxHash",
+                "amount",
+                "ledger",
+                "refundedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "refundedAmount": {
+            "type": "string"
+          },
+          "refundReference": {
+            "type": "string"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time"
@@ -4573,6 +4642,9 @@
           "memo",
           "status",
           "createdAt",
+          "refunds",
+          "refundedAmount",
+          "refundReference",
           "expiresAt",
           "originalExpiresAt",
           "expiryExtended",
@@ -4653,6 +4725,7 @@
               "PENDING",
               "PAID",
               "REFUNDED",
+              "PARTIALLY_REFUNDED",
               "EXPIRED",
               "CANCELLED",
               "UNCOLLECTIBLE"
@@ -4681,6 +4754,43 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "refunds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "txHash": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "paymentTxHash": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "ledger": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "refundedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "txHash",
+                "paymentTxHash",
+                "amount",
+                "ledger",
+                "refundedAt"
+              ]
+            }
+          },
+          "refundedAmount": {
+            "type": "string"
           },
           "anchoringTxHash": {
             "type": "string",
@@ -4840,6 +4950,46 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "refunds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "txHash": {
+                  "type": "string"
+                },
+                "paymentTxHash": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "ledger": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "refundedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "txHash",
+                "paymentTxHash",
+                "amount",
+                "ledger",
+                "refundedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "refundedAmount": {
+            "type": "string"
+          },
+          "refundReference": {
+            "type": "string"
+          },
           "expiresAt": {
             "type": "string",
             "format": "date-time"
@@ -4878,6 +5028,9 @@
           "memo",
           "status",
           "createdAt",
+          "refunds",
+          "refundedAmount",
+          "refundReference",
           "expiresAt",
           "originalExpiresAt",
           "expiryExtended",
@@ -4970,6 +5123,7 @@
           "PENDING",
           "PAID",
           "REFUNDED",
+          "PARTIALLY_REFUNDED",
           "EXPIRED",
           "CANCELLED",
           "UNCOLLECTIBLE"
@@ -5351,6 +5505,7 @@
               "EXTENDED",
               "VOIDED",
               "REFUNDED",
+              "PARTIALLY_REFUNDED",
               "EXPIRED",
               "UNCOLLECTIBLE"
             ]
