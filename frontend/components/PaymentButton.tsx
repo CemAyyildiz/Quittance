@@ -430,7 +430,7 @@ export default function PaymentButton({
       <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
         {feeSponsorshipEnabled && (
           <p className="mb-3 text-sm text-green-800">
-            This invoice allows fee sponsorship. The payer still signs the payment; the service may pay its network fee.
+          {t('payment.feeSponsorshipNotice')}
           </p>
         )}
         <label className="flex items-start gap-3 text-sm font-medium text-gray-900">

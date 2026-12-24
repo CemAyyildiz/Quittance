@@ -607,11 +607,9 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             type="checkbox"
             checked={feeSponsorshipEnabled}
             onChange={(event) => setFeeSponsorshipEnabled(event.target.checked)}
-            aria-label="Allow the service to sponsor this invoice's network fee"
+            aria-label={t('invoiceForm.feeSponsorshipLabel')}
           />
-          <span>
-            Allow the service to sponsor the payer&apos;s Stellar fee when sponsorship is configured.
-          </span>
+          <span>{t('invoiceForm.feeSponsorshipDescription')}</span>
         </label>
       </div>
 

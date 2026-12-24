@@ -38,7 +38,7 @@ describe('InvoiceForm seller trustline warning', () => {
     });
     expect(invoiceApi.create).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /seller has no XLM trustline/i }));
     fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
 
     await waitFor(() => expect(invoiceApi.create).toHaveBeenCalledTimes(2));
