@@ -780,7 +780,8 @@
                       "expiryExtended": false,
                       "payments": [],
                       "receivedAmount": "0",
-                      "remainingAmount": "25"
+                      "remainingAmount": "25",
+                      "feeSponsorshipEnabled": false
                     },
                     "paymentUrl": "http://localhost:3000/pay/inv_V1StGXR8_Z5jdHi6B",
                     "qrCode": "data:image/png;base64,...",
@@ -1381,7 +1382,8 @@
                     "expiryExtended": false,
                     "payments": [],
                     "receivedAmount": "0",
-                    "remainingAmount": "25"
+                    "remainingAmount": "25",
+                    "feeSponsorshipEnabled": false
                   }
                 }
               }
@@ -2674,6 +2676,154 @@
         }
       }
     },
+    "/api/invoices/{id}/sponsor-fee": {
+      "post": {
+        "operationId": "sponsorInvoiceFee",
+        "summary": "Request a validated server-sponsored fee bump",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "innerTransactionXdr": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100000
+                  },
+                  "clientPublicKey": {
+                    "type": "string",
+                    "minLength": 56,
+                    "maxLength": 56,
+                    "pattern": "^G[A-Z2-7]{55}$"
+                  }
+                },
+                "required": [
+                  "innerTransactionXdr",
+                  "clientPublicKey"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed fee-bump envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "signedXdr": {
+                          "type": "string"
+                        },
+                        "hash": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "signedXdr",
+                        "hash"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not the owning seller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invoices/{id}/uncollectible": {
       "post": {
         "operationId": "markUncollectible",
@@ -2892,6 +3042,7 @@
                     ],
                     "receivedAmount": "25.0000000",
                     "remainingAmount": "0",
+                    "feeSponsorshipEnabled": false,
                     "paymentTxHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
                     "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
                     "ledger": 512345,
@@ -3407,6 +3558,9 @@
           "memo": {
             "type": "string"
           },
+          "feeSponsorshipEnabled": {
+            "type": "boolean"
+          },
           "payees": {
             "maxItems": 8,
             "type": "array",
@@ -3824,6 +3978,9 @@
           "remainingAmount": {
             "type": "string"
           },
+          "feeSponsorshipEnabled": {
+            "type": "boolean"
+          },
           "proofDigest": {
             "description": "Hex SHA-256 of proofCanonical; only set when the invoice is paid.",
             "type": "string"
@@ -3848,7 +4005,8 @@
           "expiryExtended",
           "payments",
           "receivedAmount",
-          "remainingAmount"
+          "remainingAmount",
+          "feeSponsorshipEnabled"
         ],
         "additionalProperties": false
       },
@@ -4006,6 +4164,9 @@
           },
           "expiryExtended": {
             "type": "boolean"
+          },
+          "feeSponsorshipEnabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4132,6 +4293,9 @@
           },
           "remainingAmount": {
             "type": "string"
+          },
+          "feeSponsorshipEnabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4149,7 +4313,8 @@
           "expiryExtended",
           "payments",
           "receivedAmount",
-          "remainingAmount"
+          "remainingAmount",
+          "feeSponsorshipEnabled"
         ],
         "additionalProperties": false,
         "description": "Invoice as saved in a backup. customerEmail is present only with includeCustomerEmail=true."

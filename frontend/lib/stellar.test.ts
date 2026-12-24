@@ -21,6 +21,7 @@ import {
   buildPaymentTransaction,
   buildPathPaymentTransaction,
   buildFeeBumpPaymentTransaction,
+  requestSponsoredFeeBump,
   getWalletNetwork,
   getConfiguredNetwork,
   getNetworkMismatch,
@@ -362,4 +363,38 @@ it('builds one strict-receive operation with exact delivery, bounded spend and i
   });
   expect(tx.memo.value?.toString()).toBe('invoice');
   expect(tx.timeBounds?.maxTime).toBe(String(maxTime));
+});
+
+describe('server-sponsored fee bump request', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('returns the sponsor-signed envelope for a successful request', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data: { signedXdr: 'fee-bump-xdr' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(requestSponsoredFeeBump('invoice/1', 'inner-xdr', VALID_KEY)).resolves.toBe('fee-bump-xdr');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/invoices/invoice%2F1/sponsor-fee'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ innerTransactionXdr: 'inner-xdr', clientPublicKey: VALID_KEY }),
+      }),
+    );
+  });
+
+  it('returns no envelope when sponsorship declines so the signed inner payment can submit normally', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 503 })));
+
+    await expect(requestSponsoredFeeBump('invoice-1', 'inner-xdr', VALID_KEY)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+  });
 });

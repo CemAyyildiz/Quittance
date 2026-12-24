@@ -314,4 +314,20 @@ describe('MVP invoice create Idempotency-Key', () => {
     expect(firstResult.invoice.id).toBe('inv-original');
     expect(stored.size).toBe(1);
   });
+
+  it('treats a sponsorship opt-in change as different invoice terms', () => {
+    expect(
+      buildIdempotencyFingerprint({
+        amount: 10,
+        assetCode: 'XLM',
+        feeSponsorshipEnabled: true,
+      }),
+    ).not.toBe(
+      buildIdempotencyFingerprint({
+        amount: 10,
+        assetCode: 'XLM',
+        feeSponsorshipEnabled: false,
+      }),
+    );
+  });
 });

@@ -79,6 +79,7 @@ const exampleInvoice = {
   payments: [],
   receivedAmount: '0',
   remainingAmount: '25',
+  feeSponsorshipEnabled: false,
 };
 
 const examplePaidInvoice = {
@@ -93,6 +94,7 @@ const examplePaidInvoice = {
   ],
   receivedAmount: '25.0000000',
   remainingAmount: '0',
+  feeSponsorshipEnabled: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -140,6 +142,7 @@ export const backupInvoice = z.object({
   expiresAt: backupDate,
   originalExpiresAt: backupDate.optional(),
   expiryExtended: z.boolean().optional(),
+  feeSponsorshipEnabled: z.boolean().optional(),
 }).refine((invoice) => invoice.status !== 'PAID' || !!invoice.paymentTxHash, {
   message: 'Paid invoices require a paymentTxHash',
 }).meta({ id: 'InvoiceBackupImportRow' });
@@ -192,6 +195,26 @@ export const createInvoice = defineRoute({
     },
     ...errors(400, 409, 429),
     503: { description: 'No unique memo could be generated (MEMO_GENERATION_FAILED); retry.', schema: errors(503)[503].schema },
+  },
+});
+
+export const sponsorFee = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/sponsor-fee',
+  operationId: 'sponsorInvoiceFee',
+  summary: 'Request a validated server-sponsored fee bump',
+  tags: TAGS,
+  params: invoiceIdParams,
+  body: z.object({
+    innerTransactionXdr: z.string().min(1).max(100_000),
+    clientPublicKey: stellarPublicKeySchema,
+  }),
+  responses: {
+    200: {
+      description: 'Signed fee-bump envelope.',
+      schema: success(z.object({ signedXdr: z.string(), hash: z.string() })),
+    },
+    ...errors(400, 403, 404, 409, 429, 503),
   },
 });
 

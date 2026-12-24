@@ -39,6 +39,7 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
         CREATE TABLE IF NOT EXISTS invoice_status_history (
           event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -98,8 +99,8 @@ export class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended, payees
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        status, created_at, expires_at, original_expires_at, expiry_extended, payees, fee_sponsorship_enabled
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *`,
       [
         id,
@@ -119,6 +120,7 @@ export class PostgresStorage {
         originalExpiresAt,
         data.expiryExtended ?? false,
         data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
+        data.feeSponsorshipEnabled ?? false,
       ]
     );
 
@@ -140,6 +142,7 @@ export class PostgresStorage {
       refund_tx_hash: 'refundTxHash', refunded_at: 'refundedAt', refund_ledger: 'refundLedger',
       expires_at: 'expiresAt', original_expires_at: 'originalExpiresAt', expiry_extended: 'expiryExtended',
       anchoring_tx_hash: 'anchoringTxHash', payments: 'payments', received_amount: 'receivedAmount',
+      fee_sponsorship_enabled: 'feeSponsorshipEnabled',
     } as const;
     const columns = [...Object.keys(fields), 'metadata'];
     const rows = invoices.map(invoice => ({
@@ -492,6 +495,7 @@ export class PostgresStorage {
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],
       receivedAmount: String(row.received_amount ?? '0'),
+      feeSponsorshipEnabled: Boolean(row.fee_sponsorship_enabled),
       ...(Array.isArray(row.payees) && row.payees.length > 0 ? { payees: row.payees } : {}),
     };
   }

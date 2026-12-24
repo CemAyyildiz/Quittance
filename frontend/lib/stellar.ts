@@ -273,6 +273,8 @@ export interface SendPaymentOptions {
   pathPayment?: { quote: PathQuote; slippageBps: number };
   /** Account that pays the network fee by wrapping the payment in a fee bump. */
   feeSource?: string;
+  /** Invoice whose seller opted in to server-sponsored network fees. */
+  sponsorInvoiceId?: string;
   /** Invoice expiry in unix seconds; bounds the payment transaction. */
   maxTime?: number;
 }
@@ -294,9 +296,39 @@ export const buildFeeBumpPaymentTransaction = (
   );
 };
 
+export async function requestSponsoredFeeBump(
+  invoiceId: string,
+  innerTransactionXdr: string,
+  clientPublicKey: string,
+): Promise<string | undefined> {
+  try {
+    const response = await fetch(
+      `${getPublicConfig().apiUrl}/invoices/${encodeURIComponent(invoiceId)}/sponsor-fee`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ innerTransactionXdr, clientPublicKey }),
+      },
+    );
+    if (!response.ok) throw new Error(`Sponsorship declined (${response.status})`);
+    const payload: unknown = await response.json();
+    if (!payload || typeof payload !== 'object' || !('data' in payload)) {
+      throw new Error('Sponsor response is invalid');
+    }
+    const data = payload.data;
+    if (!data || typeof data !== 'object' || !('signedXdr' in data) || typeof data.signedXdr !== 'string') {
+      throw new Error('Sponsor response did not contain a signed envelope');
+    }
+    return data.signedXdr;
+  } catch (error) {
+    console.warn('Fee sponsorship declined; submitting with payer-paid fees:', error);
+    return undefined;
+  }
+}
+
 /**
- * Send payment with memo. When `options.feeSource` is set, the payer signs the
- * inner payment and the fee source signs the wrapping fee bump.
+ * Send payment with memo. A manual fee source signs a fee-bump envelope; an
+ * opted-in invoice can instead request a server-sponsored fee bump.
  *
  * The sixth argument accepts either the invoice expiry in unix seconds (the
  * original calling convention) or an options object carrying both the expiry
@@ -377,11 +409,22 @@ export const sendPayment = async (
     const feeSource = feeSourceOption?.feeSource?.trim();
     const signedTxXdr = await signTransaction(transaction.toXDR(), {
       networkPassphrase: NETWORK_PASSPHRASE,
-      ...(feeSource ? { accountToSign: userPublicKey } : {}),
+      ...(feeSource || feeSourceOption?.sponsorInvoiceId ? { accountToSign: userPublicKey } : {}),
     });
 
     let submitTx: StellarSdk.Transaction | StellarSdk.FeeBumpTransaction =
       StellarSdk.TransactionBuilder.fromXDR(signedTxXdr, NETWORK_PASSPHRASE);
+
+    if (feeSourceOption?.sponsorInvoiceId && submitTx instanceof StellarSdk.Transaction) {
+      const signedFeeBumpXdr = await requestSponsoredFeeBump(
+        feeSourceOption.sponsorInvoiceId,
+        submitTx.toXDR(),
+        userPublicKey,
+      );
+      if (signedFeeBumpXdr) {
+        submitTx = StellarSdk.TransactionBuilder.fromXDR(signedFeeBumpXdr, NETWORK_PASSPHRASE);
+      }
+    }
 
     if (feeSource) {
       if (!(submitTx instanceof StellarSdk.Transaction)) {

@@ -36,6 +36,7 @@ interface PaymentButtonProps {
   assetCode?: string;
   assetIssuer?: string;
   invoiceId?: string;
+  feeSponsorshipEnabled?: boolean;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
   walletAddress?: string | null;
@@ -64,6 +65,7 @@ export default function PaymentButton({
   assetCode = 'XLM',
   assetIssuer,
   invoiceId,
+  feeSponsorshipEnabled = false,
   expiresAt,
   walletAddress,
   payerName,
@@ -253,7 +255,7 @@ export default function PaymentButton({
           return;
         }
       }
-      if (checkFeeBalance && !feeBumpEnabled && (await needsTestnetFunding())) {
+      if (checkFeeBalance && !feeBumpEnabled && !feeSponsorshipEnabled && (await needsTestnetFunding())) {
         dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
@@ -271,15 +273,19 @@ export default function PaymentButton({
       dispatch({ type: 'SIGNATURE_REQUESTED' });
       toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
+      const paymentOptions = {
+        ...(feeBumpEnabled ? { feeSource: feeSourceAccount } : {}),
+        ...(feeSponsorshipEnabled && !feeBumpEnabled && invoiceId ? { sponsorInvoiceId: invoiceId } : {}),
+      };
       const txHash = quote
         ? await sendPayment(destination, amount, memo, assetCode, issuer, {
-            maxTime, feeSource: feeBumpEnabled ? feeSourceAccount : undefined,
+            maxTime, ...paymentOptions,
             pathPayment: { quote, slippageBps },
           })
-        : maxTime !== undefined && feeBumpEnabled
-          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, { feeSource: feeSourceAccount })
+        : maxTime !== undefined
+          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, paymentOptions)
           : await sendPayment(destination, amount, memo, assetCode, issuer,
-              feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime);
+              paymentOptions);
       dispatch({ type: 'SUBMIT_STARTED' });
       dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
@@ -422,6 +428,11 @@ export default function PaymentButton({
         </div>
       )}
       <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+        {feeSponsorshipEnabled && (
+          <p className="mb-3 text-sm text-green-800">
+            This invoice allows fee sponsorship. The payer still signs the payment; the service may pay its network fee.
+          </p>
+        )}
         <label className="flex items-start gap-3 text-sm font-medium text-gray-900">
           <input
             type="checkbox"

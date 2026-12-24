@@ -51,6 +51,7 @@ export interface Invoice {
   recurringProof?: string;
   /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
   payees?: Array<{ address: string; bps: number }>;
+  feeSponsorshipEnabled?: boolean;
 }
 
 export type StatusEventStatus =
@@ -127,6 +128,7 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      feeSponsorshipEnabled: data.feeSponsorshipEnabled ?? false,
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 

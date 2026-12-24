@@ -78,6 +78,7 @@ export const Invoice = z
     payments: z.array(InvoicePayment),
     receivedAmount: z.string(),
     remainingAmount: z.string(),
+    feeSponsorshipEnabled: z.boolean(),
     proofDigest: z.string().optional().meta({ description: 'Hex SHA-256 of proofCanonical; only set when the invoice is paid.' }),
     proofCanonical: z.string().optional().meta({ description: 'Canonical proof string; only set when the invoice is paid.' }),
   })

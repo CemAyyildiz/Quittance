@@ -12,7 +12,7 @@ type MockInvoice = Invoice;
 
 /** Fills the server-computed DTO fields the demo rows do not spell out. */
 function mockInvoice(
-  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount' | 'feeSponsorshipEnabled'> &
     Partial<Invoice>,
 ): MockInvoice {
   const paid = fields.status === 'PAID';
@@ -25,6 +25,7 @@ function mockInvoice(
     payments: [],
     receivedAmount: paid ? String(fields.amount) : '0',
     remainingAmount: paid ? '0' : String(fields.amount),
+    feeSponsorshipEnabled: false,
     lineItems: [{ label: fields.description || 'Item', quantity: 1, unitPrice: fields.amount }],
     ...fields,
   };

@@ -62,6 +62,7 @@ describe('toInvoiceDTO', () => {
       payments: [],
       receivedAmount: '0',
       remainingAmount: '100',
+      feeSponsorshipEnabled: false,
     });
   });
 
@@ -150,6 +151,7 @@ describe('toInvoiceDTO', () => {
       payments: [],
       receivedAmount: '0',
       remainingAmount: '100',
+      feeSponsorshipEnabled: false,
     });
   });
 
@@ -186,6 +188,7 @@ describe('toInvoiceDTO', () => {
       payments: [],
       receivedAmount: '0',
       remainingAmount: '100',
+      feeSponsorshipEnabled: false,
     });
   });
 
@@ -225,6 +228,7 @@ describe('toInvoiceDTO', () => {
       'description',
       'expiresAt',
       'expiryExtended',
+      'feeSponsorshipEnabled',
       'id',
       'invoiceKey',
       'ledger',

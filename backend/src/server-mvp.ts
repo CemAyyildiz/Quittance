@@ -87,6 +87,7 @@ import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
+import { FeeSponsorError, feeSponsorService } from './services/fee-sponsor.service';
 import {
   IDEMPOTENCY_KEY_HEADER,
   IdempotencyConflictError,
@@ -291,6 +292,7 @@ registerRoute(app, defs.invoices.createInvoice, sellerCreateRateLimit(), async (
         assetCode: validatedData.assetCode,
         assetIssuer: validatedData.assetIssuer,
         payees: validatedData.payees,
+        feeSponsorshipEnabled: validatedData.feeSponsorshipEnabled,
       });
       ({ invoice, replayed } = await createOnce(
         validatedData.sellerPublicKey,
@@ -527,6 +529,56 @@ registerRoute(app, defs.invoices.lookupInvoices, async (req: Request, res: Respo
 
 registerRoute(app, defs.invoices.exportInvoicesCsv, handleInvoiceCsvExport);
 registerRoute(app, defs.invoices.exportInvoicesCsvAlias, handleInvoiceCsvExport);
+
+registerRoute(app, defs.invoices.sponsorFee, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+  if (!process.env.FEE_SPONSOR_SECRET_KEY?.trim()) {
+    return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
+  }
+  try {
+    const { id } = req.params;
+    const { innerTransactionXdr, clientPublicKey } = req.body as {
+      innerTransactionXdr: string;
+      clientPublicKey: string;
+    };
+    const invoice = await invoiceService.expireIfDue(await invoiceService.getInvoiceById(id));
+    if (!invoice) {
+      return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+    }
+    const settleable = assertInvoiceSettleable(invoice);
+    if (!settleable.ok) {
+      return res.status(409).json({
+        success: false,
+        code: settleable.code,
+        error: VerifyErrorMessages[settleable.code],
+      });
+    }
+    const result = await feeSponsorService.sponsor(
+      invoice,
+      innerTransactionXdr,
+      req.ip ?? 'unknown',
+      clientPublicKey,
+    );
+    return res.json({ success: true, data: result });
+  } catch (error) {
+    if (error instanceof FeeSponsorError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: 'FEE_SPONSOR_DECLINED',
+        error: error.message,
+      });
+    }
+    logger.error('Fee sponsorship failed', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
+    return res.status(503).json({
+      success: false,
+      code: 'FEE_SPONSOR_UNAVAILABLE',
+      error: 'Fee sponsorship is temporarily unavailable',
+    });
+  }
+});
 
 // Get invoice by ID
 registerRoute(app, defs.invoices.getInvoice, async (req: Request, res: Response) => {

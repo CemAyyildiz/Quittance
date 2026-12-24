@@ -236,6 +236,24 @@ describe('PaymentButton', () => {
     expect(mockIsValidPublicKey).toHaveBeenCalledWith(FEE_SOURCE);
   });
 
+  it('requests server sponsorship for an opted-in invoice without asking for a second fee source', async () => {
+    renderButton({ invoiceId: 'inv-sponsor', feeSponsorshipEnabled: true });
+
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+
+    await waitFor(() =>
+      expect(mockSendPayment).toHaveBeenCalledWith(
+        DESTINATION,
+        '10',
+        'memo-482',
+        'XLM',
+        undefined,
+        { sponsorInvoiceId: 'inv-sponsor' },
+      ),
+    );
+    expect(screen.queryByLabelText('Fee source account')).not.toBeInTheDocument();
+  });
+
   it('rejects an invalid fee source without sending anything', async () => {
     mockIsValidPublicKey.mockReturnValue(false);
     renderButton();

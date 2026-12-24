@@ -37,12 +37,28 @@ CREATE TABLE IF NOT EXISTS invoices (
   expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '7 days',
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
+  fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
   payees JSONB,
   metadata JSONB
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS fee_sponsor_usage (
+  invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  inner_hash VARCHAR(64) NOT NULL,
+  client_hash VARCHAR(64) NOT NULL,
+  usage_day DATE NOT NULL,
+  fee_stroops BIGINT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  signed_xdr TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (invoice_id, inner_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_fee_sponsor_daily_client
+  ON fee_sponsor_usage (usage_day, client_hash);
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (

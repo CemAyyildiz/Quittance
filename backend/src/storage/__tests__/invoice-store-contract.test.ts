@@ -35,6 +35,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         expiresAt,
         originalExpiresAt: expiresAt,
         expiryExtended: false,
+        feeSponsorshipEnabled: false,
         payments: [],
         receivedAmount: '0',
       });
