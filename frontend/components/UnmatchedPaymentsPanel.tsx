@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoiceApi } from '@/lib/api';
 
-type Entry = Awaited<ReturnType<typeof invoiceApi.getUnmatchedPayments>>['data'][number];
+type Entry = Awaited<ReturnType<typeof invoiceApi.getUnmatchedPayments>>['data']['items'][number];
 
 export default function UnmatchedPaymentsPanel({ invoiceId }: { invoiceId?: string }) {
   const [entries, setEntries] = useState<Entry[]>([]);

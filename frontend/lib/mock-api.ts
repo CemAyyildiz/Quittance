@@ -109,7 +109,10 @@ type MockInvoiceApi = Omit<InvoiceApi, 'getAll'> & {
 };
 
 export const mockInvoiceApi: MockInvoiceApi = {
-  getUnmatchedPayments: async () => ({ success: true, data: [] }),
+  getUnmatchedPayments: async (limit = 50, offset = 0) => ({
+    success: true,
+    data: { items: [], total: 0, openCount: 0, limit, offset },
+  }),
   resolveUnmatchedPayment: async () => ({ success: true, data: {} } as never),
   applyUnmatchedPayment: async () => ({ success: true, data: {} } as never),
   lookupInvoices: async (_sellerPublicKey, _txHashes) => ({ success: true as const, data: {} }),
