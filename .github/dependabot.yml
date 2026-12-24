@@ -1,72 +1,43 @@
-# Dependabot is paused during the Stellar Wave contribution period so
-# dependency-bump PRs do not crowd contributor reviews.
-#
-# To re-enable: set open-pull-requests-limit back to 5 (or remove the
-# pause comment) and optionally restore weekly schedule.
 version: 2
 updates:
-  # Frontend (Next.js + React)
-  - package-ecosystem: "npm"
-    directory: "/frontend"
+  - package-ecosystem: npm
+    directory: /frontend
     schedule:
-      interval: "monthly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Europe/Istanbul"
-    # 0 = do not open new Dependabot PRs
-    open-pull-requests-limit: 0
-    versioning-strategy: increase
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
     groups:
-      production-deps:
-        dependency-type: "production"
-        update-types:
-          - "minor"
-          - "patch"
-        patterns:
-          - "*"
-      dev-deps:
-        dependency-type: "development"
-        update-types:
-          - "minor"
-          - "patch"
-        patterns:
-          - "*"
-    labels:
-      - "dependencies"
-      - "frontend"
-    commit-message:
-      prefix: "chore(deps-frontend)"
-      include: "scope"
+      production-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+      development-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
 
-  # Backend (Express API)
-  - package-ecosystem: "npm"
-    directory: "/backend"
+  - package-ecosystem: npm
+    directory: /backend
     schedule:
-      interval: "monthly"
-      day: "monday"
-      time: "09:00"
-      timezone: "Europe/Istanbul"
-    # 0 = do not open new Dependabot PRs
-    open-pull-requests-limit: 0
-    versioning-strategy: increase
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
     groups:
-      production-deps:
-        dependency-type: "production"
-        update-types:
-          - "minor"
-          - "patch"
-        patterns:
-          - "*"
-      dev-deps:
-        dependency-type: "development"
-        update-types:
-          - "minor"
-          - "patch"
-        patterns:
-          - "*"
-    labels:
-      - "dependencies"
-      - "backend"
-    commit-message:
-      prefix: "chore(deps-backend)"
-      include: "scope"
+      production-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+      development-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directory: /contracts
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
