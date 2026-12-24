@@ -8,10 +8,10 @@ import type { MessageKey } from '@/lib/i18n/en';
 type Entry = Awaited<ReturnType<typeof invoiceApi.getUnmatchedPayments>>['data']['items'][number];
 const reasonMessageKeys: Record<Entry['reason'], MessageKey> = {
   overpaid: 'unmatchedPayments.reason.overpaid',
-  'wrong-asset': 'unmatchedPayments.reason.wrong-asset',
+  'wrong-asset': 'unmatchedPayments.reason.wrongAsset',
   late: 'unmatchedPayments.reason.late',
-  'invoice-closed': 'unmatchedPayments.reason.invoice-closed',
-  'unknown-memo': 'unmatchedPayments.reason.unknown-memo',
+  'invoice-closed': 'unmatchedPayments.reason.invoiceClosed',
+  'unknown-memo': 'unmatchedPayments.reason.unknownMemo',
 };
 const statusMessageKeys: Record<Entry['status'], MessageKey> = {
   open: 'unmatchedPayments.status.open',
