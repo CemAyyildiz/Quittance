@@ -20,7 +20,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   testMatch: '*.spec.ts',
-  testIgnore: process.env.CI ? ['**/scripted-wallet.spec.ts'] : [],
+  testIgnore: process.env.PLAYWRIGHT_USE_WEBSERVER === 'false' ? ['**/scripted-wallet.spec.ts'] : [],
   projects: [
     {
       name: 'desktop-chromium',
@@ -31,7 +31,7 @@ export default defineConfig({
       use: { browserName: 'chromium', viewport: { width: 390, height: 844 }, isMobile: true },
     },
   ],
-  webServer: process.env.CI
+  webServer: process.env.PLAYWRIGHT_USE_WEBSERVER === 'false'
     ? []
     : [
         {

@@ -185,6 +185,7 @@ jobs:
       NEXT_PUBLIC_USE_MOCK: 'true'
       NEXT_PUBLIC_STELLAR_NETWORK: TESTNET
       PLAYWRIGHT_BASE_URL: http://localhost:3000
+      PLAYWRIGHT_USE_WEBSERVER: 'false'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
