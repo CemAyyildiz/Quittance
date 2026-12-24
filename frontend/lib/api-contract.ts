@@ -43,6 +43,16 @@ export type WithSeller<T> = Omit<T, 'sellerPublicKey'> & { sellerPublicKey: stri
 
 export interface InvoiceApi {
   create(data: CreateInvoiceInput, options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
+  /**
+   * Atomic batch create (#1266): every row or none, in input order.
+   * `sellerPublicKey` scopes the mock API; the real API takes the seller
+   * from the session and every row must belong to that account.
+   */
+  createBatch(
+    sellerPublicKey: string,
+    invoices: CreateInvoiceInput[],
+    options?: { idempotencyKey?: string },
+  ): Promise<Api.CreateInvoiceBatchResponse>;
   getById(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceResponse>;
   getAll(params?: ListInvoicesParams): Promise<Api.ListInvoicesResponse>;
   getPaymentInfo(id: string): Promise<Api.GetPaymentInfoResponse>;

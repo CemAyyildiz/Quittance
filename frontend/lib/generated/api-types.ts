@@ -10,6 +10,20 @@ export type AnchorDigest = {
   contractId: string | null;
 };
 
+export type BatchCreateResult = {
+  count: number;
+  invoices: Array<{
+    invoice: Invoice;
+    paymentUrl: string;
+    stellarPaymentUri: string;
+    /** Escrow payee split, present when the row created an escrow invoice. */
+    payees?: Array<{
+      address: string;
+      bps: number;
+    }>;
+  }>;
+};
+
 export type CreateInvoiceRequest = {
   amount: string | number;
   lineItems?: Array<{
@@ -63,6 +77,12 @@ export type ErrorEnvelope = {
   /** Per-field messages, present when code is VALIDATION_FAILED. */
   fields?: Record<string, string[]>;
   reason?: string;
+  /** Per-row field errors, present on batch-create rejections (#1266); nothing was created. */
+  rowErrors?: Array<{
+    /** Zero-based index of the rejected row in the submitted batch. */
+    index: number;
+    fields: Record<string, string[]>;
+  }>;
   /** Seconds to wait, present on 429. */
   retryAfter?: number;
   [key: string]: unknown;
@@ -719,6 +739,38 @@ export interface CreateInvoiceOperation {
     403: ErrorEnvelope;
     409: ErrorEnvelope;
     429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type CreateInvoiceBatchBody = {
+  /** Optional; when present it must be the session seller account (or a muxed address of it). The session, not this field, identifies the seller. */
+  sellerPublicKey?: string;
+  /** Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row and then inherits the session account. */
+  invoices?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+};
+/** POST /api/invoices/batch: Create a batch of invoices atomically (all rows or none) */
+export type CreateInvoiceBatchResponse = {
+  success: true;
+  data: BatchCreateResult;
+};
+export interface CreateInvoiceBatchOperation {
+  method: "post";
+  path: "/api/invoices/batch";
+  body: CreateInvoiceBatchBody;
+  responses: {
+    201: {
+      success: true;
+      data: BatchCreateResult;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    409: ErrorEnvelope;
+    413: ErrorEnvelope;
+    429: ErrorEnvelope;
+    501: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1610,6 +1662,7 @@ export interface Operations {
   getHealthReady: GetHealthReadyOperation;
   listInvoices: ListInvoicesOperation;
   createInvoice: CreateInvoiceOperation;
+  createInvoiceBatch: CreateInvoiceBatchOperation;
   exportInvoicesCsvAlias: ExportInvoicesCsvAliasOperation;
   exportInvoices: ExportInvoicesOperation;
   exportInvoicesCsv: ExportInvoicesCsvOperation;

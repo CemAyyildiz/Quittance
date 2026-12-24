@@ -13,6 +13,7 @@ import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
 import {
   AnchorDigest,
+  BatchCreateResult,
   CreateInvoiceRequest,
   CreateInvoiceResult,
   DuplicateInvoiceResult,
@@ -184,6 +185,38 @@ export const createInvoice = defineRoute({
       description: 'No unique memo could be generated (MEMO_GENERATION_FAILED; retry), or seller sign-in is not configured (AUTH_UNAVAILABLE).',
       schema: errors(503)[503].schema,
     },
+  },
+});
+
+export const createInvoiceBatch = defineRoute({
+  method: 'post',
+  path: '/api/invoices/batch',
+  operationId: 'createInvoiceBatch',
+  summary: 'Create a batch of invoices atomically (all rows or none)',
+  description:
+    'Requires a seller session. Every row is validated like POST /api/invoices and must belong to the session seller account (a row may omit sellerPublicKey and inherit the session account, or use a muxed address of it; a top-level sellerPublicKey, when sent, must also be that account). Any invalid row rejects the whole batch with per-row field errors in `rowErrors` and creates nothing. Counts as a weighted cost (one unit per row) against the seller-create limiter; with an Idempotency-Key header, a repeated submit of the same batch returns the original invoices, and the same key with a different (even partially overlapping) batch is a conflict. An oversize body is rejected with a detailed 413 before parsing. The body schema here is deliberately loose: row validation is the handler\'s, so failures keep the per-row error shape.',
+  tags: TAGS,
+  headers: {
+    ...sellerSession,
+    'Idempotency-Key': { description: 'Optional client key that makes a double submit safe.' },
+  },
+  body: z.looseObject({
+    sellerPublicKey: z
+      .string()
+      .optional()
+      .meta({ description: 'Optional; when present it must be the session seller account (or a muxed address of it). The session, not this field, identifies the seller.', example: EXAMPLE_SELLER }),
+    invoices: z
+      .array(z.record(z.string(), z.unknown()))
+      .optional()
+      .meta({ description: 'Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row and then inherits the session account.' }),
+  }),
+  responses: {
+    201: {
+      description: 'Batch created (or replayed), invoices in input order.',
+      schema: success(BatchCreateResult),
+      headers: { 'Idempotent-Replayed': 'true when an Idempotency-Key replay returned the original batch.' },
+    },
+    ...errors(400, 401, 403, 409, 413, 429, 501, 503),
   },
 });
 
