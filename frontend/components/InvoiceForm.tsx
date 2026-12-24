@@ -140,6 +140,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     { label: '', quantity: '1', unitPrice: '' },
   ]);
   const [assetCode, setAssetCode] = useState('XLM');
+  const [sponsorshipEnabled, setSponsorshipEnabled] = useState(false);
   const [description, setDescription] = useState('');
   const [memo, setMemo] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -443,6 +444,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         lineItems: submittedLineItems,
         assetCode: assetCode,
         assetIssuer: chosenAsset.issuer,
+        ...(chosenAsset.issuer && sponsorshipEnabled ? { sponsorshipEnabled: true } : {}),
         expiresInDays: 7,
         ...(expiryMs !== undefined && expiryValue
           ? { expiresAt: new Date(expiryMs).toISOString() }
@@ -570,6 +572,12 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
           <p id={amountErrorId} role="alert" className="text-sm text-red-600 mt-1">
             {amountError}
           </p>
+        )}
+        {selectedAsset?.issuer && (
+          <label className="flex items-center gap-2 text-sm mt-3">
+            <input type="checkbox" checked={sponsorshipEnabled} onChange={(event) => setSponsorshipEnabled(event.target.checked)} />
+            {t('sponsor.invoiceOption')}
+          </label>
         )}
         {selectedAsset?.issuer && (
           <div className="text-xs text-gray-500 mt-2 break-all">

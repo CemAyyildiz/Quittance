@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount DECIMAL(20, 7) NOT NULL,
   asset_code VARCHAR(12) DEFAULT 'XLM',
   asset_issuer VARCHAR(56),
+  sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   memo TEXT NOT NULL,
   description TEXT,
   customer_name VARCHAR(255),
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS invoices (
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (

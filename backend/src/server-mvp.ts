@@ -93,6 +93,13 @@ import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
 import {
+  confirmSponsoredTrustline,
+  issueSponsoredTrustline,
+  sponsorshipConfigured,
+  sponsorshipEnabled,
+  SponsorshipError,
+} from './services/trustline-sponsor';
+import {
   IDEMPOTENCY_KEY_HEADER,
   IdempotencyConflictError,
   buildIdempotencyFingerprint,
@@ -174,7 +181,9 @@ function toInvoiceDTO(
   invoice: Parameters<typeof mapInvoiceDTO>[0],
   options?: Parameters<typeof mapInvoiceDTO>[1],
 ) {
-  return mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK });
+  return { ...mapInvoiceDTO(invoice, { ...options, network: STELLAR_NETWORK }),
+    ...(sponsorshipEnabled(invoice as Invoice) ? { sponsorshipEnabled: true } : {}),
+  };
 }
 
 // Do not advertise the framework.
@@ -1398,6 +1407,46 @@ registerRoute(app, defs.invoices.extendInvoiceExpiry, sellerOnly, ownedInvoice, 
     });
   }
 });
+
+// The routes exist only on configured sponsor deployments. The signed
+// envelope opens a trustline; it does not settle an invoice.
+function sponsorshipFailure(res: Response, error: unknown, unavailable: string) {
+  if (error instanceof SponsorshipError && error.status !== 503) {
+    return res.status(error.status).json({ success: false, code: 'SPONSORSHIP_REJECTED', error: error.message });
+  }
+  logger.warn('Trustline sponsorship failed', errorFields(error));
+  return res.status(503).json({ success: false, code: 'SPONSORSHIP_UNAVAILABLE', error: unavailable });
+}
+
+// Without a sponsor seed and a database both routes answer 404, as if absent.
+function sponsorshipAbsent(res: Response) {
+  return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
+}
+
+{
+  registerRoute(app, defs.invoices.sponsorTrustline, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    if (!sponsorshipConfigured()) return sponsorshipAbsent(res);
+    try {
+      const invoice = await invoiceService.getInvoiceById(req.params.id);
+      if (!invoice) {
+        return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+      }
+      const data = await issueSponsoredTrustline(invoice, req.body.payerAddress);
+      return res.json({ success: true, data: { ...data, expiresAt: data.expiresAt.toISOString() } });
+    } catch (error) {
+      return sponsorshipFailure(res, error, 'Trustline sponsorship is temporarily unavailable.');
+    }
+  });
+  registerRoute(app, defs.invoices.confirmSponsoredTrustline, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    if (!sponsorshipConfigured()) return sponsorshipAbsent(res);
+    try {
+      const data = await confirmSponsoredTrustline(req.params.id, req.body.txHash);
+      return res.json({ success: true, data });
+    } catch (error) {
+      return sponsorshipFailure(res, error, 'Trustline confirmation is temporarily unavailable.');
+    }
+  });
+}
 
 // Verify payment against Horizon (memo + amount + destination).
 // Per-invoice rate limit is on by default and short-circuits before Horizon.
