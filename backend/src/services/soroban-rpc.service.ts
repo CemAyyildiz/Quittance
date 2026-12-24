@@ -215,12 +215,16 @@ export class SorobanRpcService {
 
   async assertMatchesHorizonNetwork(): Promise<void> {
     if (!this.configured) return;
-    const [network, response] = await Promise.all([
+    // A partner outage must not prevent the API from starting; health detail
+    // reports reachability and the worker can recover when either endpoint
+    // returns. A mismatch is actionable only when both peers report metadata.
+    const [networkResult, horizonResult] = await Promise.allSettled([
       this.call('getNetwork', (server) => server.getNetwork()),
       fetch(`${STELLAR_HORIZON_URL.replace(/\/$/, '')}/`, { signal: AbortSignal.timeout(this.timeoutMs) }),
     ]);
-    if (!response.ok) throw new SorobanRpcUnavailableError('Could not read Horizon network metadata during startup');
-    const root = await response.json() as { network_passphrase?: string };
+    if (networkResult.status !== 'fulfilled' || horizonResult.status !== 'fulfilled' || !horizonResult.value.ok) return;
+    const network = networkResult.value;
+    const root = await horizonResult.value.json() as { network_passphrase?: string };
     const horizonPassphrase = root.network_passphrase;
     const rpcPassphrase = network.passphrase;
     if (!horizonPassphrase || rpcPassphrase !== horizonPassphrase || rpcPassphrase !== NETWORK_PASSPHRASE) {

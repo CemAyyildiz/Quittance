@@ -122,4 +122,29 @@ describe('SorobanRpcService', () => {
     for (let attempt = 0; attempt < 3; attempt += 1) await expect(service.getLatestLedger()).rejects.toBeInstanceOf(SorobanRpcUnavailableError);
     await expect(service.getLatestLedger()).rejects.toThrow(/circuit breaker is open/);
   });
+
+  it('checks passphrase mismatches when both peers respond and tolerates unavailable metadata', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+        network_passphrase: StellarSdk.Networks.TESTNET,
+      }), { status: 200 })));
+      await expect(new SorobanRpcService({ servers: [fakeServer()] }).assertMatchesHorizonNetwork()).resolves.toBeUndefined();
+
+      const wrongNetwork = fakeServer({
+        getNetwork: vi.fn(async () => ({
+          passphrase: StellarSdk.Networks.PUBLIC,
+          friendbotUrl: '',
+          protocolVersion: '22',
+        })),
+      });
+      await expect(new SorobanRpcService({ servers: [wrongNetwork] }).assertMatchesHorizonNetwork())
+        .rejects.toMatchObject({ name: 'RpcNetworkMismatchError' });
+
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
+      await expect(new SorobanRpcService({ servers: [fakeServer()] }).assertMatchesHorizonNetwork()).resolves.toBeUndefined();
+    } finally {
+      vi.stubGlobal('fetch', originalFetch);
+    }
+  });
 });
