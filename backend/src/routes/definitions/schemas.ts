@@ -121,7 +121,12 @@ export const InvoiceStats = z
 
 export const PaymentLinks = {
   paymentUrl: z.string(),
-  stellarPaymentUri: z.string(),
+  stellarPaymentUri: z.string().meta({
+    description: 'SEP-7 payment request URI; signed with origin_domain and signature when configured.',
+  }),
+  stellarTxUri: z.string().optional().meta({
+    description: 'SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.',
+  }),
 };
 
 export const CreateInvoiceResult = z

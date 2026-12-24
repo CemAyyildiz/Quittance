@@ -39,7 +39,10 @@ export type CreateInvoiceRequest = {
 export type CreateInvoiceResult = {
   invoice: Invoice;
   paymentUrl: string;
+  /** SEP-7 payment request URI; signed with origin_domain and signature when configured. */
   stellarPaymentUri: string;
+  /** SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL. */
+  stellarTxUri?: string;
   /** PNG data URL of the payment page link. */
   qrCode: string;
   /** PNG data URL of the SEP-7 payment URI. */
@@ -49,7 +52,10 @@ export type CreateInvoiceResult = {
 export type DuplicateInvoiceResult = {
   invoice: Invoice;
   paymentUrl: string;
+  /** SEP-7 payment request URI; signed with origin_domain and signature when configured. */
   stellarPaymentUri: string;
+  /** SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL. */
+  stellarTxUri?: string;
 };
 
 export type ErrorEnvelope = {
@@ -286,7 +292,10 @@ export type Pagination = {
 
 export type PaymentInfo = {
   paymentUrl: string;
+  /** SEP-7 payment request URI; signed with origin_domain and signature when configured. */
   stellarPaymentUri: string;
+  /** SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL. */
+  stellarTxUri?: string;
   qrCode: string;
   stellarQrCode: string;
   invoice: Invoice;
@@ -357,6 +366,15 @@ export type SellerSettings = {
     issuer?: string;
     hasTrustline: boolean;
   }>;
+};
+
+export type Sep7CallbackRequest = {
+  /** Base64 transaction envelope XDR (SEP-7 callback form field). */
+  xdr?: string;
+  signed_envelope_xdr?: string;
+  signedXdr?: string;
+  signedEnvelopeXdr?: string;
+  [key: string]: unknown;
 };
 
 export type StatusHistoryEntry = {
@@ -1560,6 +1578,40 @@ export interface UpdateSellerProfileOperation {
   };
 }
 
+export type Sep7CallbackParams = {
+  /** Invoice id. */
+  invoiceId: string;
+};
+export type Sep7CallbackBody = Sep7CallbackRequest;
+/** POST /api/sep7/callback/{invoiceId}: Accept a wallet-signed SEP-7 callback envelope and settle the invoice */
+export type Sep7CallbackResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+  txHash: string;
+  replayed: boolean;
+};
+export interface Sep7CallbackOperation {
+  method: "post";
+  path: "/api/sep7/callback/{invoiceId}";
+  params: Sep7CallbackParams;
+  body: Sep7CallbackBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+      txHash: string;
+      replayed: boolean;
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
 export type GetStellarAccountQuery = {
   publicKey?: string;
 };
@@ -1640,6 +1692,7 @@ export interface Operations {
   syncRecurringCharges: SyncRecurringChargesOperation;
   getSellerProfile: GetSellerProfileOperation;
   updateSellerProfile: UpdateSellerProfileOperation;
+  sep7Callback: Sep7CallbackOperation;
   getStellarAccount: GetStellarAccountOperation;
   getMetrics: GetMetricsOperation;
 }

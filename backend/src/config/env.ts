@@ -35,6 +35,9 @@ export const CONFIG_KEYS = [
   'FEE_SPONSOR_DAILY_BUDGET_STROOPS',
   'FEE_SPONSOR_MAX_INVOICE_ATTEMPTS',
   'FEE_SPONSOR_MAX_PAYER_DAILY',
+  'SEP7_SIGNING_SECRET',
+  'URI_REQUEST_SIGNING_SECRET',
+  'SEP7_ORIGIN_DOMAIN',
   'RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
@@ -159,6 +162,10 @@ export interface AppConfig {
   readonly feeSponsorMaxInvoiceAttempts: number;
   /** Sponsored envelopes per payer account per UTC day. */
   readonly feeSponsorMaxPayerDaily: number;
+  /** SEP-7 URI request signing seed; unset disables URI signing. */
+  readonly sep7SigningSecret: string | undefined;
+  /** origin_domain advertised in signed SEP-7 URIs; defaults to FRONTEND_URL host. */
+  readonly sep7OriginDomain: string | undefined;
   readonly rateLimitEnabled: boolean;
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
@@ -269,6 +276,9 @@ const rawSchema = z.object({
   FEE_SPONSOR_DAILY_BUDGET_STROOPS: integerValue(5_000_000),
   FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(3, 1, 100),
   FEE_SPONSOR_MAX_PAYER_DAILY: integerValue(5, 1, 1_000),
+  SEP7_SIGNING_SECRET: optionalString,
+  URI_REQUEST_SIGNING_SECRET: optionalString,
+  SEP7_ORIGIN_DOMAIN: optionalString,
   RATE_LIMIT_ENABLED: booleanFlag(false),
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
@@ -410,6 +420,14 @@ export function loadConfig(
     issues.push({ variable: 'FEE_SPONSOR_SELLER_ALLOWLIST', message: 'must list Stellar public keys' });
   }
 
+  // The SEP-7 URI request signing seed must decode; errors name the variable only.
+  for (const key of ['SEP7_SIGNING_SECRET', 'URI_REQUEST_SIGNING_SECRET'] as const) {
+    const value = data[key];
+    if (value !== undefined && !StrKey.isValidEd25519SecretSeed(value)) {
+      issues.push({ variable: key, message: 'must be a valid Stellar secret seed' });
+    }
+  }
+
   const origins = data.FRONTEND_URL.split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
@@ -544,6 +562,8 @@ export function loadConfig(
     feeSponsorDailyBudgetStroops: data.FEE_SPONSOR_DAILY_BUDGET_STROOPS,
     feeSponsorMaxInvoiceAttempts: data.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS,
     feeSponsorMaxPayerDaily: data.FEE_SPONSOR_MAX_PAYER_DAILY,
+    sep7SigningSecret: data.SEP7_SIGNING_SECRET ?? data.URI_REQUEST_SIGNING_SECRET,
+    sep7OriginDomain: data.SEP7_ORIGIN_DOMAIN,
     rateLimitEnabled: data.RATE_LIMIT_ENABLED,
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,

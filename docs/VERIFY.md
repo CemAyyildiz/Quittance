@@ -47,6 +47,22 @@ The rules live in `paymentAssetMatchesInvoice` (`backend/src/utils/verify-invoic
 5. If all fields match, the invoice is marked as paid and a proof record is generated.
 6. If any field does not match, verification fails and an error is returned.
 
+## SEP-7 payment requests and callback
+
+Invoices expose two SEP-7 URIs:
+
+- **`web+stellar:pay`** (`stellarPaymentUri`) pre-fills destination, amount, asset and memo. When the backend has `SEP7_SIGNING_SECRET` and an origin domain (`SEP7_ORIGIN_DOMAIN` or the `FRONTEND_URL` host), the URI also carries `origin_domain` and a `signature`. The signature is over the SEP-7 payload: 35 zero bytes, byte 36 = `0x04`, then `stellar.sep.7 - URI Scheme` + the URI without `&signature=`. The memo is signed in its percent-encoded form. Wallets verify the signature against `URI_REQUEST_SIGNING_KEY` in `https://<origin_domain>/.well-known/stellar.toml`; the frontend serves that file with `Access-Control-Allow-Origin: *`.
+- **`web+stellar:tx`** (`stellarTxUri`) carries a prebuilt payment transaction (one payment operation, invoice memo, max time = invoice expiry), `replace=sourceAccount:SRC,seqNum:SEQ;…` so the wallet fills the payer account and current sequence, and `callback=url:<API_PUBLIC_URL>/api/sep7/callback/:invoiceId`.
+
+`POST /api/sep7/callback/:invoiceId` accepts the wallet-signed envelope as a form field `xdr` (the SEP-7 callback) or JSON (`xdr`, `signed_envelope_xdr`, `signedXdr`, `signedEnvelopeXdr`). It applies the sponsored-envelope rules before submission:
+
+- the envelope is a regular transaction (a fee bump is rejected) with one payment operation and no operation-level source override;
+- the payment destination, asset (code + issuer for credit assets), amount (the remaining invoice amount) and text memo match the invoice;
+- the source is not the invoice seller and signs the transaction hash for the configured network;
+- time bounds are present, `minTime <= now`, `maxTime > now` and `maxTime` is no later than `expiresAt`.
+
+The validated envelope is submitted through the Horizon client and the invoice is settled from the result (partial payment if below the total). Repeating the same transaction hash returns the recorded invoice with `replayed: true` and does not submit again; the same hash on another invoice is `TX_HASH_ALREADY_USED`. The route uses the per-invoice verify rate limit. A payment submitted directly by the wallet (ignoring the callback) still settles through `POST /api/invoices/:id/verify`.
+
 ## Invoice expiry
 
 Every invoice carries an `expiresAt`. On the MVP path (`server-mvp.ts`) expiry is enforced in two places:
