@@ -1,38 +1,19 @@
 /**
- * In-memory rate-limit stub middleware.
+ * Store-backed rate limiter.
  *
- * ## Per-IP limit (opt-in)
+ * Policies are declared per route class:
+ * - auth challenge / token: per client
+ * - invoice create: per authenticated seller account and per client
+ * - invoice verify / sponsor: per client and per invoice (both must pass; a
+ *   single client cannot lock an invoice for other payers)
+ * - anonymous reads: per client and path
+ * - email send: per seller account and per client
  *
- * Enabled only when `RATE_LIMIT_ENABLED=true` (default: off).
- * Uses a simple per-IP+path sliding-window counter stored in memory.
- *
- * ## Per-seller / per-invoice limits (on by default for MVP)
- *
- * - Create (`sellerCreateRateLimit`): keyed by seller public key.
- * - Verify (`invoiceVerifyRateLimit`): keyed by invoice id.
- *
- * Env overrides (shared by both seller/invoice limiters):
- * - `SELLER_RATE_LIMIT_WINDOW_MS` (default: 60000)
- * - `SELLER_RATE_LIMIT_MAX` (default: 60)
- * - `SELLER_RATE_LIMIT_ENABLED=false` disables them (default: on)
- *
- * Out of scope: Redis/Bull, production WAF.
- *
- * ## Manual smoke-test
- *
- * 1. Start the MVP server with `RATE_LIMIT_ENABLED=true`:
- *    `RATE_LIMIT_ENABLED=true npm run dev:mvp`
- *
- * 2. Send > 60 requests to the same endpoint within 1 minute:
- *    `for i in $(seq 1 65); do curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3001/api/health; done`
- *
- * 3. Expect the first 60 requests to return 200 and the remaining to return
- *    429 with headers `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`,
- *    `X-RateLimit-Reset`.
- *
- * 4. Without the flag (default) every request passes through with 200.
+ * `REDIS_URL` selects the Redis sliding-window store (one atomic Lua script).
+ * Without it every counter lives in memory and importing this module opens no
+ * Redis connection. Responses carry RateLimit-Limit, RateLimit-Remaining,
+ * RateLimit-Reset and (on 429) Retry-After headers, plus the legacy X- names.
  */
-
 import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
@@ -42,9 +23,16 @@ import logger from '../utils/log';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-interface RateLimitEntry {
+export interface RateLimitIncrementResult {
   count: number;
   resetAt: number;
+  /** True when the backing store failed and the failure policy allowed the request. */
+  unavailable?: boolean;
+}
+
+export interface RateLimitStore {
+  increment(key: string, windowMs: number): RateLimitIncrementResult | Promise<RateLimitIncrementResult>;
+  clear?(): void;
 }
 
 export interface RateLimitOptions {
@@ -52,106 +40,373 @@ export interface RateLimitOptions {
   windowMs?: number;
   /** Maximum requests allowed per window (default: 60). */
   maxRequests?: number;
+  /** Optional per-client cap for policies that also key by account/invoice. */
+  perClientMaxRequests?: number;
+  /** Optional per-invoice cap for verify policies. */
+  perInvoiceMaxRequests?: number;
+  /** Override the store (tests). */
+  store?: RateLimitStore;
+  keyPrefix?: string;
+  /** Whether to allow or deny requests when the store is unreachable. */
+  failurePolicy?: 'allow' | 'deny';
 }
 
-// ── In-memory store ─────────────────────────────────────────────────────────
+export class RateLimitStoreUnavailableError extends Error {
+  constructor(message = 'Rate limit store is unavailable') {
+    super(message);
+    this.name = 'RateLimitStoreUnavailableError';
+  }
+}
 
-// Each entry lives until its own window ends, so a long window is never cut
-// short. The cap bounds memory when many distinct clients arrive; at the cap
-// expired counters go first, then the oldest.
-const store = new BoundedMap<string, RateLimitEntry>(getConfig().rateLimitMaxKeys, 60_000);
+// ── In-memory sliding-window store ──────────────────────────────────────────
 
-/** Clears all rate-limit counters (for tests). */
+export class InMemoryRateLimitStore implements RateLimitStore {
+  private readonly entries: BoundedMap<string, number[]>;
+
+  constructor(maxKeys: number = getConfig().rateLimitMaxKeys, private readonly now: () => number = () => Date.now()) {
+    this.entries = new BoundedMap<string, number[]>(maxKeys, 60_000, () => this.now());
+  }
+
+  increment(key: string, windowMs: number): RateLimitIncrementResult {
+    const now = this.now();
+    const cutoff = now - windowMs;
+    const timestamps = (this.entries.get(key) ?? []).filter((time) => time > cutoff);
+    timestamps.push(now);
+    // Bound a single key's history so a flood cannot grow memory without limit.
+    if (timestamps.length > 100_000) timestamps.splice(0, timestamps.length - 100_000);
+    this.entries.set(key, timestamps, now + windowMs);
+    return { count: timestamps.length, resetAt: now + windowMs };
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+// ── Redis sliding-window store ──────────────────────────────────────────────
+
+export interface RedisLikeClient {
+  eval(script: string, numKeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+/** Atomic sliding window: prune old entries, add this request, return the count. */
+export const REDIS_SLIDING_WINDOW_SCRIPT = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local member = ARGV[3]
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+redis.call('ZADD', key, now, member)
+redis.call('PEXPIRE', key, window)
+return redis.call('ZCARD', key)
+`;
+
+export interface RedisRateLimitStoreOptions {
+  failurePolicy?: 'allow' | 'deny';
+  errorLogIntervalMs?: number;
+  onError?: (message: string, meta: Record<string, unknown>) => void;
+  now?: () => number;
+}
+
+let redisMemberCounter = 0;
+
+export class RedisRateLimitStore implements RateLimitStore {
+  private lastErrorLogAt = Number.NEGATIVE_INFINITY;
+
+  constructor(
+    private readonly client: RedisLikeClient,
+    private readonly options: RedisRateLimitStoreOptions = {},
+  ) {}
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  private logErrorOnce(error: unknown, now: number): void {
+    const interval = this.options.errorLogIntervalMs ?? getConfig().rateLimitRedisLogIntervalMs;
+    if (now - this.lastErrorLogAt < interval) return;
+    this.lastErrorLogAt = now;
+    const message = 'Rate limit Redis store unavailable';
+    const meta = { err: error instanceof Error ? error.message : String(error) };
+    if (this.options.onError) this.options.onError(message, meta);
+    else logger.error(message, meta as any);
+  }
+
+  async increment(key: string, windowMs: number): Promise<RateLimitIncrementResult> {
+    const now = this.now();
+    redisMemberCounter += 1;
+    const member = `${now}:${redisMemberCounter}:${Math.random().toString(36).slice(2, 10)}`;
+    try {
+      const result = await this.client.eval(
+        REDIS_SLIDING_WINDOW_SCRIPT,
+        1,
+        key,
+        String(now),
+        String(windowMs),
+        member,
+      );
+      const raw = Array.isArray(result) ? result[0] : result;
+      const count = Number(raw);
+      return { count: Number.isFinite(count) ? count : 0, resetAt: now + windowMs };
+    } catch (error) {
+      this.logErrorOnce(error, now);
+      const policy = this.options.failurePolicy ?? getConfig().rateLimitRedisFailurePolicy;
+      if (policy === 'allow') {
+        return { count: 0, resetAt: now + windowMs, unavailable: true };
+      }
+      throw new RateLimitStoreUnavailableError();
+    }
+  }
+}
+
+// ── Store selection ─────────────────────────────────────────────────────────
+
+let memoryStore: InMemoryRateLimitStore | null = null;
+let redisStoreCache: { url: string; store: RedisRateLimitStore; client: { disconnect(): void } } | null = null;
+let storeOverride: RateLimitStore | null = null;
+
+export function setRateLimitStore(store: RateLimitStore | null): void {
+  storeOverride = store;
+  if (store && store.clear) store.clear();
+}
+
+export const setRateLimitStoreForTests = setRateLimitStore;
+
+export function getRateLimitStore(): RateLimitStore {
+  if (storeOverride) return storeOverride;
+  const config = getConfig();
+  if (config.redisUrl) {
+    if (!redisStoreCache || redisStoreCache.url !== config.redisUrl) {
+      redisStoreCache?.client.disconnect();
+      // Lazy require keeps Redis out of the import path when it is not configured.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const Redis = require('ioredis');
+      const client = new Redis(config.redisUrl, {
+        enableOfflineQueue: true,
+        connectTimeout: 1000,
+        maxRetriesPerRequest: 1,
+        retryStrategy(times: number) {
+          return Math.min(times * 50, 2000);
+        },
+      });
+      let lastErrorLogAt = Number.NEGATIVE_INFINITY;
+      client.on('error', (err: Error) => {
+        const now = Date.now();
+        if (now - lastErrorLogAt < config.rateLimitRedisLogIntervalMs) return;
+        lastErrorLogAt = now;
+        logger.error('Redis rate limit client error', { err: err instanceof Error ? err.message : String(err) });
+      });
+      const store = new RedisRateLimitStore(client as unknown as RedisLikeClient, {
+        failurePolicy: config.rateLimitRedisFailurePolicy,
+        errorLogIntervalMs: config.rateLimitRedisLogIntervalMs,
+      });
+      redisStoreCache = { url: config.redisUrl, store, client: client as { disconnect(): void } };
+      return store;
+    }
+    return redisStoreCache.store;
+  }
+  if (!memoryStore) memoryStore = new InMemoryRateLimitStore(config.rateLimitMaxKeys);
+  return memoryStore;
+}
+
+/** Clears all in-memory rate-limit counters (for tests). */
 export function clearRateLimitStore(): void {
-  store.clear();
+  memoryStore?.clear();
+  storeOverride?.clear?.();
 }
 
-// ── Shared consume helper ───────────────────────────────────────────────────
+// ── Client keys ─────────────────────────────────────────────────────────────
 
-/**
- * Increments the counter for `clientKey`. Returns true when the request is
- * allowed, false when it was rejected with 429.
- */
-function consumeRateLimit(
-  clientKey: string,
-  windowMs: number,
-  maxRequests: number,
+/** IPv4 as-is; IPv6 reduced to its /64 prefix so one client cannot rotate hosts. */
+export function rateLimitClientAddress(ip: string | undefined): string {
+  if (!ip) return 'unknown';
+  const address = ip.split('%')[0].toLowerCase();
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);
+  if (v4) return v4[1];
+  if (!address.includes(':')) return address;
+  const [head, tail] = address.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined
+    ? left
+    : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((group) => (parseInt(group, 16) || 0).toString(16)).join(':')}::/64`;
+}
+
+function clientKeyFromRequest(req: Request): string {
+  const ip = req.ip ?? (req.socket as any)?.remoteAddress;
+  return rateLimitClientAddress(ip);
+}
+
+function isPlatformProbePath(path: string): boolean {
+  return path === '/api/health' || path.startsWith('/api/health/');
+}
+
+// ── Headers and responses ───────────────────────────────────────────────────
+
+function setHeaders(res: Response, limit: number, remaining: number, resetAt?: number): void {
+  const remainingText = String(Math.max(0, remaining));
+  res.set('RateLimit-Limit', String(limit));
+  res.set('RateLimit-Remaining', remainingText);
+  // Legacy headers kept for one release.
+  res.set('X-RateLimit-Limit', String(limit));
+  res.set('X-RateLimit-Remaining', remainingText);
+  if (resetAt) {
+    const resetText = String(Math.ceil(resetAt / 1000));
+    res.set('RateLimit-Reset', resetText);
+    res.set('X-RateLimit-Reset', resetText);
+  }
+}
+
+interface LimitBucket {
+  key: string;
+  limit: number;
+  code: string;
+}
+
+function rejectTooMany(
   res: Response,
-): boolean {
-  const now = Date.now();
-  let entry = store.get(clientKey);
+  bucket: LimitBucket,
+  result: RateLimitIncrementResult,
+  now: number,
+): false {
+  const retryAfter = Math.max(1, Math.ceil((result.resetAt - now) / 1000));
+  res.set('Retry-After', String(retryAfter));
+  setHeaders(res, bucket.limit, 0, result.resetAt);
+  res.status(429).json({
+    success: false,
+    code: bucket.code,
+    error: 'Too many requests. Please try again later.',
+    retryAfter,
+  });
+  return false;
+}
 
-  if (!entry || now > entry.resetAt) {
-    const resetAt = now + windowMs;
-    store.set(clientKey, { count: 1, resetAt }, resetAt);
-    setHeaders(res, maxRequests, maxRequests - 1, resetAt);
+function rejectStoreUnavailable(res: Response): false {
+  res.status(503).json({
+    success: false,
+    code: 'RATE_LIMIT_UNAVAILABLE',
+    error: 'Rate limiting is temporarily unavailable.',
+  });
+  return false;
+}
+
+function evaluateBucket(
+  res: Response,
+  bucket: LimitBucket,
+  result: RateLimitIncrementResult,
+  now: number,
+  failurePolicy: 'allow' | 'deny',
+): boolean {
+  if (result.unavailable) {
+    if (failurePolicy === 'deny') return rejectStoreUnavailable(res);
+    setHeaders(res, bucket.limit, bucket.limit, result.resetAt);
     return true;
   }
-
-  entry.count++;
-
-  if (entry.count > maxRequests) {
-    const retryAfter = Math.ceil((entry.resetAt - now) / 1000);
-    logger.warn('Rate limit exceeded', { client: clientKey, count: entry.count, limit: maxRequests });
-
-    res.set('Retry-After', String(retryAfter));
-    setHeaders(res, maxRequests, 0, entry.resetAt);
-
-    res.status(429).json({
-      success: false,
-      error: 'Too many requests. Please try again later.',
-      retryAfter,
-    });
-    return false;
+  const remaining = bucket.limit - result.count;
+  if (result.count > bucket.limit) {
+    return rejectTooMany(res, bucket, result, now);
   }
-
-  setHeaders(res, maxRequests, maxRequests - entry.count, entry.resetAt);
+  setHeaders(res, bucket.limit, remaining, result.resetAt);
   return true;
 }
 
-function resolveSellerLimitOptions(options: RateLimitOptions = {}): {
-  windowMs: number;
-  maxRequests: number;
-} {
-  const config = getConfig();
-  const windowMs = options.windowMs ?? config.sellerRateLimitWindowMs;
-  const maxRequests = options.maxRequests ?? config.sellerRateLimitMax;
-  return { windowMs, maxRequests };
+function isPromiseLike(value: unknown): value is Promise<RateLimitIncrementResult> {
+  return Boolean(value && typeof (value as PromiseLike<unknown>).then === 'function');
 }
 
-function sellerLimitsEnabled(): boolean {
-  return getConfig().sellerRateLimitEnabled;
-}
-
-// ── Middleware factory ───────────────────────────────────────────────────────
-
-/**
- * Returns Express middleware that rate-limits requests per client (IP + path).
- *
- * When the limit is exceeded the middleware short-circuits with HTTP 429 and
- * sets standard rate-limit response headers.
- */
-export function rateLimitStub(options: RateLimitOptions = {}) {
-  const windowMs = options.windowMs ?? 60_000; // 1 minute
-  const maxRequests = options.maxRequests ?? 60; // 60 requests / window
-
-  return (req: Request, res: Response, next: NextFunction): void => {
-    const clientKey =
-      (req.ip ?? req.socket.remoteAddress ?? 'unknown') + '|' + req.path;
-
-    if (!consumeRateLimit(clientKey, windowMs, maxRequests, res)) {
+function enforceBuckets(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  store: RateLimitStore,
+  buckets: LimitBucket[],
+  windowMs: number,
+  failurePolicy: 'allow' | 'deny',
+): void {
+  const handleError = (error: unknown) => {
+    if (error instanceof RateLimitStoreUnavailableError) {
+      rejectStoreUnavailable(res);
       return;
     }
+    if (failurePolicy === 'deny') {
+      logger.warn('Rate limit check failed; denying request', { err: error });
+      rejectStoreUnavailable(res);
+      return;
+    }
+    logger.warn('Rate limit check failed; allowing request', { err: error });
     next();
+  };
+
+  const run = (index: number): void => {
+    if (index >= buckets.length) {
+      next();
+      return;
+    }
+    const bucket = buckets[index];
+    let result: RateLimitIncrementResult | Promise<RateLimitIncrementResult>;
+    try {
+      result = store.increment(bucket.key, windowMs);
+    } catch (error) {
+      handleError(error);
+      return;
+    }
+    if (isPromiseLike(result)) {
+      result.then(
+        (resolved) => {
+          if (evaluateBucket(res, bucket, resolved, Date.now(), failurePolicy)) run(index + 1);
+        },
+        handleError,
+      );
+      return;
+    }
+    if (evaluateBucket(res, bucket, result, Date.now(), failurePolicy)) run(index + 1);
+  };
+
+  run(0);
+}
+
+// ── Middleware factories ────────────────────────────────────────────────────
+
+function resolveWindowAndMax(options: RateLimitOptions, defaults: { windowMs: number; maxRequests: number }) {
+  return {
+    windowMs: options.windowMs ?? defaults.windowMs,
+    maxRequests: options.maxRequests ?? defaults.maxRequests,
   };
 }
 
-// ── Opt-in convenience wrapper ──────────────────────────────────────────────
+/**
+ * Generic per-client + path limiter (legacy export kept as a thin wrapper).
+ * Respects the proxy-aware `req.ip`, so a spoofed X-Forwarded-For is ignored
+ * unless the direct peer is a trusted proxy.
+ */
+export function rateLimitStub(options: RateLimitOptions = {}) {
+  const { windowMs, maxRequests } = resolveWindowAndMax(options, { windowMs: 60_000, maxRequests: 60 });
+  const prefix = options.keyPrefix ?? 'client';
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if ((options.keyPrefix ?? 'client') === 'client' && isPlatformProbePath(req.path)) {
+      next();
+      return;
+    }
+    const client = clientKeyFromRequest(req);
+    const buckets: LimitBucket[] = [{
+      key: `${prefix}|${client}|${req.path}`,
+      limit: maxRequests,
+      code: 'RATE_LIMITED',
+    }];
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      buckets,
+      windowMs,
+      options.failurePolicy ?? getConfig().rateLimitRedisFailurePolicy,
+    );
+  };
+}
 
 /**
- * Applies `rateLimitStub` only when the `RATE_LIMIT_ENABLED` env-var is
- * `"true"`, otherwise passes every request through (no-op).  This keeps the
- * demo UX unchanged by default.
+ * Applies global per-client limiting only when `RATE_LIMIT_ENABLED=true`.
  */
 export function rateLimitIfEnabled(options?: RateLimitOptions) {
   const enabled = getConfig().rateLimitEnabled;
@@ -160,15 +415,28 @@ export function rateLimitIfEnabled(options?: RateLimitOptions) {
     return (_req: Request, _res: Response, next: NextFunction): void => next();
   }
 
-  logger.info('Rate limiting enabled (in-memory stub)');
+  logger.info('Rate limiting enabled');
   return rateLimitStub(options);
 }
 
+function sellerLimitsEnabled(): boolean {
+  return getConfig().sellerRateLimitEnabled;
+}
+
+function resolveSellerLimitOptions(options: RateLimitOptions = {}): {
+  windowMs: number;
+  maxRequests: number;
+} {
+  const config = getConfig();
+  return {
+    windowMs: options.windowMs ?? config.sellerRateLimitWindowMs,
+    maxRequests: options.maxRequests ?? config.sellerRateLimitMax,
+  };
+}
+
 /**
- * Rate-limits invoice create per seller public key.
- *
- * On by default for the MVP server. Missing/invalid seller keys return 400
- * (not 429) and do not consume the seller quota.
+ * Rate-limits invoice create per authenticated seller account AND per client.
+ * Missing/invalid seller keys return 400 (not 429) and consume no quota.
  */
 export function sellerCreateRateLimit(options: RateLimitOptions = {}) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -193,20 +461,28 @@ export function sellerCreateRateLimit(options: RateLimitOptions = {}) {
 
     const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
     const sellerAccount = req.sellerAccount ?? (isMuxedAddress ? extractBaseAddress(sellerKey) : sellerKey);
-    const clientKey = `seller-create|${sellerAccount}`;
-
-    if (!consumeRateLimit(clientKey, windowMs, maxRequests, res)) {
-      return;
-    }
-    next();
+    const client = clientKeyFromRequest(req);
+    const perClientMax = options.perClientMaxRequests ?? maxRequests * 4;
+    const buckets: LimitBucket[] = [
+      { key: `seller-create|${sellerAccount}`, limit: maxRequests, code: 'SELLER_RATE_LIMITED' },
+      { key: `seller-create-client|${client}`, limit: perClientMax, code: 'CLIENT_RATE_LIMITED' },
+    ];
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      buckets,
+      windowMs,
+      options.failurePolicy ?? getConfig().rateLimitRedisFailurePolicy,
+    );
   };
 }
 
 /**
- * Rate-limits payment verify per invoice id.
- *
- * On by default for the MVP server. A limited call returns 429 with
- * Retry-After and never reaches Horizon.
+ * Rate-limits invoice verify per client AND per invoice. Both buckets must
+ * pass. The per-invoice bucket is sized independently (default 4x the client
+ * bucket or INVOICE_VERIFY_RATE_LIMIT_MAX) so one client exhausting its own
+ * quota cannot lock an invoice for other payers. The two limits reject with
+ * different `code` values.
  */
 export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -215,28 +491,76 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
       return;
     }
 
-    const invoiceId = req.params.id ?? 'unknown';
-    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
-    const clientKey = `invoice-verify|${invoiceId}`;
-
-    if (!consumeRateLimit(clientKey, windowMs, maxRequests, res)) {
-      return;
-    }
-    next();
+    const config = getConfig();
+    const windowMs = options.windowMs ?? config.sellerRateLimitWindowMs;
+    const perClientMax = options.perClientMaxRequests ?? options.maxRequests ?? config.sellerRateLimitMax;
+    const perInvoiceMax =
+      options.perInvoiceMaxRequests ??
+      (options.maxRequests !== undefined
+        ? Math.max(options.maxRequests * 4, config.invoiceVerifyRateLimitMax)
+        : config.invoiceVerifyRateLimitMax);
+    const invoiceId = req.params.id ?? req.body?.invoiceId ?? req.body?.id ?? 'unknown';
+    const client = clientKeyFromRequest(req);
+    const buckets: LimitBucket[] = [
+      { key: `invoice-verify-client|${client}`, limit: perClientMax, code: 'CLIENT_RATE_LIMITED' },
+      { key: `invoice-verify-invoice|${invoiceId}`, limit: perInvoiceMax, code: 'INVOICE_VERIFY_RATE_LIMITED' },
+    ];
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      buckets,
+      windowMs,
+      options.failurePolicy ?? config.rateLimitRedisFailurePolicy,
+    );
   };
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────────────
+/** Limits outbound invoice email sends per seller account and per client. */
+export function emailSendRateLimit(options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!sellerLimitsEnabled()) {
+      next();
+      return;
+    }
+    const config = getConfig();
+    const windowMs = options.windowMs ?? config.sellerRateLimitWindowMs;
+    const maxRequests = options.maxRequests ?? config.sellerRateLimitMax;
+    const perClientMax = options.perClientMaxRequests ?? maxRequests * 4;
+    const sellerAccount = req.sellerAccount ?? clientKeyFromRequest(req);
+    const client = clientKeyFromRequest(req);
+    const buckets: LimitBucket[] = [
+      { key: `email-send|${sellerAccount}`, limit: maxRequests, code: 'SELLER_RATE_LIMITED' },
+      { key: `email-send-client|${client}`, limit: perClientMax, code: 'CLIENT_RATE_LIMITED' },
+    ];
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      buckets,
+      windowMs,
+      options.failurePolicy ?? config.rateLimitRedisFailurePolicy,
+    );
+  };
+}
 
-function setHeaders(
-  res: Response,
-  limit: number,
-  remaining: number,
-  resetAt?: number,
-): void {
-  res.set('X-RateLimit-Limit', String(limit));
-  res.set('X-RateLimit-Remaining', String(Math.max(0, remaining)));
-  if (resetAt) {
-    res.set('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)));
-  }
+/** Limits anonymous public reads per client and path. */
+export function anonymousReadRateLimit(options: RateLimitOptions = {}) {
+  const config = getConfig();
+  const windowMs = options.windowMs ?? config.sellerRateLimitWindowMs;
+  const maxRequests = options.maxRequests ?? 120;
+  const prefix = options.keyPrefix ?? 'anonymous-read';
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const client = clientKeyFromRequest(req);
+    const buckets: LimitBucket[] = [{
+      key: `${prefix}|${client}|${req.path}`,
+      limit: maxRequests,
+      code: 'RATE_LIMITED',
+    }];
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      buckets,
+      windowMs,
+      options.failurePolicy ?? config.rateLimitRedisFailurePolicy,
+    );
+  };
 }

@@ -40,7 +40,7 @@ describe('recurring charge event indexing', () => {
     expect(invoice!.status).toBe('PAID');
     expect(invoice!.sellerPublicKey).toBe(SELLER);
     expect(invoice!.payerPublicKey).toBe(PAYER);
-    expect(invoice!.amount).toBe(25);
+    expect(invoice!.amount).toBe(250_000_000n);
     expect(invoice!.recurringSubscriptionId).toBe('7');
     expect(invoice!.recurringPeriod).toBe(0);
     expect(invoice!.recurringProof).toBe('a'.repeat(64));

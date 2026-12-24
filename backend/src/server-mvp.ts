@@ -23,7 +23,8 @@ import {
 import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
-import memoryStorage, { type Invoice } from './storage/memory-storage';
+import { type Invoice } from './storage/memory-storage';
+import { getStorage } from './storage/storage-factory';
 import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
 import { startServer } from './lifecycle/server-lifecycle';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
@@ -35,6 +36,8 @@ import {
   rateLimitIfEnabled,
   sellerCreateRateLimit,
   invoiceVerifyRateLimit,
+  anonymousReadRateLimit,
+  emailSendRateLimit,
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
@@ -43,11 +46,11 @@ import {
   toStatusHistoryDTO,
 } from './utils/invoice-dto';
 import {
-  addDecimalAmounts,
   amountToStroops,
   compareDecimals,
+  formatStroopsDecimal,
   isDecimalEqual,
-  subtractDecimalAmounts,
+  normalizeStroops,
 } from './utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from './utils/verify-errors';
 import {
@@ -176,8 +179,8 @@ const PORT = config.port;
 // TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
 // rather than the proxy's. Per-client limits (rate limits, event-stream
 // connection caps) are keyed on it.
-if (process.env.TRUST_PROXY) {
-  const raw = process.env.TRUST_PROXY;
+if (config.trustProxy) {
+  const raw = config.trustProxy;
   app.set(
     'trust proxy',
     raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
@@ -315,14 +318,14 @@ async function buildCreateInvoiceResponse(invoice: any) {
   const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
   const stellarQrCode = await generateStellarPaymentQR(
     paymentDestination,
-    invoice.amount.toString(),
+    formatStroopsDecimal(invoice.amount),
     invoice.assetCode,
     invoice.memo,
     invoice.assetIssuer
   );
   const stellarPaymentUri = buildStellarPaymentUri(
     paymentDestination,
-    invoice.amount.toString(),
+    formatStroopsDecimal(invoice.amount),
     invoice.assetCode,
     invoice.memo,
     invoice.assetIssuer
@@ -428,7 +431,7 @@ registerRoute(app, defs.invoices.createInvoice, sellerOnly, sellerCreateRateLimi
 // so the OpenAPI document and this handler share it.
 // The request body is the JSON array saved by the dashboard. Validate every
 // row and every conflict before writing any row to the in-memory store.
-registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.importInvoices, sellerOnly, async (req: Request, res: Response) => {
   const seller = req.sellerAccount;
   const parsed = z.array(backupInvoice).safeParse(req.body);
   if (!parsed.success) {
@@ -440,6 +443,7 @@ registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res:
     return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Backup contains invoices for another seller' });
   }
 
+  const storage = await getStorage();
   const ids = new Set<string>();
   const memos = new Set<string>();
   const hashes = new Set<string>();
@@ -451,17 +455,17 @@ registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res:
     }
     ids.add(row.id);
 
-    if (memoryStorage.getInvoiceById(row.id)) {
+    if (await storage.getInvoiceById(row.id)) {
       skippedIds.push(row.id);
       continue;
     }
 
-    if (memos.has(row.memo) || memoryStorage.getInvoiceByMemo(row.memo)) {
+    if (memos.has(row.memo) || await storage.getInvoiceByMemo(row.memo)) {
       return res.status(400).json({ success: false, error: 'Backup contains a memo already in use' });
     }
     memos.add(row.memo);
     if (row.paymentTxHash) {
-      if (hashes.has(row.paymentTxHash) || memoryStorage.getInvoiceByTxHash(row.paymentTxHash)) {
+      if (hashes.has(row.paymentTxHash) || await storage.getInvoiceByTxHash(row.paymentTxHash)) {
         return res.status(400).json({ success: false, error: 'Backup contains a payment hash already in use' });
       }
       hashes.add(row.paymentTxHash);
@@ -469,6 +473,12 @@ registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res:
     const expiresAt = new Date(row.expiresAt);
     newRows.push({
       ...row,
+      amount: normalizeStroops(row.amount as any),
+      lineItems: row.lineItems?.map((line) => ({
+        label: line.label,
+        quantity: Number(line.quantity),
+        unitPrice: normalizeStroops(line.unitPrice as any),
+      })),
       createdAt: new Date(row.createdAt),
       paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
       refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
@@ -477,16 +487,17 @@ registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res:
       expiryExtended: row.expiryExtended ?? false,
       payments: row.payments?.map((payment) => ({
         ...payment,
+        amount: normalizeStroops(payment.amount as any),
         paidAt: new Date(payment.paidAt),
       })) ?? [],
-      receivedAmount: row.receivedAmount ?? '0',
+      receivedAmount: normalizeStroops(row.receivedAmount as any),
     });
   }
 
-  memoryStorage.importInvoices(newRows.map((row) => ({
+  await storage.importInvoices(newRows.map((row) => ({
     ...row,
     payments: [],
-    receivedAmount: '0',
+    receivedAmount: 0n,
   })));
   res.json({ success: true, data: { imported: newRows.length, skippedIds } });
 });
@@ -627,7 +638,7 @@ registerRoute(app, defs.invoices.sponsorFee, invoiceVerifyRateLimit(), async (re
 });
 
 // Get invoice by ID
-registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getInvoice, anonymousReadRateLimit(), sellerIfPresent, async (req: Request, res: Response) => {
   try {
     // Only this invoice is expired on read (if it is past due), so a lookup
     // one second after expiry cannot report a stale PENDING while waiting
@@ -956,7 +967,7 @@ registerRoute(app, defs.invoices.recordPartialPayment, sellerOnly, ownedInvoice,
     let invoiceStroops: bigint;
     try {
       paidStroops = amountToStroops(paymentOp.amount);
-      invoiceStroops = amountToStroops(invoice.amount);
+      invoiceStroops = normalizeStroops(invoice.amount);
     } catch {
       return res.status(400).json({
         success: false,
@@ -1202,7 +1213,7 @@ registerRoute(app, defs.recurring.syncRecurringCharges, async (req: Request, res
 });
 
 // Get payment info
-registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.getPaymentInfo, anonymousReadRateLimit(), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const invoice = await invoiceService.getInvoiceById(id);
@@ -1219,14 +1230,14 @@ registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Respo
     const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
     const stellarQrCode = await generateStellarPaymentQR(
       invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      formatStroopsDecimal(invoice.amount),
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer
     );
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      formatStroopsDecimal(invoice.amount),
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer
@@ -1269,7 +1280,7 @@ registerRoute(app, defs.invoices.duplicateInvoice, sellerOnly, ownedInvoice, asy
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
     const stellarPaymentUri = buildStellarPaymentUri(
       invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      formatStroopsDecimal(invoice.amount),
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer,
@@ -1356,7 +1367,7 @@ registerRoute(app, defs.invoices.markUncollectible, sellerOnly, ownedInvoice, as
 // Send invoice via email (SMTP). Email is delivery only, not a login.
 // Queues the email (issue #1261): the response never waits on SMTP. 202
 // carries the message id; repeating the request returns the same message.
-registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
+registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, emailSendRateLimit(), async (req: Request, res: Response) => {
   try {
     const { template, resend } = req.body ?? {};
     const invoice = res.locals.invoice as Invoice;
@@ -1772,7 +1783,7 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
       });
     }
 
-    const receivedAmount = String(invoice.receivedAmount ?? '0');
+    const receivedAmount = invoice.receivedAmount;
     const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
     if (
       compareDecimals(paymentOp.amount, '0') <= 0 ||
@@ -1813,13 +1824,13 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
     // alone would store the outer fee-bump account.
     const payerPublicKey = paymentOp.source_account ?? paymentOp.from;
 
-    const nextReceivedAmount = addDecimalAmounts(receivedAmount, paymentOp.amount);
-    const isPaid = compareDecimals(nextReceivedAmount, String(invoice.amount)) === 0;
+    const nextReceivedAmount = normalizeStroops(receivedAmount) + amountToStroops(paymentOp.amount);
+    const isPaid = nextReceivedAmount === invoice.amount;
     const updatedInvoice = await invoiceService.recordPayment(
       id,
       {
         txHash,
-        amount: paymentOp.amount,
+        amount: amountToStroops(paymentOp.amount),
         payerPublicKey,
         ledger: ledgerSequence,
         paidAt: transaction.created_at ? new Date(transaction.created_at) : new Date(),
@@ -1884,7 +1895,7 @@ registerRoute(app, defs.invoices.refundInvoice, sellerOnly, ownedInvoice, async 
       transaction.memo === invoice.memo &&
       refundSource === invoice.sellerPublicKey &&
       paymentOp.to === invoice.payerPublicKey &&
-      isDecimalEqual(paymentOp.amount, String(invoice.amount)) &&
+      isDecimalEqual(paymentOp.amount, formatStroopsDecimal(invoice.amount)) &&
       Number.isFinite(ledger) && ledger > 0 &&
       paymentAssetMatchesInvoice({
         paymentAsset: opAsset,
@@ -2049,7 +2060,7 @@ async function handleInvoiceCsvExport(req: Request, res: Response) {
       inv.invoiceNumber || inv.number || inv.invoiceNo || '',
       inv.createdAt ? new Date(inv.createdAt).toISOString() : '',
       inv.paidAt ? new Date(inv.paidAt).toISOString() : '',
-      inv.amount,
+      formatStroopsDecimal(normalizeStroops(inv.amount)),
       inv.assetCode,
       inv.assetIssuer || '',
       inv.memo || '',

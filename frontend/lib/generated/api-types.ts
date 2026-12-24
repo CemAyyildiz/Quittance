@@ -15,7 +15,7 @@ export type CreateInvoiceRequest = {
   lineItems?: Array<{
     label: string;
     quantity: number;
-    unitPrice: number;
+    unitPrice: string | number;
   }>;
   assetCode?: string;
   assetIssuer?: string;
@@ -121,7 +121,12 @@ export type Invoice = {
   sellerName?: string;
   /** Owner-only: present only when the request establishes the caller as the owning seller. */
   sellerEmail?: string;
-  amount: number;
+  /** Canonical 7-decimal amount string (for example 25.0000000). */
+  amount: string;
+  /** Exact amount in integer stroops, as a decimal string. */
+  amountStroops: string;
+  /** Compatibility numeric amount retained for one release. */
+  amountNumeric: number;
   lineItems?: LineItem[];
   assetCode: string;
   assetIssuer?: string;
@@ -160,11 +165,12 @@ export type InvoiceBackupImportRow = {
   sellerPublicKey: string;
   sellerName?: string;
   sellerMuxedAddress?: string;
-  amount: number;
+  /** Canonical 7-decimal string, integer stroop string, or legacy numeric amount. */
+  amount: string | number;
   lineItems?: Array<{
     label: string;
     quantity: number;
-    unitPrice: number;
+    unitPrice: string | number;
   }>;
   assetCode: string;
   assetIssuer?: string;
@@ -182,12 +188,12 @@ export type InvoiceBackupImportRow = {
   anchoringTxHash?: string;
   payments?: Array<{
     txHash: string;
-    amount: string;
+    amount: string | number;
     payerPublicKey: string;
     ledger: number;
     paidAt: string;
   }>;
-  receivedAmount?: string;
+  receivedAmount?: string | number;
   createdAt: string;
   paidAt?: string;
   expiresAt: string;
@@ -205,7 +211,12 @@ export type InvoiceBackupRecord = {
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   sellerName?: string;
-  amount: number;
+  /** Canonical 7-decimal amount string (for example 25.0000000). */
+  amount: string;
+  /** Exact amount in integer stroops, as a decimal string. */
+  amountStroops: string;
+  /** Compatibility numeric amount retained for one release. */
+  amountNumeric: number;
   lineItems?: LineItem[];
   assetCode: string;
   assetIssuer?: string;
@@ -276,7 +287,7 @@ export type JobStatus = {
 export type LineItem = {
   label: string;
   quantity: number;
-  unitPrice: number;
+  unitPrice: string;
 };
 
 export type Pagination = {

@@ -14,7 +14,7 @@ type Factory = () => Fixture | Promise<Fixture>;
 const { invoiceTestDatabaseUrl: DB_URL, requireInvoiceTestDatabase } = getConfig();
 const seller = 'GSELLER';
 const payer = 'GPAYER';
-const input = { sellerPublicKey: seller, amount: 1.2345678, assetCode: 'XLM', memo: 'contract' };
+const input = { sellerPublicKey: seller, amount: 12_345_678n, assetCode: 'XLM', memo: 'contract' };
 const expiresAt = new Date('2035-12-20T12:00:00.000Z');
 const paidAt = new Date('2026-12-21T10:00:00.000Z');
 
@@ -36,7 +36,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         originalExpiresAt: expiresAt,
         expiryExtended: false,
         payments: [],
-        receivedAmount: '0',
+        receivedAmount: 0n,
       });
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await store.getInvoiceById(created.id)).toEqual(created);
@@ -85,12 +85,61 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       });
     });
 
+    it('persists line items and reads empty line items as undefined', async () => {
+      const { store } = fixture;
+      const withItems = await store.createInvoice({
+        ...input,
+        memo: 'line-items',
+        lineItems: [{ label: 'Work', quantity: 2, unitPrice: 1_500_000n }],
+      });
+      expect(withItems.lineItems).toEqual([{ label: 'Work', quantity: 2, unitPrice: 1_500_000n }]);
+      expect((await store.getInvoiceById(withItems.id))?.lineItems).toEqual(withItems.lineItems);
+
+      const withoutItems = await store.createInvoice({ ...input, memo: 'no-line-items', lineItems: [] });
+      expect(withoutItems.lineItems).toBeUndefined();
+      expect((await store.getInvoiceById(withoutItems.id))?.lineItems).toBeUndefined();
+    });
+
+    it('records partial payments by hash and ignores payments after settlement', async () => {
+      const { store } = fixture;
+      const invoice = await store.createInvoice({ ...input, memo: 'partial-contract' });
+      const first = await store.recordPayment(
+        invoice.id,
+        { txHash: 'partial-a', amount: 5_000_000n, payerPublicKey: payer, ledger: 10, paidAt },
+        5_000_000n,
+        false,
+      );
+      expect(first).toMatchObject({ status: 'PENDING', receivedAmount: 5_000_000n });
+      expect(first?.payments).toHaveLength(1);
+      expect(await store.getInvoiceByTxHash('partial-a')).toEqual(first);
+
+      const paid = await store.recordPayment(
+        invoice.id,
+        { txHash: 'partial-b', amount: 7_345_678n, payerPublicKey: payer, ledger: 11, paidAt },
+        input.amount,
+        true,
+      );
+      expect(paid).toMatchObject({ status: 'PAID', receivedAmount: input.amount });
+      expect(paid?.payments).toHaveLength(2);
+      expect(await store.getInvoiceByTxHash('partial-b')).toEqual(paid);
+
+      const late = await store.recordPayment(
+        invoice.id,
+        { txHash: 'partial-c', amount: 1n, payerPublicKey: payer, ledger: 12, paidAt },
+        input.amount + 1n,
+        true,
+      );
+      expect(late).toEqual(paid);
+      expect(await store.getInvoiceByTxHash('partial-c')).toBeUndefined();
+      expect((await store.getInvoiceById(invoice.id))?.payments).toHaveLength(2);
+    });
+
     it('imports a backup and keeps memo, payment and refund lookups', async () => {
       const { store } = fixture;
       const invoice: Invoice = {
         ...input, id: randomUUID(), status: 'REFUNDED', createdAt: paidAt,
         expiresAt, originalExpiresAt: expiresAt, expiryExtended: false,
-        payments: [], receivedAmount: '0', sellerName: 'Example shop',
+        payments: [], receivedAmount: 0n, sellerName: 'Example shop',
         lineItems: [{ label: 'Service', quantity: 1, unitPrice: input.amount }],
         paymentTxHash: 'imported-payment', refundTxHash: 'imported-refund',
         refundedAt: paidAt, refundLedger: 123,

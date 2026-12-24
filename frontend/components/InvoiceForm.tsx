@@ -506,10 +506,10 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       const submittedLineItems = lineItems.map((line) => ({
         label: line.label.trim() || description.trim() || 'Item',
         quantity: Number(line.quantity),
-        unitPrice: Number(line.unitPrice),
+        unitPrice: line.unitPrice.trim(),
       }));
       const result = await invoiceApi.create({
-        amount: amountNum,
+        amount: amount.trim(),
         lineItems: submittedLineItems,
         assetCode: assetCode,
         assetIssuer: chosenAsset.issuer,

@@ -11,9 +11,9 @@ import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
-import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
+import { normalizeStroops } from '../utils/amount-compare';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { STELLAR_NETWORK } from '../config/stellar';
@@ -230,14 +230,19 @@ class InvoiceMemoryService {
 
   async recordPayment(
     invoiceId: string,
-    payment: { txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date },
-    receivedAmount: string,
+    payment: { txHash: string; amount: bigint | string | number; payerPublicKey: string; ledger: number; paidAt: Date },
+    receivedAmount: bigint | string | number,
     paid: boolean,
   ): Promise<any> {
     const storage = await getStorage();
     const existing = await storage.getInvoiceById(invoiceId);
     if (!existing) throw new Error('Invoice not found');
-    const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
+    const invoice = await storage.recordPayment(
+      invoiceId,
+      { ...payment, amount: normalizeStroops(payment.amount) },
+      normalizeStroops(receivedAmount),
+      paid,
+    );
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
       recordSettlement();
@@ -357,8 +362,9 @@ class InvoiceMemoryService {
     return { invoices: page, nextCursor, limit: pageLimit };
   }
 
-  getPendingInvoices(): any[] {
-    return memoryStorage.getAllInvoices({ status: 'PENDING' });
+  async getPendingInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.getPendingInvoices();
   }
 
   /**

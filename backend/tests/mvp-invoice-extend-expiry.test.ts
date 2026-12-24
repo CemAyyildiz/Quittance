@@ -86,7 +86,7 @@ describe('MVP invoice expiry extension', () => {
     expect(body.data.originalExpiresAt).toBe(originalExpiresAt);
     expect(body.data.expiryExtended).toBe(true);
     expect(body.data.memo).toBe(invoice.memo);
-    expect(body.data.amount).toBe(invoice.amount);
+    expect(body.data.amount).toBe('12.5000000');
     expect(body.data.assetCode).toBe(invoice.assetCode);
     expect(body.data.status).toBe('PENDING');
   });
@@ -155,7 +155,7 @@ describe('MVP invoice expiry extension', () => {
     expect(status).toBe(200);
     expect(body.data.status).toBe('PENDING');
     expect(body.data.memo).toBe(invoice.memo);
-    expect(body.data.amount).toBe(12.5);
+    expect(body.data.amount).toBe('12.5000000');
   });
 
   it('does not revive a voided invoice', async () => {

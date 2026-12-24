@@ -1,6 +1,7 @@
 // Mock API - for testing the UI without a backend
 
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { amountToStroops, formatStroops } from '@/lib/formatStroops';
 import type { HealthCheck, Invoice, InvoiceApi, InvoiceStats, ListInvoicesParams, StellarApi } from '@/lib/api-contract';
 import type { ListInvoicesResponse } from '@/lib/generated/api-types';
 
@@ -10,12 +11,29 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 // any drift from the real API's shapes fails `tsc` (issue #1280).
 type MockInvoice = Invoice;
 
+const STROOPS_PER_UNIT = 10_000_000n;
+
+/** Canonical 7-decimal string, e.g. 25.0000000. */
+function canonicalAmount(value: string | number | undefined): string {
+  const stroops = amountToStroops(value as string | number);
+  if (!stroops) return '0.0000000';
+  const n = BigInt(stroops);
+  return `${n / STROOPS_PER_UNIT}.${(n % STROOPS_PER_UNIT).toString().padStart(7, '0')}`;
+}
+
+/** Trimmed decimal string for received/remaining amounts. */
+function trimmedAmount(value: string | number | undefined): string {
+  const fixed = canonicalAmount(value);
+  return fixed.replace(/\.?0+$/, '') || '0';
+}
+
 /** Fills the server-computed DTO fields the demo rows do not spell out. */
 function mockInvoice(
-  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount' | 'amountStroops' | 'amountNumeric'> &
     Partial<Invoice>,
 ): MockInvoice {
   const paid = fields.status === 'PAID';
+  const amount = canonicalAmount(fields.amount);
   return {
     network: 'TESTNET',
     // Mock invoices are never anchored; any 32-byte hex value will do.
@@ -23,10 +41,18 @@ function mockInvoice(
     originalExpiresAt: fields.expiresAt,
     expiryExtended: false,
     payments: [],
-    receivedAmount: paid ? String(fields.amount) : '0',
-    remainingAmount: paid ? '0' : String(fields.amount),
-    lineItems: [{ label: fields.description || 'Item', quantity: 1, unitPrice: fields.amount }],
     ...fields,
+    amount,
+    amountStroops: amountToStroops(amount) ?? '0',
+    amountNumeric: Number(amount),
+    receivedAmount: paid ? trimmedAmount(amount) : '0',
+    remainingAmount: paid ? '0' : trimmedAmount(amount),
+    lineItems: fields.lineItems && fields.lineItems.length > 0
+      ? fields.lineItems.map((line) => ({
+          ...line,
+          unitPrice: canonicalAmount(line.unitPrice),
+        }))
+      : [{ label: fields.description || 'Item', quantity: 1, unitPrice: amount }],
   };
 }
 
@@ -41,7 +67,7 @@ function notFound(): never {
 const mockInvoices: MockInvoice[] = [
   mockInvoice({
     id: '1',
-    amount: 100.50,
+    amount: '100.5000000',
     assetCode: 'XLM',
     assetIssuer: undefined,
     description: 'Web development service',
@@ -58,7 +84,7 @@ const mockInvoices: MockInvoice[] = [
   }),
   mockInvoice({
     id: '2',
-    amount: 250.00,
+    amount: '250.0000000',
     assetCode: 'XLM',
     assetIssuer: undefined,
     description: 'Logo design',
@@ -71,7 +97,7 @@ const mockInvoices: MockInvoice[] = [
   }),
   mockInvoice({
     id: '3',
-    amount: 75.25,
+    amount: '75.2500000',
     assetCode: 'XLM',
     assetIssuer: undefined,
     description: 'Consulting fee',
@@ -84,7 +110,7 @@ const mockInvoices: MockInvoice[] = [
   }),
   mockInvoice({
     id: '4',
-    amount: 500.00,
+    amount: '500.0000000',
     assetCode: 'USDC',
     assetIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
     description: 'Mobile app development',
@@ -113,11 +139,11 @@ export const mockInvoiceApi: MockInvoiceApi = {
   create: async (data, _options) => {
     await delay(1000); // Simulate network delay
 
-    const amount = typeof data.amount === 'number' ? data.amount : Number(String(data.amount).replace(',', '.'));
+    const amount = canonicalAmount(data.amount);
     const newInvoice = mockInvoice({
       id: Math.random().toString(36).substr(2, 9),
       amount,
-      lineItems: data.lineItems,
+      lineItems: data.lineItems as any,
       assetCode: data.assetCode || 'XLM',
       assetIssuer: data.assetIssuer,
       description: data.description,
@@ -388,7 +414,7 @@ export const mockInvoiceApi: MockInvoiceApi = {
     invoice.status = 'PAID';
     invoice.paymentTxHash = txHash;
     invoice.paidAt = new Date().toISOString();
-    invoice.receivedAmount = String(invoice.amount);
+    invoice.receivedAmount = trimmedAmount(invoice.amount);
     invoice.remainingAmount = '0';
 
     return { success: true as const, data: invoice, message: 'Payment verified on Stellar' };
@@ -403,9 +429,14 @@ export const mockInvoiceApi: MockInvoiceApi = {
       pending_invoices: mockInvoices.filter(inv => inv.status === 'PENDING').length,
       expired_invoices: mockInvoices.filter(inv => inv.status === 'EXPIRED').length,
       uncollectible_invoices: mockInvoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
-      total_revenue: mockInvoices
-        .filter(inv => inv.status === 'PAID')
-        .reduce((sum, inv) => sum + inv.amount, 0),
+      total_revenue: Number(
+        formatStroops(
+          mockInvoices
+            .filter(inv => inv.status === 'PAID')
+            .reduce((sum, inv) => sum + BigInt(inv.amountStroops), 0n),
+          'en-US',
+        ).replace(/,/g, ''),
+      ),
       asset_code: 'XLM',
     };
 

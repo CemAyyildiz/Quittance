@@ -1110,12 +1110,14 @@
                       "id": "inv_V1StGXR8_Z5jdHi6B",
                       "network": "TESTNET",
                       "sellerPublicKey": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
-                      "amount": 25,
+                      "amount": "25.0000000",
+                      "amountStroops": "250000000",
+                      "amountNumeric": 25,
                       "lineItems": [
                         {
                           "label": "Logo design",
                           "quantity": 1,
-                          "unitPrice": 25
+                          "unitPrice": "25.0000000"
                         }
                       ],
                       "assetCode": "XLM",
@@ -1856,12 +1858,14 @@
                     "id": "inv_V1StGXR8_Z5jdHi6B",
                     "network": "TESTNET",
                     "sellerPublicKey": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
-                    "amount": 25,
+                    "amount": "25.0000000",
+                    "amountStroops": "250000000",
+                    "amountNumeric": 25,
                     "lineItems": [
                       {
                         "label": "Logo design",
                         "quantity": 1,
-                        "unitPrice": 25
+                        "unitPrice": "25.0000000"
                       }
                     ],
                     "assetCode": "XLM",
@@ -4040,12 +4044,14 @@
                     "id": "inv_V1StGXR8_Z5jdHi6B",
                     "network": "TESTNET",
                     "sellerPublicKey": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
-                    "amount": 25,
+                    "amount": "25.0000000",
+                    "amountStroops": "250000000",
+                    "amountNumeric": 25,
                     "lineItems": [
                       {
                         "label": "Logo design",
                         "quantity": 1,
-                        "unitPrice": 25
+                        "unitPrice": "25.0000000"
                       }
                     ],
                     "assetCode": "XLM",
@@ -4764,8 +4770,14 @@
                   "exclusiveMinimum": 0
                 },
                 "unitPrice": {
-                  "type": "number",
-                  "exclusiveMinimum": 0
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -5162,7 +5174,16 @@
             "type": "string"
           },
           "amount": {
-            "type": "number"
+            "type": "string",
+            "description": "Canonical 7-decimal amount string (for example 25.0000000)."
+          },
+          "amountStroops": {
+            "type": "string",
+            "description": "Exact amount in integer stroops, as a decimal string."
+          },
+          "amountNumeric": {
+            "type": "number",
+            "description": "Compatibility numeric amount retained for one release."
           },
           "lineItems": {
             "type": "array",
@@ -5269,6 +5290,8 @@
           "invoiceKey",
           "sellerPublicKey",
           "amount",
+          "amountStroops",
+          "amountNumeric",
           "assetCode",
           "memo",
           "status",
@@ -5302,8 +5325,15 @@
             "type": "string"
           },
           "amount": {
-            "type": "number",
-            "exclusiveMinimum": 0
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "Canonical 7-decimal string, integer stroop string, or legacy numeric amount."
           },
           "lineItems": {
             "type": "array",
@@ -5317,7 +5347,14 @@
                   "type": "number"
                 },
                 "unitPrice": {
-                  "type": "number"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -5396,7 +5433,14 @@
                   "minLength": 1
                 },
                 "amount": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 },
                 "payerPublicKey": {
                   "type": "string"
@@ -5420,7 +5464,14 @@
             }
           },
           "receivedAmount": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ]
           },
           "createdAt": {
             "type": "string"
@@ -5479,7 +5530,16 @@
             "type": "string"
           },
           "amount": {
-            "type": "number"
+            "type": "string",
+            "description": "Canonical 7-decimal amount string (for example 25.0000000)."
+          },
+          "amountStroops": {
+            "type": "string",
+            "description": "Exact amount in integer stroops, as a decimal string."
+          },
+          "amountNumeric": {
+            "type": "number",
+            "description": "Compatibility numeric amount retained for one release."
           },
           "lineItems": {
             "type": "array",
@@ -5578,6 +5638,8 @@
           "invoiceKey",
           "sellerPublicKey",
           "amount",
+          "amountStroops",
+          "amountNumeric",
           "assetCode",
           "memo",
           "status",
@@ -5811,7 +5873,7 @@
             "type": "number"
           },
           "unitPrice": {
-            "type": "number"
+            "type": "string"
           }
         },
         "required": [

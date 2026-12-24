@@ -15,7 +15,7 @@ const SELLER_B = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 // unique client IP to avoid cross-test pollution.
 let ipCounter = 0;
 
-function mockReq(path = '/api/health') {
+function mockReq(path = '/api/invoices') {
   ipCounter += 1;
   return {
     ip: `203.0.113.${ipCounter}`,
@@ -180,7 +180,7 @@ describe('rateLimitStub', () => {
 
   it('keys counters by request path', () => {
     const middleware = rateLimitStub({ windowMs: 60_000, maxRequests: 1 });
-    const reqA = mockReq('/api/health');
+    const reqA = mockReq('/api/invoices');
     const reqB = mockReq('/api/other');
 
     const resA = mockRes();
@@ -202,7 +202,7 @@ describe('rateLimitStub', () => {
     ipCounter += 1;
     const req: any = {
       socket: { remoteAddress: `198.51.100.${ipCounter}` },
-      path: '/api/health',
+      path: '/api/invoices',
     };
     const res = mockRes();
     const next = nextSpy();
@@ -353,7 +353,7 @@ describe('invoiceVerifyRateLimit', () => {
   it('limits per invoice id independently', () => {
     const middleware = invoiceVerifyRateLimit({ windowMs: 60_000, maxRequests: 1 });
 
-    const reqA: any = { body: {}, params: { id: 'inv-a' } };
+    const reqA: any = { body: {}, params: { id: 'inv-a' }, ip: '198.51.100.1' };
     const resA = mockRes();
     const nextA = nextSpy();
     middleware(reqA, resA, nextA);
@@ -361,7 +361,7 @@ describe('invoiceVerifyRateLimit', () => {
     expect(resA.statusCode).toBe(429);
     expect(resA.headers['Retry-After']).toMatch(/^\d+$/);
 
-    const reqB: any = { body: {}, params: { id: 'inv-b' } };
+    const reqB: any = { body: {}, params: { id: 'inv-b' }, ip: '198.51.100.2' };
     const resB = mockRes();
     const nextB = nextSpy();
     middleware(reqB, resB, nextB);

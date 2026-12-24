@@ -8,7 +8,7 @@ import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { toInvoiceDTO } from '../utils/invoice-dto';
 import { invoicePaymentOperation, paymentAssetMatchesInvoice, paymentDestinationMatchesInvoice } from '../utils/verify-invoice-payment';
 import { assertInvoiceSettleable } from '../utils/invoice-expiry';
-import { isDecimalEqual } from '../utils/amount-compare';
+import { formatStroopsDecimal, isDecimalEqual, normalizeStroops } from '../utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from '../utils/verify-errors';
 
 class InvoiceController {
@@ -19,16 +19,17 @@ class InvoiceController {
       const frontendUrl = getConfig().frontendUrl;
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
+      const amount = formatStroopsDecimal(normalizeStroops(invoice.amount));
       const stellarQrCode = await generateStellarPaymentQR(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amount,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
       );
       const stellarPaymentUri = buildStellarPaymentUri(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amount,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
@@ -204,7 +205,8 @@ class InvoiceController {
       }
 
       // Verify amount
-      if (!isDecimalEqual(paymentOp.amount, String(invoice.amount))) {
+      const invoiceAmount = formatStroopsDecimal(normalizeStroops(invoice.amount));
+      if (!isDecimalEqual(paymentOp.amount, invoiceAmount)) {
         return res.status(400).json({
           success: false,
           code: VerifyErrorCode.AMOUNT_MISMATCH,
@@ -284,16 +286,17 @@ class InvoiceController {
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
 
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
+      const amount = formatStroopsDecimal(normalizeStroops(invoice.amount));
       const stellarQrCode = await generateStellarPaymentQR(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amount,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
       );
       const stellarPaymentUri = buildStellarPaymentUri(
         invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-        invoice.amount.toString(),
+        amount,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer

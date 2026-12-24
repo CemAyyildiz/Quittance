@@ -169,7 +169,8 @@ describe('paid-invoice webhook', () => {
     const { raw, headers } = received[0];
     expect(JSON.parse(raw)).toEqual({
       invoiceId: invoice.id,
-      amount: 1.5,
+      amount: '1.5000000',
+      amountStroops: '15000000',
       asset: 'XLM',
       memo: invoice.memo,
       payer: PAYER,

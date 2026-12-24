@@ -453,19 +453,22 @@ describe('createInvoiceSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('rejects amount above max ceiling (1000000001)', () => {
-    const result = createInvoiceSchema.safeParse({
-      amount: 1000000001,
+  it('accepts amounts up to the signed int64 stroop limit and rejects one stroop above', () => {
+    const max = createInvoiceSchema.safeParse({
+      amount: '922337203685.4775807',
       sellerPublicKey: validSellerPublicKey,
     });
+    expect(max.success).toBe(true);
+    if (max.success) expect(max.data.amount).toBe(9223372036854775807n);
 
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error('Expected amount above max to fail validation');
+    const above = createInvoiceSchema.safeParse({
+      amount: '922337203685.4775808',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(above.success).toBe(false);
+    if (!above.success) {
+      expect(above.error.issues.some((issue) => issue.path.includes('amount'))).toBe(true);
     }
-    expect(
-      result.error.issues.some((issue) => issue.path.includes('amount')),
-    ).toBe(true);
   });
 
   it('rejects an amount with more than seven decimal places', () => {
@@ -839,5 +842,16 @@ describe('createInvoiceSchema stroop amounts', () => {
   it('rejects zero and negative amounts', () => {
     expect(create(0).success).toBe(false);
     expect(create(-1.5).success).toBe(false);
+  });
+
+  it('handles edge-case amount inputs (exponent, plus sign, float noise, comma)', () => {
+    const parse = (amount: string | number) =>
+      createInvoiceSchema.safeParse({ amount, sellerPublicKey: validSellerPublicKey });
+
+    expect(parse(1e-7).success).toBe(true);
+    expect(parse(0.30000000000000004).success).toBe(false);
+    expect(parse('1e-7').success).toBe(false);
+    expect(parse('+1').success).toBe(false);
+    expect(parse('1,5').success).toBe(true);
   });
 });

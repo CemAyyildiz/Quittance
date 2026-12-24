@@ -70,6 +70,26 @@ Copy actions always place the URL or URI on the clipboard — never a PNG `data:
 
 PostgreSQL and Redis are **not** required for the MVP path below.
 
+### Database migrations (Postgres)
+
+Schema changes live in `db/migrations/*.sql` and are applied with the
+versioned, checksummed runner (from `backend/`):
+
+```bash
+npm run db:migrate              # apply pending migrations
+npm run db:migrate -- --status  # show applied / pending / drifted files
+npm run db:migrate -- --dry-run # list what would be applied without writing
+npm run db:seed                 # load db/seed.sql (stroop amounts)
+```
+
+Each file runs in one transaction and is recorded in `schema_migrations` with
+its SHA-256 checksum. A session advisory lock serialises concurrent runners.
+If an already-applied file changed, the runner aborts before writing anything.
+`db/schema.sql` is a read-only final snapshot generated from the migrations;
+do not edit it by hand. With `DATABASE_URL` set, the API checks the expected
+schema version at startup and fails with a message telling you to run
+`npm run db:migrate` when the schema is behind.
+
 ---
 
 ## Local development stack

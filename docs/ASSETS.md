@@ -66,8 +66,9 @@ operator action.
 
 ## Seller profiles
 
-Seller settings live in the `seller_profiles` table (`db/schema.sql`). For an
-existing database apply `db/migrations/20261222_seller_profiles.sql`. To
+Seller settings live in the `seller_profiles` table (`db/schema.sql`). Existing
+databases receive it from the versioned migration runner (`npm run db:migrate`
+from `backend/`). To
 import historical seller contact rows, set `quittance.stellar_network` to
 `TESTNET` or `PUBLIC` in the migration session. Without `DATABASE_URL`,
 profiles live in memory.

@@ -24,6 +24,7 @@ export const CONFIG_KEYS = [
   'DATABASE_SSL_CA',
   'REDIS_HOST',
   'REDIS_PORT',
+  'REDIS_URL',
   'STELLAR_NETWORK',
   'STELLAR_HORIZON_URL',
   'SELLER_PUBLIC_KEY',
@@ -40,6 +41,9 @@ export const CONFIG_KEYS = [
   'SELLER_RATE_LIMIT_WINDOW_MS',
   'SELLER_RATE_LIMIT_MAX',
   'RATE_LIMIT_MAX_KEYS',
+  'RATE_LIMIT_REDIS_FAILURE_POLICY',
+  'RATE_LIMIT_REDIS_LOG_INTERVAL_MS',
+  'INVOICE_VERIFY_RATE_LIMIT_MAX',
   'SOROBAN_RPC_URL',
   'RECURRING_CONTRACT_ID',
   'RECURRING_SYNC_TOKEN',
@@ -141,6 +145,13 @@ export interface AppConfig {
   readonly databaseSslCa: string | undefined;
   readonly redisHost: string;
   readonly redisPort: number;
+  /** Redis connection URL; selecting it makes the rate limiter store-backed. */
+  readonly redisUrl: string | undefined;
+  /** Express `trust proxy` setting (hop count, CIDR list, or named range). */
+  readonly trustProxy: string | undefined;
+  readonly rateLimitRedisFailurePolicy: 'allow' | 'deny';
+  readonly rateLimitRedisLogIntervalMs: number;
+  readonly invoiceVerifyRateLimitMax: number;
   readonly stellarNetwork: string;
   readonly stellarHorizonUrl: string;
   readonly stellarHorizonUrlExplicit: boolean;
@@ -258,6 +269,13 @@ const rawSchema = z.object({
   DATABASE_SSL_CA: optionalString,
   REDIS_HOST: z.string().min(1, 'must not be empty').default('localhost'),
   REDIS_PORT: integerValue(6379, 1, 65535),
+  REDIS_URL: z.preprocess(
+    (value) => value,
+    z.string().url('must be a valid URL').refine(
+      (value) => /^rediss?:\/\//i.test(value),
+      'must be a redis:// or rediss:// URL',
+    ).optional(),
+  ),
   STELLAR_NETWORK: z.string().min(1, 'must not be empty').default('TESTNET'),
   STELLAR_HORIZON_URL: optionalUrl,
   SELLER_PUBLIC_KEY: optionalString,
@@ -274,6 +292,9 @@ const rawSchema = z.object({
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
   SELLER_RATE_LIMIT_MAX: integerValue(60),
   RATE_LIMIT_MAX_KEYS: integerValue(50_000, 1),
+  RATE_LIMIT_REDIS_FAILURE_POLICY: z.enum(['allow', 'deny']).default('allow'),
+  RATE_LIMIT_REDIS_LOG_INTERVAL_MS: integerValue(60_000, 1),
+  INVOICE_VERIFY_RATE_LIMIT_MAX: integerValue(240, 1),
   SOROBAN_RPC_URL: optionalUrl,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
@@ -532,6 +553,11 @@ export function loadConfig(
     databaseSslCa: data.DATABASE_SSL_CA,
     redisHost: data.REDIS_HOST,
     redisPort: data.REDIS_PORT,
+    redisUrl: data.REDIS_URL,
+    trustProxy: data.TRUST_PROXY,
+    rateLimitRedisFailurePolicy: data.RATE_LIMIT_REDIS_FAILURE_POLICY,
+    rateLimitRedisLogIntervalMs: data.RATE_LIMIT_REDIS_LOG_INTERVAL_MS,
+    invoiceVerifyRateLimitMax: data.INVOICE_VERIFY_RATE_LIMIT_MAX,
     stellarNetwork,
     stellarHorizonUrl,
     stellarHorizonUrlExplicit,

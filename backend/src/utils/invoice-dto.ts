@@ -1,5 +1,10 @@
 import { createHash } from 'crypto';
 import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
+import {
+  formatStroopsDecimal,
+  formatStroopsFixed,
+  normalizeStroops,
+} from './amount-compare';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
@@ -32,8 +37,13 @@ export interface InvoiceDTO {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+  /** Canonical 7-decimal string of the invoice amount (for example 25.0000000). */
+  amount: string;
+  /** Exact amount in integer stroops, as a decimal string. */
+  amountStroops: string;
+  /** Compatibility key for older clients: the amount as a JSON number. */
+  amountNumeric: number;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: string }>;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -70,7 +80,8 @@ export interface InvoiceDTO {
 export interface ProofDigestFields {
   network: string;
   invoiceId: string;
-  amount: number | string;
+  /** Integer stroops (legacy decimal number/string values are accepted and normalised). */
+  amount: bigint | number | string;
   assetCode: string;
   /** Empty string for native XLM — never the word "null". */
   assetIssuer: string;
@@ -93,7 +104,7 @@ export interface ToInvoiceDTOOptions {
  * Field order is fixed (one field per line, joined by `\n`):
  * 1. network
  * 2. invoice id
- * 3. amount (decimal string via String(amount))
+ * 3. amount (trimmed decimal string derived from integer stroops)
  * 4. asset code
  * 5. issuer (empty string for XLM / missing issuer — never the word "null")
  * 6. memo
@@ -102,10 +113,11 @@ export interface ToInvoiceDTOOptions {
  * 9. transaction hash
  */
 export function buildProofCanonicalString(fields: ProofDigestFields): string {
+  const amount = formatStroopsDecimal(normalizeStroops(fields.amount));
   return [
     fields.network,
     fields.invoiceId,
-    String(fields.amount),
+    amount,
     fields.assetCode,
     fields.assetIssuer,
     fields.memo,
@@ -140,12 +152,12 @@ export function toInvoiceDTO(
     sellerMuxedAddress?: string;
     sellerName?: string;
     sellerEmail?: string;
-    amount: number;
+    amount: bigint | number | string;
     assetCode: string;
     assetIssuer?: string;
     memo: string;
     description?: string;
-    lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+    lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint | number | string }>;
     customerName?: string;
     customerEmail?: string;
     status:
@@ -166,12 +178,21 @@ export function toInvoiceDTO(
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
-    payments?: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
-    receivedAmount?: string;
+    payments?: Array<{
+      txHash: string;
+      amount: bigint | number | string;
+      payerPublicKey: string;
+      ledger: number;
+      paidAt: Date;
+    }>;
+    receivedAmount?: bigint | number | string;
   },
   options?: ToInvoiceDTOOptions,
 ): InvoiceDTO {
   const originalExpiresAt = invoice.originalExpiresAt ?? invoice.expiresAt;
+  const amountStroops = normalizeStroops(invoice.amount);
+  const receivedStroops = normalizeStroops(invoice.receivedAmount);
+  const remainingStroops = amountStroops > receivedStroops ? amountStroops - receivedStroops : 0n;
   const invoiceNumber = [
     invoice.invoiceNumber,
     invoice.number,
@@ -186,14 +207,22 @@ export function toInvoiceDTO(
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
     sellerPublicKey: invoice.sellerPublicKey,
     ...(invoice.sellerMuxedAddress ? { sellerMuxedAddress: invoice.sellerMuxedAddress } : {}),
-    amount: invoice.amount,
-    lineItems: invoice.lineItems ?? [
-      {
-        label: invoice.description?.trim() || 'Item',
-        quantity: 1,
-        unitPrice: invoice.amount,
-      },
-    ],
+    amount: formatStroopsFixed(amountStroops),
+    amountStroops: amountStroops.toString(),
+    amountNumeric: Number(formatStroopsDecimal(amountStroops)),
+    lineItems: invoice.lineItems && invoice.lineItems.length > 0
+      ? invoice.lineItems.map((line) => ({
+          label: line.label,
+          quantity: Number(line.quantity),
+          unitPrice: formatStroopsFixed(normalizeStroops(line.unitPrice)),
+        }))
+      : [
+          {
+            label: invoice.description?.trim() || 'Item',
+            quantity: 1,
+            unitPrice: formatStroopsFixed(amountStroops),
+          },
+        ],
     assetCode: invoice.assetCode,
     assetIssuer: invoice.assetIssuer,
     memo: invoice.memo,
@@ -212,11 +241,14 @@ export function toInvoiceDTO(
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,
     payments: (invoice.payments ?? []).map((payment) => ({
-      ...payment,
+      txHash: payment.txHash,
+      amount: formatStroopsFixed(normalizeStroops(payment.amount)),
+      payerPublicKey: payment.payerPublicKey,
+      ledger: payment.ledger,
       paidAt: payment.paidAt.toISOString(),
     })),
-    receivedAmount: invoice.receivedAmount ?? '0',
-    remainingAmount: remainingInvoiceAmount(invoice.amount, invoice.receivedAmount),
+    receivedAmount: formatStroopsDecimal(receivedStroops),
+    remainingAmount: formatStroopsDecimal(remainingStroops),
   };
 
   // The label belongs to this invoice; it must never become payment identity.
@@ -235,7 +267,7 @@ export function toInvoiceDTO(
     const proofFields: ProofDigestFields = {
       network: dto.network,
       invoiceId: invoice.id,
-      amount: invoice.amount,
+      amount: amountStroops,
       assetCode: invoice.assetCode,
       assetIssuer: invoice.assetIssuer ?? '',
       memo: invoice.memo,
@@ -249,3 +281,5 @@ export function toInvoiceDTO(
 
   return dto;
 }
+
+export { remainingInvoiceAmount };

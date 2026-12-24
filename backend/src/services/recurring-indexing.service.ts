@@ -1,6 +1,7 @@
 import { StrKey } from '@stellar/stellar-sdk';
 import { getStorage } from '../storage/storage-factory';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { normalizeStroops } from '../utils/amount-compare';
 import {
   SorobanRpcClient,
   decodeScVal,
@@ -85,7 +86,7 @@ export class RecurringIndexingService {
     const invoice = await storage.createInvoice({
       id,
       sellerPublicKey: event.sellerPublicKey,
-      amount: event.amount,
+      amount: normalizeStroops(event.amount as any),
       assetCode,
       assetIssuer: event.assetIssuer,
       memo: recurringMemo(event.subscriptionId, event.period),
@@ -214,7 +215,11 @@ export class RecurringIndexingService {
       }
 
       const period = Number(invoice.recurringPeriod ?? 0);
-      const amount = Number(invoice.amount ?? 0);
+      const rawAmount = invoice.amount ?? 0;
+      const amount =
+        typeof rawAmount === 'bigint'
+          ? Number(rawAmount) / 10_000_000
+          : Number(rawAmount);
       summary.charges.push({
         invoiceId: invoice.id,
         period,

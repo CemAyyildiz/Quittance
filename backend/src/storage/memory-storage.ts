@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { formatStroopsDecimal, normalizeStroops } from '../utils/amount-compare';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
@@ -18,8 +19,9 @@ export interface Invoice {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  amount: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+  /** Canonical amount in stroops (1 XLM = 10,000,000 stroops). */
+  amount: bigint;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint }>;
   assetCode: string;
   assetIssuer?: string;
   sponsorshipEnabled?: boolean;
@@ -43,8 +45,9 @@ export interface Invoice {
   originalExpiresAt: Date;
   /** True after the seller has used the one allowed extension. */
   expiryExtended: boolean;
-  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
-  receivedAmount: string;
+  payments: Array<{ txHash: string; amount: bigint; payerPublicKey: string; ledger: number; paidAt: Date }>;
+  /** Canonical amount received in stroops. */
+  receivedAmount: bigint;
   /** Set when this invoice was created by indexing a recurring charge event. */
   recurringSubscriptionId?: string;
   recurringPeriod?: number;
@@ -99,6 +102,25 @@ export class MemoryStorage {
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
   private statusHistory: Map<string, StatusEvent[]> = new Map();
 
+  private normalizeLineItems(
+    lineItems: Invoice['lineItems'],
+  ): Invoice['lineItems'] {
+    if (!lineItems || lineItems.length === 0) return undefined;
+    return lineItems.map((line) => ({
+      label: line.label,
+      quantity: Number(line.quantity),
+      unitPrice: normalizeStroops(line.unitPrice),
+    }));
+  }
+
+  private normalizePayments(payments: Invoice['payments']): Invoice['payments'] {
+    return payments.map((payment) => ({
+      ...payment,
+      amount: normalizeStroops(payment.amount),
+      paidAt: new Date(payment.paidAt),
+    }));
+  }
+
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
     if (data.memo && this.getInvoiceByMemo(data.memo)?.status === 'PENDING') {
@@ -111,14 +133,14 @@ export class MemoryStorage {
       sellerMuxedAddress: data.sellerMuxedAddress,
       sellerName: data.sellerName,
       sellerEmail: data.sellerEmail,
-      amount: data.amount!,
+      amount: normalizeStroops(data.amount),
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
       ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
       ...(data.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
-      lineItems: data.lineItems ? [...data.lineItems] : undefined,
+      lineItems: data.lineItems?.length ? this.normalizeLineItems(data.lineItems) : undefined,
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
@@ -129,8 +151,8 @@ export class MemoryStorage {
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,
-      payments: data.payments ?? [],
-      receivedAmount: data.receivedAmount ?? '0',
+      payments: data.payments ? this.normalizePayments(data.payments) : [],
+      receivedAmount: normalizeStroops(data.receivedAmount),
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
@@ -146,9 +168,16 @@ export class MemoryStorage {
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
+    const normalized = invoices.map((invoice) => ({
+      ...invoice,
+      amount: normalizeStroops(invoice.amount),
+      lineItems: this.normalizeLineItems(invoice.lineItems),
+      payments: this.normalizePayments(invoice.payments ?? []),
+      receivedAmount: normalizeStroops(invoice.receivedAmount),
+    }));
     const pendingMemos = new Set([...this.invoices.values()].filter(invoice => invoice.status === 'PENDING').map(invoice => invoice.memo));
     const imported = new Set(this.invoices.keys());
-    for (const invoice of invoices) {
+    for (const invoice of normalized) {
       if (imported.has(invoice.id)) continue;
       if (invoice.status === 'PENDING') {
         if (pendingMemos.has(invoice.memo)) throw new Error('An invoice with that memo already exists');
@@ -156,7 +185,7 @@ export class MemoryStorage {
       }
       imported.add(invoice.id);
     }
-    for (const invoice of invoices) {
+    for (const invoice of normalized) {
       if (this.invoices.has(invoice.id)) continue;
       this.invoices.set(invoice.id, invoice);
       const prior = this.getInvoiceByMemo(invoice.memo);
@@ -167,6 +196,7 @@ export class MemoryStorage {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
       if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
+      for (const payment of invoice.payments) this.invoicesByTxHash.set(payment.txHash, invoice.id);
       const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
       this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }
@@ -243,7 +273,20 @@ export class MemoryStorage {
     if (extending && (invoice.expiryExtended || (invoice.status !== 'PENDING' && invoice.status !== 'EXPIRED'))) {
       return undefined;
     }
-    const updated: Invoice = { ...invoice, ...updates };
+    const updated: Invoice = {
+      ...invoice,
+      ...updates,
+      ...(updates.lineItems !== undefined
+        ? { lineItems: this.normalizeLineItems(updates.lineItems) }
+        : {}),
+      ...(updates.payments !== undefined
+        ? { payments: this.normalizePayments(updates.payments) }
+        : {}),
+      ...(updates.amount !== undefined ? { amount: normalizeStroops(updates.amount) } : {}),
+      ...(updates.receivedAmount !== undefined
+        ? { receivedAmount: normalizeStroops(updates.receivedAmount) }
+        : {}),
+    };
     if (extending) updated.status = 'PENDING';
     const memoOwner = this.getInvoiceByMemo(updated.memo);
     if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {
@@ -274,9 +317,9 @@ export class MemoryStorage {
       return undefined;
     }
 
-    // Once an invoice is paid, later matching payments must not replace the
+    // Once an invoice is paid (or refunded), later payments must not replace the
     // first transaction hash, payer, ledger, or paid timestamp.
-    if (existing.status === 'PAID') {
+    if (existing.status === 'PAID' || existing.status === 'REFUNDED') {
       return existing;
     }
 
@@ -303,16 +346,22 @@ export class MemoryStorage {
 
   recordPayment(
     id: string,
-    payment: Invoice['payments'][number],
-    receivedAmount: string,
+    payment: Invoice['payments'][number] | { txHash: string; amount: string | number | bigint; payerPublicKey: string; ledger: number; paidAt: Date },
+    receivedAmount: string | number | bigint,
     paid: boolean,
   ): Invoice | undefined {
     const existing = this.invoices.get(id);
     if (!existing) return undefined;
+    if (existing.status === 'PAID' || existing.status === 'REFUNDED') return existing;
 
+    const normalizedPayment = {
+      ...payment,
+      amount: normalizeStroops(payment.amount),
+      paidAt: new Date(payment.paidAt),
+    };
     const updated = this.updateInvoice(id, {
-      payments: [...existing.payments, payment],
-      receivedAmount,
+      payments: [...existing.payments, normalizedPayment],
+      receivedAmount: normalizeStroops(receivedAmount),
       ...(paid
         ? {
             status: 'PAID',
@@ -332,6 +381,10 @@ export class MemoryStorage {
     refundTxHash: string,
     meta?: { ledger?: number; refundedAt?: Date }
   ): Invoice | undefined {
+    const existing = this.invoices.get(id);
+    if (!existing) return undefined;
+    // A settled refund is final; keep the first refund transaction and time.
+    if (existing.status === 'REFUNDED') return existing;
     const invoice = this.updateInvoice(id, {
       status: 'REFUNDED',
       refundTxHash,
@@ -359,6 +412,11 @@ export class MemoryStorage {
     const invoice = this.invoices.get(id);
     if (!invoice || invoice.status !== 'PENDING') return invoice;
     return this.updateInvoice(id, { status: 'UNCOLLECTIBLE' });
+  }
+
+  /** Invoices still PENDING (used by the payment monitor and expiry sweeps). */
+  getPendingInvoices(): Invoice[] {
+    return this.getAllInvoices({ status: 'PENDING' });
   }
 
   // Get all invoices
@@ -391,9 +449,11 @@ export class MemoryStorage {
       pending_invoices: invoices.filter(isEffectivePending).length,
       expired_invoices: invoices.filter(isEffectiveExpired).length,
       uncollectible_invoices: invoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
-      total_revenue: invoices
-        .filter(inv => inv.status === 'PAID')
-        .reduce((sum, inv) => sum + inv.amount, 0),
+      total_revenue: Number(
+        invoices
+          .filter(inv => inv.status === 'PAID')
+          .reduce((sum, inv) => sum + inv.amount, 0n),
+      ) / 10_000_000,
       asset_code: 'XLM',
     };
   }

@@ -60,8 +60,8 @@ describe('MVP duplicate invoice', () => {
     expect(copy.paymentTxHash).toBeUndefined();
     expect(copy.customerEmail).toBeUndefined();
     expect(copy.description).toBe(source.description);
-    expect(copy.lineItems).toEqual(source.lineItems);
-    expect(copy.amount).toBe(source.amount);
+    expect(copy.lineItems).toEqual([{ label: 'Design', quantity: 1, unitPrice: '12.5000000' }]);
+    expect(copy.amount).toBe('12.5000000');
     expect(copy.assetIssuer).toBe(source.assetIssuer);
   });
 

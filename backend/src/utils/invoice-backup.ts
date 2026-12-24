@@ -1,4 +1,5 @@
 import { toInvoiceDTO } from './invoice-dto';
+import { formatStroopsFixed, normalizeStroops } from './amount-compare';
 
 type StoredInvoice = Parameters<typeof toInvoiceDTO>[0] & { lineItems?: unknown[] };
 
@@ -16,7 +17,19 @@ export function createInvoiceBackup(invoices: StoredInvoice[], sellerPublicKey: 
     return {
       ...fields,
       ...(includeCustomerEmail && customerEmail ? { customerEmail } : {}),
-      ...(invoice.lineItems ? { lineItems: structuredClone(invoice.lineItems) } : {}),
+      // Keep legacy numeric line-item fixtures intact, but never leave a
+      // bigint in a JSON response (issue #1213).
+      ...(invoice.lineItems && invoice.lineItems.length > 0
+        ? {
+            lineItems: invoice.lineItems.map((line: any) => ({
+              ...line,
+              unitPrice:
+                typeof line.unitPrice === 'bigint'
+                  ? formatStroopsFixed(normalizeStroops(line.unitPrice))
+                  : line.unitPrice,
+            })),
+          }
+        : {}),
     };
   });
 }
