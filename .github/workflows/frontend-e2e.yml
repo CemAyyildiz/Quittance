@@ -15,6 +15,10 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      TZ: UTC
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
 
     steps:
       - name: Checkout repository
