@@ -197,15 +197,16 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       if (!result || !current) return;
       let profile = result.profile;
       if (!result.hasProfile) {
+        // No saved settings: import the browser's remembered asset once, or
+        // keep the form's usual behaviour.
         const remembered = configuredNetwork === 'TESTNET' ? readRememberedAsset() : null;
         const legacy = remembered ? getAssetByCode(remembered) : undefined;
-        if (legacy) {
-          const migrated = await saveSellerSettings(userWallet, {
-            ...profile,
-            defaultAsset: { code: legacy.code, issuer: legacy.issuer },
-          });
-          profile = migrated.profile;
-        }
+        if (!legacy) return;
+        const migrated = await saveSellerSettings(userWallet, {
+          ...profile,
+          defaultAsset: { code: legacy.code, issuer: legacy.issuer },
+        });
+        profile = migrated.profile;
       }
       if (!current) return;
       discardRememberedAsset();
@@ -226,6 +227,11 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       ? sellerSettings.acceptedAssets
       : [...new Map([sellerSettings.defaultAsset, ...presetAssets].map((asset) => [sellerAssetId(asset), asset])).values()])
     : presetAssets;
+  // Show CODE:ISSUER only where two accepted assets share a code.
+  const sharedCodes = new Set(
+    assetOptions.map((asset) => asset.code).filter((code, index, codes) => codes.indexOf(code) !== index),
+  );
+  const assetLabel = (asset: SellerAsset) => (sharedCodes.has(asset.code) ? sellerAssetId(asset) : asset.code);
   const selectedAsset = assetOptions.find((asset) => (sellerSettings ? sellerAssetId(asset) : asset.code) === assetChoice);
   const assetCode = selectedAsset?.code ?? assetChoice;
   const memoBytes = getUtf8ByteLength(memo);
@@ -615,7 +621,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             >
               {assetOptions.map((asset) => (
                 <option key={sellerAssetId(asset)} value={sellerSettings ? sellerAssetId(asset) : asset.code}>
-                  {sellerSettings ? sellerAssetId(asset) : asset.code}
+                  {assetLabel(asset)}
                 </option>
               ))}
             </select>
