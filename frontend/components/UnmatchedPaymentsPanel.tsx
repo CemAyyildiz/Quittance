@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { invoiceApi } from '@/lib/api';
+import { useI18n } from '@/lib/i18n/I18nProvider';
 
 type Entry = Awaited<ReturnType<typeof invoiceApi.getUnmatchedPayments>>['data']['items'][number];
 
 export default function UnmatchedPaymentsPanel({ invoiceId }: { invoiceId?: string }) {
+  const { t } = useI18n();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -52,14 +54,14 @@ export default function UnmatchedPaymentsPanel({ invoiceId }: { invoiceId?: stri
     } finally { setBusyId(null); }
   };
 
-  if (loading) return <section aria-label="Unmatched payments" className="card"><p>Loading unmatched payments…</p></section>;
+  if (loading) return <section aria-label={t('unmatchedPayments.title')} className="card"><p>{t('common.loading')}</p></section>;
   if (!entries.length) return null;
   return (
-    <section aria-label="Unmatched payments" className="card mt-6">
+    <section aria-label={t('unmatchedPayments.title')} className="card mt-6">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold">Unmatched payments</h2>
-          <p className="text-sm text-gray-600">Payments received by your wallet that need review.</p>
+          <h2 className="text-xl font-semibold">{t('unmatchedPayments.title')}</h2>
+          <p className="text-sm text-gray-600">{t('unmatchedPayments.description')}</p>
         </div>
         <span aria-label={`${openCount} open unmatched payments`} className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900">{openCount}</span>
       </div>
@@ -68,29 +70,29 @@ export default function UnmatchedPaymentsPanel({ invoiceId }: { invoiceId?: stri
           <li key={entry.id} className="py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="font-medium">{entry.amount} {entry.assetCode} · {entry.reason.replace('-', ' ')}</p>
-                <p className="text-sm text-gray-600">Payer {entry.payerPublicKey.slice(0, 8)}… · ledger {entry.ledger} · {entry.status}</p>
-                {entry.memo && <p className="text-sm text-gray-600">Memo: {entry.memo}</p>}
-                <a className="text-sm text-cyan-700 underline" href={`https://stellar.expert/explorer/${process.env.NEXT_PUBLIC_STELLAR_NETWORK?.toLowerCase() === 'public' ? 'public' : 'testnet'}/tx/${entry.txHash}`} target="_blank" rel="noreferrer">View payment on Stellar Expert</a>
+                <p className="font-medium">{entry.amount} {entry.assetCode} · {t(`unmatchedPayments.reason.${entry.reason}`)}</p>
+                <p className="text-sm text-gray-600">{t('unmatchedPayments.payer')} {entry.payerPublicKey.slice(0, 8)}… · {t('unmatchedPayments.ledger')} {entry.ledger} · {t(`unmatchedPayments.status.${entry.status}`)}</p>
+                {entry.memo && <p className="text-sm text-gray-600">{t('unmatchedPayments.memo')}: {entry.memo}</p>}
+                <a className="text-sm text-cyan-700 underline" href={`https://stellar.expert/explorer/${process.env.NEXT_PUBLIC_STELLAR_NETWORK?.toLowerCase() === 'public' ? 'public' : 'testnet'}/tx/${entry.txHash}`} target="_blank" rel="noreferrer">{t('unmatchedPayments.explorer')}</a>
               </div>
               {entry.status === 'open' && <div className="grid min-w-64 gap-2">
-                {entry.reason === 'late' && entry.invoiceId && <button type="button" disabled={busyId === entry.id} onClick={() => void apply(entry)} className="btn btn-primary">Apply to invoice</button>}
-                <label className="text-sm">Refund transaction hash
-                  <input value={refundHashes[entry.id] ?? ''} onChange={(event) => setRefundHashes((current) => ({ ...current, [entry.id]: event.target.value }))} className="mt-1 w-full rounded border p-2" placeholder="64-character hash" />
+                {entry.reason === 'late' && entry.invoiceId && <button type="button" disabled={busyId === entry.id} onClick={() => void apply(entry)} className="btn btn-primary">{t('unmatchedPayments.apply')}</button>}
+                <label className="text-sm">{t('unmatchedPayments.refundHash')}
+                  <input value={refundHashes[entry.id] ?? ''} onChange={(event) => setRefundHashes((current) => ({ ...current, [entry.id]: event.target.value }))} className="mt-1 w-full rounded border p-2" placeholder={t('unmatchedPayments.hashPlaceholder')} />
                 </label>
-                <button type="button" disabled={busyId === entry.id || !refundHashes[entry.id]} onClick={() => void refund(entry)} className="btn btn-outline">Verify refund</button>
-                <label className="text-sm">Dismiss note
-                  <input value={notes[entry.id] ?? ''} onChange={(event) => setNotes((current) => ({ ...current, [entry.id]: event.target.value }))} className="mt-1 w-full rounded border p-2" placeholder="Why this entry is dismissed" />
+                <button type="button" disabled={busyId === entry.id || !refundHashes[entry.id]} onClick={() => void refund(entry)} className="btn btn-outline">{t('unmatchedPayments.verifyRefund')}</button>
+                <label className="text-sm">{t('unmatchedPayments.dismissNote')}
+                  <input value={notes[entry.id] ?? ''} onChange={(event) => setNotes((current) => ({ ...current, [entry.id]: event.target.value }))} className="mt-1 w-full rounded border p-2" placeholder={t('unmatchedPayments.dismissPlaceholder')} />
                 </label>
-                <button type="button" disabled={busyId === entry.id || !notes[entry.id]?.trim()} onClick={() => void dismiss(entry)} className="btn btn-outline">Dismiss</button>
+                <button type="button" disabled={busyId === entry.id || !notes[entry.id]?.trim()} onClick={() => void dismiss(entry)} className="btn btn-outline">{t('unmatchedPayments.dismiss')}</button>
               </div>}
             </div>
           </li>
         ))}
       </ul>
       <div className="mt-4 flex justify-between gap-3">
-        <button type="button" className="btn btn-outline" disabled={offset === 0 || busyId !== null} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button>
-        <button type="button" className="btn btn-outline" disabled={nextOffset === undefined || busyId !== null} onClick={() => setOffset(nextOffset!)}>Next</button>
+        <button type="button" className="btn btn-outline" disabled={offset === 0 || busyId !== null} onClick={() => setOffset(Math.max(0, offset - 50))}>{t('common.previous')}</button>
+        <button type="button" className="btn btn-outline" disabled={nextOffset === undefined || busyId !== null} onClick={() => setOffset(nextOffset!)}>{t('common.next')}</button>
       </div>
     </section>
   );
