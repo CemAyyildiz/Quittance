@@ -48,7 +48,7 @@ export interface InvoiceApi {
   getPaymentInfo(id: string): Promise<Api.GetPaymentInfoResponse>;
   getHistory(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceHistoryResponse>;
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
-  prepareAnchorProof(id: string, digest: string, sellerPublicKey: string): Promise<Api.PrepareAnchorResponse>;
+  prepareAnchorProof(id: string, digest: string, sellerPublicKey: string, scheme?: string): Promise<Api.PrepareAnchorResponse>;
   anchorProof(id: string, payload: WithSeller<Api.AnchorInvoiceBody>): Promise<Api.AnchorInvoiceResponse>;
   updateDescription(id: string, data: WithSeller<Api.UpdateInvoiceBody>): Promise<Api.UpdateInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;

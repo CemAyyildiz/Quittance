@@ -2061,6 +2061,10 @@
                   },
                   "digest": {
                     "type": "string"
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -2198,6 +2202,10 @@
                   "digest": {
                     "type": "string",
                     "description": "Hex SHA-256 digest from proof-digest."
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -4714,8 +4722,18 @@
           "invoiceId": {
             "type": "string"
           },
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
           "digest": {
             "type": "string"
+          },
+          "receiptDigest": {
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "$ref": "#/components/schemas/ReceiptFields"
           },
           "contractId": {
             "anyOf": [
@@ -4730,6 +4748,7 @@
         },
         "required": [
           "invoiceId",
+          "scheme",
           "digest",
           "contractId"
         ],
@@ -5254,12 +5273,20 @@
           "remainingAmount": {
             "type": "string"
           },
-          "proofDigest": {
-            "description": "Hex SHA-256 of proofCanonical; only set when the invoice is paid.",
+          "receiptDigest": {
+            "description": "Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment.",
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "description": "Inputs of receiptDigest, published so clients can recompute it.",
+            "$ref": "#/components/schemas/ReceiptFields"
+          },
+          "deprecatedLegacyProofDigest": {
+            "description": "Deprecated legacy string digest, kept one release; not what anchoring writes.",
             "type": "string"
           },
-          "proofCanonical": {
-            "description": "Canonical proof string; only set when the invoice is paid.",
+          "deprecatedLegacyProofCanonical": {
+            "description": "Canonical string of deprecatedLegacyProofDigest.",
             "type": "string"
           }
         },
@@ -5960,6 +5987,98 @@
           "status",
           "timestamp",
           "checks"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptDigest": {
+        "type": "object",
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
+          "hex": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme",
+          "hex"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptFields": {
+        "type": "object",
+        "properties": {
+          "networkPassphrase": {
+            "type": "string"
+          },
+          "paymentTxHash": {
+            "type": "string"
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sellerPublicKey": {
+            "type": "string"
+          },
+          "sellerIsBaseAccountForMuxedAddress": {
+            "type": "boolean"
+          },
+          "payerPublicKey": {
+            "type": "string"
+          },
+          "amountStroops": {
+            "type": "string"
+          },
+          "assetCode": {
+            "type": "string"
+          },
+          "assetIssuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoiceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "networkPassphrase",
+          "paymentTxHash",
+          "ledger",
+          "sellerPublicKey",
+          "sellerIsBaseAccountForMuxedAddress",
+          "payerPublicKey",
+          "amountStroops",
+          "assetCode",
+          "assetIssuer",
+          "memo",
+          "invoiceId"
         ],
         "additionalProperties": false
       },

@@ -246,6 +246,8 @@ describe('toInvoiceDTO', () => {
     ]);
     expect(result).not.toHaveProperty('proofDigest');
     expect(result).not.toHaveProperty('proofCanonical');
+    expect(result).not.toHaveProperty('receiptDigest');
+    expect(result).not.toHaveProperty('receiptFields');
   });
 
   it('omits private contact emails from the public invoice view', () => {
@@ -278,14 +280,24 @@ describe('toInvoiceDTO', () => {
       status: 'PAID',
       paymentTxHash: 'a'.repeat(64),
       payerPublicKey: 'GPAYER',
+      ledger: 4242,
     });
     const testnet = toInvoiceDTO(invoice, { network: 'TESTNET' });
     const publicNetwork = toInvoiceDTO(invoice, { network: 'PUBLIC' });
 
     expect(testnet.network).toBe('TESTNET');
     expect(publicNetwork.network).toBe('PUBLIC');
-    expect(testnet.proofCanonical?.split('\n')[0]).toBe(testnet.network);
-    expect(publicNetwork.proofCanonical?.split('\n')[0]).toBe(publicNetwork.network);
+    expect(testnet.deprecatedLegacyProofCanonical?.split('\n')[0]).toBe(testnet.network);
+    expect(publicNetwork.deprecatedLegacyProofCanonical?.split('\n')[0]).toBe(publicNetwork.network);
+    // The unified digest binds the full passphrase, so it differs per network.
+    expect(testnet.receiptDigest?.scheme).toBe('quittance-receipt-v1');
+    expect(testnet.receiptFields?.networkPassphrase).toBe(
+      'Test SDF Network ; September 2015',
+    );
+    expect(publicNetwork.receiptFields?.networkPassphrase).toBe(
+      'Public Global Stellar Network ; September 2015',
+    );
+    expect(testnet.receiptDigest?.hex).not.toBe(publicNetwork.receiptDigest?.hex);
   });
 
   it('normalizes supported invoice number fields', () => {

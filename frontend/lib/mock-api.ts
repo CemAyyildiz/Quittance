@@ -201,7 +201,7 @@ export const mockInvoiceApi: MockInvoiceApi = {
 
   getProofDigest: async (_id: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true as const, data: { invoiceId: _id, digest: '', contractId: null } };
+    return { success: true as const, data: { invoiceId: _id, scheme: 'quittance-receipt-v1' as const, digest: '', contractId: null } };
   },
 
   // Proof PDFs are rendered by the API server; the mock cannot produce one.
@@ -223,7 +223,7 @@ export const mockInvoiceApi: MockInvoiceApi = {
 
   prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true as const, data: { invoiceId: id, digest, contractId: null } };
+    return { success: true as const, data: { invoiceId: id, scheme: 'quittance-receipt-v1' as const, digest, contractId: null } };
   },
 
   anchorProof: async (id, _payload) => {
