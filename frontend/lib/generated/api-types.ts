@@ -740,6 +740,35 @@ export interface GetInvoiceOperation {
   };
 }
 
+export type UpdateInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type UpdateInvoiceBody = {
+  description: string;
+};
+/** PATCH /api/invoices/{id}: Edit the description of a pending invoice (owner only) */
+export type UpdateInvoiceResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface UpdateInvoiceOperation {
+  method: "patch";
+  path: "/api/invoices/{id}";
+  params: UpdateInvoiceParams;
+  body: UpdateInvoiceBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type AnchorInvoiceParams = {
   /** Invoice id. */
   id: string;
@@ -1359,6 +1388,7 @@ export interface Operations {
   lookupInvoices: LookupInvoicesOperation;
   getInvoiceStats: GetInvoiceStatsOperation;
   getInvoice: GetInvoiceOperation;
+  updateInvoice: UpdateInvoiceOperation;
   anchorInvoice: AnchorInvoiceOperation;
   prepareAnchor: PrepareAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;

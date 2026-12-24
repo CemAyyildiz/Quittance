@@ -50,6 +50,7 @@ export interface InvoiceApi {
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
   prepareAnchorProof(id: string, digest: string, sellerPublicKey: string): Promise<Api.PrepareAnchorResponse>;
   anchorProof(id: string, payload: WithSeller<Api.AnchorInvoiceBody>): Promise<Api.AnchorInvoiceResponse>;
+  updateDescription(id: string, data: WithSeller<Api.UpdateInvoiceBody>): Promise<Api.UpdateInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;
   duplicate(id: string, data: WithSeller<Api.DuplicateInvoiceBody>): Promise<Api.DuplicateInvoiceResponse>;
   markUncollectible(id: string, sellerPublicKey: string): Promise<Api.MarkUncollectibleResponse>;

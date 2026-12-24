@@ -1231,6 +1231,31 @@ registerRoute(app, defs.invoices.duplicateInvoice, sellerOnly, ownedInvoice, asy
   }
 });
 
+// Edit a pending invoice description (owner only). The seller comes from
+// the session; a sellerPublicKey in the body is ignored.
+registerRoute(app, defs.invoices.updateInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
+  try {
+    await runExpirySweep(invoiceService);
+
+    const { id } = req.params;
+    const { description } = req.body ?? {};
+    const invoice = await invoiceService.updateDescription(id, req.sellerAccount!, description);
+
+    res.json({
+      success: true,
+      data: toInvoiceDTO(invoice, { includePrivateContacts: true }),
+    });
+  } catch (error: any) {
+    logger.error('Update invoice error', { err: error });
+    const status = typeof error.status === 'number' ? error.status : 400;
+    res.status(status).json({
+      success: false,
+      code: error.code,
+      error: error.message || 'Failed to update invoice',
+    });
+  }
+});
+
 // Cancel invoice
 registerRoute(app, defs.invoices.cancelInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
