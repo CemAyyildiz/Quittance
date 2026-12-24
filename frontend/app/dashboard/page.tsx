@@ -13,6 +13,7 @@ import TransactionHistory from '@/components/TransactionHistory';
 import { useWalletStore } from '@/lib/store';
 import { useSellerSession } from '@/lib/seller-session';
 import SellerSignIn from '@/components/SellerSignIn';
+import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import NetworkBadge from '@/components/NetworkBadge';
 import Link from 'next/link';
 import {
@@ -444,6 +445,8 @@ export default function DashboardPage() {
             </button>
           </div>
         )}
+
+        <UnmatchedPaymentsPanel />
 
         {connected && publicKey && viewMode === 'transactions' && (
           <div className="space-y-6">

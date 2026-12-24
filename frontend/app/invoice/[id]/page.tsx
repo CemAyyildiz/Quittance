@@ -21,6 +21,7 @@ import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
 import SellerSignIn from '@/components/SellerSignIn';
+import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import { useSellerSession } from '@/lib/seller-session';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
@@ -729,6 +730,7 @@ export default function InvoiceDetailPage() {
               )}
             </div>
           </div>
+          {isSeller && <UnmatchedPaymentsPanel invoiceId={invoice.id} />}
         </main>
       </div>
     </div>

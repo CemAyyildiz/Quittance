@@ -119,6 +119,9 @@ export function apiAbsoluteUrl(path: string): string {
 }
 
 const realInvoiceApi: InvoiceApi = {
+  getUnmatchedPayments: (limit = 50, offset = 0, invoiceId) => data(sellerApi.get('/unmatched-payments', { params: { limit, offset, invoiceId } })),
+  resolveUnmatchedPayment: (id, body) => data(sellerApi.post(`/unmatched-payments/${encodeURIComponent(id)}/resolve`, body)),
+  applyUnmatchedPayment: (id) => data(sellerApi.post(`/unmatched-payments/${encodeURIComponent(id)}/apply`)),
   create: (body, options) =>
     // A key per submit attempt lets the backend return the original invoice
     // if the same submit reaches it twice.
