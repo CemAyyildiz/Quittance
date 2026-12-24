@@ -4,7 +4,13 @@ import { t } from '@/lib/i18n/format';
 
 import { useEffect, useRef, useState } from 'react';
 import { invoiceApi } from '@/lib/api';
-import { loadSellerSettings, saveSellerSettings, sellerAssetId, type SellerProfile } from '@/lib/sellerSettings';
+import {
+  loadSellerSettings,
+  saveSellerSettings,
+  sellerAssetId,
+  type SellerAsset,
+  type SellerProfile,
+} from '@/lib/sellerSettings';
 import { useSellerSession } from '@/lib/seller-session';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
@@ -215,7 +221,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     };
   }, [userWallet, configuredNetwork, sellerSessionToken]);
 
-  const assetOptions = sellerSettings
+  const assetOptions: SellerAsset[] = sellerSettings
     ? (sellerSettings.acceptedAssets.length
       ? sellerSettings.acceptedAssets
       : [...new Map([sellerSettings.defaultAsset, ...presetAssets].map((asset) => [sellerAssetId(asset), asset])).values()])
