@@ -243,6 +243,83 @@ class InvoiceMemoryService {
     return invoice;
   }
 
+  async recordClaimable(
+    invoiceId: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.recordClaimable(
+      invoiceId,
+      paymentTxHash,
+      balanceId,
+      payerPublicKey,
+      ledger,
+      reclaimAt,
+      createdAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Invoice is not waiting for a claimable payment'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
+  async markClaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimed(
+      invoiceId,
+      balanceId,
+      claimTxHash,
+      ledger,
+      claimedAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
+  async markClaimableReclaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    reclaimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimableReclaimed(
+      invoiceId,
+      balanceId,
+      claimTxHash,
+      reclaimedAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
   async markAsRefunded(invoiceId: string, refundTxHash: string, ledger?: number, refundedAt?: Date): Promise<any> {
     const storage = await getStorage();
     const invoice = await storage.getInvoiceById(invoiceId);

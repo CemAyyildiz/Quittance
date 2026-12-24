@@ -591,6 +591,12 @@ export default function PaymentPage() {
                       <span className="text-red-700 font-semibold">{t('ui.expired.a689a9')}</span>
                     </>
                   )}
+                  {invoice.status === 'CLAIMABLE' && (
+                    <>
+                      <div className="w-2 h-2 bg-sky-500 rounded-full"></div>
+                      <span className="text-sky-700 font-semibold">{t('claimable.waiting')}</span>
+                    </>
+                  )}
                   {invoice.status === 'CANCELLED' && (
                     <>
                       <div className="w-2 h-2 bg-gray-500 rounded-full"></div>
@@ -599,6 +605,16 @@ export default function PaymentPage() {
                   )}
                 </div>
               </div>
+
+              {invoice.status === 'CLAIMABLE' && (
+                <div className="bg-sky-50 border border-sky-200 rounded-lg p-4" role="status">
+                  <p className="text-sm font-semibold text-sky-900 mb-1">{t('claimable.waiting')}</p>
+                  <p className="text-sm text-sky-800">
+                    The payer funded a claimable balance. The seller claims it from their dashboard;
+                    if they do not, the payer can reclaim it 30 days after the invoice expires.
+                  </p>
+                </div>
+              )}
 
               {invoice.status === 'PENDING' &&
                 userWallet &&
@@ -999,6 +1015,7 @@ export default function PaymentPage() {
                 </>
                 )}
 
+                {invoice.status !== 'CLAIMABLE' && (
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">{t('ui.pay.with.wallet.389531')}</h3>
 
@@ -1037,6 +1054,7 @@ export default function PaymentPage() {
                     <p className="text-xs text-gray-500">{t('ui.secure.payment.on.stellar.blockchain.79f9ea')}</p>
                   </div>
                 </div>
+                )}
               </>
             )}
           </div>

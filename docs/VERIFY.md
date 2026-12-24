@@ -58,6 +58,41 @@ An invoice is expired once `expiresAt` is strictly in the past, matching the sto
 
 An `expiresAt` value that cannot be parsed is not treated as expired.
 
+## Claimable-balance payments
+
+When the seller cannot receive the asset yet (no trustline, or an unfunded account), the payer can create a claimable balance instead. `POST /api/invoices/:id/claimable/verify` takes the transaction hash of the creation, the claim or the reclaim.
+
+### Accepted claimant structure
+
+A creation settles the invoice only when all of these hold:
+
+- The transaction is successful and holds exactly one `create_claimable_balance` operation.
+- The payer is the operation source (or the transaction source) and is not the seller.
+- The asset is the invoice asset: `native` for XLM, else `CODE:ISSUER` with the invoice issuer.
+- The amount equals the full remaining amount of the invoice.
+- The transaction memo is a text memo equal to the invoice memo, and the ledger close time is within the invoice expiry.
+- There are exactly two claimants:
+  - the seller, with an `unconditional` predicate;
+  - the payer, with a `not { abs_before_epoch }` predicate whose time is the invoice `expiresAt` plus a 30-day grace period.
+
+A payer claimant with an unconditional predicate is rejected: the payer could take the funds back at once. A third claimant is rejected. The backend derives the balance id from the transaction and stores it in `claimableBalanceId`; the invoice moves to `CLAIMABLE` and `receipts` (proofs) are not offered yet.
+
+### Claim and reclaim
+
+- **Seller claim.** A `claim_claimable_balance` operation for the stored balance id, sourced by the seller, moves the invoice to `PAID` and records `claimTxHash`. It needs the seller session, because only the seller may report their own invoice as paid.
+- **Payer reclaim.** The same operation sourced by the payer is accepted only at or after `claimableReclaimAt` (invoice expiry plus the 30-day grace). The invoice then moves to `EXPIRED` with `claimableReclaimedAt` set.
+- Any other source, or a balance id that belongs to another invoice, is rejected.
+
+| Condition | Result |
+|---|---|
+| Invoice is not `PENDING` for a creation | `CLAIMABLE_MISMATCH` (400) |
+| Payer predicate is unconditional or has the wrong time | `CLAIMABLE_MISMATCH` (400) |
+| Third claimant, wrong asset, wrong amount or wrong memo | `CLAIMABLE_MISMATCH` (400) |
+| Claim before the grace period ends | `CLAIMABLE_NOT_RECLAIMABLE` (400) |
+| Claim from an account that is not a claimant | `CLAIMABLE_SOURCE_MISMATCH` (400) |
+| Seller claim without a seller session | `SELLER_SESSION_REQUIRED` (401) |
+| Reclaim for an invoice with no waiting balance | `CLAIMABLE_NOT_PENDING` (409) |
+
 ## Error cases
 
 | Condition | Result |

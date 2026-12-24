@@ -2080,6 +2080,168 @@
         }
       }
     },
+    "/api/invoices/{id}/claimable/verify": {
+      "post": {
+        "operationId": "verifyClaimable",
+        "summary": "Verify a claimable-balance payment, seller claim, or payer reclaim",
+        "description": "Public creation and payer reclaim verification for a claimable-balance payment. Seller claims require the owning seller session. A payer reclaim is accepted only after the invoice expiry plus the 30-day grace period.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "description": "Optional Bearer seller session token. Required when the seller claims the balance.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "txHash": {
+                    "type": "string",
+                    "description": "64-character hex transaction hash.",
+                    "example": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889"
+                  }
+                },
+                "required": [
+                  "txHash"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claimable state recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not the owning seller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invoices/{id}/duplicate": {
       "post": {
         "operationId": "duplicateInvoice",
@@ -4499,6 +4661,20 @@
           "paymentTxHash": {
             "type": "string"
           },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "payerPublicKey": {
             "type": "string"
           },
@@ -4652,6 +4828,7 @@
             "enum": [
               "PENDING",
               "PAID",
+              "CLAIMABLE",
               "REFUNDED",
               "EXPIRED",
               "CANCELLED",
@@ -4661,6 +4838,18 @@
           "paymentTxHash": {
             "type": "string",
             "minLength": 1
+          },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string"
+          },
+          "claimableReclaimedAt": {
+            "type": "string"
           },
           "payerPublicKey": {
             "type": "string"
@@ -4811,6 +5000,20 @@
           },
           "paymentTxHash": {
             "type": "string"
+          },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "payerPublicKey": {
             "type": "string"
@@ -4969,6 +5172,7 @@
         "enum": [
           "PENDING",
           "PAID",
+          "CLAIMABLE",
           "REFUNDED",
           "EXPIRED",
           "CANCELLED",
@@ -5348,6 +5552,7 @@
               "CREATED",
               "PARTIALLY_PAID",
               "PAID",
+              "CLAIMABLE",
               "EXTENDED",
               "VOIDED",
               "REFUNDED",

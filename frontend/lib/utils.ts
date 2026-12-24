@@ -101,6 +101,8 @@ export function getStatusColor(status: string): string {
       return 'text-blue-600 bg-blue-50';
     case 'pending':
       return 'text-yellow-600 bg-yellow-50';
+    case 'claimable':
+      return 'text-sky-600 bg-sky-50';
     case 'expired':
       return 'text-red-600 bg-red-50';
     case 'cancelled':

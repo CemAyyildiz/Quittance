@@ -68,6 +68,8 @@ export interface InvoiceApi {
     txHash: string,
     payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail'>,
   ): Promise<Api.VerifyPaymentResponse>;
+  /** Record a claimable-balance creation, seller claim or payer reclaim (#1244). */
+  verifyClaimable(id: string, txHash: string): Promise<Api.VerifyClaimableResponse>;
   lookupInvoices(sellerPublicKey: string, txHashes: string[]): Promise<Api.LookupInvoicesResponse>;
   getStats(sellerPublicKey?: string): Promise<Api.GetInvoiceStatsResponse>;
 }

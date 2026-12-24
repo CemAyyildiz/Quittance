@@ -65,6 +65,10 @@ import {
   paymentAssetMatchesInvoice,
   remainingInvoiceAmount,
 } from './utils/verify-invoice-payment';
+import {
+  type ClaimableInvoice,
+  verifyClaimableCreation,
+} from './utils/claimable-settlement';
 import { MAX_PAGE_LIMIT, parsePaginationQuery } from './utils/parse-pagination';
 import {
   AnchorError,
@@ -454,6 +458,10 @@ registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res:
       createdAt: new Date(row.createdAt),
       paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
       refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
+      claimableReclaimAt: row.claimableReclaimAt ? new Date(row.claimableReclaimAt) : undefined,
+      claimableReclaimedAt: row.claimableReclaimedAt
+        ? new Date(row.claimableReclaimedAt)
+        : undefined,
       expiresAt,
       originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
       expiryExtended: row.expiryExtended ?? false,
@@ -1849,6 +1857,125 @@ registerRoute(app, defs.invoices.refundInvoice, sellerOnly, ownedInvoice, async 
       success: false,
       code: error.code ?? 'REFUND_VERIFY_FAILED',
       error: error.message || 'Failed to verify refund',
+    });
+  }
+});
+
+// Claimable-balance payments (issue #1244). One endpoint covers the three
+// on-chain steps: the payer creates the balance (public), the seller claims it
+// (seller session, since only the seller may move the invoice to PAID), and
+// the payer reclaims it after the grace period.
+registerRoute(app, defs.invoices.verifyClaimable, sellerIfPresent, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { txHash } = req.body ?? {};
+    const invoice = await invoiceService.getInvoiceById(id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+    }
+
+    // Retrying the same transaction returns the current state instead of a
+    // generic hash-reuse error.
+    const hashOwner = await invoiceService.getInvoiceByTxHash(txHash);
+    if (hashOwner && hashOwner.id !== invoice.id) {
+      return res.status(400).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Transaction hash has already been used' });
+    }
+    if (hashOwner && hashOwner.id === invoice.id && invoice.status !== 'PENDING') {
+      return res.json({ success: true, data: toInvoiceDTO(invoice), message: 'Claimable state already recorded' });
+    }
+
+    let txDetails: { transaction: any; operations: any[] };
+    try {
+      txDetails = await stellarService.getTransaction(txHash);
+    } catch (error: any) {
+      const status = error?.response?.status ?? error?.status;
+      if (status === 404 || error?.code === 'TX_NOT_FOUND') {
+        return res.status(404).json({ success: false, code: 'TX_NOT_FOUND', error: 'Transaction not found on Stellar' });
+      }
+      throw error;
+    }
+    const { transaction, operations } = txDetails;
+    if (transaction?.successful !== true) {
+      return res.status(400).json({ success: false, code: 'TX_FAILED', error: 'Transaction failed on Stellar' });
+    }
+
+    const creationOp = operations.find((op) => op.type === 'create_claimable_balance');
+    const claimOp = operations.find((op) => op.type === 'claim_claimable_balance');
+
+    if (creationOp) {
+      const result = verifyClaimableCreation(invoice as unknown as ClaimableInvoice, transaction, operations);
+      if (!result.ok) {
+        return res.status(400).json({ success: false, code: 'CLAIMABLE_MISMATCH', error: result.error });
+      }
+      const updated = await invoiceService.recordClaimable(
+        invoice.id,
+        txHash,
+        result.balanceId,
+        result.payerPublicKey,
+        result.ledger,
+        result.reclaimAt,
+        result.createdAt,
+      );
+      return res.json({
+        success: true,
+        data: toInvoiceDTO(updated),
+        message: 'Claimable balance recorded, funds are waiting for the seller',
+      });
+    }
+
+    if (!claimOp) {
+      return res.status(400).json({ success: false, code: 'NO_CLAIMABLE_OPERATION', error: 'Transaction has no claimable-balance operation' });
+    }
+
+    if (invoice.status !== 'CLAIMABLE' || !invoice.claimableBalanceId) {
+      return res.status(409).json({ success: false, code: 'CLAIMABLE_NOT_PENDING', error: 'Invoice has no claimable balance waiting' });
+    }
+    if (String(claimOp.balance_id ?? '').toLowerCase() !== invoice.claimableBalanceId.toLowerCase()) {
+      return res.status(400).json({ success: false, code: 'CLAIMABLE_MISMATCH', error: 'Claimed balance does not belong to this invoice' });
+    }
+
+    const claimant = claimOp.source_account ?? transaction.source_account;
+    const claimedAt = transaction.created_at ? new Date(transaction.created_at) : new Date();
+    const ledger = Number(transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger);
+    if (!Number.isSafeInteger(ledger) || ledger <= 0) {
+      return res.status(400).json({ success: false, code: 'MISSING_LEDGER_SEQUENCE', error: 'Transaction is missing a ledger sequence' });
+    }
+
+    if (claimant === invoice.sellerPublicKey) {
+      if (!req.sellerAccount) {
+        return res.status(401).json({ success: false, code: 'SELLER_SESSION_REQUIRED', error: 'Sign in as the seller to record this claim' });
+      }
+      if (req.sellerAccount !== invoice.sellerPublicKey) {
+        return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Only the seller can claim this balance' });
+      }
+      const updated = await invoiceService.markClaimed(invoice.id, invoice.claimableBalanceId, txHash, ledger, claimedAt);
+      return res.json({ success: true, data: toInvoiceDTO(updated), message: 'Claimable balance claimed' });
+    }
+
+    if (invoice.payerPublicKey && claimant === invoice.payerPublicKey) {
+      if (!invoice.claimableReclaimAt || claimedAt < invoice.claimableReclaimAt) {
+        return res.status(400).json({ success: false, code: 'CLAIMABLE_NOT_RECLAIMABLE', error: 'The payer cannot reclaim the balance before the grace period ends' });
+      }
+      const updated = await invoiceService.markClaimableReclaimed(
+        invoice.id,
+        invoice.claimableBalanceId,
+        txHash,
+        claimedAt,
+      );
+      return res.json({ success: true, data: toInvoiceDTO(updated), message: 'Payer reclaimed the claimable balance' });
+    }
+
+    return res.status(400).json({ success: false, code: 'CLAIMABLE_SOURCE_MISMATCH', error: 'Claim must come from the seller or the payer' });
+  } catch (error: any) {
+    logger.error('Claimable verification error', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
+    return res.status(typeof error.status === 'number' ? error.status : 500).json({
+      success: false,
+      code: error.code ?? 'CLAIMABLE_VERIFY_FAILED',
+      error: error.message || 'Failed to verify the claimable balance',
     });
   }
 });
