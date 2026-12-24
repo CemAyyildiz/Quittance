@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'http';
 
@@ -36,10 +37,10 @@ function seedInvoice(status: 'PENDING' | 'PAID' = 'PENDING') {
   return invoice;
 }
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -81,11 +82,11 @@ describe('MVP invoice voiding', () => {
     const { status, body } = await call(
       'POST',
       `/api/invoices/${invoice.id}/cancel`,
-      { sellerPublicKey: OTHER_SELLER }
+      {}, OTHER_SELLER
     );
 
-    expect(status).toBe(403);
-    expect(body.code).toBe('NOT_OWNER');
+    expect(status).toBe(404);
+    expect(body.code).toBe('INVOICE_NOT_FOUND');
     expect(memoryStorage.getInvoiceById(invoice.id)?.status).toBe('PENDING');
   });
 
@@ -126,10 +127,10 @@ describe('MVP invoice voiding', () => {
     const { status, body } = await call(
       'POST',
       `/api/invoices/${invoice.id}/cancel`,
-      {}
+      {}, null
     );
 
-    expect(status).toBe(400);
-    expect(body.code).toBe('SELLER_REQUIRED');
+    expect(status).toBe(401);
+    expect(body.code).toBe('SESSION_REQUIRED');
   });
 });

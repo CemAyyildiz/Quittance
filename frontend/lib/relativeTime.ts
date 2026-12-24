@@ -1,3 +1,4 @@
+import { formatMessage, type Locale } from './i18n/format';
 /**
  * relativeTime.ts
  *
@@ -37,8 +38,11 @@ const YEAR = 365 * DAY;
  * @example plural(1, 'minute') → "1 minute ago"
  * @example plural(5, 'minute') → "5 minutes ago"
  */
-function plural(value: number, unit: string): string {
-  return `${value} ${unit}${value === 1 ? '' : 's'} ago`;
+function plural(value: number, unit: Intl.RelativeTimeFormatUnit, locale: string): string {
+  if (locale === 'en') {
+    return `${value} ${unit}${value === 1 ? '' : 's'} ago`;
+  }
+  return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-value, unit);
 }
 
 /**
@@ -55,7 +59,7 @@ function plural(value: number, unit: string): string {
  * relativeTime(Date.now() - 5 * 60_000);     // "5 minutes ago"
  * relativeTime(Date.now() - 25 * 3_600_000); // "yesterday"
  */
-export function relativeTime(timestamp: Timestamp, now: Timestamp = new Date()): string {
+export function relativeTime(timestamp: Timestamp, now: Timestamp = new Date(), locale: string = 'en'): string {
   const tMs =
     timestamp instanceof Date ? timestamp.getTime() : new Date(timestamp).getTime();
   const nMs =
@@ -67,49 +71,49 @@ export function relativeTime(timestamp: Timestamp, now: Timestamp = new Date()):
 
   // < 45 s
   if (diffSec < 45) {
-    return 'just now';
+    return formatMessage('time.justNow', {}, (locale === 'ar' ? 'ar-XB' : locale === 'en-XA' ? 'en-XA' : 'en') as Locale);
   }
 
   // 45 s – 89 s  →  "1 minute ago"
   if (diffSec < 90) {
-    return '1 minute ago';
+    return plural(1, 'minute', locale);
   }
 
   // 90 s – 44 m 29 s  →  "N minutes ago"
   if (diffSec < 45 * MINUTE) {
-    return plural(Math.round(diffSec / MINUTE), 'minute');
+    return plural(Math.round(diffSec / MINUTE), 'minute', locale);
   }
 
   // 44 m 30 s – 89 m 29 s  →  "1 hour ago"
   if (diffSec < 90 * MINUTE) {
-    return '1 hour ago';
+    return plural(1, 'hour', locale);
   }
 
   // 89 m 30 s – 21 h 29 m  →  "N hours ago"
   if (diffSec < 21.5 * HOUR) {
-    return plural(Math.round(diffSec / HOUR), 'hour');
+    return plural(Math.round(diffSec / HOUR), 'hour', locale);
   }
 
   // 21 h 30 m – 35 h 29 m  →  "yesterday"
   if (diffSec < 35.5 * HOUR) {
-    return 'yesterday';
+    return locale === 'en' ? 'yesterday' : plural(1, 'day', locale);
   }
 
   // 35 h 30 m – 6 d 11 h  →  "N days ago"
   if (diffSec < 6 * DAY + 12 * HOUR) {
-    return plural(Math.round(diffSec / DAY), 'day');
+    return plural(Math.round(diffSec / DAY), 'day', locale);
   }
 
   // 6 d 12 h – 27 d 23 h  →  "N weeks ago"
   if (diffSec < 4 * WEEK) {
-    return plural(Math.round(diffSec / WEEK), 'week');
+    return plural(Math.round(diffSec / WEEK), 'week', locale);
   }
 
   // 28 d – ~10.9 months  →  "N months ago"
   if (diffSec < 11 * MONTH) {
-    return plural(Math.max(1, Math.round(diffSec / MONTH)), 'month');
+    return plural(Math.max(1, Math.round(diffSec / MONTH)), 'month', locale);
   }
 
   // 11 months +  →  "N years ago"
-  return plural(Math.max(1, Math.round(diffSec / YEAR)), 'year');
+  return plural(Math.max(1, Math.round(diffSec / YEAR)), 'year', locale);
 }

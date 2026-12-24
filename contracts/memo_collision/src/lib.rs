@@ -314,10 +314,7 @@ mod tests {
 
     #[test]
     fn default_is_equivalent_to_new() {
-        assert_eq!(
-            MemoCollisionGuard::default(),
-            MemoCollisionGuard::new()
-        );
+        assert_eq!(MemoCollisionGuard::default(), MemoCollisionGuard::new());
     }
 
     #[test]
@@ -359,12 +356,14 @@ mod tests {
     }
 
     #[test]
-    fn distinct_memos_produce_distinct_hashes() {
+    fn distinct_memos_are_tracked_independently() {
         let mut guard = MemoCollisionGuard::new();
         assert!(guard.note("memo-a"));
         assert!(guard.note("memo-b"));
         assert!(guard.has_seen("memo-a"));
         assert!(guard.has_seen("memo-b"));
-        assert_ne!(guard.has_seen("memo-a"), guard.has_seen("memo-b"));
+        assert_eq!(guard.len(), 2);
+        assert!(!guard.note("memo-a"));
+        assert!(!guard.note("memo-b"));
     }
 }

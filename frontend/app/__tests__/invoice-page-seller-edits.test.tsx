@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import InvoiceDetailPage from '../invoice/[id]/page';
 import { invoiceApi } from '@/lib/api';
@@ -17,6 +17,8 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
   invoiceApi: {
     getById: vi.fn(),
     getPaymentInfo: vi.fn(),
@@ -26,8 +28,24 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
-vi.mock('@/lib/export', () => ({ openInvoicePDF: vi.fn() }));
+// The connected wallet counts as signed in (the session flow has its own tests).
+vi.mock('@/lib/seller-session', () => ({
+  useSellerSession: (account: string | null | undefined) => ({
+    session: account ? { account, token: 'test-token', expiresAt: 0 } : null,
+    signedIn: Boolean(account),
+    signingIn: false,
+    signInFailed: false,
+    signIn: vi.fn(),
+  }),
+}));
+
+vi.mock('@/lib/export', () => ({
+  openInvoicePDF: vi.fn(),
+  createPayerProofLink: vi.fn(),
+  proofDownloadErrorMessage: () => '',
+}));
 vi.mock('@/lib/anchor', () => ({ submitAnchorTransaction: vi.fn() }));
+vi.mock('@/components/SellerSignIn', () => ({ default: () => null }));
 vi.mock('@/components/WalletConnect', () => ({
   default: ({ onConnect }: { onConnect?: (publicKey: string) => void }) => (
     <div>
@@ -65,31 +83,27 @@ const pendingInvoice = {
   expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
 };
 
-function mockInvoice() {
+beforeEach(() => {
+  vi.clearAllMocks();
   vi.mocked(invoiceApi.getById).mockResolvedValue({ data: pendingInvoice } as never);
   vi.mocked(invoiceApi.getPaymentInfo).mockResolvedValue({
     data: { paymentUrl: 'https://app.quittance.test/pay/inv_1' },
   } as never);
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  mockInvoice();
 });
 
 describe('InvoiceDetailPage seller-only edits', () => {
-  it('hides edit, void, and uncollectible until the seller wallet connects', async () => {
+  it('hides edit, void and uncollectible until the seller wallet connects', async () => {
     render(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
 
     expect(screen.queryByRole('button', { name: 'Void Invoice' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Mark uncollectible' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark invoice uncollectible' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save description' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'connect-other' }));
     await screen.findByRole('button', { name: 'disconnect' });
     expect(screen.queryByRole('button', { name: 'Void Invoice' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Mark uncollectible' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark invoice uncollectible' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save description' })).not.toBeInTheDocument();
   });
 
@@ -103,7 +117,6 @@ describe('InvoiceDetailPage seller-only edits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'connect-seller' }));
 
     expect(await screen.findByRole('button', { name: 'Void Invoice' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mark uncollectible' })).toBeInTheDocument();
     const field = await screen.findByLabelText('Description');
     fireEvent.change(field, { target: { value: 'Updated copy' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
@@ -116,7 +129,29 @@ describe('InvoiceDetailPage seller-only edits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'disconnect' }));
     expect(await screen.findByRole('button', { name: 'connect-seller' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Void Invoice' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Mark uncollectible' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark invoice uncollectible' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save description' })).not.toBeInTheDocument();
+  });
+
+  it('asks for confirmation before marking the invoice uncollectible', async () => {
+    vi.mocked(invoiceApi.markUncollectible).mockResolvedValue({
+      data: { ...pendingInvoice, status: 'UNCOLLECTIBLE' },
+    } as never);
+
+    render(<InvoiceDetailPage />);
+    await screen.findByText('Website redesign');
+    fireEvent.click(screen.getByRole('button', { name: 'connect-seller' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark invoice uncollectible' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(invoiceApi.markUncollectible).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(invoiceApi.markUncollectible).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark invoice uncollectible' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(invoiceApi.markUncollectible).toHaveBeenCalledWith('inv_1', SELLER));
   });
 });

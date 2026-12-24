@@ -1,22 +1,20 @@
-[workspace]
-
 [package]
 name = "payment-split-calculator"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 rust-version = "1.74"
 description = "Standalone Soroban contract that splits a payment amount across recipients by basis-point shares."
-license = "MIT"
+license.workspace = true
 readme = "README.md"
-publish = false
+publish.workspace = true
 
 [lib]
 name = "payment_split_calculator"
 path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [dependencies]
-soroban-sdk = "25.0.0"
+soroban-sdk = { workspace = true }
 
 [dev-dependencies]
-soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+soroban-sdk = { workspace = true, features = ["testutils"] }

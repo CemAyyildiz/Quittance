@@ -83,7 +83,7 @@ mod test {
     #[test]
     fn name_returns_quittance() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, MetaInfo);
+        let contract_id = env.register(MetaInfo, ());
         let client = MetaInfoClient::new(&env, &contract_id);
 
         assert_eq!(client.name(), String::from_str(&env, PROJECT_NAME));
@@ -92,7 +92,7 @@ mod test {
     #[test]
     fn version_returns_current_constant() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, MetaInfo);
+        let contract_id = env.register(MetaInfo, ());
         let client = MetaInfoClient::new(&env, &contract_id);
 
         assert_eq!(client.version(), String::from_str(&env, CONTRACT_VERSION));
@@ -101,20 +101,14 @@ mod test {
     #[test]
     fn name_and_version_are_distinct_strings() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, MetaInfo);
+        let contract_id = env.register(MetaInfo, ());
         let client = MetaInfoClient::new(&env, &contract_id);
 
         let n = client.name();
         let v = client.version();
 
         assert_ne!(n, v, "name and version must be different strings");
-        assert!(
-            !n.is_empty(),
-            "name must not be empty"
-        );
-        assert!(
-            !v.is_empty(),
-            "version must not be empty"
-        );
+        assert!(!n.is_empty(), "name must not be empty");
+        assert!(!v.is_empty(), "version must not be empty");
     }
 }

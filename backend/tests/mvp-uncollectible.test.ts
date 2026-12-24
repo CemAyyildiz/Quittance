@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { Server } from 'http';
 
@@ -10,10 +11,10 @@ const { default: memoryStorage } = await import('../src/storage/memory-storage')
 let server: Server;
 let baseUrl: string;
 
-async function call(path: string, body: unknown) {
+async function call(path: string, body: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() as any };
@@ -53,7 +54,7 @@ describe('MVP uncollectible invoices', () => {
 
   it('returns 404 to another wallet without changing the invoice', async () => {
     const invoice = seed();
-    const result = await call(`/api/invoices/${invoice.id}/uncollectible`, { sellerPublicKey: OTHER });
+    const result = await call(`/api/invoices/${invoice.id}/uncollectible`, {}, OTHER);
 
     expect(result.status).toBe(404);
     expect(memoryStorage.getInvoiceById(invoice.id)?.status).toBe('PENDING');

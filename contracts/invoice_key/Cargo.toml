@@ -1,0 +1,18 @@
+[package]
+name = "quittance-invoice-key"
+version.workspace = true
+edition.workspace = true
+description = "Shared 32-byte invoice key derivation for Quittance contracts (SHA-256 over domain, network id and UTF-8 invoice id)."
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "invoice_key"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

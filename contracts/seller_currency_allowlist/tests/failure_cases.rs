@@ -10,13 +10,13 @@ use common::{seller, setup};
 use seller_currency_allowlist::{
     validate_asset_code, AllowlistError, SellerCurrencyAllowlist, SellerCurrencyAllowlistClient,
 };
-use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, Symbol};
+use soroban_sdk::{testutils::Address as _, Address, Env};
 
 #[test]
 fn an_empty_code_is_rejected() {
     let (env, client) = setup();
     let s = seller(&env);
-    let empty = Symbol::new(&env, "");
+    let empty = soroban_sdk::String::from_str(&env, "");
 
     assert_eq!(
         client.try_allow_currency(&s, &empty),
@@ -29,7 +29,7 @@ fn an_empty_code_is_rejected() {
 fn codes_longer_than_twelve_characters_are_rejected() {
     let (env, client) = setup();
     let s = seller(&env);
-    let too_long = Symbol::new(&env, "ABCDEFGHIJKLM"); // 13 characters
+    let too_long = soroban_sdk::String::from_str(&env, "ABCDEFGHIJKLM"); // 13 characters
 
     assert_eq!(
         client.try_allow_currency(&s, &too_long),
@@ -46,7 +46,7 @@ fn codes_with_non_alphanumeric_characters_are_rejected() {
     // alphanumeric, so it is the illegal-character case reachable through
     // the contract itself.
     for invalid in ["X_LM", "X_LM_XLM2", "_XLM", "XL__M", "USDC_USDTX"] {
-        let code = Symbol::new(&env, invalid);
+        let code = soroban_sdk::String::from_str(&env, invalid);
         assert_eq!(
             client.try_allow_currency(&s, &code),
             Err(Ok(AllowlistError::InvalidAssetCode)),
@@ -103,18 +103,18 @@ fn a_non_ascii_code_is_rejected() {
 fn a_failed_validation_leaves_the_allowlist_unchanged() {
     let (env, client) = setup();
     let s = seller(&env);
-    let xlm = symbol_short!("XLM");
+    let xlm = soroban_sdk::String::from_str(&env, "XLM");
 
     client.allow_currency(&s, &xlm);
 
     // An invalid attempt against the same seller changes nothing…
     assert_eq!(
-        client.try_allow_currency(&s, &Symbol::new(&env, "BAD_CODE")),
+        client.try_allow_currency(&s, &soroban_sdk::String::from_str(&env, "BAD_CODE")),
         Err(Ok(AllowlistError::InvalidAssetCode))
     );
     // …the valid entry is still there, and the invalid one never arrived.
     assert!(client.is_allowed_currency(&s, &xlm));
-    assert!(!client.is_allowed_currency(&s, &Symbol::new(&env, "BADCODE")));
+    assert!(!client.is_allowed_currency(&s, &soroban_sdk::String::from_str(&env, "BADCODE")));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn changing_an_allowlist_requires_the_sellers_authorization() {
     let contract_id = env.register(SellerCurrencyAllowlist, ());
     let client = SellerCurrencyAllowlistClient::new(&env, &contract_id);
     let s = Address::generate(&env);
-    let xlm = symbol_short!("XLM");
+    let xlm = soroban_sdk::String::from_str(&env, "XLM");
 
     assert!(client.try_allow_currency(&s, &xlm).is_err());
 
@@ -146,7 +146,7 @@ fn writes_for_one_seller_preserve_another_sellers_entries() {
     let (env, client) = setup();
     let alice = seller(&env);
     let mallory = seller(&env);
-    let xlm = symbol_short!("XLM");
+    let xlm = soroban_sdk::String::from_str(&env, "XLM");
 
     client.allow_currency(&alice, &xlm);
 

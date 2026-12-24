@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'node:http';
 
@@ -38,7 +39,7 @@ function refundReceipt(memo: string, destination = PAYER) {
 async function refund(id: string, hash: string) {
   const response = await fetch(`${baseUrl}/api/invoices/${id}/refund`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: sellerHeaders(SELLER, true),
     body: JSON.stringify({ sellerPublicKey: SELLER, refundTxHash: hash }),
   });
   return { status: response.status, body: await response.json() as any };

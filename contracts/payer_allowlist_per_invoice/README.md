@@ -32,13 +32,16 @@ The contract exposes two main functions:
 ```rust
 pub fn set_allowlist(
     env: Env,
-    invoice_id: Symbol,
+    invoice_key: BytesN<32>,
     payers: Vec<Address>
 )
 ```
 
-Sets the allowlist for a given invoice. The `invoice_id` uniquely identifies the invoice,
-and `payers` is a vector of Stellar addresses that are permitted to pay this invoice.
+Sets the allowlist for a given invoice. The 32-byte `invoice_key` comes from
+`contracts/invoice_key` and uniquely identifies the invoice; `payers` is a
+vector of Stellar addresses permitted to pay it. Storage uses the versioned
+`DataKey::AllowlistV2(BytesN<32>)` key; the legacy `Allowlist(Symbol)` variant
+stays in the enum so old and new layouts cannot collide.
 
 - Passing an empty vector clears the allowlist (allowing all payers)
 - Passing a non-empty vector restricts payment to only those addresses
@@ -49,12 +52,12 @@ and `payers` is a vector of Stellar addresses that are permitted to pay this inv
 ```rust
 pub fn is_allowed(
     env: Env,
-    invoice_id: Symbol,
+    invoice_key: BytesN<32>,
     payer: Address
 ) -> bool
 ```
 
-Returns `true` if the specified `payer` is allowed to pay the invoice identified by `invoice_id`.
+Returns `true` if the specified `payer` is allowed to pay the invoice identified by `invoice_key`.
 
 - Returns `true` if no allowlist has been set for the invoice (open to all)
 - Returns `true` if the payer is in the allowlist
@@ -85,7 +88,12 @@ let env = Env::default();
 let contract_id = env.register(PayerAllowlistPerInvoice, ());
 let client = PayerAllowlistPerInvoiceClient::new(&env, &contract_id);
 
-let invoice_id = Symbol::new(&env, "INV-001");
+// Derive a 32-byte invoice key from the invoice id (see contracts/invoice_key).
+let invoice_key = invoice_key::InvoiceKey::derive(
+    invoice_key::TESTNET_PASSPHRASE,
+    "INV-001",
+);
+let invoice_id = BytesN::from_array(&env, invoice_key.as_bytes());
 let alice = Address::generate(&env);
 let bob = Address::generate(&env);
 let charlie = Address::generate(&env);

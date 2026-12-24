@@ -26,6 +26,11 @@ pub fn contains(observers: &Vec<Address>, observer: &Address) -> bool {
     observers.contains(observer)
 }
 
+/// Return the index of `observer` in `observers`, if present.
+pub fn index_of(observers: &Vec<Address>, observer: &Address) -> Option<u32> {
+    (0..observers.len()).find(|&index| &observers.get_unchecked(index) == observer)
+}
+
 /// Return whether the observer set lists an address more than once.
 fn has_duplicates(observers: &Vec<Address>) -> bool {
     let len = observers.len();

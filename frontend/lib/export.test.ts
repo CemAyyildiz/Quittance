@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   escapePrintHtml,
   generateInvoiceCSV,
+  generatePaidInvoiceCSV,
   getStellarExpertTransactionUrl,
 } from './export';
 
@@ -56,5 +57,78 @@ describe('generateInvoiceCSV', () => {
     expect(csv.split('\n')[0]).toContain('Customer Name');
     expect(csv).toContain('"Seller, Inc"');
     expect(csv).toContain('Design work');
+  });
+});
+
+describe('paid invoice CSV customer email opt-in', () => {
+  const seller = 'GSELLER' + 'A'.repeat(49);
+  const fixture = [
+    {
+      id: 'inv-own',
+      invoiceNumber: 'INV-1',
+      amount: 25,
+      assetCode: 'XLM',
+      status: 'PAID',
+      createdAt: '2026-07-01T10:00:00.000Z',
+      paidAt: '2026-07-02T10:00:00.000Z',
+      expiresAt: '2026-08-01T10:00:00.000Z',
+      memo: 'own-memo',
+      sellerPublicKey: seller,
+      payerPublicKey: 'GPAYER',
+      paymentTxHash: 'a'.repeat(64),
+      customerEmail: 'client@example.com',
+    },
+    {
+      id: 'inv-blank',
+      invoiceNumber: 'INV-2',
+      amount: 10,
+      assetCode: 'XLM',
+      status: 'PAID',
+      createdAt: '2026-07-03T10:00:00.000Z',
+      paidAt: '2026-07-04T10:00:00.000Z',
+      expiresAt: '2026-08-03T10:00:00.000Z',
+      memo: 'blank-memo',
+      sellerPublicKey: seller,
+      payerPublicKey: 'GPAYER2',
+      paymentTxHash: 'b'.repeat(64),
+    },
+    {
+      id: 'inv-other',
+      invoiceNumber: 'INV-3',
+      amount: 99,
+      assetCode: 'XLM',
+      status: 'PAID',
+      createdAt: '2026-07-05T10:00:00.000Z',
+      paidAt: '2026-07-06T10:00:00.000Z',
+      expiresAt: '2026-08-05T10:00:00.000Z',
+      memo: 'other-memo',
+      sellerPublicKey: 'GOTHER' + 'B'.repeat(49),
+      payerPublicKey: 'GPAYER3',
+      paymentTxHash: 'c'.repeat(64),
+      customerEmail: 'other-seller@example.com',
+    },
+  ];
+
+  it('omits customer emails by default, includes them only when opted in, and does not mutate invoices', () => {
+    const snapshot = fixture.map((invoice) => ({ ...invoice }));
+
+    const defaultCsv = generatePaidInvoiceCSV(fixture, seller);
+    expect(defaultCsv.split('\n')[0]).toContain('Customer Email');
+    expect(defaultCsv).toContain('inv-own');
+    expect(defaultCsv).toContain('inv-blank');
+    expect(defaultCsv).not.toContain('client@example.com');
+    expect(defaultCsv).not.toContain('inv-other');
+    expect(defaultCsv).not.toContain('other-seller@example.com');
+
+    const optedInCsv = generatePaidInvoiceCSV(fixture, seller, true);
+    const optedInRows = optedInCsv.split('\n');
+    expect(optedInRows.some((row) => row.includes('inv-own') && row.includes('client@example.com'))).toBe(true);
+    expect(optedInRows.some((row) => row.includes('inv-blank'))).toBe(true);
+    expect(optedInCsv).not.toContain('inv-other');
+    expect(optedInCsv).not.toContain('other-seller@example.com');
+    const blankRow = optedInRows.find((row) => row.includes('inv-blank'));
+    expect(blankRow?.endsWith(',')).toBe(true);
+
+    expect(fixture).toEqual(snapshot);
   });
 });
