@@ -171,6 +171,9 @@ export class PostgresStorage {
     const rows = invoices.map(invoice => ({
       ...Object.fromEntries(Object.entries(fields).map(([column, field]) => {
         const value = invoice[field];
+        if (column === 'settlement' && (value === undefined || value === null)) {
+          return [column, 'classic'];
+        }
         // Match pg's Date parameter serialization for the legacy TIMESTAMP columns.
         const localTimestamp = value instanceof Date
           ? new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)

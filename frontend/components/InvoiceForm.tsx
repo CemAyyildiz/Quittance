@@ -576,7 +576,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       }, { idempotencyKey });
 
       const created = result.data.invoice;
-      let createdInvoice: any = created;
+      let successResult: any = result.data;
       if (escrowConfig) {
         const key = escrowInvoiceKey({
           ...created,
@@ -599,7 +599,10 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
           const message = escrowError?.message || 'The escrow contract call could not be submitted';
           setSubmitError(`Invoice created, but escrow setup failed: ${message}. Open the invoice to retry setup before sharing it.`);
           toast.error('Invoice created, but escrow setup failed');
-          onSuccess?.({ ...escrowInvoice, createHashFailed: true });
+          onSuccess?.({
+            ...result.data,
+            invoice: { ...escrowInvoice, createHashFailed: true },
+          });
           return;
         }
         try {
@@ -607,7 +610,10 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
             sellerPublicKey: userWallet,
             txHash: createHash,
           });
-          createdInvoice = confirmed.data;
+          successResult = {
+            ...successResult,
+            invoice: confirmed.data,
+          };
         } catch (confirmError: any) {
           const message = confirmError?.response?.data?.error || confirmError?.message || 'Could not record escrow creation';
           setPendingEscrowConfirm({
@@ -641,7 +647,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       }
 
       toast.success(t('ui.invoice.created.d0a024'));
-      onSuccess?.(createdInvoice);
+      onSuccess?.(successResult);
       try {
         if (typeof window !== 'undefined' && userWallet) {
           window.localStorage.removeItem(`${draftStoragePrefix}${userWallet}`);
