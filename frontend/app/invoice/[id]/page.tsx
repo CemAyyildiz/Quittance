@@ -35,6 +35,10 @@ export default function InvoiceDetailPage() {
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [voiding, setVoiding] = useState(false);
+  const [uncollecting, setUncollecting] = useState(false);
+  const [uncollectibleOpen, setUncollectibleOpen] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState('');
+  const [savingDescription, setSavingDescription] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [refundError, setRefundError] = useState<string | null>(null);
@@ -57,6 +61,10 @@ export default function InvoiceDetailPage() {
   useEffect(() => {
     void loadInvoice(userWallet ?? undefined);
   }, [id, userWallet, sessionToken]);
+
+  useEffect(() => {
+    setDescriptionDraft(invoice?.description ?? '');
+  }, [invoice?.id, invoice?.description]);
 
   // Live updates while pending. The stream carries only public fields, and
   // the seller's copy has private ones, so a change triggers one refetch
@@ -155,6 +163,38 @@ export default function InvoiceDetailPage() {
       toast.error(message);
     } finally {
       setRefunding(false);
+    }
+  };
+
+  const handleSaveDescription = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
+    setSavingDescription(true);
+    try {
+      const result = await invoiceApi.updateDescription(id, {
+        sellerPublicKey: userWallet,
+        description: descriptionDraft,
+      });
+      setInvoice(result.data);
+      toast.success(t('ui.invoice.description.updated'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? t('ui.could.not.update.invoice'));
+    } finally {
+      setSavingDescription(false);
+    }
+  };
+
+  const handleMarkUncollectible = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
+    setUncollecting(true);
+    try {
+      const result = await invoiceApi.markUncollectible(id, userWallet);
+      setInvoice(result.data);
+      setUncollectibleOpen(false);
+      toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? t('ui.could.not.mark.invoice.uncollectible.188deb'));
+    } finally {
+      setUncollecting(false);
     }
   };
 
@@ -312,6 +352,16 @@ export default function InvoiceDetailPage() {
                     <span>{t('ui.void.invoice.43748e')}</span>
                   </button>
                 )}
+              {invoice.status === 'PENDING' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={() => setUncollectibleOpen(true)}
+                    disabled={uncollecting}
+                    className="btn btn-outline flex items-center gap-2"
+                  >
+                    {t('ui.mark.invoice.uncollectible.4b763a')}
+                  </button>
+                )}
               {invoice.status === 'PAID' && isSeller && (
                 <button
                   onClick={handleDownloadProof}
@@ -363,6 +413,17 @@ export default function InvoiceDetailPage() {
           danger
           onCancel={() => setVoidOpen(false)}
           onConfirm={() => void handleVoidInvoice()}
+        />
+        <ConfirmDialog
+          open={uncollectibleOpen}
+          title={t('ui.mark.invoice.uncollectible.e0997c')}
+          description={t('ui.the.payer.will.see.this.status.confirm.only.if.t.ad2716')}
+          confirmLabel={uncollecting ? t('ui.saving.invoice') : t('ui.confirm.uncollectible')}
+          busy={uncollecting}
+          onCancel={() => {
+            if (!uncollecting) setUncollectibleOpen(false);
+          }}
+          onConfirm={() => void handleMarkUncollectible()}
         />
 
         <main id="main" className="pt-20">
@@ -481,11 +542,36 @@ export default function InvoiceDetailPage() {
                   </div>
                 )}
 
-                {invoice.description && (
+                {invoice.description && !(isSeller && invoice.status === 'PENDING') && (
                   <div className="border-b pb-4">
                     <p className="text-sm text-gray-600 mb-1">{t('ui.description.55f8eb')}</p>
                     <p className="text-gray-900">{invoice.description}</p>
                   </div>
+                )}
+
+                {isSeller && invoice.status === 'PENDING' && (
+                  <form
+                    className="border-b pb-4 space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleSaveDescription();
+                    }}
+                  >
+                    <label htmlFor="invoice-description" className="text-sm text-gray-600">
+                      {t('ui.description.55f8eb')}
+                    </label>
+                    <textarea
+                      id="invoice-description"
+                      value={descriptionDraft}
+                      onChange={(event) => setDescriptionDraft(event.target.value)}
+                      className="input w-full"
+                      maxLength={500}
+                      rows={3}
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={savingDescription}>
+                      {savingDescription ? t('ui.saving.invoice') : t('ui.save.description')}
+                    </button>
+                  </form>
                 )}
 
                 {invoice.customerName && (

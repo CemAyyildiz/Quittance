@@ -284,6 +284,10 @@ export class PostgresStorage {
       fields.push(`anchoring_tx_hash = $${paramIndex++}`);
       values.push(updates.anchoringTxHash);
     }
+    if (updates.description !== undefined) {
+      fields.push(`description = $${paramIndex++}`);
+      values.push(updates.description);
+    }
 
     if (fields.length === 0) return invoice;
 

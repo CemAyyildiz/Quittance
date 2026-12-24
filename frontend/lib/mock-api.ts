@@ -258,6 +258,19 @@ export const mockInvoiceApi: MockInvoiceApi = {
     };
   },
 
+  updateDescription: async (id: string, data: { sellerPublicKey: string; description: string }) => {
+    await delay(300);
+    const invoice = mockInvoices.find(inv => inv.id === id);
+    if (!invoice || invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Only the owning seller can edit this invoice');
+    }
+    if (invoice.status !== 'PENDING') {
+      throw new Error('Only a pending invoice can be edited');
+    }
+    invoice.description = data.description;
+    return { success: true as const, data: invoice };
+  },
+
   cancel: async (id: string, sellerPublicKey: string) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
