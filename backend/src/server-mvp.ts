@@ -1503,9 +1503,10 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
             reportedNetwork === 'Public Global Stellar Network; September 2015' ||
             (reportedNetwork?.includes?.('PUBLIC') ?? false)
           ? 'PUBLIC'
-          : undefined;
+          : reportedNetwork === 'LOCAL' || reportedNetwork === 'Standalone Network ; February 2017'
+            ? 'LOCAL' : undefined;
     const configuredKind =
-      STELLAR_NETWORK?.trim().toUpperCase() === 'PUBLIC' ? 'PUBLIC' : 'TESTNET';
+      ['PUBLIC', 'LOCAL'].includes(STELLAR_NETWORK) ? STELLAR_NETWORK : 'TESTNET';
     if (reportedKind && reportedKind !== configuredKind) {
       return res.status(400).json({
         success: false,
