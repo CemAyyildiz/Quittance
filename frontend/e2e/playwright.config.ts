@@ -20,7 +20,9 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   testMatch: '*.spec.ts',
-  testIgnore: process.env.PLAYWRIGHT_USE_WEBSERVER === 'false' ? ['**/scripted-wallet.spec.ts'] : [],
+  testIgnore: process.env.PLAYWRIGHT_USE_WEBSERVER === 'false'
+    ? ['**/scripted-wallet.spec.ts', '**/pay-accessibility.spec.ts']
+    : [],
   projects: [
     {
       name: 'desktop-chromium',
