@@ -13,6 +13,7 @@ import request from 'supertest';
 import { extractText, getDocumentProxy } from 'unpdf';
 
 import app from '../src/server-mvp';
+import { sellerAuthorization, sellerHeaders } from './seller-session-fixture';
 import memoryStorage from '../src/storage/memory-storage';
 import invoiceService from '../src/services/invoice-memory.service';
 import { computeCanonicalDigest } from '../src/utils/canonical-proof';
@@ -56,9 +57,11 @@ async function paidInvoice(overrides: Record<string, unknown> = {}) {
   return memoryStorage.getInvoiceById(invoice.id)!;
 }
 
-function getPdf(id: string, query: Record<string, string> = {}) {
+/** `seller` sends that seller's session; a signed link goes in `query.token`. */
+function getPdf(id: string, query: Record<string, string> = {}, seller?: string) {
   return request(app)
     .get(`/api/invoices/${id}/proof.pdf`)
+    .set(sellerHeaders(seller))
     .query(query)
     .buffer(true)
     .parse((res, done) => {
@@ -98,7 +101,7 @@ beforeEach(() => {
 describe('GET /api/invoices/:id/proof.pdf', () => {
   it('returns the proof to the owning seller, with its SHA-256 and an ETag', async () => {
     const invoice = await paidInvoice();
-    const res = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const res = await getPdf(invoice.id, {}, SELLER);
 
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe('application/pdf');
@@ -119,7 +122,7 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
       assetCode: 'USDC',
       assetIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
     });
-    const res = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const res = await getPdf(invoice.id, {}, SELLER);
     const { text: content } = await text(res.body);
 
     for (const value of [
@@ -153,21 +156,21 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
 
   it('adds the customer email only when the seller opts in', async () => {
     const invoice = await paidInvoice();
-    const withEmail = await getPdf(invoice.id, { sellerPublicKey: SELLER, includeCustomerEmail: 'true' });
+    const withEmail = await getPdf(invoice.id, { includeCustomerEmail: 'true' }, SELLER);
     expect((await text(withEmail.body)).text).toContain('ada@client.example');
-    const without = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const without = await getPdf(invoice.id, {}, SELLER);
     expect(without.headers.etag).not.toBe(withEmail.headers.etag);
   }, 30_000);
 
   it('is byte-identical for the same invoice state, cached or freshly rendered', async () => {
     const invoice = await paidInvoice();
-    const first = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const first = await getPdf(invoice.id, {}, SELLER);
     expect(first.headers['x-proof-cache']).toBe('miss');
-    const cached = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const cached = await getPdf(invoice.id, {}, SELLER);
     expect(cached.headers['x-proof-cache']).toBe('hit');
 
     proofPdfCache.clear();
-    const fresh = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const fresh = await getPdf(invoice.id, {}, SELLER);
     expect(fresh.headers['x-proof-cache']).toBe('miss');
     expect(Buffer.compare(first.body, fresh.body)).toBe(0);
     expect(Buffer.compare(first.body, cached.body)).toBe(0);
@@ -180,21 +183,21 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
 
   it('answers a matching If-None-Match with 304', async () => {
     const invoice = await paidInvoice();
-    const first = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const first = await getPdf(invoice.id, {}, SELLER);
     const again = await request(app)
       .get(`/api/invoices/${invoice.id}/proof.pdf`)
-      .query({ sellerPublicKey: SELLER })
+      .set('Authorization', sellerAuthorization(SELLER))
       .set('If-None-Match', first.headers.etag);
     expect(again.status).toBe(304);
     expect(again.headers.etag).toBe(first.headers.etag);
 
-    const stale = await getPdf(invoice.id, { sellerPublicKey: SELLER }).set('If-None-Match', '"0000"');
+    const stale = await getPdf(invoice.id, {}, SELLER).set('If-None-Match', '"0000"');
     expect(stale.status).toBe(200);
   }, 30_000);
 
   it('drops the cached file and changes the document after a refund', async () => {
     const invoice = await paidInvoice();
-    const before = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const before = await getPdf(invoice.id, {}, SELLER);
     expect(proofPdfCache.size).toBe(1);
 
     const refundTx = 'cd'.repeat(32);
@@ -203,12 +206,12 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
 
     const stale = await request(app)
       .get(`/api/invoices/${invoice.id}/proof.pdf`)
-      .query({ sellerPublicKey: SELLER })
+      .set('Authorization', sellerAuthorization(SELLER))
       .set('If-None-Match', before.headers.etag);
     expect(stale.status).toBe(200);
     expect(stale.headers.etag).not.toBe(before.headers.etag);
 
-    const { text: content } = await text((await getPdf(invoice.id, { sellerPublicKey: SELLER })).body);
+    const { text: content } = await text((await getPdf(invoice.id, {}, SELLER)).body);
     expect(content).toContain('REFUNDED');
     expect(content).toContain(refundTx);
     expect(content).toContain('2026-03-10 00:00:00 UTC');
@@ -218,12 +221,12 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
 
   it('drops the cached file after the proof is anchored', async () => {
     const invoice = await paidInvoice();
-    await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    await getPdf(invoice.id, {}, SELLER);
     expect(proofPdfCache.size).toBe(1);
     const anchorTx = 'ef'.repeat(32);
     await invoiceService.anchorProof(invoice.id, computeCanonicalDigest(invoice), anchorTx);
     expect(proofPdfCache.size).toBe(0);
-    const { text: content } = await text((await getPdf(invoice.id, { sellerPublicKey: SELLER })).body);
+    const { text: content } = await text((await getPdf(invoice.id, {}, SELLER)).body);
     expect(content).toContain(anchorTx);
   }, 30_000);
 
@@ -250,7 +253,7 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
     const paid = memoryStorage.getInvoiceById(invoice.id)!;
     expect(paid.status).toBe('PAID');
 
-    const { text: content } = await text((await getPdf(invoice.id, { sellerPublicKey: SELLER })).body);
+    const { text: content } = await text((await getPdf(invoice.id, {}, SELLER)).body);
     expect(content).toContain('Payments (2)');
     // Hashes wrap inside their table column.
     const compact = content.replace(/\s+/g, '');
@@ -265,8 +268,13 @@ describe('authorization and availability', () => {
     const anonymous = await request(app).get(`/api/invoices/${invoice.id}/proof.pdf`);
     expect(anonymous.status).toBe(403);
     expect(anonymous.body.code).toBe('PROOF_FORBIDDEN');
-    const other = await request(app).get(`/api/invoices/${invoice.id}/proof.pdf`).query({ sellerPublicKey: OTHER });
+    // A seller key in the query is not a session.
+    const keyOnly = await request(app).get(`/api/invoices/${invoice.id}/proof.pdf`).query({ sellerPublicKey: SELLER });
+    expect(keyOnly.status).toBe(403);
+    const other = await getPdf(invoice.id, {}, OTHER);
     expect(other.status).toBe(403);
+    const badToken = await request(app).get(`/api/invoices/${invoice.id}/proof.pdf`).set('Authorization', 'Bearer not.a.token');
+    expect(badToken.status).toBe(403);
     expect((await request(app).get('/api/invoices/missing/proof.pdf')).status).toBe(404);
   });
 
@@ -278,26 +286,26 @@ describe('authorization and availability', () => {
       memo: 'PENDING-1',
       expiresAt: new Date(Date.now() + 86_400_000),
     });
-    const res = await request(app).get(`/api/invoices/${pending.id}/proof.pdf`).query({ sellerPublicKey: SELLER });
+    const res = await request(app).get(`/api/invoices/${pending.id}/proof.pdf`).set('Authorization', sellerAuthorization(SELLER));
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ code: 'PROOF_NOT_AVAILABLE', reason: 'NOT_PAID' });
 
     const simulated = await paidInvoice({ txHash: 'MOCK_TX_ABC_123' });
-    const sim = await request(app).get(`/api/invoices/${simulated.id}/proof.pdf`).query({ sellerPublicKey: SELLER });
+    const sim = await request(app).get(`/api/invoices/${simulated.id}/proof.pdf`).set('Authorization', sellerAuthorization(SELLER));
     expect(sim.status).toBe(409);
     expect(sim.body.reason).toBe('NO_ONCHAIN_PAYMENT');
-    const link = await request(app).post(`/api/invoices/${simulated.id}/proof-link`).send({ sellerPublicKey: SELLER });
+    const link = await request(app).post(`/api/invoices/${simulated.id}/proof-link`).set('Authorization', sellerAuthorization(SELLER)).send({});
     expect(link.status).toBe(409);
   });
 
   it('has no proof for a credit asset payment without an issuer (#1149)', async () => {
     const missing = await paidInvoice({ assetCode: 'USDC', assetIssuer: undefined });
-    const res = await request(app).get(`/api/invoices/${missing.id}/proof.pdf`).query({ sellerPublicKey: SELLER });
+    const res = await request(app).get(`/api/invoices/${missing.id}/proof.pdf`).set('Authorization', sellerAuthorization(SELLER));
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ code: 'PROOF_NOT_AVAILABLE', reason: 'MISSING_ASSET_ISSUER' });
 
     const blank = await paidInvoice({ assetCode: 'USDC', assetIssuer: '  ' });
-    const link = await request(app).post(`/api/invoices/${blank.id}/proof-link`).send({ sellerPublicKey: SELLER });
+    const link = await request(app).post(`/api/invoices/${blank.id}/proof-link`).set('Authorization', sellerAuthorization(SELLER)).send({});
     expect(link.status).toBe(409);
     expect(link.body.reason).toBe('MISSING_ASSET_ISSUER');
   });
@@ -306,19 +314,29 @@ describe('authorization and availability', () => {
 describe('signed payer links', () => {
   it('lets only the owning seller mint a link', async () => {
     const invoice = await paidInvoice();
-    for (const body of [{}, { sellerPublicKey: OTHER }]) {
-      const res = await request(app).post(`/api/invoices/${invoice.id}/proof-link`).send(body);
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('PROOF_FORBIDDEN');
-    }
-    expect((await request(app).post('/api/invoices/missing/proof-link').send({ sellerPublicKey: SELLER })).status).toBe(404);
+    const anonymous = await request(app).post(`/api/invoices/${invoice.id}/proof-link`).send({ sellerPublicKey: SELLER });
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.body.code).toBe('SESSION_REQUIRED');
+    // Another seller's session gets the same answer as a missing invoice.
+    const other = await request(app)
+      .post(`/api/invoices/${invoice.id}/proof-link`)
+      .set('Authorization', sellerAuthorization(OTHER))
+      .send({ sellerPublicKey: SELLER });
+    expect(other.status).toBe(404);
+    expect(other.body.code).toBe('INVOICE_NOT_FOUND');
+    const missing = await request(app)
+      .post('/api/invoices/missing/proof-link')
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({});
+    expect(missing.status).toBe(404);
   });
 
   it('serves the proof to the payer through the link, without seller or customer email', async () => {
     const invoice = await paidInvoice();
     const minted = await request(app)
       .post(`/api/invoices/${invoice.id}/proof-link`)
-      .send({ sellerPublicKey: SELLER, ttlSeconds: 3600 });
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({ ttlSeconds: 3600 });
     expect(minted.status).toBe(201);
     expect(minted.body.data.path).toBe(
       `/api/invoices/${invoice.id}/proof.pdf?token=${encodeURIComponent(minted.body.data.token)}`,
@@ -334,17 +352,19 @@ describe('signed payer links', () => {
 
   it('lets the seller mint a longer link, up to 30 days', async () => {
     const invoice = await paidInvoice();
-    const week = await request(app).post(`/api/invoices/${invoice.id}/proof-link`).send({ sellerPublicKey: SELLER });
+    const week = await request(app).post(`/api/invoices/${invoice.id}/proof-link`).set('Authorization', sellerAuthorization(SELLER)).send({});
     const weekMs = new Date(week.body.data.expiresAt).getTime() - Date.now();
     expect(weekMs).toBeGreaterThan(6.9 * 86_400_000);
     expect(weekMs).toBeLessThanOrEqual(7 * 86_400_000);
     const capped = await request(app)
       .post(`/api/invoices/${invoice.id}/proof-link`)
-      .send({ sellerPublicKey: SELLER, ttlSeconds: 365 * 86_400 });
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({ ttlSeconds: 365 * 86_400 });
     expect(new Date(capped.body.data.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(30 * 86_400_000);
     const bad = await request(app)
       .post(`/api/invoices/${invoice.id}/proof-link`)
-      .send({ sellerPublicKey: SELLER, ttlSeconds: 5 });
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({ ttlSeconds: 5 });
     expect(bad.status).toBe(400);
   });
 
@@ -378,7 +398,7 @@ describe('bounded rendering', () => {
       setProofPdfService(
         new ProofPdfService({ pool: { render: () => Promise.reject(error), close: async () => undefined } }),
       );
-      const res = await request(app).get(`/api/invoices/${invoice.id}/proof.pdf`).query({ sellerPublicKey: SELLER });
+      const res = await request(app).get(`/api/invoices/${invoice.id}/proof.pdf`).set('Authorization', sellerAuthorization(SELLER));
       expect(res.status).toBe(503);
       expect(res.headers['retry-after']).toBe(String(error.retryAfterSeconds));
       expect(res.body.code).toBe(error instanceof RenderSaturatedError ? 'PROOF_RENDER_BUSY' : 'PROOF_RENDER_TIMEOUT');
@@ -406,7 +426,7 @@ describe('bounded rendering', () => {
     const invoice = await paidInvoice();
     const render = vi.fn((m) => renderProofPdf(m));
     setProofPdfService(new ProofPdfService({ pool: { render, close: async () => undefined } }));
-    const responses = await Promise.all([1, 2, 3].map(() => getPdf(invoice.id, { sellerPublicKey: SELLER })));
+    const responses = await Promise.all([1, 2, 3].map(() => getPdf(invoice.id, {}, SELLER)));
     expect(responses.every((r) => r.status === 200)).toBe(true);
     expect(render).toHaveBeenCalledTimes(1);
     setProofPdfService(new ProofPdfService({ pool, frontendUrl: () => 'https://app.example' }));
@@ -426,7 +446,7 @@ describe('long and non-Latin content', () => {
         unitPrice: i + 1,
       })),
     });
-    const res = await getPdf(invoice.id, { sellerPublicKey: SELLER });
+    const res = await getPdf(invoice.id, {}, SELLER);
     const { pages, text: content } = await text(res.body);
 
     expect(pages).toBeGreaterThan(1);

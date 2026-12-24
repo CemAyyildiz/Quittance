@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { Server } from 'http';
+import { Keypair } from '@stellar/stellar-sdk';
+import { sellerHeaders } from './seller-session-fixture';
 
-const SELLER = 'G' + 'A'.repeat(55);
-const OTHER = 'G' + 'B'.repeat(55);
+// Real keys: the session token only names a valid Stellar account.
+const SELLER = Keypair.random().publicKey();
+const OTHER = Keypair.random().publicKey();
 const { default: app } = await import('../src/server-mvp');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 
@@ -21,9 +24,9 @@ function seedPaid(sellerPublicKey: string, hashChar: string) {
   return { invoice, txHash };
 }
 
-async function lookup(body: unknown) {
+async function lookup(body: unknown, seller: string | undefined = SELLER) {
   const response = await fetch(`${baseUrl}/api/invoices/lookup`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: sellerHeaders(seller, true),
     body: JSON.stringify(body),
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -42,22 +45,28 @@ describe('POST /api/invoices/lookup', () => {
     const own = seedPaid(SELLER, 'a');
     const foreign = seedPaid(OTHER, 'b');
     const { status, body } = await lookup({
-      sellerPublicKey: SELLER,
       txHashes: [own.txHash, foreign.txHash, 'f'.repeat(64), 'not-a-hash', own.txHash],
     });
     expect(status).toBe(200);
     expect(Object.keys(body.data)).toEqual([own.txHash]);
     expect(body.data[own.txHash].invoiceId).toBe(own.invoice.id);
     expect(body.data[own.txHash].invoiceNumber).toBeTruthy();
+
+    // The seller comes from the session, not from the body.
+    const asOther = await lookup({ sellerPublicKey: SELLER, txHashes: [own.txHash] }, OTHER);
+    expect(asOther.status).toBe(200);
+    expect(asOther.body.data).toEqual({});
   });
 
-  it('enforces limits and seller validation', async () => {
-    expect((await lookup({ sellerPublicKey: 'nope', txHashes: ['a'.repeat(64)] })).status).toBe(400);
-    expect((await lookup({ sellerPublicKey: SELLER, txHashes: [] })).status).toBe(400);
-    expect((await lookup({ sellerPublicKey: SELLER, txHashes: 'x' })).status).toBe(400);
+  it('enforces limits and requires a session', async () => {
+    const anonymous = await lookup({ sellerPublicKey: SELLER, txHashes: ['a'.repeat(64)] }, undefined);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.body.code).toBe('SESSION_REQUIRED');
+    expect((await lookup({ txHashes: [] })).status).toBe(400);
+    expect((await lookup({ txHashes: 'x' })).status).toBe(400);
     const tooMany = Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(64, '0'));
-    expect((await lookup({ sellerPublicKey: SELLER, txHashes: tooMany })).status).toBe(400);
+    expect((await lookup({ txHashes: tooMany })).status).toBe(400);
     const atLimit = tooMany.slice(0, 100);
-    expect((await lookup({ sellerPublicKey: SELLER, txHashes: atLimit })).status).toBe(200);
+    expect((await lookup({ txHashes: atLimit })).status).toBe(200);
   });
 });

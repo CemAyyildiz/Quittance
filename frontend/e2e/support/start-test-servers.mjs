@@ -344,6 +344,10 @@ const backendProcess = spawn('npx', ['tsx', 'src/server-mvp.ts'], {
     STELLAR_HORIZON_URL: `https://127.0.0.1:${horizonPort}`,
     NODE_TLS_REJECT_UNAUTHORIZED: '0',
     RATE_LIMIT_ENABLED: 'false',
+    // Seller sign-in with throwaway per-process credentials. The backend
+    // honours this only outside production.
+    AUTH_ALLOW_TEST_CONFIG: '1',
+    ...(process.env.NODE_ENV === 'production' ? { NODE_ENV: 'development' } : {}),
     SMTP_HOST: '',
     SMTP_USER: '',
     SMTP_PASS: '',

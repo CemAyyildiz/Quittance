@@ -1,6 +1,9 @@
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import app from '../src/server-mvp';
+import { sellerAuthorization } from './seller-session-fixture';
+
+const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 
 const TOKEN = 'recurring-sync-test-token';
 
@@ -44,7 +47,21 @@ describe('POST /api/recurring/sync', () => {
 });
 
 describe('GET /api/recurring/subscriptions', () => {
-  it('requires a seller key', async () => {
-    await request(app).get('/api/recurring/subscriptions').expect(400);
+  it('requires a seller session', async () => {
+    const anonymous = await request(app).get('/api/recurring/subscriptions').query({ sellerPublicKey: SELLER });
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.body.code).toBe('SESSION_REQUIRED');
+    // The operator token is not a seller session.
+    process.env.RECURRING_SYNC_TOKEN = TOKEN;
+    await request(app).get('/api/recurring/subscriptions').set('Authorization', `Bearer ${TOKEN}`).expect(401);
+  });
+
+  it('lists the session seller\'s subscriptions', async () => {
+    const response = await request(app)
+      .get('/api/recurring/subscriptions')
+      .set('Authorization', sellerAuthorization(SELLER))
+      .expect(200);
+    expect(response.body.success).toBe(true);
+    expect(Array.isArray(response.body.data)).toBe(true);
   });
 });
