@@ -30,15 +30,16 @@ export interface IdempotencyPayload {
   assetCode?: string | null;
   assetIssuer?: string | null;
   payees?: Array<{ address: string; bps: number }> | null;
+  feeSponsorshipEnabled?: boolean;
 }
 
-/** Error thrown when an Idempotency-Key is reused with a different amount or asset. */
+/** Error thrown when an Idempotency-Key is reused with different invoice terms. */
 export class IdempotencyConflictError extends Error {
   public readonly code = 'IDEMPOTENCY_KEY_REUSED' as const;
   public readonly status = 409 as const;
 
   constructor(
-    message = 'Idempotency-Key was already used with a different amount or asset.',
+    message = 'Idempotency-Key was already used with different invoice terms.',
   ) {
     super(message);
     this.name = 'IdempotencyConflictError';
@@ -56,7 +57,8 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();
-  const base = `${stroops}|${assetCode}|${assetIssuer}`;
+  const sponsored = payload.feeSponsorshipEnabled === true ? '|fee-sponsored' : '';
+  const base = `${stroops}|${assetCode}|${assetIssuer}${sponsored}`;
   if (!payload.payees || payload.payees.length === 0) return base;
   const payees = payload.payees
     .map((payee) => `${payee.address}:${payee.bps}`)

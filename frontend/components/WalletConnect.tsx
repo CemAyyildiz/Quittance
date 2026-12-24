@@ -13,6 +13,7 @@ import {
   getWalletNetwork,
   type WalletNetwork,
 } from '@/lib/stellar';
+import { clearLocalWallet, localWalletAvailable, setLocalWallet } from '@/lib/dev-wallet';
 import { useWalletStore } from '@/lib/store';
 import { paymentMonitor } from '@/lib/payment-monitor';
 import type { StreamState } from '@/lib/account-stream-manager';
@@ -35,6 +36,8 @@ interface WalletConnectProps {
 }
 
 export default function WalletConnect({ onConnect, onConnectionFailure }: WalletConnectProps = {}) {
+  const [localAvailable, setLocalAvailable] = useState(false);
+  useEffect(() => setLocalAvailable(localWalletAvailable()), []);
   const [loading, setLoading] = useState(false);
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [streamState, setStreamState] = useState<StreamState>('idle');
@@ -147,6 +150,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
       paymentMonitor.stopMonitoring(publicKey);
     }
     setMonitoringActive(false);
+    clearLocalWallet();
     disconnect();
     toast.info(t('ui.wallet.disconnected.fa03ea'));
   };
@@ -236,6 +240,30 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
           <LogOut className="w-5 h-5" />
         </button>
       </div>
+    );
+  }
+
+  if (localAvailable) {
+    return (
+      <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        try {
+          setLocalWallet(String(data.get('localSeed') ?? ''));
+          form.reset();
+          void handleConnect();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t('devWallet.connectFailed'));
+        }
+      }}>
+        <input type="password" name="localSeed" required autoComplete="off"
+          aria-label={t('devWallet.seedLabel')} placeholder={t('devWallet.seedLabel')}
+          className="input" />
+        <button type="submit" disabled={loading} className="btn btn-primary">
+          {t('devWallet.connect')}
+        </button>
+      </form>
     );
   }
 

@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { sellerAuthorization } from './seller-session-fixture';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
@@ -95,7 +96,7 @@ describe('GET /metrics', () => {
 
 describe('metrics after a scripted request sequence', () => {
   it('counts requests by route pattern and status class, verify outcomes and settlements', async () => {
-    const created = await request(app).post('/api/invoices').send({ amount: 1.5, sellerPublicKey: SELLER });
+    const created = await request(app).post('/api/invoices').set('Authorization', sellerAuthorization(SELLER)).send({ amount: 1.5, sellerPublicKey: SELLER });
     expect(created.status).toBe(201);
     const id = created.body.data.invoice.id as string;
     const memo = created.body.data.invoice.memo as string;
@@ -145,7 +146,7 @@ describe('metrics after a scripted request sequence', () => {
   });
 
   it('attributes monitor settlements and records pass duration and lag', async () => {
-    const created = await request(app).post('/api/invoices').send({ amount: 2, sellerPublicKey: SELLER });
+    const created = await request(app).post('/api/invoices').set('Authorization', sellerAuthorization(SELLER)).send({ amount: 2, sellerPublicKey: SELLER });
     const invoice = created.body.data.invoice;
     const feed = {
       getRecentPayments: async () => [

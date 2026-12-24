@@ -20,8 +20,10 @@ import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from 
 import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
+import SellerSignIn from '@/components/SellerSignIn';
+import { useSellerSession } from '@/lib/seller-session';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
-import { ArrowLeft, Share2, Loader2, Download, Copy, Ban } from 'lucide-react';
+import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function InvoiceDetailPage() {
@@ -33,6 +35,10 @@ export default function InvoiceDetailPage() {
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [voiding, setVoiding] = useState(false);
+  const [uncollecting, setUncollecting] = useState(false);
+  const [uncollectibleOpen, setUncollectibleOpen] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState('');
+  const [savingDescription, setSavingDescription] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [refundError, setRefundError] = useState<string | null>(null);
@@ -42,14 +48,23 @@ export default function InvoiceDetailPage() {
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
-  const isSeller =
+  // Seller actions call seller routes, which need the wallet's session.
+  const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
+  const isOwnerWallet =
     Boolean(userWallet) &&
     Boolean(invoice) &&
     userWallet!.toLowerCase() === String(invoice?.sellerPublicKey ?? '').toLowerCase();
+  const isSeller = isOwnerWallet && signedIn;
+  const sessionToken = session?.token;
 
+  // Reloaded after sign-in so the owner also receives the private fields.
   useEffect(() => {
     void loadInvoice(userWallet ?? undefined);
-  }, [id, userWallet]);
+  }, [id, userWallet, sessionToken]);
+
+  useEffect(() => {
+    setDescriptionDraft(invoice?.description ?? '');
+  }, [invoice?.id, invoice?.description]);
 
   // Live updates while pending. The stream carries only public fields, and
   // the seller's copy has private ones, so a change triggers one refetch
@@ -148,6 +163,38 @@ export default function InvoiceDetailPage() {
       toast.error(message);
     } finally {
       setRefunding(false);
+    }
+  };
+
+  const handleSaveDescription = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
+    setSavingDescription(true);
+    try {
+      const result = await invoiceApi.updateDescription(id, {
+        sellerPublicKey: userWallet,
+        description: descriptionDraft,
+      });
+      setInvoice(result.data);
+      toast.success(t('ui.invoice.description.updated'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? t('ui.could.not.update.invoice'));
+    } finally {
+      setSavingDescription(false);
+    }
+  };
+
+  const handleMarkUncollectible = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
+    setUncollecting(true);
+    try {
+      const result = await invoiceApi.markUncollectible(id, userWallet);
+      setInvoice(result.data);
+      setUncollectibleOpen(false);
+      toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? t('ui.could.not.mark.invoice.uncollectible.188deb'));
+    } finally {
+      setUncollecting(false);
     }
   };
 
@@ -290,7 +337,7 @@ export default function InvoiceDetailPage() {
                 </button>
               )}
               {invoice.status === 'PENDING' &&
-                userWallet === invoice.sellerPublicKey && (
+                isSeller && (
                   <button
                     type="button"
                     onClick={() => setVoidOpen(true)}
@@ -305,6 +352,16 @@ export default function InvoiceDetailPage() {
                     <span>{t('ui.void.invoice.43748e')}</span>
                   </button>
                 )}
+              {invoice.status === 'PENDING' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={() => setUncollectibleOpen(true)}
+                    disabled={uncollecting}
+                    className="btn btn-outline flex items-center gap-2"
+                  >
+                    {t('ui.mark.invoice.uncollectible.4b763a')}
+                  </button>
+                )}
               {invoice.status === 'PAID' && isSeller && (
                 <button
                   onClick={handleDownloadProof}
@@ -315,7 +372,7 @@ export default function InvoiceDetailPage() {
                   <span className="hidden sm:inline">{t('ui.download.proof.869ab2')}</span>
                 </button>
               )}
-              {userWallet === invoice.sellerPublicKey && (
+              {isSeller && (
                 <button
                   onClick={() => setDuplicateOpen(true)}
                   className="btn btn-outline flex items-center gap-2"
@@ -356,6 +413,17 @@ export default function InvoiceDetailPage() {
           danger
           onCancel={() => setVoidOpen(false)}
           onConfirm={() => void handleVoidInvoice()}
+        />
+        <ConfirmDialog
+          open={uncollectibleOpen}
+          title={t('ui.mark.invoice.uncollectible.e0997c')}
+          description={t('ui.the.payer.will.see.this.status.confirm.only.if.t.ad2716')}
+          confirmLabel={uncollecting ? t('ui.saving.invoice') : t('ui.confirm.uncollectible')}
+          busy={uncollecting}
+          onCancel={() => {
+            if (!uncollecting) setUncollectibleOpen(false);
+          }}
+          onConfirm={() => void handleMarkUncollectible()}
         />
 
         <main id="main" className="pt-20">
@@ -438,6 +506,16 @@ export default function InvoiceDetailPage() {
                   </button>
                 )}
 
+                {invoice.status === 'PAID' && (
+                  <Link
+                    href={`/verify/${encodeURIComponent(invoice.id)}`}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                  >
+                    <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                    {t('verify.link.invoice')}
+                  </Link>
+                )}
+
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
                   <button
                     type="button"
@@ -464,11 +542,36 @@ export default function InvoiceDetailPage() {
                   </div>
                 )}
 
-                {invoice.description && (
+                {invoice.description && !(isSeller && invoice.status === 'PENDING') && (
                   <div className="border-b pb-4">
                     <p className="text-sm text-gray-600 mb-1">{t('ui.description.55f8eb')}</p>
                     <p className="text-gray-900">{invoice.description}</p>
                   </div>
+                )}
+
+                {isSeller && invoice.status === 'PENDING' && (
+                  <form
+                    className="border-b pb-4 space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleSaveDescription();
+                    }}
+                  >
+                    <label htmlFor="invoice-description" className="text-sm text-gray-600">
+                      {t('ui.description.55f8eb')}
+                    </label>
+                    <textarea
+                      id="invoice-description"
+                      value={descriptionDraft}
+                      onChange={(event) => setDescriptionDraft(event.target.value)}
+                      className="input w-full"
+                      maxLength={500}
+                      rows={3}
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={savingDescription}>
+                      {savingDescription ? t('ui.saving.invoice') : t('ui.save.description')}
+                    </button>
+                  </form>
                 )}
 
                 {invoice.customerName && (
@@ -553,6 +656,17 @@ export default function InvoiceDetailPage() {
             </div>
 
             <div className="space-y-6">
+              {isOwnerWallet && !signedIn && (
+                <div className="card">
+                  <SellerSignIn
+                    variant="inline"
+                    onSignIn={() => void signIn()}
+                    signingIn={signingIn}
+                    failed={signInFailed}
+                  />
+                </div>
+              )}
+
               {invoice.status !== 'PAID' && (
                 <PaymentStatus status={invoice.status} txHash={invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash} />
               )}
@@ -561,7 +675,7 @@ export default function InvoiceDetailPage() {
                 <PaymentReceipt invoice={invoice} userWallet={userWallet} />
               )}
 
-              {invoice.status === 'PAID' && userWallet === invoice.sellerPublicKey && (
+              {invoice.status === 'PAID' && isSeller && (
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-2">{t('ui.record.a.refund.68f6f7')}</h3>
                   <p id="refund-hash-help" className="text-sm text-gray-600 mb-4">

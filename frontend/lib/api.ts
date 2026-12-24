@@ -2,6 +2,7 @@ import axios from 'axios';
 import { mockInvoiceApi, mockStellarApi, mockHealthCheck } from './mock-api';
 import { isMockEnabled } from './api-config';
 import { getPublicConfig } from './config';
+import { clearSellerSession, getSellerToken, isSellerSessionError, readSellerSession } from './seller-session';
 import type * as Api from './generated/api-types';
 import type {
   HealthCheck,
@@ -26,6 +27,25 @@ const api = axios.create({
 });
 
 /**
+ * Seller-only calls. Only this client sends the seller session token; the
+ * pay page and other public reads use `api`, which never carries it. The
+ * backend takes the seller from the session, so these calls do not send a
+ * sellerPublicKey (except in the create body, where it names the payee).
+ */
+export const sellerApi = axios.create({
+  baseURL: API_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+sellerApi.interceptors.request.use((config) => {
+  const token = getSellerToken();
+  if (token) config.headers.set('Authorization', `Bearer ${token}`);
+  return config;
+});
+
+/**
  * The response body for a successful call. Non-2xx responses reject (axios
  * default) with `error.response.data` typed as `Api.ErrorEnvelope`.
  */
@@ -39,10 +59,10 @@ async function data<T>(request: Promise<{ data: unknown }>): Promise<T> {
 const invoicePath = (id: string, suffix = '') => `/invoices/${encodeURIComponent(id)}${suffix}`;
 
 export async function importInvoiceBackup(
-  sellerPublicKey: string,
+  _sellerPublicKey: string,
   invoices: Api.ImportInvoicesBody | unknown,
 ): Promise<ImportInvoiceBackupResponse> {
-  return data(api.post('/invoices/import', invoices, { params: { sellerPublicKey } }));
+  return data(sellerApi.post('/invoices/import', invoices));
 }
 
 /**
@@ -54,18 +74,41 @@ export function invoiceEventsUrl(invoiceId: string): string | null {
   return `${API_URL}/invoices/${encodeURIComponent(invoiceId)}/events`;
 }
 
+/**
+ * The seller's event stream. EventSource cannot send headers, so the session
+ * token goes in `access_token`; without a session for this seller there is
+ * no stream (the dashboard then shows the sign-in action).
+ */
 export function sellerEventsUrl(sellerPublicKey: string | null | undefined): string | null {
   if (USE_MOCK_API || !sellerPublicKey) return null;
-  return `${API_URL}/events?sellerPublicKey=${encodeURIComponent(sellerPublicKey)}`;
+  const session = readSellerSession(sellerPublicKey);
+  if (!session) return null;
+  return `${API_URL}/events?access_token=${encodeURIComponent(session.token)}`;
 }
 
-api.interceptors.response.use(
+const logError = (error: any) => {
+  console.error('API Error:', error.response?.data || error.message);
+  return Promise.reject(error);
+};
+
+api.interceptors.response.use((response) => response, logError);
+
+// A rejected session is dropped so the page asks the seller to sign in again.
+sellerApi.interceptors.response.use(
   (response) => response,
   (error) => {
-    console.error('API Error:', error.response?.data || error.message);
-    return Promise.reject(error);
-  }
+    if (isSellerSessionError(error)) clearSellerSession();
+    return logError(error);
+  },
 );
+
+type WithoutSeller<T> = Omit<T, 'sellerPublicKey'>;
+
+/** The real API takes the seller from the session; the field is for the mock only. */
+function withoutSeller<T extends { sellerPublicKey?: string }>(body: T): WithoutSeller<T> {
+  const { sellerPublicKey: _seller, ...rest } = body;
+  return rest;
+}
 
 /** Absolute URL for an API path such as `/api/invoices/x/proof.pdf?token=...`. */
 export function apiAbsoluteUrl(path: string): string {
@@ -79,85 +122,84 @@ const realInvoiceApi: InvoiceApi = {
   create: (body, options) =>
     // A key per submit attempt lets the backend return the original invoice
     // if the same submit reaches it twice.
-    data(api.post('/invoices', body, {
+    data(sellerApi.post('/invoices', body, {
       headers: options?.idempotencyKey
         ? { 'Idempotency-Key': options.idempotencyKey }
         : undefined,
     })),
 
+  // Public read. The seller view sends the session (when there is one) so
+  // the owner also receives the private contact fields.
   getById: (id, sellerPublicKey) =>
-    data(api.get(invoicePath(id), {
-      params: sellerPublicKey ? { sellerPublicKey } : undefined,
-    })),
+    data((sellerPublicKey ? sellerApi : api).get(invoicePath(id))),
 
-  getAll: (params?: ListInvoicesParams) => data(api.get('/invoices', { params })),
+  getAll: (params?: ListInvoicesParams) =>
+    data(sellerApi.get('/invoices', { params: params ? withoutSeller(params) : undefined })),
 
   getPaymentInfo: (id) => data(api.get(invoicePath(id, '/payment-info'))),
 
   // Seller-only append-only status trail (the payer page never calls this).
-  getHistory: (id, sellerPublicKey) =>
-    data(api.get(invoicePath(id, '/history'), {
-      params: sellerPublicKey ? { sellerPublicKey } : undefined,
-    })),
+  getHistory: (id) => data(sellerApi.get(invoicePath(id, '/history'))),
 
   // Canonical digest for the receipt the seller writes on chain.
-  getProofDigest: (id, sellerPublicKey) =>
-    data(api.get(invoicePath(id, '/proof-digest'), { params: { sellerPublicKey } })),
+  getProofDigest: (id) => data(sellerApi.get(invoicePath(id, '/proof-digest'))),
 
   /**
    * The server-rendered proof PDF (paid or refunded invoices): the owning
-   * seller passes their key, anyone else a signed token from createProofLink.
+   * seller with their session, anyone else with a signed token from
+   * createProofLink.
    */
   downloadProofPdf: async (id, access) => {
-    const params =
+    const response =
       'token' in access
-        ? { token: access.token }
-        : {
-            sellerPublicKey: access.sellerPublicKey,
-            ...(access.includeCustomerEmail ? { includeCustomerEmail: 'true' } : {}),
-          };
-    const response = await api.get(invoicePath(id, '/proof.pdf'), { params, responseType: 'blob' });
+        ? await api.get(invoicePath(id, '/proof.pdf'), {
+            params: { token: access.token },
+            responseType: 'blob',
+          })
+        : await sellerApi.get(invoicePath(id, '/proof.pdf'), {
+            params: access.includeCustomerEmail ? { includeCustomerEmail: 'true' } : undefined,
+            responseType: 'blob',
+          });
     return response.data as Blob;
   },
 
   /** A signed, expiring link to the proof PDF. */
-  createProofLink: (id, body = {}) => data(api.post(invoicePath(id, '/proof-link'), body)),
+  createProofLink: (id, body = {}) =>
+    data(sellerApi.post(invoicePath(id, '/proof-link'), withoutSeller(body))),
 
-  prepareAnchorProof: (id, digest, sellerPublicKey) =>
-    data(api.post(invoicePath(id, '/anchor/prepare'), { digest, sellerPublicKey } satisfies Api.PrepareAnchorBody)),
+  prepareAnchorProof: (id, digest) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest })),
 
-  anchorProof: (id, payload) => data(api.post(invoicePath(id, '/anchor'), payload)),
+  anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
 
-  cancel: (id, sellerPublicKey) =>
-    data(api.post(invoicePath(id, '/cancel'), { sellerPublicKey } satisfies Api.CancelInvoiceBody)),
+  // Edit the description of a pending invoice (owner only).
+  updateDescription: (id, body) => data(sellerApi.patch(invoicePath(id), withoutSeller(body))),
 
-  duplicate: (id, body) => data(api.post(invoicePath(id, '/duplicate'), body)),
+  cancel: (id) => data(sellerApi.post(invoicePath(id, '/cancel'))),
 
-  markUncollectible: (id, sellerPublicKey) =>
-    data(api.post(invoicePath(id, '/uncollectible'), { sellerPublicKey } satisfies Api.MarkUncollectibleBody)),
+  duplicate: (id, body) => data(sellerApi.post(invoicePath(id, '/duplicate'), withoutSeller(body))),
+
+  markUncollectible: (id) => data(sellerApi.post(invoicePath(id, '/uncollectible'))),
 
   /**
    * Queue an email for this invoice (202 with the message id). Fails with
    * code SMTP_NOT_CONFIGURED when the server cannot send email; callers then
    * fall back to a mailto: link.
    */
-  sendEmail: (id, body) => data(api.post(invoicePath(id, '/send'), body)),
+  sendEmail: (id, body) => data(sellerApi.post(invoicePath(id, '/send'), withoutSeller(body))),
 
-  extendExpiry: (id, body) => data(api.post(invoicePath(id, '/extend-expiry'), body)),
+  extendExpiry: (id, body) => data(sellerApi.post(invoicePath(id, '/extend-expiry'), withoutSeller(body))),
 
-  refund: (id, body) => data(api.post(invoicePath(id, '/refund'), body)),
+  refund: (id, body) => data(sellerApi.post(invoicePath(id, '/refund'), withoutSeller(body))),
 
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
 
   // Map transaction hashes to this seller's invoices (#1270).
-  lookupInvoices: (sellerPublicKey, txHashes) =>
-    data(api.post('/invoices/lookup', { sellerPublicKey, txHashes } satisfies Api.LookupInvoicesBody)),
+  lookupInvoices: (_sellerPublicKey, txHashes) =>
+    data(sellerApi.post('/invoices/lookup', { txHashes })),
 
-  getStats: (sellerPublicKey) =>
-    data(api.get('/invoices/stats', {
-      params: sellerPublicKey ? { sellerPublicKey } : undefined,
-    })),
+  getStats: () => data(sellerApi.get('/invoices/stats')),
 };
 
 export const invoiceApi: InvoiceApi = USE_MOCK_API ? mockInvoiceApi : realInvoiceApi;
@@ -176,10 +218,8 @@ export const stellarApi: StellarApi = USE_MOCK_API ? mockStellarApi : realStella
 
 // Recurring subscriptions (contract charge history indexed by the backend)
 export const recurringApi = {
-  getSubscriptions: async (sellerPublicKey: string) => {
-    const response = await api.get('/recurring/subscriptions', {
-      params: { sellerPublicKey },
-    });
+  getSubscriptions: async (_sellerPublicKey: string) => {
+    const response = await sellerApi.get('/recurring/subscriptions');
     return response.data;
   },
 };
@@ -190,3 +230,45 @@ export const healthCheck: HealthCheck = USE_MOCK_API
   : () => data(api.get('/health'));
 
 export default api;
+
+/** Ask the API for a sponsor-signed transaction that opens the payer's trustline (#1242). */
+export async function requestTrustlineSponsorship(invoiceId: string, payerAddress: string) {
+  const response = await data<Api.SponsorTrustlineResponse>(
+    api.post(invoicePath(invoiceId, '/sponsor-trustline'), { payerAddress } satisfies Api.SponsorTrustlineBody),
+  );
+  return response.data;
+}
+
+/**
+ * Ask the API to wrap the payer-signed invoice payment in a sponsor-paid fee
+ * bump (#1241). Resolves to undefined when sponsorship declines, so the caller
+ * submits the payment with payer-paid fees instead.
+ */
+export async function requestFeeSponsorship(
+  invoiceId: string,
+  innerTransactionXdr: string,
+  payerAddress: string,
+): Promise<string | undefined> {
+  if (USE_MOCK_API) return undefined;
+  try {
+    const response = await data<Api.SponsorInvoiceFeeResponse>(
+      api.post(
+        invoicePath(invoiceId, '/sponsor-fee'),
+        { innerTransactionXdr, payerAddress } satisfies Api.SponsorInvoiceFeeBody,
+      ),
+    );
+    return typeof response.data?.signedXdr === 'string' ? response.data.signedXdr : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Report the submitted sponsored trustline so the operator can track it. */
+export async function confirmTrustlineSponsorship(invoiceId: string, txHash: string) {
+  return data<Api.ConfirmSponsoredTrustlineResponse>(
+    api.post(
+      invoicePath(invoiceId, '/sponsor-trustline/confirm'),
+      { txHash } satisfies Api.ConfirmSponsoredTrustlineBody,
+    ),
+  );
+}

@@ -75,6 +75,12 @@ export const Invoice = z
     expiresAt: isoDateTime,
     originalExpiresAt: isoDateTime,
     expiryExtended: z.boolean(),
+    sponsorshipEnabled: z.boolean().optional().meta({
+      description: 'Present when this deployment can sponsor the payer\'s trustline reserve for this invoice.',
+    }),
+    feeSponsorshipEnabled: z.boolean().optional().meta({
+      description: 'Present when this deployment can sponsor the network fee of this invoice\'s payment.',
+    }),
     payments: z.array(InvoicePayment),
     receivedAmount: z.string(),
     remainingAmount: z.string(),

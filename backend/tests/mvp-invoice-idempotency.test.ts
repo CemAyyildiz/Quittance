@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-invoice-idempotency.test.ts
  *
@@ -36,7 +37,7 @@ async function create(
   }
   const response = await fetch(`${baseUrl}/api/invoices`, {
     method: 'POST',
-    headers,
+    headers: { ...headers, ...sellerHeaders((body as { sellerPublicKey?: string }).sellerPublicKey ?? SELLER_A) },
     body: JSON.stringify(body),
   });
   return {
@@ -313,5 +314,21 @@ describe('MVP invoice create Idempotency-Key', () => {
     expect(firstResult.replayed).toBe(false);
     expect(firstResult.invoice.id).toBe('inv-original');
     expect(stored.size).toBe(1);
+  });
+
+  it('treats a sponsorship opt-in change as different invoice terms', () => {
+    expect(
+      buildIdempotencyFingerprint({
+        amount: 10,
+        assetCode: 'XLM',
+        feeSponsorshipEnabled: true,
+      }),
+    ).not.toBe(
+      buildIdempotencyFingerprint({
+        amount: 10,
+        assetCode: 'XLM',
+        feeSponsorshipEnabled: false,
+      }),
+    );
   });
 });

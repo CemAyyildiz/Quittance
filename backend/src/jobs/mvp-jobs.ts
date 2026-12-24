@@ -15,9 +15,15 @@ import {
   type MvpPaymentFeed,
   type MvpPaymentStore,
 } from '../services/mvp-payment-monitor';
+import {
+  SESSION_SWEEP_BATCH,
+  SESSION_SWEEP_INTERVAL_MS,
+  type SessionStore,
+} from '../storage/session-store';
 
 export const EXPIRY_SWEEP_JOB = 'invoice-expiry-sweep';
 export const PAYMENT_MONITOR_JOB = 'mvp-payment-monitor';
+export const SESSION_SWEEP_JOB = 'seller-session-sweep';
 
 export function createExpirySweepJob(
   sweeper: ExpirySweeper,
@@ -47,5 +53,20 @@ export function createPaymentMonitorJob(
     // The old monitor ran a pass immediately at startup; keep that.
     initialDelayMs: 0,
     run: () => runMvpPaymentMonitorPass(store, feed),
+  };
+}
+
+/** Drops expired challenge nonces and sessions, a bounded batch per pass. */
+export function createSessionSweepJob(
+  getStore: () => Promise<SessionStore>,
+  intervalMs: number = SESSION_SWEEP_INTERVAL_MS,
+): JobDefinition {
+  return {
+    name: SESSION_SWEEP_JOB,
+    intervalMs,
+    timeoutMs: Math.min(intervalMs, 30_000),
+    run: async () => {
+      await (await getStore()).prune(Date.now(), SESSION_SWEEP_BATCH);
+    },
   };
 }

@@ -39,7 +39,8 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
 
   const config = getConfig();
   const normalizedNetwork = config.stellarNetwork;
-  const networkIsValid = normalizedNetwork === 'TESTNET' || normalizedNetwork === 'PUBLIC';
+  const networkIsValid =
+    normalizedNetwork === 'TESTNET' || normalizedNetwork === 'PUBLIC' || normalizedNetwork === 'LOCAL';
   const horizonUrlConfigured = config.stellarHorizonUrlExplicit || networkIsValid;
   const nodeEnv: string = config.nodeEnv;
 

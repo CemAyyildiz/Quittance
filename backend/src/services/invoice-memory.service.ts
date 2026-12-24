@@ -16,6 +16,8 @@ import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { STELLAR_NETWORK } from '../config/stellar';
+import { readSellerProfile } from '../storage/seller-profile-storage';
 import { queueInvoicePaidWebhook } from './webhook.service';
 import logger, { errorFields } from '../utils/log';
 import { recordSettlement } from '../utils/metrics';
@@ -118,6 +120,8 @@ class InvoiceMemoryService {
       assetCode,
       // Native XLM has no issuer; never persist one even if a caller sends it.
       assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer,
+      sponsorshipEnabled: assetCode !== NATIVE_ASSET_CODE && input.sponsorshipEnabled === true,
+      ...(input.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo,
       description: input.description,
       customerName: input.customerName,
@@ -166,6 +170,7 @@ class InvoiceMemoryService {
       throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
     }
 
+    const profile = await readSellerProfile(STELLAR_NETWORK, sellerPublicKey);
     return this.createInvoice({
       sellerPublicKey,
       sellerName: source.sellerName,
@@ -176,7 +181,7 @@ class InvoiceMemoryService {
       lineItems: source.lineItems,
       customerName: source.customerName,
       customerEmail: copyCustomerEmail ? source.customerEmail : undefined,
-      expiresInDays: 7,
+      expiresInDays: profile?.defaultExpiryDays ?? 7,
     });
   }
 
@@ -389,6 +394,35 @@ class InvoiceMemoryService {
     const voided = await storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
     emailHook('voided', () => getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-voided'));
     return voided;
+  }
+
+  /**
+   * Update the description of a pending invoice for its owning seller.
+   */
+  async updateDescription(
+    invoiceId: string,
+    sellerPublicKey: string,
+    description: string,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.getInvoiceById(invoiceId);
+
+    // Another seller's invoice looks the same as a missing one.
+    if (!invoice || invoice.sellerPublicKey !== sellerPublicKey) {
+      throw Object.assign(new Error('Invoice not found'), {
+        code: 'INVOICE_NOT_FOUND',
+        status: 404,
+      });
+    }
+
+    if (invoice.status !== 'PENDING') {
+      throw Object.assign(new Error('Only a pending invoice can be edited'), {
+        code: 'NOT_EDITABLE',
+        status: 400,
+      });
+    }
+
+    return storage.updateInvoice(invoiceId, { description });
   }
 
   /** Mark a pending invoice as uncollectible for its owning seller. */

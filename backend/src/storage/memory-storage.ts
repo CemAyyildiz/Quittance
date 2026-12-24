@@ -22,6 +22,7 @@ export interface Invoice {
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   memo: string;
   description?: string;
   customerName?: string;
@@ -51,6 +52,7 @@ export interface Invoice {
   recurringProof?: string;
   /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
   payees?: Array<{ address: string; bps: number }>;
+  feeSponsorshipEnabled?: boolean;
 }
 
 export type StatusEventStatus =
@@ -112,6 +114,8 @@ export class MemoryStorage {
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
+      ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
+      ...(data.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
       lineItems: data.lineItems ? [...data.lineItems] : undefined,
