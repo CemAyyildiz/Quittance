@@ -632,7 +632,7 @@
       "post": {
         "operationId": "exchangeAuthToken",
         "summary": "Exchange a signed challenge for a seller session token",
-        "description": "Each challenge can be exchanged once. The session can be refreshed and revoked.",
+        "description": "Each challenge can be exchanged once. The signatures must come from current signers of the account and reach its medium threshold; below it the answer is 401 INSUFFICIENT_SIGNER_WEIGHT with requiredWeight and providedWeight, and more signatures can be added to the same challenge. The session can be refreshed and revoked.",
         "tags": [
           "Auth"
         ],
