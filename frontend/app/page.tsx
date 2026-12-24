@@ -12,6 +12,8 @@ import UserProfile from '@/components/UserProfile';
 import AssetLogo from '@/components/AssetLogo';
 import NetworkBadge from '@/components/NetworkBadge';
 import { useWalletStore } from '@/lib/store';
+import { useSellerSession } from '@/lib/seller-session';
+import SellerSignIn from '@/components/SellerSignIn';
 import { Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { shareInvoiceByEmail } from '@/lib/export';
@@ -42,6 +44,9 @@ export default function HomePage() {
   const [createdInvoice, setCreatedInvoice] = useState<any>(null);
   const [freighterUnavailable, setFreighterUnavailable] = useState(false);
   const { publicKey, connected } = useWalletStore();
+  const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
+    connected ? publicKey : null,
+  );
   const showFreighterGuidance = shouldShowFreighterInstallGuidance(
     connected,
     freighterUnavailable,
@@ -244,7 +249,16 @@ export default function HomePage() {
                 <>
                   <p className="text-xs text-[var(--muted)] mb-1">{t('ui.receiving.to.fbdadb')}</p>
                   <p className="font-mono text-xs text-[var(--ink)] mb-6 break-all">{publicKey}</p>
-                  <InvoiceForm onSuccess={handleInvoiceCreated} userWallet={publicKey || undefined} />
+                  {signedIn ? (
+                    <InvoiceForm onSuccess={handleInvoiceCreated} userWallet={publicKey || undefined} />
+                  ) : (
+                    <SellerSignIn
+                      variant="inline"
+                      onSignIn={() => void signIn()}
+                      signingIn={signingIn}
+                      failed={signInFailed}
+                    />
+                  )}
                 </>
               )}
             </div>

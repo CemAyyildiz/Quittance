@@ -4,7 +4,8 @@
  * Server-sent event endpoints for invoice changes (issue #1259).
  *
  *   GET /api/invoices/:id/events  public; one invoice, public DTO fields only
- *   GET /api/events               seller; every invoice of that seller
+ *   GET /api/events               seller session (Bearer or ?access_token=);
+ *                                 every invoice of that seller
  *
  * Wire format (text/event-stream):
  *
@@ -404,8 +405,8 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
     if (!seller) {
       return res.status(401).json({
         success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'A seller is required for this stream',
+        code: 'SESSION_REQUIRED',
+        error: 'A seller session is required for this stream',
       });
     }
 

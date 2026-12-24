@@ -47,7 +47,7 @@ route: it requires `Authorization: Bearer $RECURRING_SYNC_TOKEN`, reads only
 events emitted by `RECURRING_CONTRACT_ID`, and takes `startLedger` and an
 optional `limit` (1-200).
 
-`GET /api/recurring/subscriptions?sellerPublicKey=<key>` lists subscriptions and
+`GET /api/recurring/subscriptions` (with the seller session) lists subscriptions and
 their charge history for a seller. The frontend page at `/recurring` renders it.
 
 ## Tests

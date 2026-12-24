@@ -30,33 +30,20 @@ import {
   errors,
   invoiceIdParams,
   isoDateTime,
-  sellerKeyParam,
   success,
 } from './schemas';
 
 const TAGS = ['Invoices'];
 
-const sellerQueryRequired = (code = 'SELLER_PUBLIC_KEY_REQUIRED'): InputErrorRule => ({
-  in: 'query',
-  field: 'sellerPublicKey',
-  code,
-  error: 'sellerPublicKey query parameter is required',
-});
-
-const notOwningSeller = (location: 'query' | 'body'): InputErrorRule => ({
-  in: location,
-  field: 'sellerPublicKey',
-  code: 'NOT_OWNING_SELLER',
-  error: 'Not the owning seller',
-  status: 403,
-});
-
-const sellerRequiredBody: InputErrorRule = {
-  in: 'body',
-  field: 'sellerPublicKey',
-  code: 'SELLER_REQUIRED',
-  error: 'sellerPublicKey is required',
+/**
+ * Seller routes take the seller from the session token issued by
+ * POST /api/auth/token; 401 without a valid session, 503 when sign-in is not
+ * configured on the server.
+ */
+const sellerSession = {
+  Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
 };
+const sessionErrors = () => errors(401, 503);
 
 // ---------------------------------------------------------------------------
 // Examples (main flows)
@@ -145,11 +132,11 @@ export const backupInvoice = z.object({
   message: 'Paid invoices require a paymentTxHash',
 }).meta({ id: 'InvoiceBackupImportRow' });
 
-const invalidBackup = (location: 'query' | 'body'): InputErrorRule => ({
-  in: location,
+const invalidBackup: InputErrorRule = {
+  in: 'body',
   code: 'INVALID_BACKUP',
-  error: 'Invalid invoice backup or sellerPublicKey',
-});
+  error: 'Invalid invoice backup',
+};
 
 // ---------------------------------------------------------------------------
 // Definitions
@@ -161,9 +148,10 @@ export const createInvoice = defineRoute({
   operationId: 'createInvoice',
   summary: 'Create an invoice',
   description:
-    'Creates a pending invoice with a unique memo. With an Idempotency-Key header, a repeated submit by the same seller returns the original invoice (and sets Idempotent-Replayed: true).',
+    'Creates a pending invoice with a unique memo for the session seller; sellerPublicKey must be that account or a muxed address of it (403 SELLER_MISMATCH otherwise). With an Idempotency-Key header, a repeated submit by the same seller returns the original invoice (and sets Idempotent-Replayed: true).',
   tags: TAGS,
   headers: {
+    ...sellerSession,
     'Idempotency-Key': { description: 'Optional client key that makes a double submit safe.' },
   },
   body: CreateInvoiceRequest,
@@ -191,8 +179,11 @@ export const createInvoice = defineRoute({
         },
       },
     },
-    ...errors(400, 409, 429),
-    503: { description: 'No unique memo could be generated (MEMO_GENERATION_FAILED); retry.', schema: errors(503)[503].schema },
+    ...errors(400, 401, 403, 409, 429),
+    503: {
+      description: 'No unique memo could be generated (MEMO_GENERATION_FAILED; retry), or seller sign-in is not configured (AUTH_UNAVAILABLE).',
+      schema: errors(503)[503].schema,
+    },
   },
 });
 
@@ -201,14 +192,15 @@ export const importInvoices = defineRoute({
   path: '/api/invoices/import',
   operationId: 'importInvoices',
   summary: 'Import a JSON invoice backup',
-  description: 'All rows and conflicts are validated before any row is written. Existing ids are skipped.',
+  description: 'All rows and conflicts are validated before any row is written. Existing ids are skipped. Every row must belong to the session seller.',
   tags: TAGS,
-  query: z.object({ sellerPublicKey: stellarPublicKeySchema }),
+  headers: sellerSession,
   body: z.array(backupInvoice),
-  inputErrors: [invalidBackup('query'), invalidBackup('body')],
+  inputErrors: [invalidBackup],
   responses: {
     200: { description: 'Import summary.', schema: success(ImportResult) },
-    ...errors(400),
+    ...errors(400, 403),
+    ...sessionErrors(),
   },
 });
 
@@ -216,13 +208,13 @@ export const getInvoiceStats = defineRoute({
   method: 'get',
   path: '/api/invoices/stats',
   operationId: 'getInvoiceStats',
-  summary: 'Invoice statistics for a seller',
+  summary: 'Invoice statistics for the session seller',
   tags: TAGS,
-  query: z.object({ sellerPublicKey: sellerKeyParam }),
-  inputErrors: [sellerQueryRequired()],
+  headers: sellerSession,
   responses: {
     200: { description: 'One stats row (array kept for backwards compatibility).', schema: success(z.array(InvoiceStats)) },
     ...errors(400, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -230,15 +222,13 @@ export const exportInvoices = defineRoute({
   method: 'get',
   path: '/api/invoices/export',
   operationId: 'exportInvoices',
-  summary: 'Download a JSON backup of the seller\'s invoices',
+  summary: 'Download a JSON backup of the session seller\'s invoices',
   tags: TAGS,
+  headers: sellerSession,
   query: z.object({
-    sellerPublicKey: stellarPublicKeySchema,
     includeCustomerEmail: z.enum(['true', 'false']).optional(),
   }),
   inputErrors: [
-    { ...sellerQueryRequired(), when: 'missing' },
-    { in: 'query', field: 'sellerPublicKey', code: 'INVALID_SELLER_PUBLIC_KEY', error: 'Invalid sellerPublicKey' },
     { in: 'query', field: 'includeCustomerEmail', code: 'INVALID_INCLUDE_CUSTOMER_EMAIL', error: 'includeCustomerEmail must be true or false' },
   ],
   responses: {
@@ -248,15 +238,16 @@ export const exportInvoices = defineRoute({
       headers: { 'Content-Disposition': 'attachment; filename="quittance-invoices.json"' },
     },
     ...errors(400, 500),
+    ...sessionErrors(),
   },
 });
 
 const csvExportBase = {
   method: 'get' as const,
-  summary: 'Download invoices as CSV',
+  summary: 'Download the session seller\'s invoices as CSV',
   tags: TAGS,
+  headers: sellerSession,
   query: z.object({
-    sellerPublicKey: sellerKeyParam,
     status: z
       .string()
       .regex(/^(paid|all)?$/i)
@@ -264,7 +255,6 @@ const csvExportBase = {
       .meta({ description: '"paid" (default) or "all", case-insensitive.' }),
   }),
   inputErrors: [
-    { ...sellerQueryRequired() },
     { in: 'query' as const, field: 'status', code: 'INVALID_EXPORT_STATUS', error: 'status must be "paid" or "all"' },
   ],
   responses: {
@@ -275,6 +265,7 @@ const csvExportBase = {
       headers: { 'Content-Disposition': 'attachment; filename="quittance-paid-invoices.csv" (or quittance-invoices.csv for status=all)' },
     },
     ...errors(400, 500),
+    ...sessionErrors(),
   },
 };
 
@@ -282,12 +273,12 @@ export const lookupInvoices = defineRoute({
   method: 'post',
   path: '/api/invoices/lookup',
   operationId: 'lookupInvoices',
-  summary: "Map transaction hashes to the seller's own invoices",
+  summary: "Map transaction hashes to the session seller's own invoices",
   description:
     'Hashes that are malformed, unknown or belong to another seller are left out of the result. At most 100 hashes per request.',
   tags: TAGS,
+  headers: sellerSession,
   body: z.object({
-    sellerPublicKey: z.string().meta({ description: 'Seller whose invoices are searched.', example: EXAMPLE_SELLER }),
     txHashes: z.array(z.string()).meta({ description: 'Transaction hashes (64 hex characters).', example: [EXAMPLE_TX_HASH] }),
   }),
   responses: {
@@ -296,6 +287,7 @@ export const lookupInvoices = defineRoute({
       schema: success(z.record(z.string(), z.object({ invoiceId: z.string(), invoiceNumber: z.string() }))),
     },
     ...errors(400, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -318,10 +310,12 @@ export const getInvoice = defineRoute({
   operationId: 'getInvoice',
   summary: 'Get an invoice',
   description:
-    'Public (the pay page uses it). Owner-only fields (customerEmail, sellerEmail) are included only when sellerPublicKey matches the invoice seller.',
+    'Public (the pay page uses it). Owner-only fields (customerEmail, sellerEmail, email delivery) are included only for the owning seller\'s session; a missing or invalid token gets the public view.',
   tags: TAGS,
+  headers: {
+    Authorization: { description: 'Optional Bearer <seller session token>; the owner receives owner-only fields.' },
+  },
   params: invoiceIdParams,
-  query: z.object({ sellerPublicKey: z.string().optional().meta({ description: 'Pass the seller key to receive owner-only fields.' }) }),
   responses: {
     200: { description: 'The invoice.', schema: success(Invoice), example: { success: true, data: exampleInvoice } },
     ...errors(404, 500),
@@ -332,10 +326,10 @@ export const listInvoices = defineRoute({
   method: 'get',
   path: '/api/invoices',
   operationId: 'listInvoices',
-  summary: 'List a seller\'s invoices (cursor pagination)',
+  summary: 'List the session seller\'s invoices (cursor pagination)',
   tags: TAGS,
+  headers: sellerSession,
   query: z.object({
-    sellerPublicKey: sellerKeyParam,
     status: z
       .string()
       .regex(/^(pending|paid|expired|cancelled)$/i)
@@ -356,7 +350,6 @@ export const listInvoices = defineRoute({
     offset: z.string().optional().meta({ description: 'Ignored by cursor pagination; accepted for compatibility.' }),
   }),
   inputErrors: [
-    sellerQueryRequired(),
     { in: 'query', field: 'status', code: 'INVALID_STATUS_FILTER', error: 'status must be PENDING, PAID, EXPIRED, or CANCELLED' },
     { in: 'query', field: 'assetCode', code: 'INVALID_ASSET_CODE', error: 'assetCode must be a non-empty string' },
     { in: 'query', field: 'createdFrom', code: 'INVALID_DATE_FILTER', error: 'Date filters must be valid date strings' },
@@ -370,6 +363,7 @@ export const listInvoices = defineRoute({
       schema: success(z.array(Invoice), { pagination: Pagination }),
     },
     ...errors(400, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -379,12 +373,12 @@ export const getInvoiceHistory = defineRoute({
   operationId: 'getInvoiceHistory',
   summary: 'Append-only status history (owning seller only)',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
-  query: z.object({ sellerPublicKey: sellerKeyParam }),
-  inputErrors: [sellerQueryRequired()],
   responses: {
     200: { description: 'History rows, oldest first.', schema: success(z.array(StatusHistoryEntry)) },
-    ...errors(400, 403, 404, 500),
+    ...errors(400, 404, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -394,13 +388,12 @@ export const recordPartialPayment = defineRoute({
   operationId: 'recordPartialPayment',
   summary: 'Record a confirmed partial payment (owning seller only)',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
   body: z.object({
-    sellerPublicKey: sellerKeyParam,
     txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
   }),
   inputErrors: [
-    notOwningSeller('body'),
     {
       in: 'body', field: 'txHash', when: 'missing',
       code: VerifyErrorCode.TX_HASH_REQUIRED, error: VerifyErrorMessages[VerifyErrorCode.TX_HASH_REQUIRED],
@@ -412,7 +405,8 @@ export const recordPartialPayment = defineRoute({
   ],
   responses: {
     200: { description: 'Updated invoice.', schema: success(Invoice) },
-    ...errors(400, 403, 404),
+    ...errors(400, 404, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -422,12 +416,12 @@ export const getProofDigest = defineRoute({
   operationId: 'getProofDigest',
   summary: 'Canonical digest the seller anchors on chain (paid invoices, owner only)',
   tags: ['Anchoring'],
+  headers: sellerSession,
   params: invoiceIdParams,
-  query: z.object({ sellerPublicKey: sellerKeyParam }),
-  inputErrors: [notOwningSeller('query')],
   responses: {
     200: { description: 'Digest and contract id (null when anchoring is not configured).', schema: success(AnchorDigest) },
-    ...errors(400, 403, 404, 500),
+    ...errors(400, 404, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -441,15 +435,16 @@ export const prepareAnchor = defineRoute({
   operationId: 'prepareAnchor',
   summary: 'Check a digest before the wallet signs the anchor transaction',
   tags: ['Anchoring'],
+  headers: sellerSession,
   params: invoiceIdParams,
   body: z.object({
-    sellerPublicKey: sellerKeyParam,
     digest: z.string().meta({ description: 'Hex SHA-256 digest from proof-digest.' }),
   }),
-  inputErrors: [notOwningSeller('body'), digestMismatch],
+  inputErrors: [digestMismatch],
   responses: {
     200: { description: 'Digest accepted.', schema: success(AnchorDigest) },
-    ...errors(400, 403, 404, 409, 500),
+    ...errors(400, 404, 409, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -459,20 +454,20 @@ export const anchorInvoice = defineRoute({
   operationId: 'anchorInvoice',
   summary: 'Record a confirmed on-chain anchor transaction',
   tags: ['Anchoring'],
+  headers: sellerSession,
   params: invoiceIdParams,
   body: z.object({
-    sellerPublicKey: sellerKeyParam,
     txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
     digest: z.string(),
   }),
   inputErrors: [
-    notOwningSeller('body'),
     { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },
     digestMismatch,
   ],
   responses: {
     200: { description: 'Anchored invoice.', schema: success(Invoice) },
-    ...errors(400, 403, 404, 409, 500),
+    ...errors(400, 404, 409, 500),
+    ...sessionErrors(),
   },
 });
 
@@ -495,22 +490,20 @@ export const duplicateInvoice = defineRoute({
   operationId: 'duplicateInvoice',
   summary: 'Duplicate an invoice as a new pending invoice (owner only)',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
   body: z.object({
-    sellerPublicKey: sellerKeyParam,
     copyCustomerEmail: z.boolean().optional(),
   }),
   inputErrors: [
-    sellerRequiredBody,
     { in: 'body', field: 'copyCustomerEmail', code: 'INVALID_COPY_CUSTOMER_EMAIL', error: 'copyCustomerEmail must be a boolean' },
   ],
   responses: {
     201: { description: 'The new invoice.', schema: success(DuplicateInvoiceResult) },
     ...errors(400, 403, 404),
+    ...sessionErrors(),
   },
 });
-
-const sellerOnlyBody = z.object({ sellerPublicKey: sellerKeyParam });
 
 export const cancelInvoice = defineRoute({
   method: 'post',
@@ -518,12 +511,12 @@ export const cancelInvoice = defineRoute({
   operationId: 'cancelInvoice',
   summary: 'Void a pending invoice (owner only; idempotent)',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
-  body: sellerOnlyBody,
-  inputErrors: [sellerRequiredBody],
   responses: {
     200: { description: 'Cancelled invoice.', schema: success(Invoice) },
     ...errors(400, 403, 404),
+    ...sessionErrors(),
   },
 });
 
@@ -532,14 +525,14 @@ export const markUncollectible = defineRoute({
   path: '/api/invoices/:id/uncollectible',
   operationId: 'markUncollectible',
   summary: 'Mark an invoice uncollectible (owner only; idempotent)',
-  description: 'A missing seller key is reported as 404 so the endpoint does not reveal which ids exist.',
+  description: 'Another seller\'s invoice is reported as 404 so the endpoint does not reveal which ids exist.',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
-  body: sellerOnlyBody,
-  inputErrors: [{ in: 'body', field: 'sellerPublicKey', code: 'INVOICE_NOT_FOUND', error: 'Invoice not found', status: 404 }],
   responses: {
     200: { description: 'Updated invoice.', schema: success(Invoice) },
     ...errors(400, 403, 404),
+    ...sessionErrors(),
   },
 });
 
@@ -551,6 +544,7 @@ export const sendInvoice = defineRoute({
   description:
     'Queues the email in the outbox and answers 202 without waiting on SMTP. Repeating the request returns the same message unless `resend` is true.',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
   responses: {
     202: {
@@ -565,7 +559,7 @@ export const sendInvoice = defineRoute({
         }),
       }),
     },
-    ...errors(400, 404, 409, 429, 500, 503),
+    ...errors(400, 401, 404, 409, 429, 500, 503),
   },
 });
 
@@ -575,19 +569,19 @@ export const extendInvoiceExpiry = defineRoute({
   operationId: 'extendInvoiceExpiry',
   summary: 'Extend an unpaid invoice\'s expiry once (owner only)',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
   body: z.object({
-    sellerPublicKey: sellerKeyParam,
     expiresAt: z.string().min(1).meta({ format: 'date-time', description: 'New expiry; must be later than the current one.' }),
   }),
   inputErrors: [
-    sellerRequiredBody,
     { in: 'body', field: 'expiresAt', when: 'missing', code: 'INVALID_EXPIRY', error: 'expiresAt is required' },
     { in: 'body', field: 'expiresAt', code: 'INVALID_EXPIRY', error: 'expiresAt must be an ISO date-time string' },
   ],
   responses: {
     200: { description: 'Updated invoice.', schema: success(Invoice) },
     ...errors(400, 403, 404),
+    ...sessionErrors(),
   },
 });
 
@@ -685,14 +679,16 @@ export const refundInvoice = defineRoute({
   operationId: 'refundInvoice',
   summary: 'Record an on-chain refund of a paid invoice (owner only)',
   tags: TAGS,
+  headers: sellerSession,
   params: invoiceIdParams,
-  body: z.object({ sellerPublicKey: sellerKeyParam, refundTxHash: z.string().min(1) }),
+  body: z.object({ refundTxHash: z.string().min(1) }),
   inputErrors: [
-    { in: 'body', code: 'REFUND_FIELDS_REQUIRED', error: 'sellerPublicKey and refundTxHash are required' },
+    { in: 'body', code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash is required' },
   ],
   responses: {
     200: { description: 'Refunded invoice.', schema: success(Invoice, { message: z.string() }) },
-    ...errors(400, 403, 404, 500),
+    ...errors(400, 404, 500),
+    ...sessionErrors(),
   },
 });
 
