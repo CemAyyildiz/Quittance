@@ -24,9 +24,9 @@ function seedPaid(sellerPublicKey: string, hashChar: string) {
   return { invoice, txHash };
 }
 
-async function lookup(body: unknown, seller: string | undefined = SELLER) {
+async function lookup(body: unknown, seller: string | null = SELLER) {
   const response = await fetch(`${baseUrl}/api/invoices/lookup`, {
-    method: 'POST', headers: sellerHeaders(seller, true),
+    method: 'POST', headers: sellerHeaders(seller ?? undefined, true),
     body: JSON.stringify(body),
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -59,7 +59,7 @@ describe('POST /api/invoices/lookup', () => {
   });
 
   it('enforces limits and requires a session', async () => {
-    const anonymous = await lookup({ sellerPublicKey: SELLER, txHashes: ['a'.repeat(64)] }, undefined);
+    const anonymous = await lookup({ sellerPublicKey: SELLER, txHashes: ['a'.repeat(64)] }, null);
     expect(anonymous.status).toBe(401);
     expect(anonymous.body.code).toBe('SESSION_REQUIRED');
     expect((await lookup({ txHashes: [] })).status).toBe(400);
