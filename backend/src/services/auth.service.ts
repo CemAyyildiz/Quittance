@@ -11,6 +11,16 @@ export interface AuthConfig {
   domain: string;
   network: string;
   lifetime: number;
+  /** Refresh token lifetime in seconds (AUTH_REFRESH_LIFETIME_SECONDS). */
+  refreshLifetime: number;
+}
+
+export interface AccessTokenClaims {
+  account: string;
+  /** The `jti` claim; it names the stored session the token belongs to. */
+  tokenId: string;
+  issuedAt: number;
+  expiresAt: number;
 }
 
 // Test runs get a signer and token secret generated once per process, so no
@@ -24,7 +34,7 @@ function processTestCredentials() {
 export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthConfig | undefined {
   const {
     NODE_ENV, VITEST, AUTH_ALLOW_TEST_CONFIG, AUTH_SIGNING_SECRET, AUTH_TOKEN_SECRET, AUTH_HOME_DOMAIN,
-    AUTH_TOKEN_LIFETIME_SECONDS = '900',
+    AUTH_TOKEN_LIFETIME_SECONDS = '900', AUTH_REFRESH_LIFETIME_SECONDS = '604800',
   } = env;
 
   if (!AUTH_SIGNING_SECRET && !AUTH_TOKEN_SECRET && !AUTH_HOME_DOMAIN) {
@@ -32,7 +42,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthCon
     // NODE_ENV=test alone never does.
     if (NODE_ENV !== 'production' && (VITEST === 'true' || AUTH_ALLOW_TEST_CONFIG === '1')) {
       const { signer, secret } = processTestCredentials();
-      return { signer, secret, domain: 'quittance.test', network, lifetime: 900 };
+      return { signer, secret, domain: 'quittance.test', network, lifetime: 900, refreshLifetime: 604800 };
     }
     if (NODE_ENV !== 'production') return undefined;
   }
@@ -52,6 +62,10 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthCon
   if (!Number.isInteger(lifetime) || lifetime < 60 || lifetime > 3600) {
     throw new Error('AUTH_TOKEN_LIFETIME_SECONDS must be an integer from 60 to 3600');
   }
+  const refreshLifetime = Number(AUTH_REFRESH_LIFETIME_SECONDS);
+  if (!Number.isInteger(refreshLifetime) || refreshLifetime < lifetime || refreshLifetime > 2_592_000) {
+    throw new Error('AUTH_REFRESH_LIFETIME_SECONDS must be an integer from the access lifetime to 2592000');
+  }
 
   return {
     signer: Keypair.fromSecret(AUTH_SIGNING_SECRET),
@@ -59,6 +73,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthCon
     domain: AUTH_HOME_DOMAIN.toLowerCase(),
     network,
     lifetime,
+    refreshLifetime,
   };
 }
 
@@ -112,20 +127,37 @@ function sign(config: AuthConfig, data: string) {
   return createHmac('sha256', config.secret).update(data).digest();
 }
 
-export function issueSellerToken(config: AuthConfig, account: string, now = unixTime()) {
+export function issueSellerToken(
+  config: AuthConfig, account: string, now = unixTime(), tokenId: string = randomUUID(),
+) {
   const expiresAt = now + config.lifetime;
-  const claims = { iss: issuer(config), sub: account, iat: now, exp: expiresAt, jti: randomUUID() };
+  const claims = { iss: issuer(config), sub: account, iat: now, exp: expiresAt, jti: tokenId };
   const content = `${TOKEN_HEADER}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
-  return { token: `${content}.${sign(config, content).toString('base64url')}`, expiresAt };
+  return { token: `${content}.${sign(config, content).toString('base64url')}`, tokenId, expiresAt };
+}
+
+/** An opaque refresh token; only its hash is stored. */
+export function issueRefreshToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export function hashRefreshToken(config: AuthConfig, token: string): string {
+  return createHmac('sha256', config.secret).update(`refresh:${token}`).digest('hex');
 }
 
 export class SellerTokenError extends Error {
-  constructor(readonly code: 'INVALID_SESSION' | 'EXPIRED_SESSION') {
+  constructor(readonly code: 'INVALID_SESSION' | 'EXPIRED_SESSION' | 'SESSION_REVOKED') {
     super(code);
   }
 }
 
-export function verifySellerToken(config: AuthConfig, token: string, now = unixTime()) {
+/**
+ * Checks the signature and claims only. Seller routes also need the stored
+ * session to be live (see middleware/seller-session.ts).
+ */
+export function verifySellerTokenClaims(
+  config: AuthConfig, token: string, now = unixTime(),
+): AccessTokenClaims {
   if (token.length > 2048 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
     throw new SellerTokenError('INVALID_SESSION');
   }
@@ -146,5 +178,10 @@ export function verifySellerToken(config: AuthConfig, token: string, now = unixT
     throw new SellerTokenError('INVALID_SESSION');
   }
   if (claims.exp <= now) throw new SellerTokenError('EXPIRED_SESSION');
-  return claims.sub as string;
+  return { account: claims.sub, tokenId: claims.jti, issuedAt: claims.iat, expiresAt: claims.exp };
+}
+
+/** The account of a token with a valid signature and claims. */
+export function verifySellerToken(config: AuthConfig, token: string, now = unixTime()): string {
+  return verifySellerTokenClaims(config, token, now).account;
 }

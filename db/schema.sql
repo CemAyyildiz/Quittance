@@ -95,6 +95,7 @@ CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
 -- Seller authentication sessions and one-time challenge nonces
 CREATE TABLE IF NOT EXISTS seller_auth_nonces (
   nonce_id TEXT PRIMARY KEY,
+  client_key TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   consumed BOOLEAN NOT NULL DEFAULT FALSE
 );
@@ -116,6 +117,7 @@ CREATE TABLE IF NOT EXISTS seller_sessions (
 CREATE INDEX IF NOT EXISTS idx_seller_sessions_account ON seller_sessions(account);
 CREATE INDEX IF NOT EXISTS idx_seller_sessions_family ON seller_sessions(family_id);
 CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_expires ON seller_auth_nonces(expires_at);
+CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_client ON seller_auth_nonces(client_key);
 
 -- Sample view for invoice statistics
 CREATE OR REPLACE VIEW invoice_stats AS

@@ -5,9 +5,16 @@
  * is selected the same way invoice storage is: when DATABASE_URL is set.
  */
 
-import { pool } from '../config/database';
+import type { Pool } from 'pg';
+import { getConfig } from '../config/env';
+import logger from '../utils/log';
 
+/** Outstanding challenge nonces across all clients. */
 export const MAX_NONCE_ENTRIES = 10_000;
+/** Outstanding challenge nonces per client address, so one client cannot fill the store. */
+export const MAX_NONCES_PER_CLIENT = 20;
+/** Sessions kept by the memory store (Postgres has no cap). */
+export const MAX_MEMORY_SESSIONS = 100_000;
 export const SESSION_SWEEP_INTERVAL_MS = 60_000;
 export const SESSION_SWEEP_BATCH = 500;
 /** Concurrent refresh of the same token is a race, not a later reuse. */
@@ -34,6 +41,7 @@ export interface NewSession {
   refreshTokenHash: string;
 }
 
+export type RememberNonceResult = 'ok' | 'client_limit' | 'busy';
 export type ConsumeNonceResult = 'ok' | 'replayed' | 'unknown';
 export type RotateRefreshResult =
   | { status: 'rotated'; session: SessionRecord }
@@ -41,8 +49,24 @@ export type RotateRefreshResult =
   | { status: 'reused'; familyId: string }
   | { status: 'invalid' };
 
+export interface RotateRefreshInput {
+  refreshTokenHash: string;
+  nextRefreshTokenHash: string;
+  nextTokenId: string;
+  issuedAt: number;
+  expiresAt: number;
+  nowMs: number;
+}
+
+/** Thrown when the memory store holds MAX_MEMORY_SESSIONS live sessions. */
+export class SessionStoreFullError extends Error {
+  constructor() {
+    super('Session store is full');
+  }
+}
+
 export interface SessionStore {
-  rememberNonce(nonceId: string, expiresAtMs: number): Promise<boolean>;
+  rememberNonce(nonceId: string, expiresAtMs: number, clientKey: string): Promise<RememberNonceResult>;
   consumeNonce(nonceId: string, nowMs: number): Promise<ConsumeNonceResult>;
   createSession(session: NewSession): Promise<SessionRecord>;
   getSession(tokenId: string): Promise<SessionRecord | undefined>;
@@ -51,40 +75,20 @@ export interface SessionStore {
   revokeAccount(account: string): Promise<number>;
   revokeFamily(familyId: string): Promise<number>;
   listActiveSessions(account: string, now: number): Promise<SessionRecord[]>;
-  rotateRefresh(input: {
-    refreshTokenHash: string;
-    nextRefreshTokenHash: string;
-    nextTokenId: string;
-    issuedAt: number;
-    expiresAt: number;
-    nowMs: number;
-  }): Promise<RotateRefreshResult>;
+  rotateRefresh(input: RotateRefreshInput): Promise<RotateRefreshResult>;
   prune(nowMs: number, limit: number): Promise<number>;
 }
 
 interface NonceEntry {
   expiresAtMs: number;
   consumed: boolean;
+  clientKey: string;
 }
 
 interface MemorySession extends SessionRecord {
-  refreshExpiresAt: number;
   refreshTokenHash: string;
   previousRefreshTokenHash?: string;
   rotatedAtMs?: number;
-}
-
-class Mutex {
-  private tail: Promise<void> = Promise.resolve();
-
-  run<T>(fn: () => Promise<T> | T): Promise<T> {
-    const run = this.tail.then(fn, fn);
-    this.tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
 }
 
 function toRecord(session: MemorySession): SessionRecord {
@@ -100,53 +104,65 @@ function toRecord(session: MemorySession): SessionRecord {
   };
 }
 
+/**
+ * Every operation runs synchronously inside one call, so no request can see
+ * another one half done.
+ */
 export class MemorySessionStore implements SessionStore {
   private readonly nonces = new Map<string, NonceEntry>();
+  private readonly noncesPerClient = new Map<string, number>();
   private readonly sessions = new Map<string, MemorySession>();
   private readonly refreshIndex = new Map<string, string>();
   private readonly previousRefreshIndex = new Map<string, string>();
-  private readonly mutex = new Mutex();
 
-  constructor(private readonly maxNonces = MAX_NONCE_ENTRIES) {}
+  constructor(
+    private readonly maxNonces = MAX_NONCE_ENTRIES,
+    private readonly maxNoncesPerClient = MAX_NONCES_PER_CLIENT,
+    private readonly maxSessions = MAX_MEMORY_SESSIONS,
+  ) {}
 
-  rememberNonce(nonceId: string, expiresAtMs: number): Promise<boolean> {
-    return this.mutex.run(() => {
-      this.dropExpiredNonces(Date.now());
-      if (this.nonces.size >= this.maxNonces && !this.nonces.has(nonceId)) {
-        return false;
-      }
-      this.nonces.set(nonceId, { expiresAtMs, consumed: false });
-      return true;
-    });
+  rememberNonce(nonceId: string, expiresAtMs: number, clientKey: string): Promise<RememberNonceResult> {
+    this.dropExpiredNonces(Date.now());
+    if (this.nonces.has(nonceId)) return Promise.resolve('ok');
+    if ((this.noncesPerClient.get(clientKey) ?? 0) >= this.maxNoncesPerClient) {
+      return Promise.resolve('client_limit');
+    }
+    if (this.nonces.size >= this.maxNonces) return Promise.resolve('busy');
+    this.nonces.set(nonceId, { expiresAtMs, consumed: false, clientKey });
+    this.noncesPerClient.set(clientKey, (this.noncesPerClient.get(clientKey) ?? 0) + 1);
+    return Promise.resolve('ok');
   }
 
   consumeNonce(nonceId: string, nowMs: number): Promise<ConsumeNonceResult> {
-    return this.mutex.run(() => {
-      const entry = this.nonces.get(nonceId);
-      if (!entry || entry.expiresAtMs <= nowMs) return 'unknown';
-      if (entry.consumed) return 'replayed';
-      entry.consumed = true;
-      return 'ok';
-    });
+    const entry = this.nonces.get(nonceId);
+    if (!entry || entry.expiresAtMs <= nowMs) return Promise.resolve('unknown');
+    if (entry.consumed) return Promise.resolve('replayed');
+    entry.consumed = true;
+    return Promise.resolve('ok');
   }
 
   createSession(session: NewSession): Promise<SessionRecord> {
-    return this.mutex.run(() => {
-      const record: MemorySession = {
-        tokenId: session.tokenId,
-        familyId: session.familyId,
-        account: session.account,
-        issuedAt: session.issuedAt,
-        expiresAt: session.expiresAt,
-        lastSeen: session.issuedAt,
-        revoked: false,
-        refreshExpiresAt: session.refreshExpiresAt,
-        refreshTokenHash: session.refreshTokenHash,
-      };
-      this.sessions.set(record.tokenId, record);
-      this.refreshIndex.set(record.refreshTokenHash, record.tokenId);
-      return toRecord(record);
-    });
+    try {
+      return Promise.resolve(this.insertSession(session));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  /** Synchronous insert; also used by the test session fixture. */
+  insertSession(session: NewSession): SessionRecord {
+    if (this.sessions.size >= this.maxSessions) {
+      this.pruneSync(Date.now(), Number.POSITIVE_INFINITY);
+      if (this.sessions.size >= this.maxSessions) throw new SessionStoreFullError();
+    }
+    const record: MemorySession = {
+      ...session,
+      lastSeen: session.issuedAt,
+      revoked: false,
+    };
+    this.sessions.set(record.tokenId, record);
+    this.refreshIndex.set(record.refreshTokenHash, record.tokenId);
+    return toRecord(record);
   }
 
   getSession(tokenId: string): Promise<SessionRecord | undefined> {
@@ -155,138 +171,121 @@ export class MemorySessionStore implements SessionStore {
   }
 
   touchSession(tokenId: string, lastSeen: number): Promise<boolean> {
-    return this.mutex.run(() => {
-      const session = this.sessions.get(tokenId);
-      if (!session || session.revoked) return false;
-      session.lastSeen = lastSeen;
-      return true;
-    });
+    const session = this.sessions.get(tokenId);
+    if (!session || session.revoked) return Promise.resolve(false);
+    session.lastSeen = lastSeen;
+    return Promise.resolve(true);
   }
 
   revokeSession(tokenId: string): Promise<boolean> {
-    return this.mutex.run(() => {
-      const session = this.sessions.get(tokenId);
-      if (!session || session.revoked) return false;
-      session.revoked = true;
-      return true;
-    });
+    const session = this.sessions.get(tokenId);
+    if (!session || session.revoked) return Promise.resolve(false);
+    session.revoked = true;
+    return Promise.resolve(true);
   }
 
   revokeAccount(account: string): Promise<number> {
-    return this.mutex.run(() => {
-      let count = 0;
-      for (const session of this.sessions.values()) {
-        if (session.account === account && !session.revoked) {
-          session.revoked = true;
-          count += 1;
-        }
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.account === account && !session.revoked) {
+        session.revoked = true;
+        count += 1;
       }
-      return count;
-    });
+    }
+    return Promise.resolve(count);
   }
 
   revokeFamily(familyId: string): Promise<number> {
-    return this.mutex.run(() => this.revokeFamilyLocked(familyId));
+    return Promise.resolve(this.revokeFamilySync(familyId));
   }
 
   listActiveSessions(account: string, now: number): Promise<SessionRecord[]> {
     const active: SessionRecord[] = [];
     for (const session of this.sessions.values()) {
-      if (
-        session.account === account &&
-        !session.revoked &&
-        session.refreshExpiresAt > now
-      ) {
+      if (session.account === account && !session.revoked && session.refreshExpiresAt > now) {
         active.push(toRecord(session));
       }
     }
-    return Promise.resolve(active);
+    return Promise.resolve(active.sort((a, b) => b.issuedAt - a.issuedAt));
   }
 
-  rotateRefresh(input: {
-    refreshTokenHash: string;
-    nextRefreshTokenHash: string;
-    nextTokenId: string;
-    issuedAt: number;
-    expiresAt: number;
-    nowMs: number;
-  }): Promise<RotateRefreshResult> {
-    return this.mutex.run(() => {
-      const currentId = this.refreshIndex.get(input.refreshTokenHash);
-      if (currentId) {
-        const session = this.sessions.get(currentId);
-        if (
-          !session ||
-          session.revoked ||
-          session.refreshExpiresAt * 1000 <= input.nowMs
-        ) {
-          return { status: 'invalid' as const };
-        }
+  rotateRefresh(input: RotateRefreshInput): Promise<RotateRefreshResult> {
+    const currentId = this.refreshIndex.get(input.refreshTokenHash);
+    if (currentId) {
+      const session = this.sessions.get(currentId);
+      if (!session || session.revoked || session.refreshExpiresAt * 1000 <= input.nowMs) {
+        return Promise.resolve({ status: 'invalid' });
+      }
+      this.refreshIndex.delete(session.refreshTokenHash);
+      if (session.previousRefreshTokenHash) {
+        this.previousRefreshIndex.delete(session.previousRefreshTokenHash);
+      }
+      session.previousRefreshTokenHash = session.refreshTokenHash;
+      session.refreshTokenHash = input.nextRefreshTokenHash;
+      session.rotatedAtMs = input.nowMs;
+      session.issuedAt = input.issuedAt;
+      session.expiresAt = input.expiresAt;
+      session.lastSeen = input.issuedAt;
+      // The previous access token names the old id, so it stops working here.
+      this.sessions.delete(session.tokenId);
+      session.tokenId = input.nextTokenId;
+      this.sessions.set(session.tokenId, session);
+      this.refreshIndex.set(session.refreshTokenHash, session.tokenId);
+      this.previousRefreshIndex.set(session.previousRefreshTokenHash, session.tokenId);
+      return Promise.resolve({ status: 'rotated', session: toRecord(session) });
+    }
+
+    const previousId = this.previousRefreshIndex.get(input.refreshTokenHash);
+    const session = previousId ? this.sessions.get(previousId) : undefined;
+    if (!session) return Promise.resolve({ status: 'invalid' });
+    if (session.rotatedAtMs !== undefined && input.nowMs - session.rotatedAtMs <= REFRESH_RACE_GRACE_MS) {
+      return Promise.resolve({ status: 'raced' });
+    }
+    this.revokeFamilySync(session.familyId);
+    return Promise.resolve({ status: 'reused', familyId: session.familyId });
+  }
+
+  prune(nowMs: number, limit: number): Promise<number> {
+    return Promise.resolve(this.pruneSync(nowMs, limit));
+  }
+
+  private pruneSync(nowMs: number, limit: number): number {
+    let removed = 0;
+    for (const [id, entry] of this.nonces) {
+      if (removed >= limit) break;
+      if (entry.expiresAtMs <= nowMs) {
+        this.deleteNonce(id, entry);
+        removed += 1;
+      }
+    }
+    for (const [tokenId, session] of this.sessions) {
+      if (removed >= limit) break;
+      if (session.refreshExpiresAt * 1000 <= nowMs) {
+        this.sessions.delete(tokenId);
         this.refreshIndex.delete(session.refreshTokenHash);
         if (session.previousRefreshTokenHash) {
           this.previousRefreshIndex.delete(session.previousRefreshTokenHash);
         }
-        session.previousRefreshTokenHash = session.refreshTokenHash;
-        session.refreshTokenHash = input.nextRefreshTokenHash;
-        session.rotatedAtMs = input.nowMs;
-        session.issuedAt = input.issuedAt;
-        session.expiresAt = input.expiresAt;
-        session.lastSeen = input.issuedAt;
-        this.sessions.delete(session.tokenId);
-        session.tokenId = input.nextTokenId;
-        this.sessions.set(session.tokenId, session);
-        this.refreshIndex.set(session.refreshTokenHash, session.tokenId);
-        this.previousRefreshIndex.set(session.previousRefreshTokenHash, session.tokenId);
-        return { status: 'rotated' as const, session: toRecord(session) };
+        removed += 1;
       }
-
-      const previousId = this.previousRefreshIndex.get(input.refreshTokenHash);
-      if (!previousId) return { status: 'invalid' as const };
-      const session = this.sessions.get(previousId);
-      if (!session) return { status: 'invalid' as const };
-      if (
-        session.rotatedAtMs !== undefined &&
-        input.nowMs - session.rotatedAtMs <= REFRESH_RACE_GRACE_MS
-      ) {
-        return { status: 'raced' as const };
-      }
-      this.revokeFamilyLocked(session.familyId);
-      return { status: 'reused' as const, familyId: session.familyId };
-    });
+    }
+    return removed;
   }
 
-  prune(nowMs: number, limit: number): Promise<number> {
-    return this.mutex.run(() => {
-      let removed = 0;
-      for (const [id, entry] of this.nonces) {
-        if (removed >= limit) break;
-        if (entry.expiresAtMs <= nowMs) {
-          this.nonces.delete(id);
-          removed += 1;
-        }
-      }
-      for (const [tokenId, session] of this.sessions) {
-        if (removed >= limit) break;
-        if (session.refreshExpiresAt * 1000 <= nowMs) {
-          this.sessions.delete(tokenId);
-          this.refreshIndex.delete(session.refreshTokenHash);
-          if (session.previousRefreshTokenHash) {
-            this.previousRefreshIndex.delete(session.previousRefreshTokenHash);
-          }
-          removed += 1;
-        }
-      }
-      return removed;
-    });
+  private deleteNonce(id: string, entry: NonceEntry): void {
+    this.nonces.delete(id);
+    const left = (this.noncesPerClient.get(entry.clientKey) ?? 1) - 1;
+    if (left > 0) this.noncesPerClient.set(entry.clientKey, left);
+    else this.noncesPerClient.delete(entry.clientKey);
   }
 
   private dropExpiredNonces(nowMs: number): void {
     for (const [id, entry] of this.nonces) {
-      if (entry.expiresAtMs <= nowMs) this.nonces.delete(id);
+      if (entry.expiresAtMs <= nowMs) this.deleteNonce(id, entry);
     }
   }
 
-  private revokeFamilyLocked(familyId: string): number {
+  private revokeFamilySync(familyId: string): number {
     let count = 0;
     for (const session of this.sessions.values()) {
       if (session.familyId === familyId && !session.revoked) {
@@ -298,9 +297,11 @@ export class MemorySessionStore implements SessionStore {
   }
 }
 
+// Kept in step with the seller session tables in db/schema.sql.
 const SESSION_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS seller_auth_nonces (
   nonce_id TEXT PRIMARY KEY,
+  client_key TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   consumed BOOLEAN NOT NULL DEFAULT FALSE
 );
@@ -320,6 +321,7 @@ CREATE TABLE IF NOT EXISTS seller_sessions (
 CREATE INDEX IF NOT EXISTS idx_seller_sessions_account ON seller_sessions(account);
 CREATE INDEX IF NOT EXISTS idx_seller_sessions_family ON seller_sessions(family_id);
 CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_expires ON seller_auth_nonces(expires_at);
+CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_client ON seller_auth_nonces(client_key);
 `;
 
 function fromRow(row: any): SessionRecord {
@@ -342,32 +344,47 @@ function toTimestamp(unixSeconds: number): Date {
 export class PostgresSessionStore implements SessionStore {
   private schemaReady: Promise<void> | null = null;
 
-  constructor(private readonly maxNonces = MAX_NONCE_ENTRIES) {}
+  constructor(
+    private readonly db: Pick<Pool, 'query' | 'connect'>,
+    private readonly maxNonces = MAX_NONCE_ENTRIES,
+    private readonly maxNoncesPerClient = MAX_NONCES_PER_CLIENT,
+  ) {}
 
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
-      this.schemaReady = pool.query(SESSION_SCHEMA_SQL).then(() => undefined);
+      this.schemaReady = this.db.query(SESSION_SCHEMA_SQL).then(
+        () => undefined,
+        (error) => {
+          this.schemaReady = null;
+          throw error;
+        },
+      );
     }
     return this.schemaReady;
   }
 
-  async rememberNonce(nonceId: string, expiresAtMs: number): Promise<boolean> {
+  async rememberNonce(nonceId: string, expiresAtMs: number, clientKey: string): Promise<RememberNonceResult> {
     await this.ensureSchema();
-    await pool.query('DELETE FROM seller_auth_nonces WHERE expires_at <= NOW()');
-    const count = await pool.query('SELECT COUNT(*)::int AS count FROM seller_auth_nonces');
-    if ((count.rows[0]?.count ?? 0) >= this.maxNonces) return false;
-    await pool.query(
-      `INSERT INTO seller_auth_nonces (nonce_id, expires_at, consumed)
-       VALUES ($1, $2, FALSE)
+    await this.db.query('DELETE FROM seller_auth_nonces WHERE expires_at <= NOW()');
+    const inserted = await this.db.query(
+      `INSERT INTO seller_auth_nonces (nonce_id, client_key, expires_at, consumed)
+       SELECT $1::text, $2::text, $3::timestamptz, FALSE
+       WHERE (SELECT COUNT(*) FROM seller_auth_nonces WHERE client_key = $2::text) < $4::int
+         AND (SELECT COUNT(*) FROM seller_auth_nonces) < $5::int
        ON CONFLICT (nonce_id) DO NOTHING`,
-      [nonceId, new Date(expiresAtMs)],
+      [nonceId, clientKey, new Date(expiresAtMs), this.maxNoncesPerClient, this.maxNonces],
     );
-    return true;
+    if (inserted.rowCount === 1) return 'ok';
+    const perClient = await this.db.query(
+      'SELECT COUNT(*)::int AS count FROM seller_auth_nonces WHERE client_key = $1',
+      [clientKey],
+    );
+    return (perClient.rows[0]?.count ?? 0) >= this.maxNoncesPerClient ? 'client_limit' : 'busy';
   }
 
   async consumeNonce(nonceId: string, nowMs: number): Promise<ConsumeNonceResult> {
     await this.ensureSchema();
-    const updated = await pool.query(
+    const updated = await this.db.query(
       `UPDATE seller_auth_nonces
        SET consumed = TRUE
        WHERE nonce_id = $1 AND consumed = FALSE AND expires_at > $2
@@ -375,7 +392,7 @@ export class PostgresSessionStore implements SessionStore {
       [nonceId, new Date(nowMs)],
     );
     if (updated.rowCount === 1) return 'ok';
-    const existing = await pool.query(
+    const existing = await this.db.query(
       'SELECT consumed, expires_at FROM seller_auth_nonces WHERE nonce_id = $1',
       [nonceId],
     );
@@ -386,7 +403,7 @@ export class PostgresSessionStore implements SessionStore {
 
   async createSession(session: NewSession): Promise<SessionRecord> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `INSERT INTO seller_sessions (
          token_id, family_id, account, issued_at, expires_at, last_seen, revoked,
          refresh_token_hash, refresh_expires_at
@@ -407,17 +424,14 @@ export class PostgresSessionStore implements SessionStore {
 
   async getSession(tokenId: string): Promise<SessionRecord | undefined> {
     await this.ensureSchema();
-    const result = await pool.query('SELECT * FROM seller_sessions WHERE token_id = $1', [tokenId]);
+    const result = await this.db.query('SELECT * FROM seller_sessions WHERE token_id = $1', [tokenId]);
     return result.rows[0] ? fromRow(result.rows[0]) : undefined;
   }
 
   async touchSession(tokenId: string, lastSeen: number): Promise<boolean> {
     await this.ensureSchema();
-    const result = await pool.query(
-      `UPDATE seller_sessions
-       SET last_seen = $2
-       WHERE token_id = $1 AND revoked = FALSE
-       RETURNING token_id`,
+    const result = await this.db.query(
+      `UPDATE seller_sessions SET last_seen = $2 WHERE token_id = $1 AND revoked = FALSE`,
       [tokenId, toTimestamp(lastSeen)],
     );
     return result.rowCount === 1;
@@ -425,7 +439,7 @@ export class PostgresSessionStore implements SessionStore {
 
   async revokeSession(tokenId: string): Promise<boolean> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `UPDATE seller_sessions SET revoked = TRUE WHERE token_id = $1 AND revoked = FALSE`,
       [tokenId],
     );
@@ -434,7 +448,7 @@ export class PostgresSessionStore implements SessionStore {
 
   async revokeAccount(account: string): Promise<number> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `UPDATE seller_sessions SET revoked = TRUE WHERE account = $1 AND revoked = FALSE`,
       [account],
     );
@@ -443,7 +457,7 @@ export class PostgresSessionStore implements SessionStore {
 
   async revokeFamily(familyId: string): Promise<number> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `UPDATE seller_sessions SET revoked = TRUE WHERE family_id = $1 AND revoked = FALSE`,
       [familyId],
     );
@@ -452,7 +466,7 @@ export class PostgresSessionStore implements SessionStore {
 
   async listActiveSessions(account: string, now: number): Promise<SessionRecord[]> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `SELECT * FROM seller_sessions
        WHERE account = $1 AND revoked = FALSE AND refresh_expires_at > $2
        ORDER BY issued_at DESC`,
@@ -461,16 +475,9 @@ export class PostgresSessionStore implements SessionStore {
     return result.rows.map(fromRow);
   }
 
-  async rotateRefresh(input: {
-    refreshTokenHash: string;
-    nextRefreshTokenHash: string;
-    nextTokenId: string;
-    issuedAt: number;
-    expiresAt: number;
-    nowMs: number;
-  }): Promise<RotateRefreshResult> {
+  async rotateRefresh(input: RotateRefreshInput): Promise<RotateRefreshResult> {
     await this.ensureSchema();
-    const client = await pool.connect();
+    const client = await this.db.connect();
     try {
       await client.query('BEGIN');
       const current = await client.query(
@@ -528,7 +535,7 @@ export class PostgresSessionStore implements SessionStore {
       await client.query('COMMIT');
       return { status: 'reused', familyId: reused.family_id };
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw error;
     } finally {
       client.release();
@@ -537,7 +544,7 @@ export class PostgresSessionStore implements SessionStore {
 
   async prune(nowMs: number, limit: number): Promise<number> {
     await this.ensureSchema();
-    const nonces = await pool.query(
+    const nonces = await this.db.query(
       `DELETE FROM seller_auth_nonces
        WHERE nonce_id IN (
          SELECT nonce_id FROM seller_auth_nonces WHERE expires_at <= $1 LIMIT $2
@@ -546,7 +553,7 @@ export class PostgresSessionStore implements SessionStore {
     );
     const remaining = Math.max(0, limit - (nonces.rowCount ?? 0));
     const sessions = remaining
-      ? await pool.query(
+      ? await this.db.query(
           `DELETE FROM seller_sessions
            WHERE token_id IN (
              SELECT token_id FROM seller_sessions WHERE refresh_expires_at <= $1 LIMIT $2
@@ -567,17 +574,32 @@ let storeInstance: SessionStore | null = null;
 export async function getSessionStore(): Promise<SessionStore> {
   if (storeInstance) return storeInstance;
 
-  if (process.env.DATABASE_URL) {
+  if (getConfig().databaseUrl) {
+    // Loaded here so importing this module does not read the configuration.
+    const { pool } = await import('../config/database');
     try {
       await pool.query('SELECT 1');
-      storeInstance = new PostgresSessionStore();
+      storeInstance = new PostgresSessionStore(pool);
       return storeInstance;
     } catch (error: any) {
+      logger.error('DATABASE_URL is set but the session store is unavailable', { err: error });
       throw new Error(`DATABASE_URL is set but database connection failed: ${error.message}`);
     }
   }
 
   storeInstance = new MemorySessionStore();
+  return storeInstance;
+}
+
+/**
+ * The process memory store, created when none is selected yet. Tests use it
+ * to register the sessions of tokens they issue directly.
+ */
+export function memorySessionStore(): MemorySessionStore {
+  storeInstance ??= new MemorySessionStore();
+  if (!(storeInstance instanceof MemorySessionStore)) {
+    throw new Error('The session store is not the memory store');
+  }
   return storeInstance;
 }
 
@@ -588,21 +610,4 @@ export function setSessionStore(store: SessionStore | null): void {
 
 export function resetSessionStore(): void {
   storeInstance = null;
-}
-
-/**
- * Starts the bounded expiry sweep. The timer is unref'd and the caller skips
- * this under NODE_ENV=test.
- */
-export function startSessionSweep(
-  store: SessionStore,
-  intervalMs: number = SESSION_SWEEP_INTERVAL_MS,
-): () => void {
-  const timer = setInterval(() => {
-    void store.prune(Date.now(), SESSION_SWEEP_BATCH).catch((error) => {
-      console.error('Session sweep failed:', error);
-    });
-  }, intervalMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
 }
