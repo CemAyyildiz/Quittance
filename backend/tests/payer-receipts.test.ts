@@ -199,7 +199,7 @@ describe('payer receipts', () => {
     const ids: string[] = [];
     for (let i = 0; i < 3; i += 1) {
       const invoice = seedInvoice();
-      pay(invoice.id, PAYER, '10', '10', true, txHash(), new Date(Date.UTC(2026, 11, 1 + i)));
+      pay(invoice.id, PAYER, '10', '10', true, txHash(), new Date(Date.now() + (i + 1) * 60_000));
       ids.push(invoice.id);
     }
     const token = await payerToken(PAYER);
