@@ -130,16 +130,23 @@ const realInvoiceApi: InvoiceApi = {
 
   // Public read. The seller view sends the session (when there is one) so
   // the owner also receives the private contact fields.
-  getById: (id, sellerPublicKey) =>
-    data((sellerPublicKey ? sellerApi : api).get(invoicePath(id))),
+  getById: (id, sellerPublicKey, options) =>
+    data((sellerPublicKey ? sellerApi : api).get(invoicePath(id), { signal: options?.signal })),
 
-  getAll: (params?: ListInvoicesParams) =>
-    data(sellerApi.get('/invoices', { params: params ? withoutSeller(params) : undefined })),
+  getAll: (params?: ListInvoicesParams, options?: { signal?: AbortSignal }) =>
+    data(
+      sellerApi.get('/invoices', {
+        params: params ? withoutSeller(params) : undefined,
+        signal: options?.signal,
+      }),
+    ),
 
-  getPaymentInfo: (id) => data(api.get(invoicePath(id, '/payment-info'))),
+  getPaymentInfo: (id, options) =>
+    data(api.get(invoicePath(id, '/payment-info'), { signal: options?.signal })),
 
   // Seller-only append-only status trail (the payer page never calls this).
-  getHistory: (id) => data(sellerApi.get(invoicePath(id, '/history'))),
+  getHistory: (id, _sellerPublicKey, options) =>
+    data(sellerApi.get(invoicePath(id, '/history'), { signal: options?.signal })),
 
   // Canonical digest for the receipt the seller writes on chain.
   getProofDigest: (id) => data(sellerApi.get(invoicePath(id, '/proof-digest'))),
@@ -199,7 +206,8 @@ const realInvoiceApi: InvoiceApi = {
   lookupInvoices: (_sellerPublicKey, txHashes) =>
     data(sellerApi.post('/invoices/lookup', { txHashes })),
 
-  getStats: () => data(sellerApi.get('/invoices/stats')),
+  getStats: (_sellerPublicKey, options) =>
+    data(sellerApi.get('/invoices/stats', { signal: options?.signal })),
 };
 
 export const invoiceApi: InvoiceApi = USE_MOCK_API ? mockInvoiceApi : realInvoiceApi;

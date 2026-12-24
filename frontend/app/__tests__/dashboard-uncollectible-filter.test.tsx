@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
 import { useWalletStore } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
 
 const SELLER = 'GSELLERFIXTURE';
 
@@ -91,7 +92,7 @@ describe('dashboard uncollectible filter', () => {
   });
 
   it('still shows an uncollectible invoice after the dashboard filter is selected', async () => {
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('inv-pending:PENDING')).toBeInTheDocument();
 
@@ -100,6 +101,7 @@ describe('dashboard uncollectible filter', () => {
     await waitFor(() => {
       expect(invoiceApi.getAll).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'UNCOLLECTIBLE', sellerPublicKey: SELLER }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
     });
     expect(await screen.findByText('inv-uncollectible:UNCOLLECTIBLE')).toBeInTheDocument();

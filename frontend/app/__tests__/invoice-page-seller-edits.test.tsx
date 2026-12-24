@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import InvoiceDetailPage from '../invoice/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 const SELLER = 'GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V';
 const OTHER = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
@@ -93,7 +94,7 @@ beforeEach(() => {
 
 describe('InvoiceDetailPage seller-only edits', () => {
   it('hides edit, void and uncollectible until the seller wallet connects', async () => {
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
 
     expect(screen.queryByRole('button', { name: 'Void Invoice' })).not.toBeInTheDocument();
@@ -112,7 +113,7 @@ describe('InvoiceDetailPage seller-only edits', () => {
       data: { ...pendingInvoice, description: 'Updated copy' },
     } as never);
 
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
     fireEvent.click(screen.getByRole('button', { name: 'connect-seller' }));
 
@@ -138,7 +139,7 @@ describe('InvoiceDetailPage seller-only edits', () => {
       data: { ...pendingInvoice, status: 'UNCOLLECTIBLE' },
     } as never);
 
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
     fireEvent.click(screen.getByRole('button', { name: 'connect-seller' }));
 
