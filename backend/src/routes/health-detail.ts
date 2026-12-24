@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { formatUptime } from '../utils/format-uptime';
 import stellarService from '../services/stellar.service';
+import { getFeeSponsorHealthDetail } from '../services/fee-sponsor.service';
 import { getConfig, webhookEnabled } from '../config/env';
 import { VERSION } from '../generated/build-info';
 import healthProbesRouter from './health';
@@ -87,7 +88,10 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
     return;
   }
 
-  const horizon = await stellarService.checkHorizonHealth();
+  const [horizon, feeSponsorship] = await Promise.all([
+    stellarService.checkHorizonHealth(),
+    getFeeSponsorHealthDetail().catch(() => ({ configured: Boolean(process.env.FEE_SPONSOR_SECRET_KEY?.trim()) })),
+  ]);
 
   if (!horizon.reachable) {
     res.status(503).json({
@@ -105,6 +109,7 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
     status: 'ok',
     ...base,
     latestLedger: horizon.latestLedger,
+    feeSponsorship,
   });
 });
 

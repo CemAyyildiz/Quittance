@@ -17,6 +17,8 @@ const payer = 'GPAYER';
 const input = { sellerPublicKey: seller, amount: 1.2345678, assetCode: 'XLM', memo: 'contract' };
 const expiresAt = new Date('2035-12-20T12:00:00.000Z');
 const paidAt = new Date('2026-12-21T10:00:00.000Z');
+const withoutUndefined = (value: object) =>
+  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
 
 function describeInvoiceStore(name: string, factory: Factory, concurrent = false) {
   describe(name, () => {
@@ -27,7 +29,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
     it('creates, reads and updates with identical optional and numeric fields', async () => {
       const { store } = fixture;
       const created = await store.createInvoice({ ...input, expiresAt });
-      expect({ ...created, id: undefined, createdAt: undefined }).toEqual({
+      expect(withoutUndefined({ ...created, id: undefined, createdAt: undefined })).toEqual(withoutUndefined({
         ...input,
         id: undefined,
         createdAt: undefined,
@@ -35,9 +37,20 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         expiresAt,
         originalExpiresAt: expiresAt,
         expiryExtended: false,
+        feeSponsorshipEnabled: false,
         payments: [],
         receivedAmount: '0',
-      });
+        refunds: [],
+        refundedAmount: '0',
+        sellerMuxedAddress: undefined,
+        sellerName: undefined,
+        sellerEmail: undefined,
+        customerName: undefined,
+        customerEmail: undefined,
+        description: undefined,
+        assetIssuer: undefined,
+        lineItems: undefined,
+      }));
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await store.getInvoiceById(created.id)).toEqual(created);
       expect(await store.getInvoiceByMemo(input.memo)).toEqual(created);
@@ -97,10 +110,21 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       };
       await store.importInvoices([invoice]);
       await store.importInvoices([invoice]);
+      const restored = {
+        ...invoice,
+        feeSponsorshipEnabled: false,
+        payments: [],
+        receivedAmount: '0',
+        refunds: [],
+        refundedAmount: '0',
+      };
       expect(await store.getAllInvoices()).toHaveLength(1);
-      expect(await store.getInvoiceByMemo(invoice.memo)).toEqual(invoice);
-      expect(await store.getInvoiceByTxHash('imported-payment')).toEqual(invoice);
-      expect(await store.getInvoiceByTxHash('imported-refund')).toEqual(invoice);
+      const byMemo = await store.getInvoiceByMemo(invoice.memo);
+      const byPayment = await store.getInvoiceByTxHash('imported-payment');
+      const byRefund = await store.getInvoiceByTxHash('imported-refund');
+      expect(withoutUndefined(byMemo!)).toEqual(withoutUndefined(restored));
+      expect(withoutUndefined(byPayment!)).toEqual(withoutUndefined(restored));
+      expect(withoutUndefined(byRefund!)).toEqual(withoutUndefined(restored));
       const history = await store.getStatusHistory!(invoice.id);
       expect(history).toHaveLength(1);
       expect(history[0]).toMatchObject({ status: 'REFUNDED', txHash: 'imported-refund' });

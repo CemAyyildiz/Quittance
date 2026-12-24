@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   description TEXT,
   customer_name VARCHAR(255),
   customer_email VARCHAR(255),
-  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
+  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CLAIMABLE', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
   payment_tx_hash VARCHAR(64),
   payer_public_key VARCHAR(56),
   payer_name VARCHAR(255),
@@ -37,12 +37,32 @@ CREATE TABLE IF NOT EXISTS invoices (
   expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '7 days',
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
+  fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
+  claimable_balance_id TEXT,
+  claim_tx_hash VARCHAR(64),
+  claimable_reclaim_at TIMESTAMPTZ,
+  claimable_reclaimed_at TIMESTAMPTZ,
   anchoring_tx_hash VARCHAR(64),
+  refunds JSONB NOT NULL DEFAULT '[]'::jsonb,
+  refunded_amount DECIMAL(20, 7) NOT NULL DEFAULT 0,
   payees JSONB,
   metadata JSONB
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunds JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_amount DECIMAL(20, 7) NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS invoice_refunds (
+  tx_hash VARCHAR(64) PRIMARY KEY,
+  invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  payment_tx_hash VARCHAR(64) NOT NULL,
+  amount DECIMAL(20, 7) NOT NULL CHECK (amount > 0),
+  ledger BIGINT NOT NULL,
+  refunded_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice
+  ON invoice_refunds(invoice_id, payment_tx_hash);
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (

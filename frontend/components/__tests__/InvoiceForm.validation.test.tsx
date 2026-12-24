@@ -17,6 +17,12 @@ vi.mock('@/lib/stellar', () => ({
     wallet !== 'UNKNOWN' && wallet !== configured,
 }));
 
+async function clickCreate() {
+  const button = screen.getByRole('button', { name: /create invoice/i });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -37,7 +43,7 @@ describe('InvoiceForm amount decimal places', () => {
     fireEvent.change(screen.getByPlaceholderText('10.00'), {
       target: { value: '1.12345678' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     expect(screen.getByText('Amount can have at most 7 decimal places')).toBeTruthy();
     expect(invoiceApi.create).not.toHaveBeenCalled();
@@ -50,7 +56,7 @@ describe('InvoiceForm amount decimal places', () => {
     fireEvent.change(screen.getByPlaceholderText('10.00'), {
       target: { value: '1.1234567' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
@@ -70,7 +76,7 @@ describe('InvoiceForm expiry', () => {
     fireEvent.change(screen.getByLabelText('Expiry (optional)'), {
       target: { value: localDateTime(new Date(Date.now() - 60_000)) },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     expect(screen.getByText('Expiry must be in the future')).toBeTruthy();
     expect(invoiceApi.create).not.toHaveBeenCalled();
@@ -85,7 +91,7 @@ describe('InvoiceForm expiry', () => {
     fireEvent.change(screen.getByLabelText('Expiry (optional)'), {
       target: { value: localDateTime(future) },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(

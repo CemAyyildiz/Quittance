@@ -4,9 +4,9 @@
  * canonical digest and records the resulting transaction hash.
  */
 import { Contract, TransactionBuilder, BASE_FEE, nativeToScVal } from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
 
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE, server } from './stellar';
+import { getActiveWalletAdapter } from './wallet/registry';
 
 export function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
@@ -54,8 +54,9 @@ export async function submitAnchorTransaction(
 
   const account = await loadAccount(publicKey);
   const xdr = buildAnchorTransactionXdr(account, contractId, invoiceId, digestHex);
-  const signedXdr = await signTransaction(xdr, {
+  const signedXdr = await (await getActiveWalletAdapter()).signTransaction(xdr, {
     networkPassphrase: NETWORK_PASSPHRASE,
+    address: publicKey,
   });
   const signedTx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
   const result = await server.submitTransaction(signedTx as any);

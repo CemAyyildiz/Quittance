@@ -47,6 +47,17 @@ const SELLER_PUBLIC_KEY = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLF
 const REMEMBERED_ASSET_KEY = 'quittance:last-invoiced-asset';
 const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
+async function waitForCreateEnabled() {
+  const button = screen.getByRole('button', { name: /create invoice/i });
+  await waitFor(() => expect(button.disabled).toBe(false));
+}
+
+async function clickCreate() {
+  await waitForCreateEnabled();
+  const button = screen.getByRole('button', { name: /create invoice/i });
+  fireEvent.click(button);
+}
+
 describe('InvoiceForm remembered asset', () => {
   it('remembers the successful invoice asset for the next form, regardless of wallet', async () => {
     const { invoiceApi } = await import('@/lib/api');
@@ -54,7 +65,7 @@ describe('InvoiceForm remembered asset', () => {
 
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
     fireEvent.change(screen.getByLabelText('Asset'), { target: { value: 'USDC' } });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     await waitFor(() => {
       expect(invoiceApi.create).toHaveBeenCalledWith(
@@ -115,7 +126,7 @@ describe('InvoiceForm seller display name', () => {
     expect(label.getAttribute('maxlength')).toBe('80');
     fireEvent.change(label, { target: { value: '  Studio & Co  ' } });
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
     await waitFor(() => expect(invoiceApi.create).toHaveBeenCalledWith(
       expect.objectContaining({ sellerName: 'Studio & Co', sellerPublicKey: 'GABC1234567890' }),
       expect.anything(),
@@ -139,7 +150,7 @@ describe('InvoiceForm muxed payment address', () => {
     fireEvent.change(screen.getByLabelText('Muxed payment address (optional)'), {
       target: { value: muxedAddress },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
@@ -163,7 +174,7 @@ describe('InvoiceForm muxed payment address', () => {
     fireEvent.change(screen.getByLabelText('Muxed payment address (optional)'), {
       target: { value: muxedAddress },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     expect(
       await screen.findByText('The muxed address must belong to your connected wallet'),
@@ -181,7 +192,7 @@ describe('InvoiceForm client name', () => {
     expect(clientName.maxLength).toBe(80);
     fireEvent.change(clientName, { target: { value: '  Alice Example  ' } });
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
@@ -216,6 +227,7 @@ describe('InvoiceForm memo byte limit', () => {
     expect(memoInput.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByText(/Stellar allows at most 28 bytes/i)).toBeTruthy();
 
+    await waitForCreateEnabled();
     const submit = screen.getByRole('button', { name: /create invoice/i }) as HTMLButtonElement;
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
@@ -230,7 +242,7 @@ describe('InvoiceForm memo byte limit', () => {
     fireEvent.change(screen.getByPlaceholderText(MEMO_PLACEHOLDER), {
       target: { value: 'a'.repeat(28) },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(
@@ -297,7 +309,7 @@ describe('InvoiceForm client email validation', () => {
     fireEvent.change(screen.getByPlaceholderText('client@example.com — for sending the invoice'), {
       target: { value: 'not-an-email' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
 
     expect(screen.getByText('Enter a valid client email')).toBeTruthy();
     expect(invoiceApi.create).not.toHaveBeenCalled();
@@ -347,6 +359,7 @@ describe('InvoiceForm idempotent submit', () => {
 
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
     const form = screen.getByRole('button', { name: /create invoice/i }).closest('form')!;
+    await waitForCreateEnabled();
     fireEvent.submit(form);
     fireEvent.submit(form);
 
@@ -372,14 +385,14 @@ describe('InvoiceForm idempotent submit', () => {
     render(<InvoiceForm userWallet="GABC1234567890" />);
 
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
     await waitFor(() => expect(invoiceApi.create).toHaveBeenCalledTimes(1));
     await waitFor(() => {
       const submit = screen.getByRole('button', { name: /create invoice/i }) as HTMLButtonElement;
       expect(submit.disabled).toBe(false);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+    await clickCreate();
     await waitFor(() => expect(invoiceApi.create).toHaveBeenCalledTimes(2));
 
     const calls = vi.mocked(invoiceApi.create).mock.calls as any[][];
@@ -392,6 +405,7 @@ describe('InvoiceForm stroop amounts', () => {
     const { invoiceApi } = await import('@/lib/api');
     render(<InvoiceForm userWallet="GABC1234567890" />);
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '1.00000001' } });
+    await waitForCreateEnabled();
     fireEvent.submit(screen.getByRole('button', { name: /create invoice/i }).closest('form')!);
     expect((await screen.findAllByText(/at most 7 decimal places/i)).length).toBeGreaterThan(0);
     expect(invoiceApi.create).not.toHaveBeenCalled();
@@ -401,6 +415,7 @@ describe('InvoiceForm stroop amounts', () => {
     const { invoiceApi } = await import('@/lib/api');
     render(<InvoiceForm userWallet="GABC1234567890" />);
     fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '1.0000001' } });
+    await waitForCreateEnabled();
     fireEvent.submit(screen.getByRole('button', { name: /create invoice/i }).closest('form')!);
     await waitFor(() =>
       expect(invoiceApi.create).toHaveBeenCalledWith(

@@ -23,21 +23,24 @@ import type { MessageDescriptor, MessageKey } from './i18n/en';
 // ---------------------------------------------------------------------------
 
 /** The canonical invoice statuses used across the backend and frontend. */
-export type InvoiceStatus = 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+export type InvoiceStatus = 'PENDING' | 'PAID' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 /** Lookup map — lower-cased status → English label. */
-const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
-  pending: 'status.pending',
-  paid: 'status.paid',
-  refunded: 'status.refunded',
-  expired: 'status.expired',
-  cancelled: 'status.cancelled',
-  uncollectible: 'status.uncollectible',
-  canceled: 'status.cancelled',
+const STATUS_LABELS: Readonly<Record<string, string>> = {
+  pending: 'Pending',
+  paid: 'Paid',
+  refunded: 'Refunded',
+  partially_refunded: 'Partially refunded',
+  claimable: 'Funds waiting',
+  expired: 'Expired',
+  cancelled: 'Cancelled',
+  uncollectible: 'Uncollectible',
+  // US spelling variant sometimes seen in JSON payloads
+  canceled: 'Cancelled',
 };
 
 /** Fallback label returned for any unrecognised or invalid input. */

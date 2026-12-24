@@ -66,6 +66,24 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+export const invoiceApi = USE_MOCK_API ? mockInvoiceApi : {
+  create: async (data: {
+    amount: number;
+    lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
+    assetCode?: string;
+    assetIssuer?: string;
+    description?: string;
+    memo?: string;
+    customerName?: string;
+    customerEmail?: string;
+    expiresInDays?: number;
+    expiresAt?: string;
+    sellerPublicKey?: string;
+    sellerName?: string;
+    sellerEmail?: string;
+    acknowledgeNoTrustline?: boolean;
+    feeSponsorshipEnabled?: boolean;
+  }, options?: { idempotencyKey?: string }) => {
 
 /** Absolute URL for an API path such as `/api/invoices/x/proof.pdf?token=...`. */
 export function apiAbsoluteUrl(path: string): string {
@@ -145,6 +163,15 @@ const realInvoiceApi: InvoiceApi = {
 
   extendExpiry: (id, body) => data(api.post(invoicePath(id, '/extend-expiry'), body)),
 
+  refund: async (id: string, data: {
+    sellerPublicKey: string;
+    refundTxHash: string;
+    paymentTxHash: string;
+    refundAmount: string;
+  }) => {
+    const response = await api.post(`/invoices/${id}/refund`, data);
+    return response.data;
+  },
   refund: (id, body) => data(api.post(invoicePath(id, '/refund'), body)),
 
   verify: (id, txHash, payerInfo) =>
@@ -154,8 +181,13 @@ const realInvoiceApi: InvoiceApi = {
   lookupInvoices: (sellerPublicKey, txHashes) =>
     data(api.post('/invoices/lookup', { sellerPublicKey, txHashes } satisfies Api.LookupInvoicesBody)),
 
-  getStats: (sellerPublicKey) =>
-    data(api.get('/invoices/stats', {
+  verifyClaimable: async (id: string, txHash: string, sellerPublicKey?: string) => {
+    const response = await api.post(`/invoices/${id}/claimable/verify`, { txHash, sellerPublicKey });
+    return response.data;
+  },
+
+  getStats: async (sellerPublicKey?: string) => {
+    const response = await api.get('/invoices/stats', {
       params: sellerPublicKey ? { sellerPublicKey } : undefined,
     })),
 };

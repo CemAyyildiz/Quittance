@@ -242,6 +242,7 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
           className="btn btn-outline flex-1 flex items-center justify-center gap-2 text-sm"
         >
           <ExternalLink className="w-4 h-4" aria-hidden="true" />
+          {invoice.status === 'CLAIMABLE' ? 'Claim funds' : 'View'}
           {t('ui.view.69bd4e')}
         </Link>
         {invoice.status === 'PENDING' && (

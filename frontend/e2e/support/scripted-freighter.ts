@@ -115,6 +115,7 @@ export async function installScriptedFreighter(
                   request.accountToSign,
                   walletOptions.networkPassphrase,
                 ),
+                signerAddress: publicKey,
               });
               break;
             default:

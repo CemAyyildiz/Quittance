@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { addDecimalAmounts, compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
@@ -8,6 +9,8 @@ export type InvoiceStatus =
   | 'PENDING'
   | 'PAID'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
+  | 'CLAIMABLE'
   | 'EXPIRED'
   | 'CANCELLED'
   | 'UNCOLLECTIBLE';
@@ -18,6 +21,11 @@ export interface Invoice {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
+  feeSponsorshipEnabled?: boolean;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: Date;
+  claimableReclaimedAt?: Date;
   amount: number;
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
@@ -37,6 +45,8 @@ export interface Invoice {
   refundTxHash?: string;
   refundedAt?: Date;
   refundLedger?: number;
+  refunds?: InvoiceRefund[];
+  refundedAmount?: string;
   expiresAt: Date;
   /** Expiry at creation (or before the one allowed extension). */
   originalExpiresAt: Date;
@@ -53,6 +63,14 @@ export interface Invoice {
   payees?: Array<{ address: string; bps: number }>;
 }
 
+export interface InvoiceRefund {
+  txHash: string;
+  paymentTxHash: string;
+  amount: string;
+  ledger: number;
+  refundedAt: Date;
+}
+
 export type StatusEventStatus =
   | 'CREATED'
   | 'PARTIALLY_PAID'
@@ -60,6 +78,8 @@ export type StatusEventStatus =
   | 'EXTENDED'
   | 'VOIDED'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
+  | 'CLAIMABLE'
   | 'EXPIRED'
   | 'UNCOLLECTIBLE'
   | 'EMAIL_SENT';
@@ -82,6 +102,10 @@ function statusEventFor(
       return 'PAID';
     case 'REFUNDED':
       return 'REFUNDED';
+    case 'PARTIALLY_REFUNDED':
+      return 'PARTIALLY_REFUNDED';
+    case 'CLAIMABLE':
+      return 'CLAIMABLE';
     case 'EXPIRED':
       return 'EXPIRED';
     case 'CANCELLED':
@@ -109,6 +133,7 @@ export class MemoryStorage {
       sellerMuxedAddress: data.sellerMuxedAddress,
       sellerName: data.sellerName,
       sellerEmail: data.sellerEmail,
+      feeSponsorshipEnabled: data.feeSponsorshipEnabled ?? false,
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
@@ -127,6 +152,8 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      refunds: data.refunds ?? [],
+      refundedAmount: data.refundedAmount ?? '0',
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
@@ -154,17 +181,29 @@ export class MemoryStorage {
     }
     for (const invoice of invoices) {
       if (this.invoices.has(invoice.id)) continue;
-      this.invoices.set(invoice.id, invoice);
-      const prior = this.getInvoiceByMemo(invoice.memo);
-      if (!prior || invoice.status === 'PENDING' || (prior.status !== 'PENDING' && invoice.createdAt >= prior.createdAt)) {
-        this.invoicesByMemo.set(invoice.memo, invoice.id);
+      const restored: Invoice = {
+        ...invoice,
+        feeSponsorshipEnabled: invoice.feeSponsorshipEnabled ?? false,
+        payments: invoice.payments ?? [],
+        receivedAmount: invoice.receivedAmount ?? '0',
+        refunds: invoice.refunds ?? [],
+        refundedAmount: invoice.refundedAmount ?? '0',
+      };
+      this.invoices.set(restored.id, restored);
+      const prior = this.getInvoiceByMemo(restored.memo);
+      if (!prior || restored.status === 'PENDING' || (prior.status !== 'PENDING' && restored.createdAt >= prior.createdAt)) {
+        this.invoicesByMemo.set(restored.memo, restored.id);
       }
-      if (invoice.paymentTxHash) {
-        this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
+      if (restored.paymentTxHash) {
+        this.invoicesByTxHash.set(restored.paymentTxHash, restored.id);
       }
-      if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
-      const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
-      this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
+      if (restored.claimTxHash) this.invoicesByTxHash.set(restored.claimTxHash, restored.id);
+      if (restored.refundTxHash) this.invoicesByTxHash.set(restored.refundTxHash, restored.id);
+      for (const refund of restored.refunds ?? []) {
+        this.invoicesByTxHash.set(refund.txHash, restored.id);
+      }
+      const hash = restored.status === 'REFUNDED' ? restored.refundTxHash : restored.paymentTxHash;
+      this.appendStatusEvent(restored.id, statusEventFor(restored.status), hash);
     }
   }
 
@@ -249,8 +288,18 @@ export class MemoryStorage {
     if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
     if (updated.status !== invoice.status) {
-      const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
-      this.appendStatusEvent(id, statusEventFor(updated.status), hash);
+      const hash = updated.status === 'REFUNDED'
+        ? updates.refundTxHash
+        : updated.status === 'PAID' || updated.status === 'EXPIRED'
+          ? updates.claimTxHash ?? updates.paymentTxHash
+          : updates.paymentTxHash;
+      this.appendStatusEvent(
+        id,
+        statusEventFor(updated.status),
+        hash,
+        new Date(),
+        updates.claimableReclaimedAt ? 'Payer reclaimed the claimable balance' : undefined,
+      );
     }
     invoiceEvents.publishChange(invoice, updated);
 
@@ -297,6 +346,77 @@ export class MemoryStorage {
     return invoice;
   }
 
+  recordClaimable(
+    id: string,
+    txHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING' || this.invoicesByTxHash.has(txHash)) return undefined;
+    const updated = this.updateInvoice(id, {
+      status: 'CLAIMABLE',
+      paymentTxHash: txHash,
+      payerPublicKey,
+      ledger,
+      paidAt: createdAt,
+      claimableBalanceId: balanceId,
+      claimableReclaimAt: reclaimAt,
+    });
+    if (updated) this.invoicesByTxHash.set(txHash, id);
+    return updated;
+  }
+
+  markClaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'CLAIMABLE' || invoice.claimableBalanceId !== balanceId) return undefined;
+    const updated = this.updateInvoice(id, {
+      status: 'PAID',
+      claimTxHash: txHash,
+      ledger,
+      paidAt: claimedAt,
+    });
+    if (updated) {
+      this.invoicesByTxHash.set(txHash, id);
+      this.appendStatusEvent(id, 'PAID', txHash);
+    }
+    return updated;
+  }
+
+  markClaimableReclaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    reclaimedAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (
+      !invoice ||
+      invoice.status !== 'CLAIMABLE' ||
+      invoice.claimableBalanceId !== balanceId ||
+      !invoice.claimableReclaimAt ||
+      reclaimedAt < invoice.claimableReclaimAt
+    ) return undefined;
+    const updated = this.updateInvoice(id, {
+      status: 'EXPIRED',
+      claimTxHash: txHash,
+      claimableReclaimedAt: reclaimedAt,
+    });
+    if (updated) {
+      this.invoicesByTxHash.set(txHash, id);
+    }
+    return updated;
+  }
+
   recordPayment(
     id: string,
     payment: Invoice['payments'][number],
@@ -336,6 +456,50 @@ export class MemoryStorage {
     });
     if (invoice) this.invoicesByTxHash.set(refundTxHash, id);
     return invoice;
+  }
+
+  recordRefund(
+    id: string,
+    refund: InvoiceRefund,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice) return undefined;
+    const recorded = (invoice.refunds ?? []).find((item) => item.txHash === refund.txHash);
+    if (recorded) {
+      return recorded.paymentTxHash === refund.paymentTxHash &&
+        compareDecimals(recorded.amount, refund.amount) === 0
+        ? invoice
+        : undefined;
+    }
+    if (this.invoicesByTxHash.has(refund.txHash)) return undefined;
+    if (invoice.status !== 'PAID' && invoice.status !== 'PARTIALLY_REFUNDED') return undefined;
+
+    const payment = (invoice.payments ?? []).find((item) => item.txHash === refund.paymentTxHash);
+    const paymentAmount = payment?.amount ??
+      (invoice.paymentTxHash === refund.paymentTxHash ? String(invoice.amount) : undefined);
+    if (!paymentAmount || compareDecimals(refund.amount, '0') <= 0) return undefined;
+
+    const alreadyRefundedForPayment = (invoice.refunds ?? [])
+      .filter((item) => item.paymentTxHash === refund.paymentTxHash)
+      .reduce((sum, item) => addDecimalAmounts(sum, item.amount), '0');
+    const remainingForPayment = subtractDecimalAmounts(paymentAmount, alreadyRefundedForPayment);
+    if (compareDecimals(refund.amount, remainingForPayment) > 0) return undefined;
+
+    const nextRefundedAmount = addDecimalAmounts(invoice.refundedAmount ?? '0', refund.amount);
+    if (compareDecimals(nextRefundedAmount, String(invoice.amount)) > 0) return undefined;
+    const refunds = [...(invoice.refunds ?? []), refund];
+    const updated = this.updateInvoice(id, {
+      refunds,
+      refundedAmount: nextRefundedAmount,
+      refundTxHash: refund.txHash,
+      refundLedger: refund.ledger,
+      refundedAt: refund.refundedAt,
+      status: compareDecimals(nextRefundedAmount, String(invoice.amount)) === 0
+        ? 'REFUNDED'
+        : 'PARTIALLY_REFUNDED',
+    });
+    if (updated) this.invoicesByTxHash.set(refund.txHash, id);
+    return updated;
   }
 
   /**

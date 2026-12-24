@@ -17,6 +17,8 @@ const STATUS_LABELS: Record<string, string> = {
   PARTIALLY_PAID: 'Partially paid',
   PAID: 'Paid',
   REFUNDED: 'Refunded',
+  PARTIALLY_REFUNDED: 'Partially refunded',
+  CLAIMABLE: 'Funds waiting for seller',
   EXPIRED: 'Expired',
   UNCOLLECTIBLE: 'Uncollectible',
   EMAIL_SENT: 'Email sent',

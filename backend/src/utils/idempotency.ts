@@ -29,6 +29,7 @@ export interface IdempotencyPayload {
   amount: number | string;
   assetCode?: string | null;
   assetIssuer?: string | null;
+  feeSponsorshipEnabled?: boolean;
   payees?: Array<{ address: string; bps: number }> | null;
 }
 
@@ -56,6 +57,7 @@ export function buildIdempotencyFingerprint(payload: IdempotencyPayload): string
   const assetCode = normalizeAssetCode(payload.assetCode);
   const assetIssuer =
     assetCode === NATIVE_ASSET_CODE ? '' : (payload.assetIssuer ?? '').trim();
+  return `${stroops}|${assetCode}|${assetIssuer}|${payload.feeSponsorshipEnabled === true ? 'sponsored' : 'unsponsored'}`;
   const base = `${stroops}|${assetCode}|${assetIssuer}`;
   if (!payload.payees || payload.payees.length === 0) return base;
   const payees = payload.payees

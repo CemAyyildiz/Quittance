@@ -381,6 +381,10 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice, message: 'Payment verified on Stellar' };
   },
 
+  verifyClaimable: async () => {
+    throw new Error('Claimable-balance verification is not available in mock mode');
+  },
+
   getStats: async () => {
     await delay(500);
     

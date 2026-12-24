@@ -58,6 +58,24 @@ An invoice is expired once `expiresAt` is strictly in the past, matching the sto
 
 An `expiresAt` value that cannot be parsed is not treated as expired.
 
+## Refunds
+
+Refunds are separate Stellar payments from the seller to the payer. Each refund uses a text memo `QRF-` followed by the first 24 lowercase hexadecimal characters of `SHA-256(invoiceId)`; this deterministic 28-byte reference cannot be mistaken for the invoice's payment memo. The seller selects the original payment, and each refund is capped at that payment's unrefunded amount. Verified refunds are stored individually; the invoice is `PARTIALLY_REFUNDED` until the refunded total equals the invoice amount, then `REFUNDED`.
+
+The backend accepts a successful transaction with exactly one payment or claimable-balance operation, the expected text memo and reference, the seller as source, the selected payer as destination/sole unconditional claimant, the invoice's exact asset, a positive amount within the remaining refundable balance, and a ledger sequence. A claimable-balance refund lets a payer receive funds later even when their account is currently unfunded. Recording is idempotent by refund transaction hash and the per-payment cap is enforced atomically in memory and Postgres.
+
+## Claimable balances
+
+When a seller cannot receive the invoice asset directly, the payer may fund one `create_claimable_balance` operation instead. The transaction must have the invoice's text memo, exact asset, full remaining invoice amount, a valid invoice-bounded time limit and a ledger sequence. It must create exactly two claimants: the seller's base account with an unconditional predicate, and the payer with `not(before_absolute_time(invoice.expiresAt + 30 days))`. Any additional claimant or an unconditional payer reclaim predicate is rejected. A verified balance moves the invoice to `CLAIMABLE` and records its balance ID.
+
+The seller claims through `claim_claimable_balance`, optionally preceded by the seller's exact asset trustline operation. The seller's successful claim moves the invoice to `PAID`, recording both funding and claim transaction hashes. A successful claim by the payer is accepted only at or after the recorded reclaim time and moves the invoice to `EXPIRED`; the status history notes the reclaim. `CLAIMABLE` invoices do not expose a paid proof.
+
+## Fee sponsorship
+
+Server fee sponsorship is enabled only when `FEE_SPONSOR_SECRET_KEY` is configured, and the per-invoice seller opt-in must also be set. The API accepts only a payer-signed transaction on the configured network with the current source sequence, valid source-account signatures, a future invoice-bounded time limit, the invoice text memo, the exact invoice payment and at most a matching payer trustline operation. Nested fee bumps, self-payments and other operations are rejected. The sponsor signs a fee-bump envelope but never submits it; the payer's client submits through Horizon.
+
+`FEE_SPONSOR_MAX_FEE_STROOPS`, `FEE_SPONSOR_DAILY_BUDGET_STROOPS`, `FEE_SPONSOR_MAX_INVOICE_ATTEMPTS`, and `FEE_SPONSOR_MAX_CLIENT_DAILY` bound spend. Usage is persisted in memory without `DATABASE_URL` and in Postgres otherwise. The detailed health endpoint reports the sponsor's XLM balance and remaining daily budget; sponsorship logs include only the invoice ID and inner transaction hash.
+
 ## Error cases
 
 | Condition | Result |

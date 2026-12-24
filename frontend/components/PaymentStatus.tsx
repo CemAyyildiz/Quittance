@@ -6,7 +6,7 @@ import { CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 
 interface PaymentStatusProps {
-  status: 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+  status: 'PENDING' | 'PAID' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED';
   txHash?: string;
 }
 
@@ -21,6 +21,10 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
         return <XCircle aria-hidden="true" className="w-16 h-16 text-gray-500" />;
       case 'REFUNDED':
         return <CheckCircle aria-hidden="true" className="w-16 h-16 text-blue-500" />;
+      case 'PARTIALLY_REFUNDED':
+        return <CheckCircle aria-hidden="true" className="w-16 h-16 text-blue-500" />;
+      case 'CLAIMABLE':
+        return <Clock aria-hidden="true" className="w-16 h-16 text-cyan-500" />;
       default:
         return <Clock aria-hidden="true" className="w-16 h-16 text-yellow-500" />;
     }
@@ -51,6 +55,18 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
           title: 'Payment Refunded',
           description: 'The seller returned this payment on Stellar.',
           color: 'text-blue-600',
+        };
+      case 'PARTIALLY_REFUNDED':
+        return {
+          title: 'Partially Refunded',
+          description: 'The seller returned part of this payment on Stellar.',
+          color: 'text-blue-600',
+        };
+      case 'CLAIMABLE':
+        return {
+          title: 'Funds Waiting for the Seller',
+          description: 'Your payment is secured in a Stellar claimable balance. The seller must claim it before it can be marked paid.',
+          color: 'text-cyan-700',
         };
       default:
         return {

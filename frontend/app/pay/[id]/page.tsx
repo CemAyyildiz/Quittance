@@ -585,6 +585,12 @@ export default function PaymentPage() {
                       <span className="text-blue-700 font-semibold">{t('ui.refunded.d6fbc7')}</span>
                     </>
                   )}
+                  {invoice.status === 'PARTIALLY_REFUNDED' && (
+                    <>
+                      <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                      <span className="text-blue-700 font-semibold">Partially refunded</span>
+                    </>
+                  )}
                   {invoice.status === 'EXPIRED' && (
                     <>
                       <div className="w-2 h-2 bg-red-500 rounded-full"></div>
@@ -643,6 +649,14 @@ export default function PaymentPage() {
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                   <p className="text-sm text-blue-800 font-semibold mb-1">{t('ui.payment.refunded.71ed1e')}</p>
                   <p className="text-blue-700">The seller returned the full payment on Stellar{invoice.refundedAt ? ` on ${formatDate(invoice.refundedAt)}` : ''}.</p>
+                </div>
+              )}
+              {invoice.status === 'PARTIALLY_REFUNDED' && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                  <p className="text-sm text-blue-800 font-semibold mb-1">Partially Refunded</p>
+                  <p className="text-blue-700">
+                    The seller returned {invoice.refundedAmount} of {invoice.amount} {invoice.assetCode} on Stellar.
+                  </p>
                 </div>
               )}
 
@@ -705,6 +719,12 @@ export default function PaymentPage() {
 
             {invoice.status === 'REFUNDED' && (
               <PaymentStatus status="REFUNDED" txHash={invoice.refundTxHash} />
+            )}
+            {invoice.status === 'CLAIMABLE' && (
+              <PaymentStatus status="CLAIMABLE" txHash={invoice.paymentTxHash} />
+            )}
+            {invoice.status === 'PARTIALLY_REFUNDED' && (
+              <PaymentStatus status="PARTIALLY_REFUNDED" txHash={invoice.refundTxHash} />
             )}
 
             {invoice.status === 'PENDING' && !countdownExpired && (
@@ -1022,6 +1042,7 @@ export default function PaymentPage() {
                     assetCode={invoice.assetCode}
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
+                    feeSponsorshipEnabled={invoice.feeSponsorshipEnabled}
                     walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
                     disabled={verifying || countdownExpired || effectiveFlow.context.manualVerification}

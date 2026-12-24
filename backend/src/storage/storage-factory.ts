@@ -2,7 +2,7 @@
  * Storage factory - Returns Postgres or memory storage based on DATABASE_URL
  */
 import memoryStorage from './memory-storage';
-import type { StatusEvent, StatusEventStatus } from './memory-storage';
+import type { InvoiceRefund, StatusEvent, StatusEventStatus } from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
 import { getConfig } from '../config/env';
@@ -26,6 +26,13 @@ export interface InvoiceStore {
     refundTxHash: string,
     meta?: { ledger?: number; refundedAt?: Date }
   ): Promise<any> | any;
+  recordRefund(id: string, refund: InvoiceRefund): Promise<any> | any;
+  recordClaimable(
+    id: string, txHash: string, balanceId: string, payerPublicKey: string,
+    ledger: number, reclaimAt: Date, createdAt: Date,
+  ): Promise<any> | any;
+  markClaimed(id: string, balanceId: string, txHash: string, ledger: number, claimedAt: Date): Promise<any> | any;
+  markClaimableReclaimed(id: string, balanceId: string, txHash: string, reclaimedAt: Date): Promise<any> | any;
   recordPayment(
     invoiceId: string,
     payment: {
