@@ -66,7 +66,7 @@ export interface InvoiceApi {
   verify(
     id: string,
     txHash: string,
-    payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail'>,
+    payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail' | 'submittedAt'>,
   ): Promise<Api.VerifyPaymentResponse>;
   lookupInvoices(sellerPublicKey: string, txHashes: string[]): Promise<Api.LookupInvoicesResponse>;
   getStats(sellerPublicKey?: string): Promise<Api.GetInvoiceStatsResponse>;

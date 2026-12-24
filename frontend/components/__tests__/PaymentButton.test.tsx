@@ -217,10 +217,11 @@ describe('PaymentButton', () => {
     fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
 
     await waitFor(() =>
-      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, {
+      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, expect.objectContaining({
         payerName: 'Ada Lovelace',
         payerEmail: 'ada@example.com',
-      }),
+        submittedAt: expect.any(Number),
+      })),
     );
     expect(mockToast.loading).toHaveBeenCalledWith('Confirm in wallet...', {
       id: 'payment-flow',
@@ -228,6 +229,20 @@ describe('PaymentButton', () => {
     expect(onSuccess).toHaveBeenCalledWith(TX_HASH);
     // A verified payment has settled the invoice; the control must stay off.
     expect(screen.getByRole('button', { name: PAY_IDLE_LABEL })).toBeDisabled();
+  });
+
+  it('retries invoice verification while Horizon ingests the submitted transaction', async () => {
+    mockVerify
+      .mockRejectedValueOnce({ response: { data: { code: 'TX_PENDING_INGESTION' } } })
+      .mockResolvedValueOnce({ data: { verified: true } });
+    const { onSuccess } = renderButton({ invoiceId: 'inv-482' });
+
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+
+    await waitFor(() => expect(mockVerify).toHaveBeenCalledTimes(2));
+    const firstSubmittedAt = mockVerify.mock.calls[0][2].submittedAt;
+    expect(mockVerify.mock.calls[1][2].submittedAt).toBe(firstSubmittedAt);
+    expect(onSuccess).toHaveBeenCalledWith(TX_HASH);
   });
 
   it('wraps the payment when a fee source is entered', async () => {
@@ -396,10 +411,11 @@ describe('PaymentButton testnet fee funding', () => {
     );
     await waitFor(() => expect(mockSendPayment).toHaveBeenCalled());
     await waitFor(() =>
-      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, {
+      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, expect.objectContaining({
         payerName: undefined,
         payerEmail: undefined,
-      }),
+        submittedAt: expect.any(Number),
+      })),
     );
     expect(onSuccess).toHaveBeenCalledWith(TX_HASH);
   });

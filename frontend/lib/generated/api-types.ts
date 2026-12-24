@@ -89,6 +89,14 @@ export type HealthDetail = {
     ready: string;
   };
   latestLedger?: number;
+  horizonFreshness?: {
+    coreLatestLedger?: number;
+    historyLatestLedger?: number;
+    ledgerGap?: number;
+    latestLedgerClosedAt?: string;
+    latestLedgerAgeSeconds?: number;
+    stale: boolean;
+  };
   shuttingDown: boolean;
   storage: StorageCheck;
   jobs: JobStatus[];
@@ -1403,6 +1411,8 @@ export type VerifyPaymentParams = {
 export type VerifyPaymentBody = {
   /** 64-character hex transaction hash. */
   txHash: string;
+  /** Unix time in milliseconds when the wallet submitted this transaction. */
+  submittedAt?: number;
   /** TESTNET or PUBLIC as reported by the wallet. */
   network?: string;
   networkPassphrase?: string;
@@ -1414,6 +1424,10 @@ export type VerifyPaymentResponse = {
   success: true;
   data: Invoice;
   message: string;
+} | {
+  success: false;
+  code: "TX_PENDING_INGESTION";
+  error: string;
 };
 export interface VerifyPaymentOperation {
   method: "post";
@@ -1425,6 +1439,11 @@ export interface VerifyPaymentOperation {
       success: true;
       data: Invoice;
       message: string;
+    };
+    202: {
+      success: false;
+      code: "TX_PENDING_INGESTION";
+      error: string;
     };
     400: ErrorEnvelope;
     404: ErrorEnvelope;

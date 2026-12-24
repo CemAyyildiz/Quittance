@@ -95,6 +95,7 @@ export default function PaymentButton({
   });
   const flow = controlledFlow ?? internalFlow;
   const flowRef = useRef(flow);
+  const submittedAtByHash = useRef(new Map<string, number>());
   flowRef.current = flow;
   const dispatch = (event: PayFlowEvent) => {
     flowRef.current = payFlowReducer(flowRef.current, event);
@@ -202,11 +203,25 @@ export default function PaymentButton({
     }
   };
 
-  const verifySubmitted = async (txHash: string) => {
+  const verifySubmitted = async (txHash: string, submittedAt?: number) => {
+    const sentAt = submittedAtByHash.current.get(txHash) ?? submittedAt ?? Date.now();
+    submittedAtByHash.current.set(txHash, sentAt);
     dispatch({ type: 'VERIFY_STARTED', txHash });
     toast.loading(t('ui.verifying.payment.00a55a'), { id: PAY_TOAST_ID });
     try {
-      const result = await invoiceApi.verify(invoiceId!, txHash, { payerName, payerEmail });
+      let result;
+      let delayMs = 500;
+      while (true) {
+        try {
+          result = await invoiceApi.verify(invoiceId!, txHash, { payerName, payerEmail, submittedAt: sentAt });
+          break;
+        } catch (error) {
+          const code = (error as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
+          if (code !== 'TX_PENDING_INGESTION' || Date.now() - sentAt >= 30_000) throw error;
+          await new Promise((resolve) => setTimeout(resolve, Math.min(delayMs, 30_000 - (Date.now() - sentAt))));
+          delayMs = Math.min(delayMs * 2, 3_000);
+        }
+      }
       const verified = result?.data;
       dispatch({
         type: 'VERIFY_SUCCEEDED',
@@ -317,7 +332,7 @@ export default function PaymentButton({
       dispatch({ type: 'SUBMIT_STARTED' });
       dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
-        await verifySubmitted(txHash);
+        await verifySubmitted(txHash, Date.now());
       } else {
         // No invoice to settle: the control is re-enterable for a new payment.
         dispatch({ type: 'VERIFY_STARTED', txHash });
