@@ -505,6 +505,33 @@ export const duplicateInvoice = defineRoute({
   },
 });
 
+export const updateInvoice = defineRoute({
+  method: 'patch',
+  path: '/api/invoices/:id',
+  operationId: 'updateInvoice',
+  summary: 'Edit the description of a pending invoice (owner only)',
+  description: 'Another seller\'s invoice is reported as 404 so the endpoint does not reveal which ids exist.',
+  tags: TAGS,
+  headers: sellerSession,
+  params: invoiceIdParams,
+  body: z.object({
+    description: z.string().max(500),
+  }),
+  inputErrors: [
+    {
+      in: 'body',
+      field: 'description',
+      code: 'INVALID_DESCRIPTION',
+      error: 'description must be a string of at most 500 characters',
+    },
+  ],
+  responses: {
+    200: { description: 'Updated invoice.', schema: success(Invoice) },
+    ...errors(400, 404),
+    ...sessionErrors(),
+  },
+});
+
 export const cancelInvoice = defineRoute({
   method: 'post',
   path: '/api/invoices/:id/cancel',
