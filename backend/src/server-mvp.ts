@@ -92,6 +92,9 @@ import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
+import { getSellerProfileHandler, putSellerProfileHandler } from './routes/seller-profile';
+import { readSellerProfile } from './storage/seller-profile-storage';
+import { applySellerProfile } from './utils/seller-profile';
 import {
   confirmSponsoredTrustline,
   issueSponsoredTrustline,
@@ -358,7 +361,10 @@ registerRoute(app, defs.invoices.createInvoice, sellerOnly, sellerCreateRateLimi
       });
     }
 
-    const validatedData = createInvoiceSchema.parse(req.body);
+    // Saved seller settings fill in defaults (asset, expiry, name, muxed
+    // address) and limit the accepted assets. Looked up for the session seller.
+    const profile = await readSellerProfile(STELLAR_NETWORK, req.sellerAccount!);
+    const validatedData = createInvoiceSchema.parse(applySellerProfile(req.body ?? {}, profile));
 
     let invoice: any;
     let replayed = false;
@@ -597,6 +603,11 @@ registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Reques
     // Owner-only fields need the owner's session; anyone else gets the
     // public view the pay page shows.
     const isSeller = invoiceBelongsToSeller(invoice, req.sellerAccount);
+    // Older invoices without a stored seller name show the profile's name.
+    const profile = !invoice.sellerName
+      ? await readSellerProfile(STELLAR_NETWORK, invoice.sellerPublicKey).catch(() => undefined)
+      : undefined;
+    const shown = profile?.displayName ? { ...invoice, sellerName: profile.displayName } : invoice;
 
     // The email delivery summary is seller-only, like the contact fields.
     const emailDelivery = isSeller
@@ -605,7 +616,7 @@ registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Reques
     res.json({
       success: true,
       data: {
-        ...toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        ...toInvoiceDTO(shown, { includePrivateContacts: isSeller }),
         ...(emailDelivery ? { emailDelivery } : {}),
       },
     });
@@ -1082,6 +1093,10 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
 
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).
+// Seller settings and invoice defaults (issue #1269), for the session seller.
+registerRoute(app, defs.seller.getSellerProfile, sellerOnly, getSellerProfileHandler);
+registerRoute(app, defs.seller.updateSellerProfile, sellerOnly, putSellerProfileHandler);
+
 registerRoute(app, defs.recurring.listRecurringSubscriptions, sellerOnly, async (req: Request, res: Response) => {
   try {
     const data = await recurringIndexingService.listSellerSubscriptions(req.sellerAccount!);
