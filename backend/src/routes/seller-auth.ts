@@ -1,26 +1,18 @@
-import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { StrKey } from '@stellar/stellar-sdk';
-import { asyncHandler } from '../middleware/async-handler';
 import { rateLimitStub } from '../middleware/rate-limit-stub';
+import { registerMountedRoute } from './define-route';
+import { getAuthChallenge, exchangeAuthToken, getAuthSession } from './definitions/auth';
 import { requireSellerSession } from '../middleware/seller-session';
-import {
-  hashRefreshToken,
-  issueChallenge,
-  issueRefreshToken,
-  issueSellerToken,
-  readChallengeId,
-  verifyChallenge,
-  type AuthConfig,
-} from '../services/auth.service';
-import { getSessionStore } from '../storage/session-store';
+import { issueChallenge, issueSellerToken, verifyChallenge, type AuthConfig } from '../services/auth.service';
 
-function unixTime() {
-  return Math.floor(Date.now() / 1000);
-}
+const MOUNT = '/api/auth';
+
+const fail = (code: string, error: string) => ({ success: false as const, code, error });
 
 export function createSellerAuthRouter(config: AuthConfig | undefined) {
   const router = Router();
+  const consumed = new Map<string, number>();
   const limiter = rateLimitStub({ maxRequests: 20 });
 
   router.use((_req, res, next) => {
@@ -28,152 +20,46 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
     next();
   });
 
-  router.get('/challenge', limiter, asyncHandler(async (req, res) => {
-    if (!config) {
-      res.status(503).json({ code: 'AUTH_UNAVAILABLE' });
-      return;
-    }
+  registerMountedRoute(router, MOUNT, getAuthChallenge, limiter, (req, res) => {
+    if (!config) return res.status(503).json(fail('AUTH_UNAVAILABLE', 'Seller sign-in is not configured'));
     const account = req.query.account;
-    if (
-      typeof account !== 'string' ||
-      !StrKey.isValidEd25519PublicKey(account) ||
-      account === config.signer.publicKey()
-    ) {
-      res.status(400).json({ code: 'INVALID_ACCOUNT' });
-      return;
+    if (typeof account !== 'string' || !StrKey.isValidEd25519PublicKey(account) ||
+        account === config.signer.publicKey()) {
+      return res.status(400).json(fail('INVALID_ACCOUNT', 'account must be a Stellar public key'));
     }
-
-    const transaction = issueChallenge(config, account);
-    const challenge = readChallengeId(config, transaction);
-    const store = await getSessionStore();
-    const remembered = await store.rememberNonce(challenge.id, challenge.expiresAt * 1000);
-    if (!remembered) {
-      res.status(503).json({ code: 'AUTH_BUSY' });
-      return;
-    }
-    res.json({
-      transaction,
+    return res.json({
+      transaction: issueChallenge(config, account),
       network_passphrase: config.network,
     });
-  }));
-
-  router.post('/token', limiter, asyncHandler(async (req, res) => {
-    if (!config) {
-      res.status(503).json({ code: 'AUTH_UNAVAILABLE' });
-      return;
-    }
-    const transaction = req.body?.transaction;
-    if (typeof transaction !== 'string' || transaction.length > 4096) {
-      res.status(400).json({ code: 'INVALID_CHALLENGE' });
-      return;
-    }
-
-    try {
-      const challenge = verifyChallenge(config, transaction);
-      const store = await getSessionStore();
-      const consumed = await store.consumeNonce(challenge.id, Date.now());
-      if (consumed === 'replayed') {
-        res.status(401).json({ code: 'CHALLENGE_REPLAYED' });
-        return;
-      }
-      if (consumed !== 'ok') {
-        res.status(401).json({ code: 'INVALID_CHALLENGE' });
-        return;
-      }
-
-      const now = unixTime();
-      const access = issueSellerToken(config, challenge.account, now);
-      const refreshToken = issueRefreshToken();
-      await store.createSession({
-        tokenId: access.tokenId,
-        familyId: randomUUID(),
-        account: challenge.account,
-        issuedAt: now,
-        expiresAt: access.expiresAt,
-        refreshExpiresAt: now + config.refreshLifetime,
-        refreshTokenHash: hashRefreshToken(refreshToken),
-      });
-      res.json({
-        token: access.token,
-        refreshToken,
-        expiresAt: access.expiresAt,
-      });
-    } catch {
-      res.status(401).json({ code: 'INVALID_CHALLENGE' });
-    }
-  }));
-
-  router.post('/refresh', limiter, asyncHandler(async (req, res) => {
-    if (!config) {
-      res.status(503).json({ code: 'AUTH_UNAVAILABLE' });
-      return;
-    }
-    const refreshToken = req.body?.refreshToken;
-    if (typeof refreshToken !== 'string' || refreshToken.length < 16 || refreshToken.length > 256) {
-      res.status(401).json({ code: 'INVALID_REFRESH' });
-      return;
-    }
-
-    const store = await getSessionStore();
-    const now = unixTime();
-    const nextTokenId = randomUUID();
-    const nextRefresh = issueRefreshToken();
-    const rotated = await store.rotateRefresh({
-      refreshTokenHash: hashRefreshToken(refreshToken),
-      nextRefreshTokenHash: hashRefreshToken(nextRefresh),
-      nextTokenId,
-      issuedAt: now,
-      expiresAt: now + config.lifetime,
-      nowMs: Date.now(),
-    });
-
-    if (rotated.status === 'rotated') {
-      const access = issueSellerToken(config, rotated.session.account, now, rotated.session.tokenId);
-      res.json({
-        token: access.token,
-        refreshToken: nextRefresh,
-        expiresAt: access.expiresAt,
-      });
-      return;
-    }
-    if (rotated.status === 'reused') {
-      res.status(401).json({ code: 'REFRESH_REUSED' });
-      return;
-    }
-    res.status(401).json({ code: 'INVALID_REFRESH' });
-  }));
-
-  router.post('/logout', requireSellerSession(config), asyncHandler(async (req, res) => {
-    const store = await getSessionStore();
-    if (req.sellerTokenId) await store.revokeSession(req.sellerTokenId);
-    res.json({ ok: true });
-  }));
-
-  router.post('/logout-all', requireSellerSession(config), asyncHandler(async (req, res) => {
-    const store = await getSessionStore();
-    if (req.sellerAccount) await store.revokeAccount(req.sellerAccount);
-    res.json({ ok: true });
-  }));
-
-  router.get('/session', requireSellerSession(config), (req, res) => {
-    res.json({ account: req.sellerAccount });
   });
 
-  router.get('/sessions', requireSellerSession(config), asyncHandler(async (req, res) => {
-    const store = await getSessionStore();
-    const sessions = req.sellerAccount
-      ? await store.listActiveSessions(req.sellerAccount, unixTime())
-      : [];
-    res.json({
-      sessions: sessions.map((session) => ({
-        id: session.familyId,
-        issuedAt: session.issuedAt,
-        expiresAt: session.refreshExpiresAt,
-        lastSeen: session.lastSeen,
-        current: session.tokenId === req.sellerTokenId,
-      })),
-    });
-  }));
+  registerMountedRoute(router, MOUNT, exchangeAuthToken, limiter, (req, res) => {
+    if (!config) return res.status(503).json(fail('AUTH_UNAVAILABLE', 'Seller sign-in is not configured'));
+    const transaction = req.body?.transaction;
+    if (typeof transaction !== 'string' || transaction.length > 4096) {
+      return res.status(400).json(fail('INVALID_CHALLENGE', 'transaction must be a signed challenge envelope'));
+    }
+    try {
+      const challenge = verifyChallenge(config, transaction);
+      const now = Math.floor(Date.now() / 1000);
+      for (const [id, expiry] of consumed) {
+        if (expiry <= now) consumed.delete(id);
+      }
+      if (consumed.has(challenge.id)) {
+        return res.status(401).json(fail('CHALLENGE_ALREADY_USED', 'This challenge was already exchanged'));
+      }
+      if (consumed.size >= 10_000) return res.status(503).json(fail('AUTH_BUSY', 'Too many sign-ins in progress; try again shortly'));
+      const session = issueSellerToken(config, challenge.account, now);
+      consumed.set(challenge.id, challenge.expiresAt);
+      return res.json({ token: session.token, expiresAt: session.expiresAt });
+    } catch {
+      return res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+    }
+  });
+
+  registerMountedRoute(router, MOUNT, getAuthSession, requireSellerSession(config), (req, res) => {
+    res.json({ account: req.sellerAccount });
+  });
 
   return router;
 }

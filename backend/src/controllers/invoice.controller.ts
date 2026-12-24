@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import invoiceService from '../services/invoice.service';
 import stellarService from '../services/stellar.service';
 import { createInvoiceSchema } from '../utils/validation';
+import { getConfig } from '../config/env';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from '../utils/qrcode';
 import { SELLER_PUBLIC_KEY } from '../config/stellar';
 import { toInvoiceDTO } from '../utils/invoice-dto';
@@ -15,7 +16,7 @@ class InvoiceController {
     try {
       const validatedData = createInvoiceSchema.parse(req.body);
       const invoice = await invoiceService.createInvoice(validatedData);
-      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+      const frontendUrl = getConfig().frontendUrl;
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
       const stellarQrCode = await generateStellarPaymentQR(
@@ -63,14 +64,11 @@ class InvoiceController {
         });
       }
 
-      const sellerPublicKey = req.query.sellerPublicKey;
-      const isSeller =
-        typeof sellerPublicKey === 'string' &&
-        sellerPublicKey.toLowerCase() === invoice.sellerPublicKey.toLowerCase();
-
+      // The legacy server has no seller sign-in, so it only serves the
+      // public view; owner-only fields need the MVP server's seller session.
       res.json({
         success: true,
-        data: toInvoiceDTO(invoice, { includePrivateContacts: isSeller }),
+        data: toInvoiceDTO(invoice, { includePrivateContacts: false }),
       });
     } catch (error: any) {
       res.status(500).json({
@@ -90,15 +88,10 @@ class InvoiceController {
         parseInt(limit as string),
         parseInt(offset as string)
       );
-      const requestedSellerPublicKey = req.query.sellerPublicKey;
-      const includePrivateContacts =
-        typeof requestedSellerPublicKey === 'string' &&
-        requestedSellerPublicKey.toLowerCase() === SELLER_PUBLIC_KEY.toLowerCase();
-
       res.json({
         success: true,
         data: invoices.map((invoice) =>
-          toInvoiceDTO(invoice, { includePrivateContacts }),
+          toInvoiceDTO(invoice, { includePrivateContacts: false }),
         ),
         pagination: {
           limit: parseInt(limit as string),
@@ -287,7 +280,7 @@ class InvoiceController {
         });
       }
 
-      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+      const frontendUrl = getConfig().frontendUrl;
       const paymentUrl = `${frontendUrl}/pay/${invoice.id}`;
 
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);

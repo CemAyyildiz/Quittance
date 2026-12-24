@@ -17,7 +17,7 @@ Quittance helps freelancers create an invoice, accept payment via link or QR on 
 | Optional client email + Send invoice / Email proof (`mailto:`) | Done |
 | Horizon-backed payment verify | Done (memo, amount, destination, asset) |
 | Dashboard scoped to connected wallet | Done |
-| Primary **Download Proof** CTA after paid | Done (PDF print flow in browser) |
+| Primary **Download Proof** CTA after paid | Done (PDF rendered by the API, deterministic, cached by digest) |
 | Simulate-payment UI | Removed from demo UI (`ALLOW_SIMULATE=true` only on API) |
 | Public hosted frontend | Live — see [`EVIDENCE.md`](./EVIDENCE.md) |
 | Public API + filled testnet evidence pack | Phase D (API / tx / video still TBD in EVIDENCE) |
@@ -72,6 +72,27 @@ PostgreSQL and Redis are **not** required for the MVP path below.
 
 ---
 
+## Local development stack
+
+Install Docker with Compose v2, then run `make dev`. The stack starts
+Postgres, Stellar Quickstart, the backend and frontend. It applies the
+database schema before starting the API. The frontend is at
+`http://localhost:3000` and hot reload is enabled in both apps.
+
+Run `make dev-seed` in a terminal to create local Stellar accounts,
+fund the payer in the test credit asset, and seed pending, paid, expired,
+cancelled, uncollectible, partially paid and refunded invoices. Copy a
+printed local seed to the **Development wallet seed** field in the UI.
+The wallet only runs when enabled on a development build served on
+loopback with `NEXT_PUBLIC_STELLAR_NETWORK=LOCAL`.
+
+Use `QUITTANCE_FRONTEND_PORT`, `QUITTANCE_BACKEND_PORT` and
+`QUITTANCE_STELLAR_PORT` to choose different host ports before running
+`make dev`. Run `make dev-smoke` for one real local payment and
+`make dev-down` to stop services. Pass `VOLUMES=1` to also reset the
+local data and dependencies. `make check` runs the backend, frontend
+and example contract checks used by CI after dependencies are installed.
+
 ## Quick start (MVP)
 
 ### Backend
@@ -94,7 +115,7 @@ Optional: set `ALLOW_SIMULATE=true` in `.env` only for local fake payments (not 
 ```bash
 cd frontend
 npm install
-cp env.mvp.local .env.local
+cp .env.example .env.local
 npm run dev
 ```
 
@@ -111,7 +132,7 @@ npm run test:e2e
 ### Env reference
 
 - Backend: `backend/env.mvp.example`  
-- Frontend: `frontend/env.mvp.local` / `frontend/env.example.txt`  
+- Frontend: `frontend/.env.example`
 
 Set `FRONTEND_URL` on the backend to match the frontend origin (CORS).
 
@@ -136,7 +157,7 @@ Owner deploys the frontend (dashboard or CLI). Step-by-step: **[`deploy/vercel.m
 
 5. Deploy. Set VPS `FRONTEND_URL` to this Vercel origin (exact, no trailing slash), restart the API, confirm CORS.
 
-Templates: `frontend/env.example.txt`, `frontend/env.mvp.local`.
+Template: `frontend/.env.example`.
 
 ---
 

@@ -21,6 +21,7 @@ import {
   type EmailTransport,
   type OutboundMessage,
 } from '../src/email';
+import { sellerAuthorization } from './seller-session-fixture';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER_SELLER = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
@@ -93,7 +94,8 @@ function seed(overrides: Record<string, unknown> = {}) {
 function send(id: string, body: Record<string, unknown> = {}) {
   return request(app)
     .post(`/api/invoices/${id}/send`)
-    .send({ sellerPublicKey: SELLER, ...body });
+    .set('Authorization', sellerAuthorization(SELLER))
+    .send(body);
 }
 
 /** Let fire-and-forget lifecycle hooks finish. */
@@ -164,12 +166,15 @@ describe('POST /api/invoices/:id/send', () => {
 
   it('is limited to the owning seller', async () => {
     const invoice = seed();
+    // Another seller's session gets the same answer as a missing invoice.
     const res = await request(app)
       .post(`/api/invoices/${invoice.id}/send`)
-      .send({ sellerPublicKey: OTHER_SELLER });
+      .set('Authorization', sellerAuthorization(OTHER_SELLER))
+      .send({ sellerPublicKey: SELLER });
     expect(res.status).toBe(404);
-    const anonymous = await request(app).post(`/api/invoices/${invoice.id}/send`).send({});
-    expect(anonymous.status).toBe(404);
+    expect(res.body.code).toBe('INVOICE_NOT_FOUND');
+    const anonymous = await request(app).post(`/api/invoices/${invoice.id}/send`).send({ sellerPublicKey: SELLER });
+    expect(anonymous.status).toBe(401);
   });
 
   it('refuses with a clear code when SMTP is not configured', async () => {
@@ -303,7 +308,8 @@ describe('delivery', () => {
     });
     const res = await request(app)
       .post(`/api/invoices/${other.id}/send`)
-      .send({ sellerPublicKey: OTHER_SELLER });
+      .set('Authorization', sellerAuthorization(OTHER_SELLER))
+      .send({});
     expect(res.status).toBe(202);
   });
 
@@ -324,7 +330,8 @@ describe('delivery', () => {
     const history = memoryStorage.getStatusHistory(invoice.id);
     expect(history.at(-1)).toMatchObject({ status: 'EMAIL_SENT', detail: 'invoice_issued' });
 
-    const seller = await request(app).get(`/api/invoices/${invoice.id}?sellerPublicKey=${SELLER}`);
+    const seller = await request(app).get(`/api/invoices/${invoice.id}`)
+      .set('Authorization', sellerAuthorization(SELLER));
     expect(seller.body.data.emailDelivery).toMatchObject({
       lastTemplate: 'invoice_issued',
       lastStatus: 'sent',
@@ -333,7 +340,7 @@ describe('delivery', () => {
     });
     expect(typeof seller.body.data.emailDelivery.lastSentAt).toBe('string');
 
-    const list = await request(app).get(`/api/invoices?sellerPublicKey=${SELLER}`);
+    const list = await request(app).get('/api/invoices').set('Authorization', sellerAuthorization(SELLER));
     expect(list.body.data[0].emailDelivery.lastStatus).toBe('sent');
 
     const payer = await request(app).get(`/api/invoices/${invoice.id}`);
@@ -425,7 +432,8 @@ describe('reminders', () => {
     const newExpiry = new Date(Date.now() + 10 * DAY);
     const res = await request(app)
       .post(`/api/invoices/${invoice.id}/extend-expiry`)
-      .send({ sellerPublicKey: SELLER, expiresAt: newExpiry.toISOString() });
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({ expiresAt: newExpiry.toISOString() });
     expect(res.status).toBe(200);
     await settle();
 
@@ -440,7 +448,8 @@ describe('automatic receipt on payment', () => {
   it('notifies the seller and, when enabled, sends the customer a receipt with the proof link', async () => {
     const prefs = await request(app)
       .put('/api/email/preferences')
-      .send({ sellerPublicKey: SELLER, receiptOnPaid: true });
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({ receiptOnPaid: true });
     expect(prefs.body.data).toEqual({ receiptOnPaid: true, notifySellerOnPaid: true });
 
     const invoice = seed();
@@ -529,12 +538,16 @@ describe('GET /api/email/unsubscribe', () => {
 
 describe('GET/PUT /api/email/preferences', () => {
   it('defaults, validates and reports whether SMTP is configured', async () => {
-    const res = await request(app).get(`/api/email/preferences?sellerPublicKey=${SELLER}`);
+    const res = await request(app).get('/api/email/preferences')
+      .set('Authorization', sellerAuthorization(SELLER));
     expect(res.body.data).toEqual({ receiptOnPaid: false, notifySellerOnPaid: true, smtpConfigured: true });
-    expect((await request(app).get('/api/email/preferences')).status).toBe(400);
+    const anonymous = await request(app).get(`/api/email/preferences?sellerPublicKey=${SELLER}`);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.body.code).toBe('SESSION_REQUIRED');
     const bad = await request(app)
       .put('/api/email/preferences')
-      .send({ sellerPublicKey: SELLER, receiptOnPaid: 'yes' });
+      .set('Authorization', sellerAuthorization(SELLER))
+      .send({ receiptOnPaid: 'yes' });
     expect(bad.status).toBe(400);
   });
 });

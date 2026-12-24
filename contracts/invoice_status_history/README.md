@@ -6,10 +6,14 @@ other contracts.
 
 ## What it does
 
-Each invoice `Symbol` has an independent, ordered history of `Transition`
-records containing `from: Status`, `to: Status`, and `at: u64`. `Status` has
-`Pending`, `Paid`, `Expired`, and `Cancelled` variants. `at` is the ledger close
-timestamp in Unix seconds, read inside the contract; callers cannot supply it.
+Each invoice is addressed by its 32-byte invoice key from
+`contracts/invoice_key` and has an independent, ordered history of
+`Transition` records containing `from: Status`, `to: Status`, and `at: u64`.
+`Status` has `Pending`, `Paid`, `Expired`, and `Cancelled` variants. `at` is
+the ledger close timestamp in Unix seconds, read inside the contract; callers
+cannot supply it. Storage uses the versioned `DataKey::HistoryV2(BytesN<32>)`
+key; the legacy `History(Symbol)` variant stays in the enum so old and new
+layouts cannot collide.
 
 The administrator is fixed when the contract is deployed. Only that address
 may append. Entries must change status, and each new `from` must equal the
@@ -21,8 +25,8 @@ invoice; the authorized caller makes that decision.
 
 ```rust
 __constructor(env: Env, admin: Address)
-append(env: Env, invoice_id: Symbol, from: Status, to: Status) -> Result<(), Error>
-history_of(env: Env, invoice_id: Symbol) -> Vec<Transition>
+append(env: Env, invoice_key: BytesN<32>, from: Status, to: Status) -> Result<(), Error>
+history_of(env: Env, invoice_key: BytesN<32>) -> Vec<Transition>
 ```
 
 `append` returns `UnchangedStatus` or `DisconnectedTransition` for invalid
@@ -44,9 +48,9 @@ cargo clippy --manifest-path contracts/invoice_status_history/Cargo.toml --all-t
 ```
 
 The four test modules cover ordered appends, empty and maximum-length invoice
-IDs, rejected transitions and missing authorization, and histories interleaved
-across invoices. This crate is a member of the shared `contracts/` Cargo
-workspace.
+IDs, rejected transitions and missing authorization, histories interleaved
+across invoices, and case-sensitive invoice-key isolation. This crate has its own Cargo workspace and is not a member of
+`contracts/Cargo.toml`.
 
 ## Out of scope
 

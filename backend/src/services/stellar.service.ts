@@ -1,6 +1,18 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { server, NETWORK_PASSPHRASE, getSellerKeypair, STELLAR_HORIZON_URL } from '../config/stellar';
 import { VerifyErrorCode } from '../utils/verify-errors';
+import logger from '../utils/log';
+import { metrics, observeUpstream, secondsSince } from '../utils/metrics';
+
+const log = logger.child({ component: 'stellar' });
+
+/**
+ * Time one Horizon request. `operation` names the Horizon endpoint, never an
+ * account or hash, so the metric labels stay bounded. (This codebase makes no
+ * Soroban RPC calls yet; `observeUpstream('soroban_rpc', ...)` is ready for them.)
+ */
+const horizon = <T>(operation: string, fn: () => Promise<T>): Promise<T> =>
+  observeUpstream('horizon', operation, fn);
 
 /** Result of checking a seller account before creating an invoice. */
 export type SellerAssetReadiness =
@@ -93,6 +105,12 @@ class StellarService {
     const baseUrl = STELLAR_HORIZON_URL.replace(/\/$/, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const start = process.hrtime.bigint();
+    // This probe never throws, so it records its own outcome instead of using observeUpstream.
+    const record = (ok: boolean) => {
+      metrics.upstreamDuration.observe({ upstream: 'horizon', operation: 'health', outcome: ok ? 'ok' : 'error' }, secondsSince(start));
+      if (!ok) metrics.upstreamFailures.inc({ upstream: 'horizon', operation: 'health' });
+    };
 
     try {
       const response = await fetch(`${baseUrl}/`, {
@@ -102,6 +120,7 @@ class StellarService {
       });
 
       if (!response.ok) {
+        record(false);
         return { reachable: false };
       }
 
@@ -115,11 +134,14 @@ class StellarService {
       );
 
       if (!Number.isFinite(latestLedger) || latestLedger <= 0) {
+        record(false);
         return { reachable: false };
       }
 
+      record(true);
       return { reachable: true, latestLedger };
     } catch {
+      record(false);
       return { reachable: false };
     } finally {
       clearTimeout(timer);
@@ -131,9 +153,9 @@ class StellarService {
    */
   async loadAccount(publicKey: string): Promise<StellarSdk.Horizon.AccountResponse> {
     try {
-      return await server.loadAccount(publicKey);
+      return await horizon('loadAccount', () => server.loadAccount(publicKey));
     } catch (error: any) {
-      console.error(`Error loading account ${publicKey}:`, error);
+      log.error('Error loading account', { account: publicKey, err: error });
       throw new Error(`Account not found or network error: ${error.message}`);
     }
   }
@@ -154,7 +176,7 @@ class StellarService {
   ): Promise<SellerAssetReadiness> {
     let account: StellarSdk.Horizon.AccountResponse;
     try {
-      account = await server.loadAccount(publicKey);
+      account = await horizon('loadAccount', () => server.loadAccount(publicKey));
     } catch (error: any) {
       const status = error?.response?.status ?? error?.status;
       const notFound =
@@ -191,16 +213,16 @@ class StellarService {
    */
   async verifyPayment(txHash: string, expectedMemo: string, expectedAmount: string): Promise<boolean> {
     try {
-      const transaction = await server.transactions().transaction(txHash).call();
+      const transaction = await horizon('getTransaction', () => server.transactions().transaction(txHash).call());
       
       // Check memo
       if (transaction.memo !== expectedMemo) {
-        console.log('Memo mismatch:', { expected: expectedMemo, actual: transaction.memo });
+        log.info('Memo mismatch', { expected: expectedMemo, actual: transaction.memo });
         return false;
       }
 
       // Get operations
-      const operations = await server.operations().forTransaction(txHash).call();
+      const operations = await horizon('getOperations', () => server.operations().forTransaction(txHash).call());
       
       // Find payment operation
       const paymentOp = operations.records.find(
@@ -209,7 +231,7 @@ class StellarService {
 
       return !!paymentOp;
     } catch (error: any) {
-      console.error('Payment verification error:', error);
+      log.error('Payment verification error', { err: error });
       return false;
     }
   }
@@ -219,15 +241,15 @@ class StellarService {
    */
   async getTransaction(txHash: string): Promise<any> {
     try {
-      const transaction = await server.transactions().transaction(txHash).call();
-      const operations = await server.operations().forTransaction(txHash).call();
+      const transaction = await horizon('getTransaction', () => server.transactions().transaction(txHash).call());
+      const operations = await horizon('getOperations', () => server.operations().forTransaction(txHash).call());
       
       return {
-        transaction,
+        transaction: { ...transaction, ledger_sequence: transaction.ledger_attr },
         operations: operations.records,
       };
     } catch (error: any) {
-      console.error('Error fetching transaction:', error);
+      log.error('Error fetching transaction', { err: error });
       throw error;
     }
   }
@@ -240,7 +262,7 @@ class StellarService {
     onPayment: (payment: PaymentRecord) => void,
     onError?: (error: Error) => void
   ) {
-    console.log(`🔄 Starting payment stream for account: ${publicKey}`);
+    log.info('Starting payment stream', { account: publicKey });
 
     const closeHandler = server
       .payments()
@@ -251,7 +273,9 @@ class StellarService {
           try {
             if (record.type === 'payment' && record.to === publicKey) {
               // Get transaction to retrieve memo
-              const transaction = await server.transactions().transaction(record.transaction_hash).call();
+              const transaction = await horizon('getTransaction', () =>
+                server.transactions().transaction(record.transaction_hash).call(),
+              );
 
               const payment: PaymentRecord = {
                 id: record.id,
@@ -267,16 +291,17 @@ class StellarService {
                 createdAt: record.created_at,
               };
 
-              console.log('📥 Payment received:', payment);
+              log.info('Payment received', { txHash: payment.txHash, amount: payment.amount, assetCode: payment.assetCode });
               onPayment(payment);
             }
           } catch (error: any) {
-            console.error('Error processing payment:', error);
+            log.error('Error processing payment', { err: error });
             if (onError) onError(error);
           }
         },
         onerror: (error: any) => {
-          console.error('❌ Payment stream error:', error);
+          metrics.upstreamFailures.inc({ upstream: 'horizon', operation: 'streamPayments' });
+          log.error('Payment stream error', { err: error });
           if (onError) onError(error);
         },
       });
@@ -289,18 +314,17 @@ class StellarService {
    */
   async getRecentPayments(publicKey: string, limit: number = 10): Promise<PaymentRecord[]> {
     try {
-      const payments = await server
-        .payments()
-        .forAccount(publicKey)
-        .order('desc')
-        .limit(limit)
-        .call();
+      const payments = await horizon('getPayments', () =>
+        server.payments().forAccount(publicKey).order('desc').limit(limit).call(),
+      );
 
       const paymentRecords: PaymentRecord[] = [];
 
       for (const record of payments.records) {
         if (record.type === 'payment') {
-          const transaction = await server.transactions().transaction(record.transaction_hash).call();
+          const transaction = await horizon('getTransaction', () =>
+            server.transactions().transaction(record.transaction_hash).call(),
+          );
 
           paymentRecords.push({
             id: record.id,
@@ -326,7 +350,7 @@ class StellarService {
 
       return paymentRecords;
     } catch (error: any) {
-      console.error('Error fetching recent payments:', error);
+      log.error('Error fetching recent payments', { err: error });
       throw new Error(`Failed to fetch payments: ${error.message}`);
     }
   }
@@ -366,11 +390,11 @@ class StellarService {
 
       transaction.sign(sourceKeypair);
 
-      const result = await server.submitTransaction(transaction);
-      console.log('✅ Payment sent:', result.hash);
+      const result = await horizon('submitTransaction', () => server.submitTransaction(transaction));
+      log.info('Payment sent', { txHash: result.hash });
       return result.hash;
     } catch (error: any) {
-      console.error('Error sending payment:', error);
+      log.error('Error sending payment', { err: error });
       throw new Error(`Payment failed: ${error.message}`);
     }
   }

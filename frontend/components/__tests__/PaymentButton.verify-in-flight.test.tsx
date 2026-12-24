@@ -130,14 +130,15 @@ describe('PaymentButton while verification is in flight', () => {
     });
   });
 
-  it('re-enables the control when verification fails', async () => {
+  it('keeps the control locked and offers same-hash retry when verification fails', async () => {
     mockVerify.mockRejectedValueOnce(new Error('verification unavailable'));
 
     renderButton();
     fireEvent.click(screen.getByRole('button', { name: PAY_LABEL }));
 
     await waitFor(() => expect(mockVerify).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole('button', { name: PAY_LABEL })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /retry verification/i })).toBeEnabled());
+    expect(screen.getByRole('button', { name: PAY_LABEL })).toBeDisabled();
   });
 
   it('stays disabled when the parent reports the payment is not payable', () => {

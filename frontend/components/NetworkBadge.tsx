@@ -1,6 +1,7 @@
 'use client';
 
 import { networkBadgeModel } from '../lib/networkBadgeModel';
+import { getPublicConfig } from '../lib/config';
 
 /**
  * NetworkBadge — small shared badge that appears in the app chrome
@@ -10,7 +11,7 @@ import { networkBadgeModel } from '../lib/networkBadgeModel';
  * Hidden entirely when configured for PUBLIC (mainnet).
  */
 export default function NetworkBadge() {
-  const kind = networkBadgeModel(process.env.NEXT_PUBLIC_STELLAR_NETWORK);
+  const kind = networkBadgeModel(getPublicConfig().network);
 
   if (kind === 'PUBLIC') return null;
 
