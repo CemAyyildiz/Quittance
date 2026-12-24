@@ -13,6 +13,7 @@ import { signTransaction } from '@stellar/freighter-api';
 import { Networks, Transaction, TransactionBuilder } from '@stellar/stellar-sdk';
 import { getPublicConfig } from './config';
 import { isMockEnabled } from './api-config';
+import { readLocalWallet } from './dev-wallet';
 
 export interface SellerSession {
   /** The seller account (G...) the token was issued for. */
@@ -126,7 +127,8 @@ export function isSellerSessionError(error: unknown): boolean {
 }
 
 function configuredPassphrase(): string {
-  return getPublicConfig().network === 'PUBLIC' ? Networks.PUBLIC : Networks.TESTNET;
+  const { network } = getPublicConfig();
+  return network === 'PUBLIC' ? Networks.PUBLIC : network === 'LOCAL' ? Networks.STANDALONE : Networks.TESTNET;
 }
 
 /**
@@ -164,7 +166,17 @@ export async function signInSeller(account: string): Promise<SellerSession> {
   }
   assertChallenge(transaction, passphrase, account);
 
-  const signed = await signTransaction(transaction, { networkPassphrase: passphrase, accountToSign: account });
+  // The Compose development wallet (lib/dev-wallet.ts) signs locally; otherwise Freighter.
+  const local = readLocalWallet();
+  let signed: string;
+  if (local) {
+    if (local.publicKey() !== account) throw new Error('The local wallet does not own this account');
+    const challengeTx = TransactionBuilder.fromXDR(transaction, passphrase);
+    challengeTx.sign(local);
+    signed = challengeTx.toXDR();
+  } else {
+    signed = await signTransaction(transaction, { networkPassphrase: passphrase, accountToSign: account });
+  }
   const exchanged = await client.post<{ token: string; expiresAt: number }>('/auth/token', {
     transaction: signed,
   });

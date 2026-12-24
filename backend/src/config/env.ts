@@ -390,6 +390,20 @@ export function loadConfig(
     }
   }
 
+  // TESTNET, PUBLIC, or LOCAL (the Compose development chain). Unknown values
+  // stay visible to health reporting in development but stop production.
+  const requestedNetwork = data.STELLAR_NETWORK.trim().toUpperCase();
+  if (data.NODE_ENV === 'production') {
+    if (!['TESTNET', 'PUBLIC', 'LOCAL'].includes(requestedNetwork)) {
+      issues.push({ variable: 'STELLAR_NETWORK', message: 'must be TESTNET, PUBLIC or LOCAL' });
+    } else if (requestedNetwork === 'LOCAL') {
+      issues.push({ variable: 'STELLAR_NETWORK', message: 'LOCAL requires a development server' });
+    }
+    if (data.STELLAR_HORIZON_URL && !data.STELLAR_HORIZON_URL.startsWith('https://')) {
+      issues.push({ variable: 'STELLAR_HORIZON_URL', message: 'must use HTTPS in production' });
+    }
+  }
+
   if (data.NODE_ENV === 'production') {
     if (data.ALLOW_SIMULATE) {
       issues.push({ variable: 'ALLOW_SIMULATE', message: 'must be false in production' });
@@ -421,7 +435,9 @@ export function loadConfig(
     data.STELLAR_HORIZON_URL ??
     (stellarNetwork === 'PUBLIC'
       ? 'https://horizon.stellar.org'
-      : 'https://horizon-testnet.stellar.org');
+      : stellarNetwork === 'LOCAL'
+        ? 'http://localhost:8000'
+        : 'https://horizon-testnet.stellar.org');
 
   const smtp: SmtpConfig | null =
     smtpPresent.length === REQUIRED_SMTP_KEYS.length

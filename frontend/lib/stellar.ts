@@ -9,6 +9,7 @@ import {
 } from '@stellar/freighter-api';
 import { hasAssetTrustline } from './assets';
 import { getPublicConfig } from './config';
+import { readLocalWallet } from './dev-wallet';
 import {
   createHorizonPaymentSource,
   getSharedAccountStreamManager,
@@ -21,24 +22,30 @@ import { findPathQuotes, isPathQuoteFailure, isQuoteStale, pathSendMax, RequoteP
 const { network: STELLAR_NETWORK, horizonUrl: HORIZON_URL } = getPublicConfig();
 
 export const NETWORK_PASSPHRASE =
-  STELLAR_NETWORK === 'TESTNET'
-    ? StellarSdk.Networks.TESTNET
-    : StellarSdk.Networks.PUBLIC;
+  STELLAR_NETWORK === 'PUBLIC'
+    ? StellarSdk.Networks.PUBLIC
+    : STELLAR_NETWORK === 'LOCAL'
+      ? StellarSdk.Networks.STANDALONE
+      : StellarSdk.Networks.TESTNET;
 
-export const server = new StellarSdk.Horizon.Server(HORIZON_URL);
+export const server = new StellarSdk.Horizon.Server(HORIZON_URL, {
+  allowHttp: STELLAR_NETWORK === 'LOCAL',
+});
 
 /** The app-wide payments stream manager (one Horizon stream per account). */
 export const getAccountStreams = (): AccountStreamManager =>
   getSharedAccountStreamManager(() => createHorizonPaymentSource(server));
 
-const FRIENDBOT_URL = 'https://friendbot.stellar.org';
+const FRIENDBOT_URL =
+  STELLAR_NETWORK === 'LOCAL' ? new URL('/friendbot', HORIZON_URL).href : 'https://friendbot.stellar.org';
+
 
 /** XLM a single-operation payment needs to cover the base network fee. */
 export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
 
-export type WalletNetwork = 'TESTNET' | 'PUBLIC' | 'UNKNOWN';
+export type WalletNetwork = 'TESTNET' | 'PUBLIC' | 'LOCAL' | 'UNKNOWN';
 
-export const getConfiguredNetwork = (): 'TESTNET' | 'PUBLIC' => getPublicConfig().network;
+export const getConfiguredNetwork = (): Exclude<WalletNetwork, 'UNKNOWN'> => getPublicConfig().network;
 
 export const isTestnetNetwork = (): boolean => getConfiguredNetwork() === 'TESTNET';
 
@@ -50,7 +57,7 @@ export const hasEnoughXlmForFee = (
 };
 
 export const requestFriendbotFunding = async (publicKey: string): Promise<void> => {
-  if (!isTestnetNetwork()) {
+  if (!isTestnetNetwork() && getConfiguredNetwork() !== 'LOCAL') {
     throw new Error('Friendbot funding is only available on testnet');
   }
   if (!isValidPublicKey(publicKey)) {
@@ -66,11 +73,13 @@ export const requestFriendbotFunding = async (publicKey: string): Promise<void> 
 };
 
 export const getWalletNetwork = async (): Promise<WalletNetwork> => {
+  if (readLocalWallet()) return 'LOCAL';
   try {
     const details = await getNetworkDetails();
     const passphrase = details.networkPassphrase?.trim();
     if (passphrase === StellarSdk.Networks.TESTNET) return 'TESTNET';
     if (passphrase === StellarSdk.Networks.PUBLIC) return 'PUBLIC';
+    if (passphrase === StellarSdk.Networks.STANDALONE) return 'LOCAL';
 
     // Some locked or older wallets do not expose a passphrase. Do not guess:
     // UNKNOWN only blocks actions that explicitly require a confirmed match.
@@ -82,7 +91,7 @@ export const getWalletNetwork = async (): Promise<WalletNetwork> => {
 
 export const getNetworkMismatch = (
   walletNetwork: WalletNetwork,
-  configuredNetwork: 'TESTNET' | 'PUBLIC' = getConfiguredNetwork(),
+  configuredNetwork: Exclude<WalletNetwork, 'UNKNOWN'> = getConfiguredNetwork(),
 ): boolean =>
   walletNetwork !== 'UNKNOWN' && walletNetwork !== configuredNetwork;
 
@@ -90,6 +99,7 @@ export const getNetworkMismatch = (
  * Check if Freighter wallet is available and connected
  */
 export const checkWalletConnection = async (): Promise<boolean> => {
+  if (readLocalWallet()) return true;
   try {
     return await isConnected();
   } catch (error) {
@@ -102,6 +112,7 @@ export const checkWalletConnection = async (): Promise<boolean> => {
  * Request permission to access wallet
  */
 export const requestWalletAccess = async (): Promise<boolean> => {
+  if (readLocalWallet()) return true;
   try {
     await setAllowed();
     return await isAllowed();
@@ -115,6 +126,8 @@ export const requestWalletAccess = async (): Promise<boolean> => {
  * Get user's public key from wallet
  */
 export const getUserPublicKey = async (): Promise<string | null> => {
+  const local = readLocalWallet();
+  if (local) return local.publicKey();
   try {
     const publicKey = await getPublicKey();
     return publicKey;
@@ -375,7 +388,7 @@ export const sendPayment = async (
     // The fee source pays the fee but is not the payer: sign the inner
     // payment with the payer first, then wrap and sign with the fee source.
     const feeSource = feeSourceOption?.feeSource?.trim();
-    const signedTxXdr = await signTransaction(transaction.toXDR(), {
+    const signedTxXdr = await signWalletTransaction(transaction.toXDR(), {
       networkPassphrase: NETWORK_PASSPHRASE,
       ...(feeSource ? { accountToSign: userPublicKey } : {}),
     });
@@ -389,7 +402,7 @@ export const sendPayment = async (
       }
 
       const feeBumpTx = buildFeeBumpPaymentTransaction(submitTx, feeSource);
-      const signedFeeBumpXdr = await signTransaction(feeBumpTx.toXDR(), {
+      const signedFeeBumpXdr = await signWalletTransaction(feeBumpTx.toXDR(), {
         networkPassphrase: NETWORK_PASSPHRASE,
         accountToSign: feeSource,
       });
@@ -525,3 +538,16 @@ export default {
   formatStellarAmount,
   isValidPublicKey,
 };
+
+export async function signWalletTransaction(envelope: string, options: NonNullable<Parameters<typeof signTransaction>[1]>) {
+  const local = readLocalWallet();
+  if (!local) return signTransaction(envelope, options);
+  if (options.networkPassphrase !== StellarSdk.Networks.STANDALONE) {
+    throw new Error('The development wallet only signs for the local Stellar network');
+  }
+  const transaction = StellarSdk.TransactionBuilder.fromXDR(envelope, options.networkPassphrase);
+  const source = transaction instanceof StellarSdk.FeeBumpTransaction ? transaction.feeSource : transaction.source;
+  if (source !== local.publicKey()) throw new Error('The local wallet does not own the transaction source');
+  transaction.sign(local);
+  return transaction.toXDR();
+}

@@ -245,7 +245,7 @@ class StellarService {
       const operations = await horizon('getOperations', () => server.operations().forTransaction(txHash).call());
       
       return {
-        transaction,
+        transaction: { ...transaction, ledger_sequence: transaction.ledger_attr },
         operations: operations.records,
       };
     } catch (error: any) {

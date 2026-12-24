@@ -102,7 +102,9 @@ export function generatePDFContent(
     .filter((tx) => tx.type === 'sent')
     .reduce((sum, tx) => sum + parseFloat(tx.amount), 0);
 
-  const network = getPublicConfig().network === 'TESTNET' ? 'Testnet' : 'Mainnet';
+  const configuredNetwork = getPublicConfig().network;
+  const network =
+    configuredNetwork === 'TESTNET' ? 'Testnet' : configuredNetwork === 'LOCAL' ? 'Local' : 'Mainnet';
 
   return `
 <!DOCTYPE html>
