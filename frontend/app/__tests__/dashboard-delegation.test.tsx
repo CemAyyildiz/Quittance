@@ -2,48 +2,59 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
-import { invoiceApi, sellerApi } from '@/lib/api';
+import { getSellerMemberships, invoiceApi } from '@/lib/api';
 import { useWalletStore } from '@/lib/store';
 
-const DELEGATE = 'GDELEGATEWALLET';
-const SELLER = 'GSELLERACCOUNT';
+const DELEGATE = 'GDELEGATEWALLETACCOUNT0000000000000000000000000000000001';
+const SELLER = 'GSELLERACCOUNTFORDELEGATION00000000000000000000000000002';
 
-vi.mock('@/lib/api', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
+vi.mock('@/lib/api', () => ({
+  invoiceEventsUrl: () => null,
+  sellerEventsUrl: () => null,
+  getSellerMemberships: vi.fn(),
+  importInvoiceBackup: vi.fn(),
+  invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
+}));
+
+vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
+
+// The acting-for choice lives with the session; a small store stands in for it.
+const acting = vi.hoisted(() => {
+  let value: string | null = null;
+  const listeners = new Set<() => void>();
   return {
-    ...actual,
-    invoiceApi: {
-      getAll: vi.fn(),
-      getStats: vi.fn(),
+    get: () => value,
+    set: (next: string | null) => {
+      value = next;
+      listeners.forEach((listener) => listener());
     },
-    sellerApi: {
-      getMemberships: vi.fn(),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
-    setActingForAccount: vi.fn(),
+    reset: () => {
+      value = null;
+    },
   };
 });
 
 vi.mock('@/lib/seller-session', () => ({
-  signInSeller: vi.fn().mockResolvedValue('session-token'),
+  useSellerSession: (account: string | null | undefined) => ({
+    session: account ? { account, token: 'test-session', expiresAt: 4_102_444_800 } : null,
+    signedIn: Boolean(account),
+    signingIn: false,
+    signInFailed: false,
+    signIn: vi.fn(),
+  }),
+  getActingFor: () => acting.get(),
+  setActingFor: (account: string | null) => acting.set(account),
+  subscribeSellerSession: (listener: () => void) => acting.subscribe(listener),
 }));
 
-vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
-}));
-
-vi.mock('@/lib/export', () => ({
-  downloadAllInvoicesCSV: vi.fn(),
-  downloadPaidInvoiceCSV: vi.fn(),
-}));
-
-vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
-
+vi.mock('@/lib/export', () => ({ downloadAllInvoicesCSV: vi.fn(), downloadPaidInvoiceCSV: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/InvoiceCard', () => ({
-  default: ({ invoice }: { invoice: { id: string } }) => (
-    <div data-testid="invoice-row">{invoice.id}</div>
-  ),
+  default: ({ invoice }: { invoice: { id: string } }) => <div data-testid="invoice-row">{invoice.id}</div>,
 }));
 vi.mock('@/components/WalletConnect', () => ({ default: () => null }));
 vi.mock('@/components/UserProfile', () => ({ default: () => null }));
@@ -53,52 +64,47 @@ vi.mock('@/components/InvoiceBackupExport', () => ({ default: () => null }));
 
 afterEach(() => {
   cleanup();
+  acting.reset();
+  localStorage.clear();
 });
 
-describe('dashboard account switcher and viewer role', () => {
+describe('dashboard acting for a seller', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({
-      connected: true,
-      publicKey: DELEGATE,
-    } as never);
-    vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
-    vi.mocked(invoiceApi.getAll).mockImplementation(async (params) => {
-      const seller = params?.sellerPublicKey;
-      if (seller === SELLER) {
-        return {
-          data: [{ id: 'seller-invoice', status: 'PENDING', sellerPublicKey: SELLER, amount: 1, assetCode: 'XLM', memo: 'S' }],
-          pagination: {},
-        } as never;
-      }
-      return { data: [], pagination: {} } as never;
-    });
-    vi.mocked(sellerApi.getMemberships).mockResolvedValue({
+    vi.mocked(useWalletStore).mockReturnValue({ connected: true, publicKey: DELEGATE } as never);
+    vi.mocked(getSellerMemberships).mockResolvedValue([
+      { sellerAccount: DELEGATE, role: 'owner' },
+      { sellerAccount: SELLER, role: 'viewer' },
+    ]);
+    vi.mocked(invoiceApi.getAll).mockImplementation(async (params: any) => ({
       success: true,
-      data: [
-        { sellerAccount: DELEGATE, role: 'owner' },
-        { sellerAccount: SELLER, role: 'viewer' },
-      ],
-    } as never);
+      data: [{ id: `inv-${params.sellerPublicKey}`, status: 'PENDING', sellerPublicKey: params.sellerPublicKey, amount: 1, assetCode: 'XLM', memo: 'x' }],
+      pagination: {},
+    }) as never);
+    vi.mocked(invoiceApi.getStats).mockResolvedValue({ success: true, data: [{}] } as never);
   });
 
-  it('shows the account switcher when the session has memberships', async () => {
+  it('switches to the delegating seller and hides actions the role does not allow', async () => {
     render(<DashboardPage />);
-    expect(await screen.findByLabelText('Account switcher')).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /viewer/i })).toBeInTheDocument();
-  });
+    expect(await screen.findByText(`inv-${DELEGATE}`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import JSON' })).toBeInTheDocument();
 
-  it('hides write actions under the viewer role after switching accounts', async () => {
-    render(<DashboardPage />);
-    const switcher = await screen.findByLabelText('Account switcher');
+    const switcher = await screen.findByLabelText('Acting for');
     fireEvent.change(switcher, { target: { value: SELLER } });
 
-    expect(await screen.findByText('seller-invoice')).toBeInTheDocument();
-    expect(screen.queryByLabelText('New Invoice')).not.toBeInTheDocument();
-    expect(screen.queryByText('Import JSON')).not.toBeInTheDocument();
-    expect(screen.queryByText('Create invoice')).not.toBeInTheDocument();
-    await waitFor(() =>
-      expect(invoiceApi.getAll).toHaveBeenCalledWith(expect.objectContaining({ sellerPublicKey: SELLER })),
-    );
+    expect(await screen.findByText(`inv-${SELLER}`)).toBeInTheDocument();
+    expect(vi.mocked(invoiceApi.getAll)).toHaveBeenLastCalledWith(expect.objectContaining({ sellerPublicKey: SELLER }));
+    expect(screen.queryByRole('button', { name: 'Import JSON' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'New Invoice' })).not.toBeInTheDocument();
+
+    fireEvent.change(switcher, { target: { value: '' } });
+    await waitFor(() => expect(screen.getByText(`inv-${DELEGATE}`)).toBeInTheDocument());
+  });
+
+  it('shows no switcher without delegations', async () => {
+    vi.mocked(getSellerMemberships).mockResolvedValue([{ sellerAccount: DELEGATE, role: 'owner' }]);
+    render(<DashboardPage />);
+    expect(await screen.findByText(`inv-${DELEGATE}`)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Acting for')).not.toBeInTheDocument();
   });
 });

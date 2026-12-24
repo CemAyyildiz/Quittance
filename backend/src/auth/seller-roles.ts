@@ -1,10 +1,14 @@
 /**
- * Seller route roles for delegated invoice management.
+ * Seller roles for delegated invoice management (issue #1209).
  *
- * viewer   — read lists, history, exports
- * operator — viewer plus create, duplicate, extend, void, send
- * manager  — operator plus refund, anchor, import, mark uncollectible
+ * viewer   — read lists, history, stats and exports
+ * operator — viewer plus create, edit, duplicate, extend, void and send
+ * manager  — operator plus partial payments, refunds, anchoring, import and
+ *            marking uncollectible
  * owner    — the seller account itself; every seller action
+ *
+ * A delegate acts for a seller by sending `X-Acting-For: <seller G...>` with
+ * its own session. Routes that are not listed here are owner-only.
  */
 
 export type SellerRole = 'viewer' | 'operator' | 'manager' | 'owner';
@@ -27,52 +31,35 @@ export function roleSatisfies(actual: SellerRole, minimum: SellerRole): boolean 
   return ROLE_RANK[actual] >= ROLE_RANK[minimum];
 }
 
-export interface SellerRouteRule {
-  method: string;
-  pattern: RegExp;
-  role: SellerRole;
-  /** When true, a request with no session keeps the legacy sellerPublicKey path. */
-  allowLegacy: boolean;
-}
+/** Minimum role per `METHOD /express/route/path`. */
+const ROUTE_ROLES: Record<string, DelegateRole> = {
+  'GET /api/invoices': 'viewer',
+  'GET /api/invoices/stats': 'viewer',
+  'GET /api/invoices/export': 'viewer',
+  'GET /api/invoices/export.csv': 'viewer',
+  'GET /api/invoices/csv': 'viewer',
+  'POST /api/invoices/lookup': 'viewer',
+  'GET /api/invoices/:id': 'viewer',
+  'GET /api/invoices/:id/history': 'viewer',
+  'GET /api/invoices/:id/proof-digest': 'viewer',
+  'GET /api/invoices/:id/proof.pdf': 'viewer',
+  'GET /api/recurring/subscriptions': 'viewer',
+  'POST /api/invoices': 'operator',
+  'PATCH /api/invoices/:id': 'operator',
+  'POST /api/invoices/:id/duplicate': 'operator',
+  'POST /api/invoices/:id/extend-expiry': 'operator',
+  'POST /api/invoices/:id/cancel': 'operator',
+  'POST /api/invoices/:id/send': 'operator',
+  'POST /api/invoices/:id/proof-link': 'operator',
+  'POST /api/invoices/:id/partial-payment': 'manager',
+  'POST /api/invoices/:id/refund': 'manager',
+  'POST /api/invoices/:id/anchor/prepare': 'manager',
+  'POST /api/invoices/:id/anchor': 'manager',
+  'POST /api/invoices/import': 'manager',
+  'POST /api/invoices/:id/uncollectible': 'manager',
+};
 
-/**
- * One table of every seller route and the minimum role it needs.
- * Patterns match Express `req.path`.
- */
-export const SELLER_ROUTE_ROLES: SellerRouteRule[] = [
-  { method: 'GET', pattern: /^\/api\/invoices\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/stats\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/export\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/export\.csv\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/csv\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/[^/]+\/history\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/[^/]+\/proof-digest\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/invoices\/[^/]+\/?$/, role: 'viewer', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/?$/, role: 'operator', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/duplicate\/?$/, role: 'operator', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/extend-expiry\/?$/, role: 'operator', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/cancel\/?$/, role: 'operator', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/send\/?$/, role: 'operator', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/partial-payment\/?$/, role: 'manager', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/refund\/?$/, role: 'manager', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/anchor\/prepare\/?$/, role: 'manager', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/anchor\/?$/, role: 'manager', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/import\/?$/, role: 'manager', allowLegacy: true },
-  { method: 'POST', pattern: /^\/api\/invoices\/[^/]+\/uncollectible\/?$/, role: 'manager', allowLegacy: true },
-  { method: 'GET', pattern: /^\/api\/seller\/memberships\/?$/, role: 'viewer', allowLegacy: false },
-  { method: 'GET', pattern: /^\/api\/seller\/delegates\/?$/, role: 'owner', allowLegacy: false },
-  { method: 'POST', pattern: /^\/api\/seller\/delegates\/?$/, role: 'owner', allowLegacy: false },
-  { method: 'DELETE', pattern: /^\/api\/seller\/delegates\/[^/]+\/?$/, role: 'owner', allowLegacy: false },
-];
-
-const PUBLIC_INVOICE_GET = /^\/api\/invoices\/[^/]+\/?$/;
-
-export function matchSellerRoute(method: string, path: string): SellerRouteRule | undefined {
-  const upper = method.toUpperCase();
-  return SELLER_ROUTE_ROLES.find((rule) => rule.method === upper && rule.pattern.test(path));
-}
-
-/** Pay-page reads stay public when the caller has no session. */
-export function isPublicInvoiceLookup(method: string, path: string): boolean {
-  return method.toUpperCase() === 'GET' && PUBLIC_INVOICE_GET.test(path);
+/** The role a delegate needs for a route, or `owner` when delegates may not use it. */
+export function requiredRole(method: string, routePath: string): SellerRole {
+  return ROUTE_ROLES[`${method.toUpperCase()} ${routePath}`] ?? 'owner';
 }

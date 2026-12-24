@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
+import { currentSellerActor, currentActingSeller } from '../auth/seller-actor';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -70,6 +71,8 @@ export interface StatusEvent {
   at: Date;
   txHash?: string;
   /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  /** Delegate wallet that made the change while acting for the seller. */
+  actor?: string;
   detail?: string;
 }
 
@@ -90,6 +93,12 @@ function statusEventFor(
     case 'UNCOLLECTIBLE':
       return 'UNCOLLECTIBLE';
   }
+}
+
+/** The delegate wallet of the current request, when it acts for another seller. */
+function delegateActor(): string | undefined {
+  const actor = currentSellerActor();
+  return actor && actor !== currentActingSeller() ? actor : undefined;
 }
 
 export class MemoryStorage {
@@ -208,6 +217,7 @@ export class MemoryStorage {
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
       (last.detail ?? undefined) === (detail ?? undefined) &&
+      (last.actor ?? undefined) === (delegateActor() ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -217,6 +227,7 @@ export class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(delegateActor() ? { actor: delegateActor() } : {}),
       ...(detail ? { detail } : {}),
     };
     events.push(event);

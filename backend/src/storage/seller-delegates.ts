@@ -2,8 +2,12 @@
  * seller_delegates store: maps a seller account to delegate accounts and roles.
  * Memory is used without DATABASE_URL; Postgres is used when it is set.
  */
-import { pool } from '../config/database';
+import type { Pool } from 'pg';
 import type { DelegateRole } from '../auth/seller-roles';
+import { getConfig } from '../config/env';
+
+/** Delegates one seller may grant. */
+export const MAX_DELEGATES_PER_SELLER = 50;
 
 export interface SellerDelegate {
   sellerAccount: string;
@@ -18,10 +22,10 @@ export interface SellerDelegateStore {
   get(sellerAccount: string, delegateAccount: string): Promise<SellerDelegate | undefined>;
   remove(sellerAccount: string, delegateAccount: string): Promise<boolean>;
   listForDelegate(delegateAccount: string): Promise<SellerDelegate[]>;
-  clear(): Promise<void> | void;
+  count(sellerAccount: string): Promise<number>;
 }
 
-class MemorySellerDelegateStore implements SellerDelegateStore {
+export class MemorySellerDelegateStore implements SellerDelegateStore {
   private rows = new Map<string, SellerDelegate>();
 
   private key(sellerAccount: string, delegateAccount: string): string {
@@ -29,11 +33,12 @@ class MemorySellerDelegateStore implements SellerDelegateStore {
   }
 
   async upsert(sellerAccount: string, delegateAccount: string, role: DelegateRole): Promise<SellerDelegate> {
+    const existing = this.rows.get(this.key(sellerAccount, delegateAccount));
     const row: SellerDelegate = {
       sellerAccount,
       delegateAccount,
       role,
-      createdAt: new Date(),
+      createdAt: existing?.createdAt ?? new Date(),
     };
     this.rows.set(this.key(sellerAccount, delegateAccount), row);
     return { ...row };
@@ -42,13 +47,13 @@ class MemorySellerDelegateStore implements SellerDelegateStore {
   async list(sellerAccount: string): Promise<SellerDelegate[]> {
     return Array.from(this.rows.values())
       .filter((row) => row.sellerAccount === sellerAccount)
-      .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
+      .map((row) => ({ ...row }))
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
   async get(sellerAccount: string, delegateAccount: string): Promise<SellerDelegate | undefined> {
     const row = this.rows.get(this.key(sellerAccount, delegateAccount));
-    return row ? { ...row, createdAt: new Date(row.createdAt) } : undefined;
+    return row ? { ...row } : undefined;
   }
 
   async remove(sellerAccount: string, delegateAccount: string): Promise<boolean> {
@@ -58,30 +63,42 @@ class MemorySellerDelegateStore implements SellerDelegateStore {
   async listForDelegate(delegateAccount: string): Promise<SellerDelegate[]> {
     return Array.from(this.rows.values())
       .filter((row) => row.delegateAccount === delegateAccount)
-      .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }));
+      .map((row) => ({ ...row }));
   }
 
-  clear(): void {
-    this.rows.clear();
+  async count(sellerAccount: string): Promise<number> {
+    let count = 0;
+    for (const row of this.rows.values()) if (row.sellerAccount === sellerAccount) count += 1;
+    return count;
   }
 }
 
-class PostgresSellerDelegateStore implements SellerDelegateStore {
+// Kept in step with the seller_delegates table in db/schema.sql.
+const DELEGATE_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS seller_delegates (
+    seller_account VARCHAR(56) NOT NULL,
+    delegate_account VARCHAR(56) NOT NULL,
+    role VARCHAR(16) NOT NULL CHECK (role IN ('viewer', 'operator', 'manager')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (seller_account, delegate_account)
+  );
+  CREATE INDEX IF NOT EXISTS idx_seller_delegates_delegate ON seller_delegates(delegate_account);
+`;
+
+export class PostgresSellerDelegateStore implements SellerDelegateStore {
   private schemaReady: Promise<void> | null = null;
+
+  constructor(private readonly db: Pick<Pool, 'query'>) {}
 
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
-      this.schemaReady = pool.query(`
-        CREATE TABLE IF NOT EXISTS seller_delegates (
-          seller_account VARCHAR(56) NOT NULL,
-          delegate_account VARCHAR(56) NOT NULL,
-          role VARCHAR(16) NOT NULL CHECK (role IN ('viewer', 'operator', 'manager')),
-          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-          PRIMARY KEY (seller_account, delegate_account)
-        );
-        CREATE INDEX IF NOT EXISTS idx_seller_delegates_delegate
-          ON seller_delegates(delegate_account);
-      `).then(() => undefined);
+      this.schemaReady = this.db.query(DELEGATE_SCHEMA_SQL).then(
+        () => undefined,
+        (error) => {
+          this.schemaReady = null;
+          throw error;
+        },
+      );
     }
     return this.schemaReady;
   }
@@ -97,7 +114,7 @@ class PostgresSellerDelegateStore implements SellerDelegateStore {
 
   async upsert(sellerAccount: string, delegateAccount: string, role: DelegateRole): Promise<SellerDelegate> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       `INSERT INTO seller_delegates (seller_account, delegate_account, role)
        VALUES ($1, $2, $3)
        ON CONFLICT (seller_account, delegate_account)
@@ -110,7 +127,7 @@ class PostgresSellerDelegateStore implements SellerDelegateStore {
 
   async list(sellerAccount: string): Promise<SellerDelegate[]> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'SELECT * FROM seller_delegates WHERE seller_account = $1 ORDER BY created_at ASC',
       [sellerAccount],
     );
@@ -119,7 +136,7 @@ class PostgresSellerDelegateStore implements SellerDelegateStore {
 
   async get(sellerAccount: string, delegateAccount: string): Promise<SellerDelegate | undefined> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'SELECT * FROM seller_delegates WHERE seller_account = $1 AND delegate_account = $2',
       [sellerAccount, delegateAccount],
     );
@@ -128,7 +145,7 @@ class PostgresSellerDelegateStore implements SellerDelegateStore {
 
   async remove(sellerAccount: string, delegateAccount: string): Promise<boolean> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'DELETE FROM seller_delegates WHERE seller_account = $1 AND delegate_account = $2',
       [sellerAccount, delegateAccount],
     );
@@ -137,26 +154,43 @@ class PostgresSellerDelegateStore implements SellerDelegateStore {
 
   async listForDelegate(delegateAccount: string): Promise<SellerDelegate[]> {
     await this.ensureSchema();
-    const result = await pool.query(
+    const result = await this.db.query(
       'SELECT * FROM seller_delegates WHERE delegate_account = $1 ORDER BY created_at ASC',
       [delegateAccount],
     );
     return result.rows.map((row) => this.mapRow(row));
   }
 
-  async clear(): Promise<void> {
+  async count(sellerAccount: string): Promise<number> {
     await this.ensureSchema();
-    await pool.query('DELETE FROM seller_delegates');
+    const result = await this.db.query(
+      'SELECT COUNT(*)::int AS count FROM seller_delegates WHERE seller_account = $1',
+      [sellerAccount],
+    );
+    return result.rows[0]?.count ?? 0;
   }
 }
 
-const memoryStore = new MemorySellerDelegateStore();
-const postgresStore = new PostgresSellerDelegateStore();
+let storeInstance: SellerDelegateStore | null = null;
+let database: Pick<Pool, 'query'> | null = null;
 
-export function getSellerDelegateStore(): SellerDelegateStore {
-  return process.env.DATABASE_URL ? postgresStore : memoryStore;
+/** The pool Postgres delegates use (server-mvp.ts passes config/database's pool). */
+export function setSellerDelegateDatabase(db: Pick<Pool, 'query'>): void {
+  database = db;
 }
 
-export function resetSellerDelegateStore(): void {
-  memoryStore.clear();
+export function getSellerDelegateStore(): SellerDelegateStore {
+  if (storeInstance) return storeInstance;
+  if (getConfig().databaseUrl) {
+    if (!database) throw new Error('DATABASE_URL is set but no delegate database pool was provided');
+    storeInstance = new PostgresSellerDelegateStore(database);
+  } else {
+    storeInstance = new MemorySellerDelegateStore();
+  }
+  return storeInstance;
+}
+
+/** Replace the process store (for tests); null selects again on next use. */
+export function setSellerDelegateStore(store: SellerDelegateStore | null): void {
+  storeInstance = store;
 }

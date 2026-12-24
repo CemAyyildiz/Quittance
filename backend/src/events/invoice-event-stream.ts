@@ -247,7 +247,7 @@ export interface InvoiceEventRouteDeps<I extends InvoiceLike = InvoiceLike> {
   toSellerDTO(invoice: I): unknown;
   getSellerSnapshot(sellerPublicKey: string): Promise<unknown>;
   /** The seller the request is authorised as, or null. */
-  authenticateSeller(req: Request): string | null;
+  authenticateSeller(req: Request): string | null | Promise<string | null>;
 }
 
 function lastEventIdOf(req: Request): string | undefined {
@@ -401,7 +401,7 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
   });
 
   router.get('/events', async (req: Request, res: Response) => {
-    const seller = deps.authenticateSeller(req);
+    const seller = await deps.authenticateSeller(req);
     if (!seller) {
       return res.status(401).json({
         success: false,

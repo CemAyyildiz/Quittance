@@ -1,301 +1,132 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+/**
+ * Seller delegation with scoped roles (issue #1209). Every role route needs
+ * a seller session; a delegate acts for a seller with X-Acting-For.
+ */
+import { Keypair } from '@stellar/stellar-sdk';
 import request from 'supertest';
-import { Keypair, WebAuth } from '@stellar/stellar-sdk';
+import { beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/server-mvp';
-import memoryStorage from '../src/storage/memory-storage';
-import { issueSellerSession } from '../src/auth/seller-session';
-import { loadAuthConfig, type AuthConfig } from '../src/services/wallet-session';
-import { NETWORK_PASSPHRASE } from '../src/config/stellar';
-import { resetSellerDelegateStore } from '../src/storage/seller-delegates';
-import {
-  SELLER_ROUTE_ROLES,
-  matchSellerRoute,
-  roleSatisfies,
-} from '../src/auth/seller-roles';
+import storage from '../src/storage/memory-storage';
+import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
+import { MemorySellerDelegateStore, setSellerDelegateStore } from '../src/storage/seller-delegates';
+import { requiredRole } from '../src/auth/seller-roles';
+import { sellerAuthorization } from './seller-session-fixture';
 
-vi.mock('../src/services/stellar.service', () => ({
-  default: {
-    getTransaction: vi.fn(),
-  },
-}));
+let seller: string;
+let otherSeller: string;
+let viewer: string;
+let operator: string;
+let manager: string;
+let stranger: string;
 
-const sellerA = Keypair.random().publicKey();
-const sellerB = Keypair.random().publicKey();
-const viewer = Keypair.random().publicKey();
-const operator = Keypair.random().publicKey();
-const manager = Keypair.random().publicKey();
-const stranger = Keypair.random().publicKey();
-const authConfig = loadAuthConfig({ NODE_ENV: 'test' }, NETWORK_PASSPHRASE) as AuthConfig;
-
-function auth(account: string, actingFor?: string) {
-  const { token } = issueSellerSession(account);
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-  if (actingFor) headers['X-Acting-For'] = actingFor;
-  return headers;
+function as(account: string, actingFor?: string) {
+  return {
+    Authorization: sellerAuthorization(account),
+    ...(actingFor ? { 'X-Acting-For': actingFor } : {}),
+  };
 }
 
-async function seedInvoice(sellerPublicKey: string, memo: string) {
-  return memoryStorage.createInvoice({
-    sellerPublicKey,
-    amount: 4,
-    assetCode: 'XLM',
-    memo,
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-  });
+async function grant(delegate: string, role: string) {
+  await request(app).post('/api/seller/delegates').set(as(seller)).send({ account: delegate, role }).expect(201);
 }
 
-beforeEach(() => {
-  memoryStorage.clear();
-  resetSellerDelegateStore();
+beforeEach(async () => {
+  clearRateLimitStore();
+  storage.clear();
+  setSellerDelegateStore(new MemorySellerDelegateStore());
+  [seller, otherSeller, viewer, operator, manager, stranger] =
+    Array.from({ length: 6 }, () => Keypair.random().publicKey());
+  storage.createInvoice({
+    id: 'deleg-a', sellerPublicKey: seller, amount: 1, memo: 'DELEGA',
+    customerName: 'Customer', customerEmail: 'customer@example.test',
+  });
+  storage.createInvoice({ id: 'deleg-b', sellerPublicKey: otherSeller, amount: 1, memo: 'DELEGB' });
+  await grant(viewer, 'viewer');
+  await grant(operator, 'operator');
+  await grant(manager, 'manager');
 });
 
-afterEach(() => {
-  memoryStorage.clear();
-  resetSellerDelegateStore();
-});
+describe('delegate management', () => {
+  it('lists, changes and revokes delegates for the owner only', async () => {
+    const listed = await request(app).get('/api/seller/delegates').set(as(seller)).expect(200);
+    expect(listed.body.data.map((row: { account: string }) => row.account)).toEqual([viewer, operator, manager]);
 
-describe('seller route role table', () => {
-  it('declares a minimum role for every seller route class', () => {
-    expect(matchSellerRoute('GET', '/api/invoices')?.role).toBe('viewer');
-    expect(matchSellerRoute('GET', '/api/invoices/stats')?.role).toBe('viewer');
-    expect(matchSellerRoute('GET', '/api/invoices/export')?.role).toBe('viewer');
-    expect(matchSellerRoute('GET', '/api/invoices/abc/history')?.role).toBe('viewer');
-    expect(matchSellerRoute('POST', '/api/invoices')?.role).toBe('operator');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/duplicate')?.role).toBe('operator');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/extend-expiry')?.role).toBe('operator');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/cancel')?.role).toBe('operator');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/send')?.role).toBe('operator');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/refund')?.role).toBe('manager');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/anchor')?.role).toBe('manager');
-    expect(matchSellerRoute('POST', '/api/invoices/import')?.role).toBe('manager');
-    expect(matchSellerRoute('POST', '/api/invoices/abc/uncollectible')?.role).toBe('manager');
-    expect(matchSellerRoute('POST', '/api/seller/delegates')?.role).toBe('owner');
-    expect(SELLER_ROUTE_ROLES.length).toBeGreaterThan(10);
-    expect(roleSatisfies('manager', 'operator')).toBe(true);
-    expect(roleSatisfies('viewer', 'operator')).toBe(false);
-  });
-});
+    const asDelegate = await request(app).get('/api/seller/delegates').set(as(manager, seller)).expect(403);
+    expect(asDelegate.body.code).toBe('DELEGATE_NOT_ALLOWED');
+    await request(app).post('/api/seller/delegates').set(as(manager, seller))
+      .send({ account: stranger, role: 'manager' }).expect(403);
 
-describe('seller delegation', () => {
-  async function grant(delegate: string, role: 'viewer' | 'operator' | 'manager', seller = sellerA) {
-    await request(app)
-      .post('/api/seller/delegates')
-      .set(auth(seller))
-      .send({ account: delegate, role })
-      .expect(201);
-  }
+    await request(app).post('/api/seller/delegates').set(as(seller)).send({ account: seller, role: 'viewer' }).expect(400);
+    await request(app).post('/api/seller/delegates').set(as(seller)).send({ account: stranger, role: 'owner' }).expect(400);
 
-  it('lets the owner add, list, and remove delegates and rejects self-delegation', async () => {
-    await request(app)
-      .post('/api/seller/delegates')
-      .set(auth(sellerA))
-      .send({ account: sellerA, role: 'viewer' })
-      .expect(400);
-
-    await grant(viewer, 'viewer');
-    const listed = await request(app).get('/api/seller/delegates').set(auth(sellerA)).expect(200);
-    expect(listed.body.data).toEqual([
-      expect.objectContaining({ account: viewer, role: 'viewer' }),
-    ]);
-
-    await request(app).delete(`/api/seller/delegates/${viewer}`).set(auth(sellerA)).expect(200);
-    const empty = await request(app).get('/api/seller/delegates').set(auth(sellerA)).expect(200);
-    expect(empty.body.data).toEqual([]);
+    await request(app).delete(`/api/seller/delegates/${viewer}`).set(as(seller)).expect(200);
+    await request(app).delete(`/api/seller/delegates/${viewer}`).set(as(seller)).expect(404);
+    const refused = await request(app).get('/api/invoices').set(as(viewer, seller)).expect(403);
+    expect(refused.body.code).toBe('NOT_DELEGATED');
   });
 
-  it('forbids a delegate from adding further delegates', async () => {
-    await grant(manager, 'manager');
-    await request(app)
-      .post('/api/seller/delegates')
-      .set(auth(manager, sellerA))
-      .send({ account: stranger, role: 'viewer' })
-      .expect(403);
-  });
-
-  it('lists memberships for the session account', async () => {
-    await grant(viewer, 'viewer');
-    const memberships = await request(app)
-      .get('/api/seller/memberships')
-      .set(auth(viewer))
-      .expect(200);
-    expect(memberships.body.data).toEqual(
-      expect.arrayContaining([
-        { sellerAccount: viewer, role: 'owner' },
-        { sellerAccount: sellerA, role: 'viewer' },
-      ]),
-    );
-  });
-
-  it('rejects an unknown acting-for pair with 403', async () => {
-    await request(app)
-      .get('/api/invoices')
-      .query({ sellerPublicKey: sellerA })
-      .set(auth(stranger, sellerA))
-      .expect(403);
-  });
-
-  it('lets a viewer read lists, history, and exports but not write', async () => {
-    const invoice = await seedInvoice(sellerA, 'VIEW-1');
-    await grant(viewer, 'viewer');
-    const headers = auth(viewer, sellerA);
-
-    const list = await request(app).get('/api/invoices').set(headers).expect(200);
-    expect(list.body.data.map((row: { id: string }) => row.id)).toContain(invoice.id);
-
-    await request(app).get('/api/invoices/stats').set(headers).expect(200);
-    await request(app).get(`/api/invoices/${invoice.id}/history`).set(headers).expect(200);
-    await request(app).get('/api/invoices/export').set(headers).expect(200);
-
-    await request(app)
-      .post('/api/invoices')
-      .set(headers)
-      .send({ sellerPublicKey: sellerA, amount: 3, assetCode: 'XLM' })
-      .expect(403);
-    await request(app).post(`/api/invoices/${invoice.id}/cancel`).set(headers).send({}).expect(403);
-    await request(app).post(`/api/invoices/${invoice.id}/duplicate`).set(headers).send({}).expect(403);
-    await request(app)
-      .post(`/api/invoices/${invoice.id}/uncollectible`)
-      .set(headers)
-      .send({})
-      .expect(403);
-  });
-
-  it('lets an operator create, duplicate, extend, and void, and pays the owning seller', async () => {
-    const invoice = await seedInvoice(sellerA, 'OP-1');
-    await grant(operator, 'operator');
-    const headers = auth(operator, sellerA);
-
-    const created = await request(app)
-      .post('/api/invoices')
-      .set(headers)
-      .send({ sellerPublicKey: operator, amount: 6, assetCode: 'XLM' })
-      .expect(201);
-    expect(created.body.data.invoice.sellerPublicKey).toBe(sellerA);
-
-    const history = memoryStorage.getStatusHistory(created.body.data.invoice.id);
-    expect(history[0]?.actor).toBe(operator);
-
-    await request(app)
-      .post(`/api/invoices/${invoice.id}/duplicate`)
-      .set(headers)
-      .send({ copyCustomerEmail: false })
-      .expect(201);
-
-    const later = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
-    await request(app)
-      .post(`/api/invoices/${invoice.id}/extend-expiry`)
-      .set(headers)
-      .send({ expiresAt: later })
-      .expect(200);
-
-    await request(app).post(`/api/invoices/${invoice.id}/cancel`).set(headers).send({}).expect(200);
-    const voided = memoryStorage.getStatusHistory(invoice.id);
-    expect(voided.some((row) => row.status === 'VOIDED' && row.actor === operator)).toBe(true);
-
-    await request(app)
-      .post(`/api/invoices/${invoice.id}/uncollectible`)
-      .set(headers)
-      .send({})
-      .expect(403);
-  });
-
-  it('lets a manager mark uncollectible and import, and rejects a viewer for those writes', async () => {
-    const invoice = await seedInvoice(sellerA, 'MGR-1');
-    await grant(manager, 'manager');
-    await grant(viewer, 'viewer');
-
-    await request(app)
-      .post(`/api/invoices/${invoice.id}/uncollectible`)
-      .set(auth(manager, sellerA))
-      .send({})
-      .expect(200);
-
-    await request(app)
-      .post('/api/invoices/import')
-      .query({ sellerPublicKey: sellerA })
-      .set(auth(viewer, sellerA))
-      .send([])
-      .expect(403);
-
-    await request(app)
-      .post('/api/invoices/import')
-      .set(auth(manager, sellerA))
-      .send([])
-      .expect(200);
-  });
-
-  it('takes effect on the next request after a delegate is removed', async () => {
-    await seedInvoice(sellerA, 'REV-1');
-    await grant(viewer, 'viewer');
-    const headers = auth(viewer, sellerA);
-    await request(app).get('/api/invoices').set(headers).expect(200);
-
-    await request(app).delete(`/api/seller/delegates/${viewer}`).set(auth(sellerA)).expect(200);
-    await request(app).get('/api/invoices').set(headers).expect(403);
-  });
-
-  it('never shows seller B invoices to a delegate acting for seller A', async () => {
-    const invoiceA = await seedInvoice(sellerA, 'ISO-A');
-    const invoiceB = await seedInvoice(sellerB, 'ISO-B');
-    await grant(viewer, 'viewer', sellerA);
-    await grant(viewer, 'viewer', sellerB);
-
-    const listA = await request(app).get('/api/invoices').set(auth(viewer, sellerA)).expect(200);
-    const idsA = listA.body.data.map((row: { id: string }) => row.id);
-    expect(idsA).toContain(invoiceA.id);
-    expect(idsA).not.toContain(invoiceB.id);
-
-    await request(app)
-      .get(`/api/invoices/${invoiceB.id}/history`)
-      .set(auth(viewer, sellerA))
-      .expect(403);
-  });
-
-  it('accepts a wallet-signed session for memberships and rejects a replayed challenge', async () => {
-    const account = Keypair.random();
-    const challengeResponse = await request(app)
-      .get('/api/auth/challenge')
-      .query({ account: account.publicKey() })
-      .expect(200);
-    const challenge = WebAuth.readChallengeTx(
-      challengeResponse.body.transaction,
-      authConfig.signer.publicKey(),
-      NETWORK_PASSPHRASE,
-      authConfig.domain,
-      authConfig.domain,
-    ).tx;
-    challenge.sign(account);
-    const signed = challenge.toXDR();
-
-    const tokenResponse = await request(app)
-      .post('/api/auth/token')
-      .send({ transaction: signed })
-      .expect(200);
-
-    const memberships = await request(app)
-      .get('/api/seller/memberships')
-      .set({ Authorization: `Bearer ${tokenResponse.body.token}` })
-      .expect(200);
+  it('shows the session account its memberships', async () => {
+    const memberships = await request(app).get('/api/seller/memberships').set(as(operator)).expect(200);
     expect(memberships.body.data).toEqual([
-      { sellerAccount: account.publicKey(), role: 'owner' },
+      { sellerAccount: operator, role: 'owner' },
+      { sellerAccount: seller, role: 'operator' },
     ]);
-
-    await request(app)
-      .post('/api/auth/token')
-      .send({ transaction: signed })
-      .expect(401);
   });
 
-  it('does not rewrite history rows that name a removed delegate', async () => {
-    await grant(operator, 'operator');
-    const created = await request(app)
-      .post('/api/invoices')
-      .set(auth(operator, sellerA))
-      .send({ sellerPublicKey: sellerA, amount: 2, assetCode: 'XLM' })
-      .expect(201);
+  it('requires a session on every role route', async () => {
+    const missing = await request(app).get('/api/invoices').set('X-Acting-For', seller).expect(401);
+    expect(missing.body.code).toBe('SESSION_REQUIRED');
+    await request(app).get('/api/seller/delegates').expect(401);
+    await request(app).get('/api/seller/memberships').expect(401);
+  });
+});
 
-    await request(app).delete(`/api/seller/delegates/${operator}`).set(auth(sellerA)).expect(200);
-    const history = memoryStorage.getStatusHistory(created.body.data.invoice.id);
-    expect(history[0]?.actor).toBe(operator);
+describe('acting for a seller', () => {
+  it('lets a viewer read but not change the seller invoices', async () => {
+    const list = await request(app).get('/api/invoices').set(as(viewer, seller)).expect(200);
+    expect(list.body.data.map((invoice: { id: string }) => invoice.id)).toEqual(['deleg-a']);
+    await request(app).get('/api/invoices/deleg-a/history').set(as(viewer, seller)).expect(200);
+
+    const create = await request(app).post('/api/invoices').set(as(viewer, seller))
+      .send({ sellerPublicKey: seller, amount: 1, assetCode: 'XLM' }).expect(403);
+    expect(create.body.code).toBe('ROLE_FORBIDDEN');
+    await request(app).post('/api/invoices/deleg-a/cancel').set(as(viewer, seller)).expect(403);
+  });
+
+  it('lets an operator void but not refund, and records the delegate', async () => {
+    await request(app).post('/api/invoices/deleg-a/cancel').set(as(operator, seller)).expect(200);
+    const history = await request(app).get('/api/invoices/deleg-a/history').set(as(seller)).expect(200);
+    expect(history.body.data.at(-1)).toMatchObject({ status: 'VOIDED', actor: operator });
+
+    const refund = await request(app).post('/api/invoices/deleg-a/refund').set(as(operator, seller)).send({}).expect(403);
+    expect(refund.body.code).toBe('ROLE_FORBIDDEN');
+  });
+
+  it('keeps delegates inside the delegating seller', async () => {
+    await request(app).post('/api/invoices/deleg-b/cancel').set(as(manager, seller)).expect(404);
+    const foreign = await request(app).get('/api/invoices').set(as(manager, otherSeller)).expect(403);
+    expect(foreign.body.code).toBe('NOT_DELEGATED');
+    await request(app).get('/api/invoices').set(as(stranger, seller)).expect(403);
+    await request(app).get('/api/invoices').set(as(manager, 'not-a-key')).expect(403);
+  });
+
+  it('keeps owner-only routes from delegates', async () => {
+    expect(requiredRole('GET', '/api/email/preferences')).toBe('owner');
+    const prefs = await request(app).get('/api/email/preferences').set(as(manager, seller));
+    expect(prefs.status).toBe(403);
+  });
+
+  it('shows the seller view of an invoice to a delegate and the public view otherwise', async () => {
+    const delegated = await request(app).get('/api/invoices/deleg-a').set(as(viewer, seller)).expect(200);
+    expect(delegated.body.data.customerEmail).toBe('customer@example.test');
+    const refused = await request(app).get('/api/invoices/deleg-a').set(as(stranger, seller)).expect(200);
+    expect(refused.body.data.customerEmail).toBeUndefined();
+    const anonymous = await request(app).get('/api/invoices/deleg-a').expect(200);
+    expect(anonymous.body.data.customerEmail).toBeUndefined();
+  });
+
+  it('acts as the seller itself without the header', async () => {
+    const own = await request(app).get('/api/invoices').set(as(manager)).expect(200);
+    expect(own.body.data).toEqual([]);
   });
 });

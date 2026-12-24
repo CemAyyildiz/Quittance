@@ -42,8 +42,12 @@ const TAGS = ['Invoices'];
  */
 const sellerSession = {
   Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
+  'X-Acting-For': {
+    description: 'Optional seller account (G...) that delegated a role to the session account; the call then acts for that seller.',
+  },
 };
-const sessionErrors = () => errors(401, 503);
+/** 403 when X-Acting-For names a seller without a delegation, or a role too low for the route. */
+const sessionErrors = () => errors(401, 403, 503);
 
 // ---------------------------------------------------------------------------
 // Examples (main flows)
@@ -586,7 +590,7 @@ export const sendInvoice = defineRoute({
         }),
       }),
     },
-    ...errors(400, 401, 404, 409, 429, 500, 503),
+    ...errors(400, 401, 403, 404, 409, 429, 500, 503),
   },
 });
 
