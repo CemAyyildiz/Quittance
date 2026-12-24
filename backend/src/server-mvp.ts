@@ -87,7 +87,7 @@ import { loadAuthConfig } from './services/auth.service';
 import {
   authenticateSellerToken, optionalSellerSession, requireSellerSession,
 } from './middleware/seller-session';
-import { getSessionStore } from './storage/session-store';
+import { getSessionStore, setSessionDatabase } from './storage/session-store';
 import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
@@ -110,6 +110,7 @@ import {
 const config = getConfig();
 
 const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
+setSessionDatabase(pool);
 
 // Seller routes take the seller from a verified wallet session (see
 // routes/seller-auth.ts), never from a sellerPublicKey in the request.

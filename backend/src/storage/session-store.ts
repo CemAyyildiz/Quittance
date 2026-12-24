@@ -566,6 +566,16 @@ export class PostgresSessionStore implements SessionStore {
 }
 
 let storeInstance: SessionStore | null = null;
+let database: Pick<Pool, 'query' | 'connect'> | null = null;
+
+/**
+ * The pool Postgres sessions use (server-mvp.ts passes config/database's
+ * pool). Taking it as an argument keeps this module from reading the
+ * configuration when it is imported.
+ */
+export function setSessionDatabase(db: Pick<Pool, 'query' | 'connect'>): void {
+  database = db;
+}
 
 /**
  * Select memory or Postgres session storage using the same DATABASE_URL rule
@@ -575,11 +585,10 @@ export async function getSessionStore(): Promise<SessionStore> {
   if (storeInstance) return storeInstance;
 
   if (getConfig().databaseUrl) {
-    // Loaded here so importing this module does not read the configuration.
-    const { pool } = await import('../config/database');
+    if (!database) throw new Error('DATABASE_URL is set but no session database pool was provided');
     try {
-      await pool.query('SELECT 1');
-      storeInstance = new PostgresSessionStore(pool);
+      await database.query('SELECT 1');
+      storeInstance = new PostgresSessionStore(database);
       return storeInstance;
     } catch (error: any) {
       logger.error('DATABASE_URL is set but the session store is unavailable', { err: error });
