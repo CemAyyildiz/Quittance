@@ -3,7 +3,7 @@
  */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';
-import { EXAMPLE_SELLER, errors, success } from './schemas';
+import { errors, success } from './schemas';
 
 const TAGS = ['Recurring'];
 
@@ -35,14 +35,14 @@ export const listRecurringSubscriptions = defineRoute({
   method: 'get',
   path: '/api/recurring/subscriptions',
   operationId: 'listRecurringSubscriptions',
-  summary: "List a seller's recurring subscriptions and their indexed charges",
+  summary: "List the session seller's recurring subscriptions and their indexed charges",
   tags: TAGS,
-  query: z.object({
-    sellerPublicKey: z.string().optional().meta({ description: 'Seller whose subscriptions are listed.', example: EXAMPLE_SELLER }),
-  }),
+  headers: {
+    Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
+  },
   responses: {
     200: { description: 'Subscriptions with their charges.', schema: success(z.array(SubscriptionSummary)) },
-    ...errors(400, 500),
+    ...errors(401, 500, 503),
   },
 });
 

@@ -37,7 +37,7 @@ async function create(
   }
   const response = await fetch(`${baseUrl}/api/invoices`, {
     method: 'POST',
-    headers: { ...headers, ...sellerHeaders(body.sellerPublicKey ?? SELLER_A) },
+    headers: { ...headers, ...sellerHeaders((body as { sellerPublicKey?: string }).sellerPublicKey ?? SELLER_A) },
     body: JSON.stringify(body),
   });
   return {
