@@ -7,6 +7,7 @@ import { NETWORK_PASSPHRASE, STELLAR_HORIZON_URL } from '../../src/config/stella
 import { runMvpPaymentMonitorPass } from '../../src/services/mvp-payment-monitor';
 import invoiceService from '../../src/services/invoice-memory.service';
 import stellarService from '../../src/services/stellar.service';
+import { sellerHeaders } from '../seller-session-fixture';
 
 const horizon = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, { allowHttp: true });
 const passphrase = NETWORK_PASSPHRASE;
@@ -141,7 +142,8 @@ async function createInvoice(
 ): Promise<any> {
   const response = await fetch(`${apiUrl}/api/invoices`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    // A muxed seller signs in as its base account.
+    headers: sellerHeaders(sellerPublicKey, true),
     body: JSON.stringify({
       sellerPublicKey,
       amount,
@@ -487,8 +489,8 @@ describe('MVP invoice integration against Stellar Quickstart Horizon', () => {
     await captureHorizonScenario('refund-transaction', refundHash);
     const response = await fetch(`${apiUrl}/api/invoices/${invoice.id}/refund`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sellerPublicKey: seller.publicKey(), refundTxHash: refundHash }),
+      headers: sellerHeaders(seller.publicKey(), true),
+      body: JSON.stringify({ refundTxHash: refundHash }),
     });
     const body = await response.json() as any;
 

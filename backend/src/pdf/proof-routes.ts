@@ -2,17 +2,17 @@
  * Proof PDF routes (issue #1262).
  *
  * GET  /api/invoices/:id/proof.pdf
- *   ?sellerPublicKey=G...            the owning seller
+ *   Authorization: Bearer <session>  the owning seller (seller session)
  *   &includeCustomerEmail=true       seller opt-in: add the customer email
  *   ?token=...                       a signed, expiring payer link
  *
- * POST /api/invoices/:id/proof-link  { sellerPublicKey, ttlSeconds? }
+ * POST /api/invoices/:id/proof-link  { ttlSeconds? }, owning seller session
  *   The owning seller mints a link for their payer: 7 days by default, at
  *   most 30. The proof is the seller's record (docs/PROOF_FIELDS.md), so the
  *   seller decides who else receives it. A link never shows the seller's or
  *   the customer's email.
  */
-import type { Application, Request, Response } from 'express';
+import type { Application, Request, RequestHandler, Response } from 'express';
 
 import type { Invoice } from '../storage/memory-storage';
 import { createProofToken, verifyProofToken } from './proof-link';
@@ -24,6 +24,10 @@ import logger, { errorFields } from '../utils/log';
 
 export interface ProofRouteDeps {
   getInvoice: (id: string) => Promise<Invoice | null | undefined>;
+  /** Requires a seller session (sets req.sellerAccount). */
+  sellerOnly: RequestHandler;
+  /** Sets req.sellerAccount when a valid seller session is sent. */
+  sellerIfPresent: RequestHandler;
   now?: () => Date;
 }
 
@@ -48,7 +52,7 @@ function unavailable(res: Response, reason: ProofUnavailableReason) {
 export function registerProofPdfRoutes(app: Application, deps: ProofRouteDeps): void {
   const now = deps.now ?? (() => new Date());
 
-  app.get('/api/invoices/:id/proof.pdf', async (req: Request, res: Response) => {
+  app.get('/api/invoices/:id/proof.pdf', deps.sellerIfPresent, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const invoice = await deps.getInvoice(id);
@@ -56,7 +60,7 @@ export function registerProofPdfRoutes(app: Application, deps: ProofRouteDeps): 
         return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
       }
 
-      const { token, sellerPublicKey } = req.query;
+      const { token } = req.query;
       let isSeller = false;
       if (typeof token === 'string' && token) {
         const check = verifyProofToken(token, invoice.id, now());
@@ -65,7 +69,7 @@ export function registerProofPdfRoutes(app: Application, deps: ProofRouteDeps): 
             ? res.status(410).json({ success: false, code: 'PROOF_LINK_EXPIRED', error: 'This proof link has expired' })
             : res.status(403).json({ success: false, code: 'PROOF_LINK_INVALID', error: 'This proof link is not valid' });
         }
-      } else if (typeof sellerPublicKey === 'string' && sellerPublicKey === invoice.sellerPublicKey) {
+      } else if (req.sellerAccount && req.sellerAccount === invoice.sellerPublicKey) {
         isSeller = true;
       } else {
         return res.status(403).json({
@@ -115,21 +119,15 @@ export function registerProofPdfRoutes(app: Application, deps: ProofRouteDeps): 
     }
   });
 
-  app.post('/api/invoices/:id/proof-link', async (req: Request, res: Response) => {
+  app.post('/api/invoices/:id/proof-link', deps.sellerOnly, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const invoice = await deps.getInvoice(id);
-      if (!invoice) {
+      // Another seller's invoice gets the same answer as a missing one.
+      if (!invoice || invoice.sellerPublicKey !== req.sellerAccount) {
         return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
       }
-      const { sellerPublicKey, ttlSeconds } = req.body ?? {};
-      if (typeof sellerPublicKey !== 'string' || sellerPublicKey !== invoice.sellerPublicKey) {
-        return res.status(403).json({
-          success: false,
-          code: 'PROOF_FORBIDDEN',
-          error: 'Only the owning seller can create a proof link',
-        });
-      }
+      const { ttlSeconds } = req.body ?? {};
       const reason = proofAvailability(invoice);
       if (reason) return unavailable(res, reason);
 

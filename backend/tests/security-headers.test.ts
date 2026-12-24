@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import app from '../src/server-mvp';
 import storage from '../src/storage/memory-storage';
+import { sellerAuthorization } from './seller-session-fixture';
 
 const { loadAccount } = vi.hoisted(() => ({ loadAccount: vi.fn() }));
 vi.mock('../src/services/stellar.service', () => ({ default: { loadAccount, getTransaction: vi.fn() } }));
@@ -33,15 +34,22 @@ describe('API security headers', () => {
     expect(response.headers['cache-control']).toBe('no-store');
   });
 
-  it('marks seller-scoped lists and stats no-store', async () => {
-    const list = await request(app).get('/api/invoices').query({ sellerPublicKey: SELLER });
-    expect(list.headers['cache-control']).toBe('no-store');
-    const stats = await request(app).get('/api/invoices/stats').query({ sellerPublicKey: SELLER });
-    expect(stats.headers['cache-control']).toBe('no-store');
+  it('marks seller-scoped lists and stats private, no-store', async () => {
+    const list = await request(app).get('/api/invoices').set('Authorization', sellerAuthorization(SELLER));
+    expect(list.status).toBe(200);
+    expect(list.headers['cache-control']).toBe('private, no-store');
+    const stats = await request(app).get('/api/invoices/stats').set('Authorization', sellerAuthorization(SELLER));
+    expect(stats.status).toBe(200);
+    expect(stats.headers['cache-control']).toBe('private, no-store');
+    // A refused seller call is not cacheable either.
+    const anonymous = await request(app).get('/api/invoices');
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers['cache-control']).toBe('private, no-store');
   });
 
   it('keeps private, no-store on the CSV and JSON exports', async () => {
-    const csv = await request(app).get('/api/invoices/export.csv').query({ sellerPublicKey: SELLER });
+    const csv = await request(app).get('/api/invoices/export.csv').set('Authorization', sellerAuthorization(SELLER));
+    expect(csv.status).toBe(200);
     expect(csv.headers['cache-control']).toMatch(/no-store/);
     expect(csv.headers['x-content-type-options']).toBe('nosniff');
   });

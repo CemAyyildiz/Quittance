@@ -112,21 +112,21 @@ if (!smoke) {
   const expiresAt = new Date(Date.now() + 15_000);
   const expired = await create("expired", { expiresAt: expiresAt.toISOString() });
   const cancelled = await create("cancelled");
-  await api(`/invoices/${cancelled.id}/cancel`, { sellerPublicKey });
+  await api(`/invoices/${cancelled.id}/cancel`, {});
   await show("cancelled", cancelled, "CANCELLED");
   const uncollectible = await create("uncollectible");
-  await api(`/invoices/${uncollectible.id}/uncollectible`, { sellerPublicKey });
+  await api(`/invoices/${uncollectible.id}/uncollectible`, {});
   await show("uncollectible", uncollectible, "UNCOLLECTIBLE");
 
   const partial = await create("partial");
   const partialHash = await payment(partial, "4");
-  await api(`/invoices/${partial.id}/partial-payment`, { sellerPublicKey, txHash: partialHash });
+  await api(`/invoices/${partial.id}/partial-payment`, { txHash: partialHash });
   await show("partial payment", partial, "PENDING");
 
   const refunded = await markPaid(await create("refunded"));
   const refundTxHash = await submit(seller,
     Operation.payment({ destination: payer.publicKey(), asset, amount: "10" }), refunded.memo);
-  await api(`/invoices/${refunded.id}/refund`, { sellerPublicKey, refundTxHash });
+  await api(`/invoices/${refunded.id}/refund`, { refundTxHash });
   await show("refunded", refunded, "REFUNDED");
   await wait(Math.max(0, expiresAt.getTime() - Date.now() + 1_000));
   await show("expired", expired, "EXPIRED");

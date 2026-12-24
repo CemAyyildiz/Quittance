@@ -20,6 +20,8 @@ import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from 
 import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
+import SellerSignIn from '@/components/SellerSignIn';
+import { useSellerSession } from '@/lib/seller-session';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -42,14 +44,19 @@ export default function InvoiceDetailPage() {
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
-  const isSeller =
+  // Seller actions call seller routes, which need the wallet's session.
+  const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
+  const isOwnerWallet =
     Boolean(userWallet) &&
     Boolean(invoice) &&
     userWallet!.toLowerCase() === String(invoice?.sellerPublicKey ?? '').toLowerCase();
+  const isSeller = isOwnerWallet && signedIn;
+  const sessionToken = session?.token;
 
+  // Reloaded after sign-in so the owner also receives the private fields.
   useEffect(() => {
     void loadInvoice(userWallet ?? undefined);
-  }, [id, userWallet]);
+  }, [id, userWallet, sessionToken]);
 
   // Live updates while pending. The stream carries only public fields, and
   // the seller's copy has private ones, so a change triggers one refetch
@@ -290,7 +297,7 @@ export default function InvoiceDetailPage() {
                 </button>
               )}
               {invoice.status === 'PENDING' &&
-                userWallet === invoice.sellerPublicKey && (
+                isSeller && (
                   <button
                     type="button"
                     onClick={() => setVoidOpen(true)}
@@ -315,7 +322,7 @@ export default function InvoiceDetailPage() {
                   <span className="hidden sm:inline">{t('ui.download.proof.869ab2')}</span>
                 </button>
               )}
-              {userWallet === invoice.sellerPublicKey && (
+              {isSeller && (
                 <button
                   onClick={() => setDuplicateOpen(true)}
                   className="btn btn-outline flex items-center gap-2"
@@ -563,6 +570,17 @@ export default function InvoiceDetailPage() {
             </div>
 
             <div className="space-y-6">
+              {isOwnerWallet && !signedIn && (
+                <div className="card">
+                  <SellerSignIn
+                    variant="inline"
+                    onSignIn={() => void signIn()}
+                    signingIn={signingIn}
+                    failed={signInFailed}
+                  />
+                </div>
+              )}
+
               {invoice.status !== 'PAID' && (
                 <PaymentStatus status={invoice.status} txHash={invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash} />
               )}
@@ -571,7 +589,7 @@ export default function InvoiceDetailPage() {
                 <PaymentReceipt invoice={invoice} userWallet={userWallet} />
               )}
 
-              {invoice.status === 'PAID' && userWallet === invoice.sellerPublicKey && (
+              {invoice.status === 'PAID' && isSeller && (
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-2">{t('ui.record.a.refund.68f6f7')}</h3>
                   <p id="refund-hash-help" className="text-sm text-gray-600 mb-4">

@@ -23,11 +23,23 @@ export type {
  */
 export type CreateInvoiceInput = Api.CreateInvoiceBody & { acknowledgeNoTrustline?: boolean };
 
-/** Query for `invoiceApi.getAll`; numbers are accepted for convenience and sent as strings. */
-export type ListInvoicesParams = Partial<Omit<Api.ListInvoicesQuery, 'limit' | 'offset'>> & {
+/**
+ * Query for `invoiceApi.getAll`; numbers are accepted for convenience and sent
+ * as strings. `sellerPublicKey` scopes the mock API; the real API takes the
+ * seller from the session and does not send it.
+ */
+export type ListInvoicesParams = Partial<Omit<Api.ListInvoicesQuery, 'limit' | 'offset' | 'sellerPublicKey'>> & {
   limit?: number;
   offset?: number;
+  sellerPublicKey?: string;
 };
+
+/**
+ * A seller request body plus the connected seller. The real API identifies
+ * the seller by the session token and strips this field before sending; the
+ * mock API uses it for its ownership checks.
+ */
+export type WithSeller<T> = Omit<T, 'sellerPublicKey'> & { sellerPublicKey: string };
 
 export interface InvoiceApi {
   create(data: CreateInvoiceInput, options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
@@ -37,13 +49,13 @@ export interface InvoiceApi {
   getHistory(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceHistoryResponse>;
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
   prepareAnchorProof(id: string, digest: string, sellerPublicKey: string): Promise<Api.PrepareAnchorResponse>;
-  anchorProof(id: string, payload: Api.AnchorInvoiceBody): Promise<Api.AnchorInvoiceResponse>;
+  anchorProof(id: string, payload: WithSeller<Api.AnchorInvoiceBody>): Promise<Api.AnchorInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;
-  duplicate(id: string, data: Api.DuplicateInvoiceBody): Promise<Api.DuplicateInvoiceResponse>;
+  duplicate(id: string, data: WithSeller<Api.DuplicateInvoiceBody>): Promise<Api.DuplicateInvoiceResponse>;
   markUncollectible(id: string, sellerPublicKey: string): Promise<Api.MarkUncollectibleResponse>;
-  extendExpiry(id: string, data: Api.ExtendInvoiceExpiryBody): Promise<Api.ExtendInvoiceExpiryResponse>;
-  refund(id: string, data: Api.RefundInvoiceBody): Promise<Api.RefundInvoiceResponse>;
-  /** Server-rendered proof PDF: the owning seller's key, or a signed payer token. */
+  extendExpiry(id: string, data: WithSeller<Api.ExtendInvoiceExpiryBody>): Promise<Api.ExtendInvoiceExpiryResponse>;
+  refund(id: string, data: WithSeller<Api.RefundInvoiceBody>): Promise<Api.RefundInvoiceResponse>;
+  /** Server-rendered proof PDF: the owning seller (with their session), or a signed payer token. */
   downloadProofPdf(
     id: string,
     access: { sellerPublicKey: string; includeCustomerEmail?: boolean } | { token: string },
