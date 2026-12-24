@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as StellarSdk from '@stellar/stellar-sdk';
+import { resetConfigForTests, setConfigForTests } from '../src/config/env';
 import { NETWORK_PASSPHRASE, server } from '../src/config/stellar';
 import { feeSponsorService } from '../src/services/fee-sponsor.service';
 
@@ -54,21 +55,28 @@ function invoice(id: string, memo: string) {
   };
 }
 
+function configureSponsor(overrides: {
+  FEE_SPONSOR_SECRET_KEY?: string;
+  FEE_SPONSOR_SELLER_ALLOWLIST?: string;
+} = {}) {
+  setConfigForTests({
+    FEE_SPONSOR_SECRET_KEY: sponsor.secret(),
+    FEE_SPONSOR_SELLER_ALLOWLIST: seller.publicKey(),
+    ...overrides,
+  });
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
-  delete process.env.DATABASE_URL;
-  delete process.env.FEE_SPONSOR_SECRET_KEY;
-  delete process.env.FEE_SPONSOR_SELLER_ALLOWLIST;
-  delete process.env.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS;
+  resetConfigForTests();
 });
 
 describe('fee sponsorship', () => {
   beforeEach(() => {
-    process.env.FEE_SPONSOR_SELLER_ALLOWLIST = seller.publicKey();
+    configureSponsor();
   });
 
   it('signs and returns the same fee-bump envelope for a repeated inner hash', async () => {
-    process.env.FEE_SPONSOR_SECRET_KEY = sponsor.secret();
     const loadAccount = vi.spyOn(server, 'loadAccount').mockImplementation(async (publicKey) =>
       publicKey === payer.publicKey()
         ? accountResponse(publicKey, '9', payer.publicKey())
@@ -91,7 +99,6 @@ describe('fee sponsorship', () => {
   });
 
   it('rejects another invoice memo before loading accounts or signing', async () => {
-    process.env.FEE_SPONSOR_SECRET_KEY = sponsor.secret();
     const loadAccount = vi.spyOn(server, 'loadAccount');
     const record = invoice(crypto.randomUUID(), `EX-${crypto.randomUUID().slice(0, 20)}`);
 
@@ -107,7 +114,6 @@ describe('fee sponsorship', () => {
   });
 
   it('rejects an unsigned inner envelope', async () => {
-    process.env.FEE_SPONSOR_SECRET_KEY = sponsor.secret();
     vi.spyOn(server, 'loadAccount').mockImplementation(async (publicKey) =>
       accountResponse(publicKey, '9', payer.publicKey()),
     );
@@ -124,7 +130,6 @@ describe('fee sponsorship', () => {
   });
 
   it('rejects a client key that differs from the signed inner transaction source', async () => {
-    process.env.FEE_SPONSOR_SECRET_KEY = sponsor.secret();
     const record = invoice(crypto.randomUUID(), `CK-${crypto.randomUUID().slice(0, 20)}`);
 
     await expect(
@@ -133,8 +138,7 @@ describe('fee sponsorship', () => {
   });
 
   it('rejects sellers outside the configured allowlist', async () => {
-    process.env.FEE_SPONSOR_SECRET_KEY = sponsor.secret();
-    process.env.FEE_SPONSOR_SELLER_ALLOWLIST = payer.publicKey();
+    configureSponsor({ FEE_SPONSOR_SELLER_ALLOWLIST: payer.publicKey() });
     const record = invoice(crypto.randomUUID(), `AL-${crypto.randomUUID().slice(0, 20)}`);
 
     await expect(

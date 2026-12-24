@@ -28,6 +28,12 @@ export const CONFIG_KEYS = [
   'SELLER_PUBLIC_KEY',
   'SELLER_SECRET_KEY',
   'ALLOW_SIMULATE',
+  'FEE_SPONSOR_SECRET_KEY',
+  'FEE_SPONSOR_SELLER_ALLOWLIST',
+  'FEE_SPONSOR_MAX_FEE_STROOPS',
+  'FEE_SPONSOR_DAILY_BUDGET_STROOPS',
+  'FEE_SPONSOR_MAX_INVOICE_ATTEMPTS',
+  'FEE_SPONSOR_MAX_CLIENT_DAILY',
   'RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
@@ -133,6 +139,12 @@ export interface AppConfig {
   readonly sellerPublicKey: string;
   readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
+  readonly feeSponsorSecretKey: string | undefined;
+  readonly feeSponsorSellerAllowlist: readonly string[];
+  readonly feeSponsorMaxFeeStroops: number;
+  readonly feeSponsorDailyBudgetStroops: number;
+  readonly feeSponsorMaxInvoiceAttempts: number;
+  readonly feeSponsorMaxClientDaily: number;
   readonly rateLimitEnabled: boolean;
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
@@ -237,6 +249,12 @@ const rawSchema = z.object({
   SELLER_PUBLIC_KEY: optionalString,
   SELLER_SECRET_KEY: optionalString,
   ALLOW_SIMULATE: booleanFlag(false),
+  FEE_SPONSOR_SECRET_KEY: optionalString,
+  FEE_SPONSOR_SELLER_ALLOWLIST: optionalString,
+  FEE_SPONSOR_MAX_FEE_STROOPS: integerValue(100_000),
+  FEE_SPONSOR_DAILY_BUDGET_STROOPS: integerValue(5_000_000),
+  FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(10),
+  FEE_SPONSOR_MAX_CLIENT_DAILY: integerValue(10),
   RATE_LIMIT_ENABLED: booleanFlag(false),
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
@@ -467,6 +485,17 @@ export function loadConfig(
     sellerPublicKey: data.SELLER_PUBLIC_KEY ?? '',
     sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,
+    feeSponsorSecretKey: data.FEE_SPONSOR_SECRET_KEY,
+    feeSponsorSellerAllowlist: Object.freeze(
+      (data.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
+        .split(',')
+        .map((key) => key.trim())
+        .filter(Boolean),
+    ),
+    feeSponsorMaxFeeStroops: data.FEE_SPONSOR_MAX_FEE_STROOPS,
+    feeSponsorDailyBudgetStroops: data.FEE_SPONSOR_DAILY_BUDGET_STROOPS,
+    feeSponsorMaxInvoiceAttempts: data.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS,
+    feeSponsorMaxClientDaily: data.FEE_SPONSOR_MAX_CLIENT_DAILY,
     rateLimitEnabled: data.RATE_LIMIT_ENABLED,
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,

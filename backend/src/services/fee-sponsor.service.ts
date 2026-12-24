@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { pool } from '../config/database';
+import { getConfig } from '../config/env';
 import { NETWORK_PASSPHRASE, server } from '../config/stellar';
 import { amountToStroops, compareDecimals } from '../utils/amount-compare';
 import { remainingInvoiceAmount } from '../utils/verify-invoice-payment';
@@ -46,15 +47,6 @@ const memoryUsage = new Map<string, {
   signedXdr: string | null;
 }>();
 
-function positiveInt(value: string | undefined, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function dailyBudgetStroops(): bigint {
-  return BigInt(positiveInt(process.env.FEE_SPONSOR_DAILY_BUDGET_STROOPS, 5_000_000));
-}
-
 function utcDay(now = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
@@ -64,11 +56,7 @@ function hashClient(clientAddress: string): string {
 }
 
 function sellerIsAllowed(sellerPublicKey: string): boolean {
-  const allowedSellers = (process.env.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
-    .split(',')
-    .map((key) => key.trim())
-    .filter(Boolean);
-  return allowedSellers.includes(sellerPublicKey);
+  return getConfig().feeSponsorSellerAllowlist.includes(sellerPublicKey);
 }
 
 function sameAsset(asset: StellarSdk.Asset, invoice: SponsorInvoice): boolean {
@@ -111,7 +99,7 @@ function verifyInnerSignatures(
 }
 
 async function getStored(invoiceId: string, innerHash: string): Promise<StoredSponsorship | undefined> {
-  if (!process.env.DATABASE_URL) {
+  if (!getConfig().databaseUrl) {
     const row = memoryUsage.get(`${invoiceId}:${innerHash}`);
     return row ? { signedXdr: row.signedXdr, status: row.status } : undefined;
   }
@@ -129,9 +117,10 @@ async function reserveUsage(
   clientHash: string,
   feeStroops: bigint,
 ): Promise<StoredSponsorship | undefined> {
+  const config = getConfig();
   const day = utcDay();
   const key = `${invoiceId}:${innerHash}`;
-  if (!process.env.DATABASE_URL) {
+  if (!config.databaseUrl) {
     const existing = memoryUsage.get(key);
     if (existing) return { signedXdr: existing.signedXdr, status: existing.status };
     const rows = [...memoryUsage.values()].filter((row) => row.day === day);
@@ -139,9 +128,9 @@ async function reserveUsage(
     const clientCount = rows.filter((row) => row.clientHash === clientHash).length;
     const spent = rows.reduce((sum, row) => sum + row.feeStroops, 0n);
     if (
-      invoiceCount >= positiveInt(process.env.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS, 10) ||
-      clientCount >= positiveInt(process.env.FEE_SPONSOR_MAX_CLIENT_DAILY, 10) ||
-      spent + feeStroops > dailyBudgetStroops()
+      invoiceCount >= config.feeSponsorMaxInvoiceAttempts ||
+      clientCount >= config.feeSponsorMaxClientDaily ||
+      spent + feeStroops > BigInt(config.feeSponsorDailyBudgetStroops)
     ) {
       throw new FeeSponsorError('Sponsorship limit reached', 429);
     }
@@ -173,9 +162,9 @@ async function reserveUsage(
     );
     const counts = limits.rows[0];
     if (
-      Number(counts.invoice_count) >= positiveInt(process.env.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS, 10) ||
-      Number(counts.client_count) >= positiveInt(process.env.FEE_SPONSOR_MAX_CLIENT_DAILY, 10) ||
-      BigInt(counts.spent) + feeStroops > dailyBudgetStroops()
+      Number(counts.invoice_count) >= config.feeSponsorMaxInvoiceAttempts ||
+      Number(counts.client_count) >= config.feeSponsorMaxClientDaily ||
+      BigInt(counts.spent) + feeStroops > BigInt(config.feeSponsorDailyBudgetStroops)
     ) {
       await client.query('ROLLBACK');
       throw new FeeSponsorError('Sponsorship limit reached', 429);
@@ -197,7 +186,7 @@ async function reserveUsage(
 }
 
 async function finishUsage(invoiceId: string, innerHash: string, signedXdr: string): Promise<void> {
-  if (!process.env.DATABASE_URL) {
+  if (!getConfig().databaseUrl) {
     const row = memoryUsage.get(`${invoiceId}:${innerHash}`);
     if (row) {
       row.status = 'signed';
@@ -219,7 +208,8 @@ export class FeeSponsorService {
     clientAddress: string,
     clientPublicKey: string,
   ): Promise<{ signedXdr: string; hash: string }> {
-    const secret = process.env.FEE_SPONSOR_SECRET_KEY?.trim();
+    const config = getConfig();
+    const secret = config.feeSponsorSecretKey;
     if (!secret) throw new FeeSponsorError('Fee sponsorship is not configured', 503);
     const sponsor = StellarSdk.Keypair.fromSecret(secret);
     if (!sellerIsAllowed(invoice.sellerPublicKey)) {
@@ -312,7 +302,7 @@ export class FeeSponsorService {
       server.feeStats(),
       server.loadAccount(sponsor.publicKey()),
     ]);
-    const cap = positiveInt(process.env.FEE_SPONSOR_MAX_FEE_STROOPS, 100_000);
+    const cap = config.feeSponsorMaxFeeStroops;
     const percentile = Number(stats.fee_charged?.p90 ?? StellarSdk.BASE_FEE);
     if (!Number.isSafeInteger(percentile) || percentile <= 0) {
       throw new FeeSponsorError('Current network fee statistics are unavailable', 503);

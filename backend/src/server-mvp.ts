@@ -531,7 +531,7 @@ registerRoute(app, defs.invoices.exportInvoicesCsv, handleInvoiceCsvExport);
 registerRoute(app, defs.invoices.exportInvoicesCsvAlias, handleInvoiceCsvExport);
 
 registerRoute(app, defs.invoices.sponsorFee, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
-  if (!process.env.FEE_SPONSOR_SECRET_KEY?.trim()) {
+  if (!getConfig().feeSponsorSecretKey) {
     return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
   }
   try {
