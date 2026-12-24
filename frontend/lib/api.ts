@@ -172,6 +172,9 @@ const realInvoiceApi: InvoiceApi = {
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
 
+  // Edit the description of a pending invoice (owner only).
+  updateDescription: (id, body) => data(sellerApi.patch(invoicePath(id), withoutSeller(body))),
+
   cancel: (id) => data(sellerApi.post(invoicePath(id, '/cancel'))),
 
   duplicate: (id, body) => data(sellerApi.post(invoicePath(id, '/duplicate'), withoutSeller(body))),
