@@ -139,7 +139,7 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
       'Ada Lovelace',
       computeCanonicalDigest(invoice),
       'Quittance/ReceiptHash/v1/STELLAR',
-      `https://app.example/pay/${invoice.id}`,
+      `https://app.example/verify/${invoice.id}`,
     ]) {
       expect(content).toContain(value);
     }

@@ -29,3 +29,12 @@ services:
         value: "false"
       - key: FRONTEND_URL
         sync: false
+      # Seller sign-in (required in production): a dedicated Stellar signing
+      # seed, an independent random secret of at least 32 bytes, and the API
+      # host name used as the challenge home domain.
+      - key: AUTH_SIGNING_SECRET
+        sync: false
+      - key: AUTH_TOKEN_SECRET
+        sync: false
+      - key: AUTH_HOME_DOMAIN
+        sync: false

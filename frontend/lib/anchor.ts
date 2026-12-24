@@ -1,55 +1,36 @@
 /**
- * Build and sign the single Soroban transaction that writes a receipt anchor,
- * and perform wallet-free read-only simulations to verify an existing anchor.
- * The frontend holds the wallet for writes: the server only computes/validates
- * the canonical digest and records the resulting transaction hash.
+ * Build, sign and submit the single Soroban transaction that writes a receipt
+ * anchor, and read an existing anchor back without a wallet. The frontend
+ * holds the wallet for writes: the server only computes/validates the
+ * canonical digest and records the resulting transaction hash.
+ *
+ * The receipt contract's entry points are
+ * `anchor(seller: Address, invoice_id: String, digest: Bytes)` (the seller is
+ * the signing wallet, which must also authorize the call) and
+ * `get_anchor(seller: Address, invoice_id: String) -> Option<ReceiptAnchor>`.
  */
 import {
   Account,
-  Contract,
-  TransactionBuilder,
+  Address,
   BASE_FEE,
+  Contract,
+  FeeBumpTransaction,
+  StrKey,
+  Transaction,
+  TransactionBuilder,
+  extractBaseAddress,
   nativeToScVal,
   rpc,
   scValToNative,
-  type Transaction,
   type xdr,
 } from '@stellar/stellar-sdk';
 import { signTransaction } from '@stellar/freighter-api';
 
+import { getPublicConfig } from './config';
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE, server } from './stellar';
-import { getConfiguredNetworkName, networkPassphraseFor } from './receiptDigest';
 
-/**
- * Valid zero-bytes Ed25519 Stellar public key used solely as a throwaway
- * source account for unsigned, zero-fee read-only Soroban simulations.
- */
-export const SIMULATION_SOURCE_ACCOUNT =
-  'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
-
-export interface AnchorReadConfig {
-  rpcUrl?: string;
-  contractId?: string;
-}
-
-export interface AnchoredRecord {
-  digest: string;
-  invoiceId?: string;
-}
-
-export type AnchorReadResult =
-  | { status: 'anchored'; digest: string; invoiceId?: string }
-  | { status: 'not_anchored' }
-  | { status: 'archived'; message: string; digest?: string; invoiceId?: string }
-  | { status: 'unconfigured'; missing: Array<'rpcUrl' | 'contractId'>; message: string }
-  | { status: 'unavailable'; message: string };
-
-export interface ReadAnchoredReceiptOptions {
-  rpcUrl?: string;
-  contractId?: string;
-  networkPassphrase?: string;
-  rpcServer?: Pick<rpc.Server, 'simulateTransaction'>;
-}
+const HORIZON_POLL_ATTEMPTS = 20;
+const HORIZON_POLL_INTERVAL_MS = 1_000;
 
 export function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
@@ -62,6 +43,132 @@ export function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
+/** The unsigned `anchor(seller, invoice_id, digest)` transaction. */
+export function buildAnchorTransaction(
+  account: Account,
+  contractId: string,
+  invoiceId: string,
+  digestHex: string,
+): Transaction {
+  const receiptAnchor = new Contract(contractId);
+  return new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(
+      receiptAnchor.call(
+        'anchor',
+        new Address(account.accountId()).toScVal(),
+        nativeToScVal(invoiceId, { type: 'string' }),
+        nativeToScVal(hexToBytes(digestHex), { type: 'bytes' }),
+      ),
+    )
+    .setTimeout(180)
+    .build();
+}
+
+/** Raw (unsigned) XDR for `anchor(seller, invoice_id, digest)`. */
+export function buildAnchorTransactionXdr(
+  account: Account,
+  contractId: string,
+  invoiceId: string,
+  digestHex: string,
+): string {
+  return buildAnchorTransaction(account, contractId, invoiceId, digestHex).toXDR();
+}
+
+function sorobanServer(): rpc.Server {
+  const rpcUrl = getPublicConfig().sorobanRpcUrl;
+  if (!rpcUrl) throw new Error('Soroban RPC is not configured');
+  const endpoint = new URL(rpcUrl);
+  const allowHttp =
+    endpoint.protocol === 'http:' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+  return new rpc.Server(rpcUrl, { allowHttp });
+}
+
+/**
+ * Simulate the anchor call through Soroban RPC (footprint, resource fee and
+ * the seller's authorization entry), ask Freighter to sign it, submit it, and
+ * wait until Horizon has indexed it so the API can verify the receipt.
+ * Returns the transaction hash.
+ */
+export async function submitAnchorTransaction(
+  contractId: string,
+  invoiceId: string,
+  digestHex: string,
+): Promise<string> {
+  if (!contractId) throw new Error('Receipt anchoring contract is not configured');
+
+  const publicKey = await getUserPublicKey();
+  if (!publicKey) throw new Error('Connect your wallet first');
+
+  const rpcServer = sorobanServer();
+  const loaded = await loadAccount(publicKey);
+  const account = new Account(loaded.accountId(), loaded.sequenceNumber());
+  const prepared = await rpcServer.prepareTransaction(
+    buildAnchorTransaction(account, contractId, invoiceId, digestHex),
+  );
+
+  const signedXdr = await signTransaction(prepared.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+  });
+  const signed = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  if (!(signed instanceof Transaction)) {
+    throw new Error('Unexpected signed transaction format');
+  }
+
+  const result = await rpcServer.sendTransaction(signed);
+  if (result.status !== 'PENDING' && result.status !== 'DUPLICATE') {
+    throw new Error('Stellar RPC did not accept the anchor transaction');
+  }
+
+  // The API verifies the receipt through Horizon, so wait until it is indexed.
+  for (let attempt = 0; attempt < HORIZON_POLL_ATTEMPTS; attempt += 1) {
+    try {
+      const indexed = await server.transactions().transaction(result.hash).call();
+      if (!indexed.successful) throw new Error('Stellar rejected the anchor transaction');
+      return result.hash;
+    } catch (error) {
+      if ((error as { response?: { status?: number } }).response?.status !== 404) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, HORIZON_POLL_INTERVAL_MS));
+  }
+  throw new Error(`Anchor transaction ${result.hash} is awaiting Horizon confirmation`);
+}
+
+// ---------------------------------------------------------------------------
+// Wallet-free reads (public receipt verification)
+// ---------------------------------------------------------------------------
+
+/**
+ * A valid all-zero Ed25519 account used only as the source of unsigned,
+ * zero-fee read-only simulations. It never signs or submits anything.
+ */
+export const SIMULATION_SOURCE_ACCOUNT =
+  'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+
+export interface AnchorLookup {
+  contractId: string;
+  /** The seller the anchor is keyed by (`G...`). */
+  seller: string;
+  invoiceId: string;
+}
+
+export type AnchorReadResult =
+  | { status: 'anchored'; contractId: string; digest: string }
+  | { status: 'not_anchored'; contractId?: string }
+  | { status: 'invoice_mismatch'; contractId: string; digest: string; invoiceId: string }
+  | { status: 'archived'; contractId: string }
+  | { status: 'unconfigured' }
+  | { status: 'unavailable'; contractId?: string; detail?: string };
+
+export interface ReadAnchoredReceiptOptions {
+  networkPassphrase?: string;
+  /** Injected in tests; defaults to a server for the configured Soroban RPC. */
+  rpcServer?: Pick<rpc.Server, 'simulateTransaction'>;
+}
+
 function bytesToHex(bytes: Uint8Array): string {
   let hex = '';
   for (let i = 0; i < bytes.length; i += 1) {
@@ -70,232 +177,157 @@ function bytesToHex(bytes: Uint8Array): string {
   return hex;
 }
 
-/** Read Soroban RPC URL and anchor contract ID from public frontend env vars. */
-export function getAnchorReadConfig(): AnchorReadConfig {
-  const rpcUrl = (
-    process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ||
-    process.env.NEXT_PUBLIC_RPC_URL ||
-    ''
-  ).trim();
-  const contractId = (
-    process.env.NEXT_PUBLIC_ANCHOR_CONTRACT_ID ||
-    process.env.NEXT_PUBLIC_RECEIPT_ANCHOR_CONTRACT_ID ||
-    ''
-  ).trim();
-  return {
-    rpcUrl: rpcUrl || undefined,
-    contractId: contractId || undefined,
-  };
+function baseAccount(address: string): string {
+  return StrKey.isValidMed25519PublicKey(address) ? extractBaseAddress(address) : address;
 }
 
 /**
- * Build an unsigned, zero-fee read-only transaction calling
- * `get_anchor(invoice_id: String)` with a throwaway source account.
+ * Unsigned, zero-fee read-only transaction calling
+ * `get_anchor(seller, invoice_id)` from a throwaway source account.
  */
 export function buildGetAnchorTransaction(
-  contractId: string,
-  invoiceId: string,
-  networkPassphrase: string = networkPassphraseFor(getConfiguredNetworkName()),
+  lookup: AnchorLookup,
+  networkPassphrase: string = NETWORK_PASSPHRASE,
 ): Transaction {
-  const contract = new Contract(contractId);
-  const sourceAccount = new Account(SIMULATION_SOURCE_ACCOUNT, '0');
-  return new TransactionBuilder(sourceAccount, {
+  return new TransactionBuilder(new Account(SIMULATION_SOURCE_ACCOUNT, '0'), {
     fee: '0',
     networkPassphrase,
   })
     .addOperation(
-      contract.call('get_anchor', nativeToScVal(invoiceId, { type: 'string' })),
+      new Contract(lookup.contractId).call(
+        'get_anchor',
+        new Address(lookup.seller).toScVal(),
+        nativeToScVal(lookup.invoiceId, { type: 'string' }),
+      ),
     )
     .setTimeout(30)
     .build();
 }
 
-/** Decode the `Option<ReceiptAnchor>` ScVal returned by `get_anchor`. */
-export function parseAnchorReturnValue(retval: xdr.ScVal | undefined): AnchoredRecord | null {
+/**
+ * Decode the `Option<ReceiptAnchor>` returned by `get_anchor`:
+ * `null` for `None`, otherwise the stored digest and invoice id.
+ * Throws when the value is not a `ReceiptAnchor`.
+ */
+export function parseAnchorReturnValue(
+  retval: xdr.ScVal | undefined,
+): { digest: string; invoiceId: string } | null {
   if (!retval) return null;
-
-  let native: unknown;
-  try {
-    native = scValToNative(retval);
-  } catch {
-    return null;
+  const native = scValToNative(retval) as unknown;
+  if (native === null || native === undefined) return null;
+  const record = native as { digest?: unknown; invoice_id?: unknown };
+  const digest = ArrayBuffer.isView(record.digest)
+    ? new Uint8Array(record.digest.buffer, record.digest.byteOffset, record.digest.byteLength)
+    : undefined;
+  if (!digest || digest.length !== 32 || typeof record.invoice_id !== 'string') {
+    throw new Error('Unexpected get_anchor return value');
   }
-
-  if (native === null || native === undefined) {
-    return null;
-  }
-
-  if (native instanceof Uint8Array && native.length === 32) {
-    return { digest: bytesToHex(native) };
-  }
-
-  if (typeof native === 'string' && /^[0-9a-fA-F]{64}$/.test(native.trim())) {
-    return { digest: native.trim().toLowerCase() };
-  }
-
-  if (typeof native === 'object') {
-    const record = native as { digest?: unknown; invoice_id?: unknown; invoiceId?: unknown };
-    const rawDigest = record.digest;
-    const invoiceId =
-      typeof record.invoice_id === 'string'
-        ? record.invoice_id
-        : typeof record.invoiceId === 'string'
-          ? record.invoiceId
-          : undefined;
-
-    if (rawDigest instanceof Uint8Array && rawDigest.length === 32) {
-      return { digest: bytesToHex(rawDigest), invoiceId };
-    }
-    if (typeof rawDigest === 'string' && /^[0-9a-fA-F]{64}$/.test(rawDigest.trim())) {
-      return { digest: rawDigest.trim().toLowerCase(), invoiceId };
-    }
-  }
-
-  return null;
+  return { digest: bytesToHex(digest), invoiceId: record.invoice_id };
 }
 
 /**
- * Read the anchored canonical digest for `invoiceId` via a simulated read-only
- * Soroban RPC call (no wallet, no signature, no fee, throwaway source account).
+ * Read the anchor stored for `(seller, invoice_id)` by simulating
+ * `get_anchor` through the configured Soroban RPC (no wallet, signature or
+ * fee). The stored invoice id must equal the one looked up.
  */
 export async function readAnchoredReceipt(
-  invoiceId: string,
-  options?: ReadAnchoredReceiptOptions,
+  lookup: AnchorLookup,
+  options: ReadAnchoredReceiptOptions = {},
 ): Promise<AnchorReadResult> {
-  const envConfig = getAnchorReadConfig();
-  const rpcUrl = options?.rpcUrl?.trim() || envConfig.rpcUrl;
-  const contractId = options?.contractId?.trim() || envConfig.contractId;
-
-  const missing: Array<'rpcUrl' | 'contractId'> = [];
-  if (!rpcUrl && !options?.rpcServer) missing.push('rpcUrl');
-  if (!contractId) missing.push('contractId');
-
-  if (missing.length > 0) {
-    const labels = missing.map((item) =>
-      item === 'rpcUrl' ? 'Soroban RPC URL' : 'anchor contract ID',
-    );
-    return {
-      status: 'unconfigured',
-      missing,
-      message: `On-chain anchor lookup is not configured (missing ${labels.join(' and ')}).`,
-    };
+  const { contractId } = lookup;
+  let rpcServer = options.rpcServer;
+  if (!rpcServer) {
+    const rpcUrl = getPublicConfig().sorobanRpcUrl;
+    if (!rpcUrl) return { status: 'unconfigured' };
+    const endpoint = new URL(rpcUrl);
+    const allowHttp =
+      endpoint.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+    rpcServer = new rpc.Server(rpcUrl, { allowHttp });
   }
 
   let tx: Transaction;
   try {
-    tx = buildGetAnchorTransaction(
-      contractId!,
-      invoiceId,
-      options?.networkPassphrase ?? networkPassphraseFor(getConfiguredNetworkName()),
-    );
+    tx = buildGetAnchorTransaction(lookup, options.networkPassphrase ?? NETWORK_PASSPHRASE);
   } catch (error) {
-    return {
-      status: 'unavailable',
-      message:
-        error instanceof Error
-          ? `Invalid anchor contract configuration: ${error.message}`
-          : 'Invalid anchor contract configuration.',
-    };
+    return { status: 'unavailable', contractId, detail: (error as Error)?.message };
   }
 
   try {
-    const rpcClient =
-      options?.rpcServer ??
-      new rpc.Server(rpcUrl!, {
-        allowHttp: rpcUrl!.startsWith('http://'),
-      });
-    const simulation = await rpcClient.simulateTransaction(tx);
-
-    if (rpc.Api.isSimulationRestore(simulation)) {
-      const decoded = parseAnchorReturnValue(simulation.result?.retval);
-      return {
-        status: 'archived',
-        message:
-          'The on-chain anchor entry is archived on Stellar and must be restored before it can be verified as live.',
-        ...(decoded ? { digest: decoded.digest, invoiceId: decoded.invoiceId } : {}),
-      };
-    }
-
+    const simulation = await rpcServer.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(simulation)) {
-      const errorText = simulation.error || 'Anchor contract simulation failed.';
-      if (/archiv|expir|restor|evict/i.test(errorText)) {
-        return {
-          status: 'archived',
-          message: `The on-chain anchor entry is archived: ${errorText}`,
-        };
+      if (/archiv|restor|evict/i.test(simulation.error ?? '')) {
+        return { status: 'archived', contractId };
       }
-      return {
-        status: 'unavailable',
-        message: errorText,
-      };
+      return { status: 'unavailable', contractId, detail: simulation.error };
     }
-
-    if (rpc.Api.isSimulationSuccess(simulation)) {
-      const decoded = parseAnchorReturnValue(simulation.result?.retval);
-      if (!decoded) {
-        return { status: 'not_anchored' };
-      }
-      return {
-        status: 'anchored',
-        digest: decoded.digest,
-        invoiceId: decoded.invoiceId,
-      };
+    if (rpc.Api.isSimulationRestore(simulation)) {
+      return { status: 'archived', contractId };
     }
-
-    return {
-      status: 'unavailable',
-      message: 'Unexpected response from Soroban RPC.',
-    };
+    if (!rpc.Api.isSimulationSuccess(simulation)) {
+      return { status: 'unavailable', contractId };
+    }
+    const decoded = parseAnchorReturnValue(simulation.result?.retval);
+    if (!decoded) return { status: 'not_anchored', contractId };
+    if (decoded.invoiceId !== lookup.invoiceId) {
+      return { status: 'invoice_mismatch', contractId, ...decoded };
+    }
+    return { status: 'anchored', contractId, digest: decoded.digest };
   } catch (error) {
     return {
       status: 'unavailable',
-      message:
-        error instanceof Error
-          ? error.message
-          : 'Unable to reach Soroban RPC to check the on-chain anchor.',
+      contractId,
+      detail: error instanceof Error ? error.message : undefined,
     };
   }
 }
 
-/** Build the raw (unsigned) XDR for `anchor(invoice_id: String, digest: Bytes)`. */
-export function buildAnchorTransactionXdr(
-  account: any,
-  contractId: string,
-  invoiceId: string,
-  digestHex: string,
-): string {
-  const contract = new Contract(contractId);
-  return new TransactionBuilder(account, {
-    fee: BASE_FEE,
-    networkPassphrase: NETWORK_PASSPHRASE,
-  })
-    .addOperation(
-      contract.call(
-        'anchor',
-        nativeToScVal(invoiceId, { type: 'string' }),
-        nativeToScVal(hexToBytes(digestHex), { type: 'bytes' }),
-      ),
-    )
-    .setTimeout(180)
-    .build()
-    .toXDR();
-}
+/**
+ * Find the seller's `anchor(seller, invoice_id, digest)` call in a signed
+ * transaction envelope. Returns the contract it targeted and the digest it
+ * wrote, or `null` when the envelope is not that call by that seller.
+ */
+export function findAnchorInvocation(
+  envelopeXdr: string,
+  expected: { seller: string; invoiceId: string },
+  networkPassphrase: string = NETWORK_PASSPHRASE,
+): { contractId: string; digest: string } | null {
+  let transaction: Transaction;
+  try {
+    const decoded = TransactionBuilder.fromXDR(envelopeXdr, networkPassphrase);
+    transaction = decoded instanceof FeeBumpTransaction ? decoded.innerTransaction : decoded;
+  } catch {
+    return null;
+  }
+  if (baseAccount(transaction.source) !== expected.seller) return null;
 
-/** Ask Freighter to sign and submit the anchor transaction. Returns its hash. */
-export async function submitAnchorTransaction(
-  contractId: string,
-  invoiceId: string,
-  digestHex: string,
-): Promise<string> {
-  const publicKey = await getUserPublicKey();
-  if (!publicKey) throw new Error('Connect your wallet first');
-
-  const account = await loadAccount(publicKey);
-  const xdr = buildAnchorTransactionXdr(account, contractId, invoiceId, digestHex);
-  const signedXdr = await signTransaction(xdr, {
-    networkPassphrase: NETWORK_PASSPHRASE,
-  });
-  const signedTx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
-  const result = await server.submitTransaction(signedTx as any);
-  return result.hash;
+  let sellerArg: string;
+  let invoiceArg: string;
+  try {
+    sellerArg = new Address(expected.seller).toScVal().toXDR('base64');
+    invoiceArg = nativeToScVal(expected.invoiceId, { type: 'string' }).toXDR('base64');
+  } catch {
+    return null;
+  }
+  for (const operation of transaction.operations) {
+    if (operation.type !== 'invokeHostFunction') continue;
+    if (operation.func.switch().name !== 'hostFunctionTypeInvokeContract') continue;
+    const call = operation.func.invokeContract();
+    if (call.functionName().toString() !== 'anchor') continue;
+    const args = call.args();
+    if (args.length !== 3) continue;
+    if (args[0].toXDR('base64') !== sellerArg || args[1].toXDR('base64') !== invoiceArg) continue;
+    let digest: Uint8Array;
+    try {
+      digest = args[2].bytes();
+    } catch {
+      continue;
+    }
+    if (digest.length !== 32) continue;
+    return {
+      contractId: Address.fromScAddress(call.contractAddress()).toString(),
+      digest: bytesToHex(digest),
+    };
+  }
+  return null;
 }

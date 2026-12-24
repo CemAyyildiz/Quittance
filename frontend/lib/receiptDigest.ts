@@ -1,6 +1,6 @@
 /**
- * Browser-native (Web Crypto) mirror of `backend/src/utils/canonical-proof.ts`
- * and `contracts/quittance_receipt_hash/src/encoding.rs`.
+ * Browser mirror of `backend/src/utils/canonical-proof.ts` and
+ * `contracts/quittance_receipt_hash/src/encoding.rs`.
  *
  * Byte layout (big-endian lengths and integers):
  *   SHA256(
@@ -18,20 +18,25 @@
  *     field("invoice_id",   optional(id))
  *   )
  *
- * Every byte must stay identical to the backend and Rust contract crate.
+ * Every byte must stay identical to the backend and the Rust crate; the
+ * shared vectors in `testdata/shared-vectors.json` pin the layout.
+ * Amounts are converted with the app's exact `amountToStroops`, and SHA-256
+ * is the SDK's `hash`, as in `invoiceKey.ts`.
  */
+import { Buffer } from 'buffer';
+import { Networks, hash } from '@stellar/stellar-sdk';
+
+import { getPublicConfig } from './config';
+import { amountToStroops } from './formatStroops';
 
 export const RECEIPT_DOMAIN = 'Quittance/ReceiptHash/v1/STELLAR';
 export const RECEIPT_VERSION = 1;
 export const DIGEST_HEX_LENGTH = 64;
 
-export const TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
-export const PUBLIC_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
+export const TESTNET_PASSPHRASE = Networks.TESTNET;
+export const PUBLIC_PASSPHRASE = Networks.PUBLIC;
 
-const STELLAR_SCALE = 7;
-const STROOPS_PER_UNIT = 10_000_000n;
-const MAX_STROOPS = 9_223_372_036_854_775_807n;
-
+const TX_HASH = /^[0-9a-fA-F]{64}$/;
 const utf8Encoder = new TextEncoder();
 
 export type StellarNetworkName = 'TESTNET' | 'PUBLIC';
@@ -48,9 +53,7 @@ export interface CanonicalReceiptInput {
   assetCode: string;
   assetIssuer?: string | null;
   memo?: string | null;
-  /** Network label (`TESTNET` or `PUBLIC`). Defaults to `NEXT_PUBLIC_STELLAR_NETWORK`. */
-  network?: string;
-  /** Explicit Stellar network passphrase override (takes precedence over `network`). */
+  /** Network passphrase; defaults to the configured network's. */
   networkPassphrase?: string;
 }
 
@@ -70,76 +73,32 @@ export interface CanonicalDigestFields {
   invoiceId: string | null;
 }
 
+/** `TESTNET` / `PUBLIC` (case-insensitive) or undefined for anything else. */
 export function normalizeNetworkName(network?: string | null): StellarNetworkName | undefined {
   if (typeof network !== 'string') return undefined;
   const normalized = network.trim().toUpperCase();
-  if (normalized === 'TESTNET') return 'TESTNET';
-  if (normalized === 'PUBLIC' || normalized === 'MAINNET') return 'PUBLIC';
-  return undefined;
+  return normalized === 'TESTNET' || normalized === 'PUBLIC' ? normalized : undefined;
 }
 
 export function networkPassphraseFor(network: StellarNetworkName): string {
   return network === 'PUBLIC' ? PUBLIC_PASSPHRASE : TESTNET_PASSPHRASE;
 }
 
+/** The network this app is configured for (validated public config). */
 export function getConfiguredNetworkName(): StellarNetworkName {
-  return normalizeNetworkName(process.env.NEXT_PUBLIC_STELLAR_NETWORK) ?? 'TESTNET';
-}
-
-export function resolveNetworkPassphrase(
-  network?: string | null,
-  networkPassphrase?: string | null,
-): string {
-  if (typeof networkPassphrase === 'string' && networkPassphrase.trim() !== '') {
-    return networkPassphrase.trim();
-  }
-  const normalized = normalizeNetworkName(network);
-  if (normalized) {
-    return networkPassphraseFor(normalized);
-  }
-  return networkPassphraseFor(getConfiguredNetworkName());
-}
-
-function expandScientificNotation(value: string): string {
-  const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value);
-  if (!match) return value;
-
-  const [, sign, whole, fraction = '', exponentText = '0'] = match;
-  const digits = whole + fraction;
-  const decimalPosition = whole.length + Number(exponentText);
-
-  if (decimalPosition <= 0) {
-    return `${sign}0.${'0'.repeat(-decimalPosition)}${digits}`;
-  }
-  if (decimalPosition >= digits.length) {
-    return `${sign}${digits}${'0'.repeat(decimalPosition - digits.length)}`;
-  }
-  return `${sign}${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`;
+  return getPublicConfig().network;
 }
 
 /**
- * Exact decimal-to-stroops conversion matching `backend/src/utils/amount-compare.ts`.
- * Accepts non-negative decimals with up to 7 decimal places (including `0`).
+ * Exact amount in stroops. Throws for anything `amountToStroops` rejects
+ * (non-decimal text, more than 7 decimals, zero, or above the i64 limit).
  */
-export function decimalAmountToStroops(value: string | number): bigint {
-  if (typeof value === 'number' && !Number.isFinite(value)) {
-    throw new Error('Amount must be finite');
+export function receiptAmountStroops(amount: string | number | null | undefined): bigint {
+  const stroops = amountToStroops(amount);
+  if (stroops === undefined) {
+    throw new Error('Amount must be a positive decimal with at most 7 decimal places');
   }
-  const trimmed = expandScientificNotation(String(value).trim());
-  if (!/^\d+(?:\.\d{0,7})?$/.test(trimmed)) {
-    throw new Error('Amount must be a non-negative decimal with at most 7 decimal places');
-  }
-  const [whole, fraction = ''] = trimmed.split('.');
-  const stroops =
-    BigInt(whole) * STROOPS_PER_UNIT + BigInt(fraction.padEnd(STELLAR_SCALE, '0'));
-  if (stroops > MAX_STROOPS) {
-    throw new Error('Amount exceeds the signed int64 stroop limit');
-  }
-  return stroops;
-}
-
-function utf8Bytes(value: string): Uint8Array {
-  return utf8Encoder.encode(value);
+  return BigInt(stroops);
 }
 
 function u32be(value: number): Uint8Array {
@@ -158,31 +117,16 @@ function i64be(value: bigint): Uint8Array {
   return bytes;
 }
 
-function hexTo32Bytes(hex: string): Uint8Array {
-  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
-    throw new Error('Invoice has no valid payment transaction hash');
-  }
-  const bytes = new Uint8Array(32);
-  for (let index = 0; index < 32; index += 1) {
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
     bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
   }
   return bytes;
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-  let hex = '';
-  for (let index = 0; index < bytes.length; index += 1) {
-    hex += bytes[index].toString(16).padStart(2, '0');
-  }
-  return hex;
-}
-
 function concatBytes(chunks: Uint8Array[]): Uint8Array {
-  let totalLength = 0;
-  for (const chunk of chunks) {
-    totalLength += chunk.length;
-  }
-  const out = new Uint8Array(totalLength);
+  const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
   let offset = 0;
   for (const chunk of chunks) {
     out.set(chunk, offset);
@@ -191,101 +135,70 @@ function concatBytes(chunks: Uint8Array[]): Uint8Array {
   return out;
 }
 
-function encodeField(tag: string, value: Uint8Array): Uint8Array {
-  const tagBytes = utf8Bytes(tag);
+function field(tag: string, value: Uint8Array): Uint8Array {
+  const tagBytes = utf8Encoder.encode(tag);
   return concatBytes([u32be(tagBytes.length), tagBytes, u32be(value.length), value]);
 }
 
-function encodeOptional(value: string | null | undefined): Uint8Array {
-  if (value === undefined || value === null) {
-    return new Uint8Array([0x00]);
-  }
-  const bytes = utf8Bytes(value);
+function optional(value: string | null | undefined): Uint8Array {
+  if (value === undefined || value === null) return new Uint8Array([0x00]);
+  const bytes = utf8Encoder.encode(value);
   return concatBytes([new Uint8Array([0x01]), u32be(bytes.length), bytes]);
 }
 
 /**
- * Extract the exact normalized field values that feed the canonical SHA-256
- * preimage so the verification UI can display them alongside the digest.
+ * The exact normalized values that feed the canonical preimage, for display
+ * next to the digest. Throws on an invalid transaction hash or amount.
  */
 export function getCanonicalDigestInputs(invoice: CanonicalReceiptInput): CanonicalDigestFields {
-  if (!invoice.paymentTxHash || !/^[0-9a-fA-F]{64}$/.test(invoice.paymentTxHash)) {
+  if (!invoice.paymentTxHash || !TX_HASH.test(invoice.paymentTxHash)) {
     throw new Error('Invoice has no valid payment transaction hash');
   }
-
-  const amountStroops = decimalAmountToStroops(invoice.amount);
   const assetCode = invoice.assetCode || 'XLM';
-  const assetIssuer =
-    assetCode === 'XLM'
-      ? null
-      : invoice.assetIssuer === undefined || invoice.assetIssuer === null
-        ? null
-        : invoice.assetIssuer;
-  const ledger = (invoice.paymentLedger ?? invoice.ledger ?? 0) >>> 0;
-  const networkPassphrase = resolveNetworkPassphrase(invoice.network, invoice.networkPassphrase);
-
   return {
     domain: RECEIPT_DOMAIN,
     version: RECEIPT_VERSION,
-    networkPassphrase,
+    networkPassphrase:
+      invoice.networkPassphrase ?? networkPassphraseFor(getConfiguredNetworkName()),
     txHash: invoice.paymentTxHash.toLowerCase(),
-    ledger,
+    ledger: (invoice.paymentLedger ?? invoice.ledger ?? 0) >>> 0,
     seller: invoice.sellerPublicKey ?? '',
     payer: invoice.payerPublicKey ?? '',
     amount: String(invoice.amount),
-    amountStroops: amountStroops.toString(),
+    amountStroops: receiptAmountStroops(invoice.amount).toString(),
     assetCode,
-    assetIssuer,
-    memo: invoice.memo === undefined || invoice.memo === null ? null : invoice.memo,
-    invoiceId: invoice.id === undefined || invoice.id === null ? null : invoice.id,
+    assetIssuer: assetCode === 'XLM' ? null : invoice.assetIssuer ?? null,
+    memo: invoice.memo ?? null,
+    invoiceId: invoice.id ?? null,
   };
 }
 
-/** Build the exact byte preimage fed into SHA-256. */
+/** The exact byte preimage fed into SHA-256. */
 export function buildCanonicalPreimage(invoice: CanonicalReceiptInput): Uint8Array {
-  if (!invoice.paymentTxHash || !/^[0-9a-fA-F]{64}$/.test(invoice.paymentTxHash)) {
-    throw new Error('Invoice has no valid payment transaction hash');
-  }
-
-  const domainBytes = utf8Bytes(RECEIPT_DOMAIN);
-  const txHashBytes = hexTo32Bytes(invoice.paymentTxHash);
-  const amountStroops = decimalAmountToStroops(invoice.amount);
-  const assetCode = invoice.assetCode || 'XLM';
-  const networkPassphrase = resolveNetworkPassphrase(invoice.network, invoice.networkPassphrase);
-  const ledger = invoice.paymentLedger ?? invoice.ledger ?? 0;
-
+  const inputs = getCanonicalDigestInputs(invoice);
+  const domainBytes = utf8Encoder.encode(RECEIPT_DOMAIN);
   return concatBytes([
     u32be(domainBytes.length),
     domainBytes,
     u32be(RECEIPT_VERSION),
-    encodeField('network', utf8Bytes(networkPassphrase)),
-    encodeField('tx_hash', txHashBytes),
-    encodeField('ledger', u32be(ledger)),
-    encodeField('seller', utf8Bytes(invoice.sellerPublicKey ?? '')),
-    encodeField('payer', utf8Bytes(invoice.payerPublicKey ?? '')),
-    encodeField('amount', i64be(amountStroops)),
-    encodeField('asset_code', utf8Bytes(assetCode)),
-    encodeField('asset_issuer', encodeOptional(assetCode === 'XLM' ? undefined : invoice.assetIssuer)),
-    encodeField('memo', encodeOptional(invoice.memo)),
-    encodeField('invoice_id', encodeOptional(invoice.id)),
+    field('network', utf8Encoder.encode(inputs.networkPassphrase)),
+    field('tx_hash', hexToBytes(inputs.txHash)),
+    field('ledger', u32be(inputs.ledger)),
+    field('seller', utf8Encoder.encode(inputs.seller)),
+    field('payer', utf8Encoder.encode(inputs.payer)),
+    field('amount', i64be(BigInt(inputs.amountStroops))),
+    field('asset_code', utf8Encoder.encode(inputs.assetCode)),
+    field('asset_issuer', optional(inputs.assetIssuer)),
+    field('memo', optional(inputs.memo)),
+    field('invoice_id', optional(inputs.invoiceId)),
   ]);
 }
 
-/** Compute the domain-separated SHA-256 canonical receipt digest using Web Crypto. */
+/** Domain-separated SHA-256 canonical receipt digest (lowercase hex). */
 export async function computeReceiptDigest(invoice: CanonicalReceiptInput): Promise<string> {
-  const preimage = buildCanonicalPreimage(invoice);
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) {
-    throw new Error('Web Crypto API (crypto.subtle) is unavailable');
-  }
-  const copy = new Uint8Array(preimage.byteLength);
-  copy.set(preimage);
-  const hashBuffer = await subtle.digest('SHA-256', copy);
-  return bytesToHex(new Uint8Array(hashBuffer));
+  return hash(Buffer.from(buildCanonicalPreimage(invoice))).toString('hex');
 }
 
-export const computeCanonicalDigest = computeReceiptDigest;
-
 export function isValidDigestHex(digest: unknown): digest is string {
-  return typeof digest === 'string' && /^[0-9a-fA-F]{64}$/.test(digest.trim());
+  return typeof digest === 'string' && TX_HASH.test(digest.trim());
 }

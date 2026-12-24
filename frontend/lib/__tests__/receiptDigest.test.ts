@@ -138,7 +138,7 @@ describe('receiptDigest (Web Crypto canonical digest)', () => {
       assetCode: 'XLM',
       assetIssuer: 'GIGNORED',
       memo: 'INV-XLM',
-      network: 'TESTNET',
+      networkPassphrase: TESTNET_PASSPHRASE,
     });
 
     expect(inputs.txHash).toBe('ab'.repeat(32));

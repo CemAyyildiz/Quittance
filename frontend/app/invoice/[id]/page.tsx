@@ -438,6 +438,16 @@ export default function InvoiceDetailPage() {
                   </button>
                 )}
 
+                {invoice.status === 'PAID' && (
+                  <Link
+                    href={`/verify/${encodeURIComponent(invoice.id)}`}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                  >
+                    <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                    {t('verify.link.invoice')}
+                  </Link>
+                )}
+
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
                   <button
                     type="button"

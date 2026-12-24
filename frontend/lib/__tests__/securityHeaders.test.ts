@@ -70,6 +70,14 @@ describe('buildCsp', () => {
     expect(directive(csp, 'script-src')).not.toContain('unsafe-eval');
   });
 
+  it('allows the configured Soroban RPC origin', () => {
+    const withRpc = buildCsp({
+      nonce: 'n',
+      config: { ...production, sorobanRpcUrl: 'https://soroban-testnet.stellar.org' },
+    });
+    expect(directive(withRpc, 'connect-src')).toContain('https://soroban-testnet.stellar.org');
+  });
+
   it('ignores an unparsable API url instead of throwing', () => {
     expect(() => buildCsp({ nonce: 'n', config: { ...production, apiUrl: '' } })).not.toThrow();
   });

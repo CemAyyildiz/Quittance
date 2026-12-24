@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
 import { fetchInvoiceForPreview } from '@/lib/invoicePreview';
 import { buildVerifyReceiptMetadata } from '@/lib/verifyMetadata';
 
 interface VerifyLayoutProps {
-  children: React.ReactNode;
+  children: ReactNode;
   params: { id: string };
 }
 

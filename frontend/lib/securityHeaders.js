@@ -18,14 +18,18 @@ function originOf(url) {
 }
 
 /**
- * @param {{ nonce: string, config: { profile: string, apiUrl: string, horizonUrl: string },
+ * @param {{ nonce: string, config: { profile: string, apiUrl: string, horizonUrl: string, sorobanRpcUrl?: string },
  *           reportUri?: string }} options
  * @returns {string}
  */
 function buildCsp({ nonce, config, reportUri = '/api/csp-report' }) {
   const isDev = config.profile === 'development';
   const connect = new Set(["'self'", FRIENDBOT, ANALYTICS_CONNECT]);
-  for (const origin of [originOf(config.apiUrl), originOf(config.horizonUrl)]) {
+  for (const origin of [
+    originOf(config.apiUrl),
+    originOf(config.horizonUrl),
+    originOf(config.sorobanRpcUrl),
+  ]) {
     if (origin) connect.add(origin);
   }
   // Next's dev server needs eval (React refresh) and a websocket for HMR; none

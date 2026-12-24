@@ -288,7 +288,7 @@ Stellar Blockchain Payment System
           className="btn btn-outline w-full flex items-center justify-center gap-2"
         >
           <ShieldCheck aria-hidden="true" className="w-5 h-5" />
-          Verify Receipt
+          {t('verify.link.receipt')}
         </Link>
 
         <a

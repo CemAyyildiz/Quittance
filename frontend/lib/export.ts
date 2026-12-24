@@ -1,5 +1,4 @@
 import { format } from 'date-fns';
-import { QRCodeSVG } from 'qrcode.react';
 import type { Transaction } from '@/components/TransactionHistory';
 import { csvRow } from '@/lib/csvEscape';
 import { mailtoProof } from '@/lib/mailtoProof';

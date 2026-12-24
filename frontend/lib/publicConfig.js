@@ -25,6 +25,13 @@ const DEFAULT_HORIZON_URLS = {
   PUBLIC: 'https://horizon.stellar.org',
 };
 
+// Soroban RPC used to simulate and submit contract calls (the receipt anchor).
+// There is no default for the public network: an operator chooses a provider.
+const DEFAULT_SOROBAN_RPC_URLS = {
+  TESTNET: 'https://soroban-testnet.stellar.org',
+  PUBLIC: '',
+};
+
 const DEV_API_URL = 'http://localhost:3001/api';
 const DEV_APP_URL = 'http://localhost:3000';
 
@@ -142,6 +149,7 @@ function checkUrl(name, raw, rules, errors) {
  *     appUrl: string,
  *     network: 'TESTNET' | 'PUBLIC',
  *     horizonUrl: string,
+ *     sorobanRpcUrl: string,
  *     useMock: boolean,
  *     feedbackEmail: string,
  *     appName: string,
@@ -197,6 +205,14 @@ function validatePublicConfig(env) {
       errors,
     ) || DEFAULT_HORIZON_URLS[network];
 
+  const sorobanRpcUrl =
+    checkUrl(
+      'NEXT_PUBLIC_SOROBAN_RPC_URL',
+      clean(env.NEXT_PUBLIC_SOROBAN_RPC_URL),
+      { strict, required: false },
+      errors,
+    ) || DEFAULT_SOROBAN_RPC_URLS[network];
+
   const mockRaw = clean(env.NEXT_PUBLIC_USE_MOCK).toLowerCase();
   if (mockRaw && mockRaw !== 'true' && mockRaw !== 'false') {
     errors.push({ variable: 'NEXT_PUBLIC_USE_MOCK', message: 'must be "true" or "false"' });
@@ -233,6 +249,7 @@ function validatePublicConfig(env) {
       appUrl,
       network,
       horizonUrl,
+      sorobanRpcUrl,
       useMock: isDev && mockRequested,
       feedbackEmail,
       appName: clean(env.NEXT_PUBLIC_APP_NAME) || 'Quittance',
