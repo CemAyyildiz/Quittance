@@ -28,6 +28,7 @@ vi.mock('@/lib/stellar', async (importOriginal) => {
     ...actual,
     sendPayment: mockSendPayment,
     checkWalletConnection: vi.fn().mockResolvedValue(true),
+    isWalletAllowed: vi.fn().mockResolvedValue(true),
     requestWalletAccess: vi.fn().mockResolvedValue(true),
     getWalletNetwork: mockGetWalletNetwork,
     getUserPublicKey: vi

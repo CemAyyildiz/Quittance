@@ -35,6 +35,7 @@ import {
   type PayFlowEvent,
 } from '@/lib/payFlow';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
+import { useWalletAddress, useWalletStore } from '@/lib/store';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -78,7 +79,6 @@ export default function PaymentPage() {
   const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
   const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
-  const [userWallet, setUserWalletState] = useState<string | null>(null);
   // Explicit pay-flow machine (#1271). A submitted hash persisted before a
   // reload restores as recoverable verification, never as payable.
   const [flow, dispatchFlow] = useReducer(payFlowReducer, initialPayFlow, (init) => {
@@ -94,10 +94,6 @@ export default function PaymentPage() {
     flowRef.current = payFlowReducer(flowRef.current, event);
     dispatchFlow(event);
   };
-  const setUserWallet = (wallet: string | null) => {
-    setUserWalletState(wallet);
-    dispatch({ type: 'WALLET_CHANGED', wallet });
-  };
   useEffect(() => {
     try {
       if (flow.context.submittedTxHash) {
@@ -108,10 +104,33 @@ export default function PaymentPage() {
     } catch { /* sessionStorage unavailable: flow still works without resume */ }
   }, [flow.context.submittedTxHash, flow.state, id]);
   const verifiedRef = useRef(false);
+  // The connected wallet comes from the single wallet store (#1264), not
+  // local page state, so an extension account switch is seen here too.
+  const userWallet = useWalletAddress();
   const invoiceStatusRef = useRef<string | null>(null);
   const [txHash, setTxHash] = useState('');
   const verifying = flow.state === 'verifying' && flow.context.manualVerification;
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const previousWalletRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      previousWalletRef.current !== null &&
+      previousWalletRef.current !== userWallet
+    ) {
+      setTxHash('');
+      setVerifyError(null);
+    }
+    const previousWallet = previousWalletRef.current;
+    previousWalletRef.current = userWallet;
+    // The pay-flow machine tracks the store wallet (#1264/#1271): a switch
+    // resets an unsubmitted attempt, never a submitted hash. Adopting the
+    // wallet mid-payment (null -> address) must not reset a busy flow.
+    if (previousWallet !== null || !isBusy(flowRef.current)) {
+      dispatch({ type: 'WALLET_CHANGED', wallet: userWallet });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userWallet]);
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
   // A pending invoice whose countdown has reached zero is expired on this page
   // even if the server sweep has not flipped status yet. Paid invoices never
@@ -284,6 +303,8 @@ export default function PaymentPage() {
     // The machine already reached settled/partially-paid in PaymentButton;
     // refresh invoice data immediately instead of the old 2s reload timer.
     verifiedRef.current = true;
+    // Payment event: refresh the payer balance (deduplicated in the store).
+    void useWalletStore.getState().refreshBalances({ force: true });
     await Promise.all([loadInvoice(), loadPaymentInfo()]);
   };
 
@@ -319,6 +340,7 @@ export default function PaymentPage() {
       });
       setTxHash('');
       toast.success(t('ui.payment.verified.911fd0'));
+      void useWalletStore.getState().refreshBalances({ force: true });
       await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
       const message = describeVerifyFailure(error);
@@ -340,6 +362,7 @@ export default function PaymentPage() {
       });
       setVerifyError(null);
       toast.success(t('ui.payment.verified.911fd0'));
+      void useWalletStore.getState().refreshBalances({ force: true });
       await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
       const message = describeVerifyFailure(error);
@@ -466,9 +489,9 @@ export default function PaymentPage() {
             </Link>
             <div className="flex items-center gap-3">
               {!userWallet ? (
-                <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
+                <WalletConnect />
               ) : (
-                <UserProfile userWallet={userWallet} onDisconnect={() => { setUserWallet(null); dispatchFlow({ type: 'WALLET_CHANGED', wallet: null }); }} />
+                <UserProfile userWallet={userWallet} />
               )}
             </div>
           </div>
@@ -1012,7 +1035,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex justify-center mb-4">
-                    <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
+                    <WalletConnect />
                   </div>
 
                   <PaymentButton

@@ -15,13 +15,13 @@ import { useSellerSession } from '@/lib/seller-session';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { STELLAR_ASSETS, getAssetByCode } from '@/lib/assets';
+import { checkAssetReadiness } from '@/lib/stellar';
 import {
-  checkAssetReadiness,
-  getConfiguredNetwork,
-  getNetworkMismatch,
-  getWalletNetwork,
-  type WalletNetwork,
-} from '@/lib/stellar';
+  useConfiguredNetwork,
+  useNetworkMismatch,
+  useWalletAddress,
+  useWalletNetwork,
+} from '@/lib/store';
 import { MAX_MEMO_BYTES, getUtf8ByteLength, isValidEmail } from '@/lib/utils';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import AssetLogo from './AssetLogo';
@@ -131,7 +131,11 @@ function newIdempotencyKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps) {
+export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: InvoiceFormProps) {
+  // Default to the single wallet store's address (#1264); an explicit prop
+  // still wins for callers/tests that pin the seller account.
+  const storeWalletAddress = useWalletAddress();
+  const userWallet = userWalletProp ?? storeWalletAddress ?? undefined;
   const amountInput = useRef<HTMLInputElement>(null);
   const emailInput = useRef<HTMLInputElement>(null);
   const memoInput = useRef<HTMLInputElement>(null);
@@ -169,9 +173,9 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [emailError, setEmailError] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [expiryError, setExpiryError] = useState('');
-  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
-  const [networkMismatch, setNetworkMismatch] = useState(false);
-  const configuredNetwork = getConfiguredNetwork();
+  const walletNetwork = useWalletNetwork();
+  const networkMismatch = useNetworkMismatch();
+  const configuredNetwork = useConfiguredNetwork();
   // The preset credit assets use testnet issuers.
   const presetAssets = configuredNetwork === 'PUBLIC' ? STELLAR_ASSETS.filter((asset) => !asset.issuer) : STELLAR_ASSETS;
 
@@ -264,6 +268,26 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   );
 
   useEffect(() => {
+    // In-progress form state belongs to the previous account: reset it all
+    // on an account switch (the draft fields are reloaded per-account
+    // below; seller settings reload in their own effect).
+    setLineItems([{ label: '', quantity: '1', unitPrice: '' }]);
+    setMemo('');
+    setCustomerEmail('');
+    setSellerName('');
+    setMuxedAddress('');
+    setMuxedAddressError('');
+    setExpiresAt('');
+    setExpiryError('');
+    setAmountError('');
+    setEmailError('');
+    setSubmitError('');
+    setMemoSubmitted(false);
+    setServerWarning(null);
+    setAcknowledgedWarning(false);
+    setTrustlineWarning(null);
+    setSponsorshipEnabled(false);
+    setFeeSponsorshipEnabled(false);
     setDraftReadyFor(null);
     if (!userWallet || typeof window === 'undefined') {
       setAmount('');
@@ -278,6 +302,13 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       if (rawDraft) {
         const draft = JSON.parse(rawDraft) as Partial<InvoiceDraft>;
         setAmount(typeof draft.amount === 'string' ? draft.amount : '');
+        setLineItems([
+          {
+            label: '',
+            quantity: '1',
+            unitPrice: typeof draft.amount === 'string' ? draft.amount : '',
+          },
+        ]);
         setDescription(typeof draft.description === 'string' ? draft.description : '');
         setCustomerName(typeof draft.customerName === 'string' ? draft.customerName : '');
       } else {
@@ -302,34 +333,6 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       // Draft persistence is best effort and must never block invoice creation.
     }
   }, [amount, description, customerName, draftReadyFor, userWallet]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const recheckNetwork = async () => {
-      if (!userWallet) {
-        if (!cancelled) {
-          setWalletNetwork('UNKNOWN');
-          setNetworkMismatch(false);
-        }
-        return;
-      }
-      const wallet = await getWalletNetwork();
-      if (!cancelled) {
-        setWalletNetwork(wallet);
-        setNetworkMismatch(getNetworkMismatch(wallet, configuredNetwork));
-      }
-    };
-    void recheckNetwork();
-    const interval = window.setInterval(recheckNetwork, 500);
-    window.addEventListener('focus', recheckNetwork);
-    document.addEventListener('visibilitychange', recheckNetwork);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('focus', recheckNetwork);
-      document.removeEventListener('visibilitychange', recheckNetwork);
-    };
-  }, [userWallet, configuredNetwork]);
 
   useEffect(() => {
     setTrustlineWarning(null);
@@ -596,6 +599,11 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
 
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
+      {userWallet && networkMismatch && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+        </p>
+      )}
       {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
       <div>
         <label className="label" htmlFor="invoice-amount">{t('ui.invoice.amount.000471')}</label>

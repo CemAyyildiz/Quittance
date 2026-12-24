@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const SELLER = 'GSELLERFIXTURE';
 
@@ -17,7 +17,8 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -67,10 +68,8 @@ function invoice(id: string, status: string) {
 describe('dashboard uncollectible filter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({
-      connected: true,
-      publicKey: SELLER,
-    } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
     vi.mocked(invoiceApi.getAll).mockImplementation(async (params) => {
       if (params?.status === 'UNCOLLECTIBLE') {
