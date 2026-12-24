@@ -1,0 +1,7 @@
+target/
+artifacts/
+coverage/
+# libFuzzer adds every new interesting input to the corpus directory; only the
+# hand-written seeds below are committed.
+corpus/*/*
+!corpus/*/seed-*

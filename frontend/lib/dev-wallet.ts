@@ -1,24 +1,16 @@
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
+import { getPublicConfig } from './config';
+
 const STORAGE_KEY = 'quittance.localWallet';
 
-export function configuredStellarNetwork(value?: string): 'TESTNET' | 'PUBLIC' | 'LOCAL' {
-  switch (value?.trim().toUpperCase()) {
-    case 'PUBLIC': return 'PUBLIC';
-    case 'LOCAL':
-      if (process.env.NODE_ENV === 'production') throw new Error('NEXT_PUBLIC_STELLAR_NETWORK=LOCAL requires development');
-      return 'LOCAL';
-    case 'TESTNET':
-    case '':
-    case undefined: return 'TESTNET';
-    default: throw new Error('NEXT_PUBLIC_STELLAR_NETWORK must be TESTNET, PUBLIC, or LOCAL');
-  }
-}
-
+/**
+ * The seed-based development wallet for the Compose stack. It exists only in
+ * `next dev` with NEXT_PUBLIC_STELLAR_NETWORK=LOCAL and
+ * NEXT_PUBLIC_DEV_WALLET=true, on a loopback host.
+ */
 export function localWalletAvailable(): boolean {
-  return process.env.NODE_ENV !== 'production' &&
-    process.env.NEXT_PUBLIC_DEV_WALLET === 'true' &&
-    process.env.NEXT_PUBLIC_STELLAR_NETWORK?.trim().toUpperCase() === 'LOCAL' &&
+  return getPublicConfig().devWallet &&
     typeof window !== 'undefined' &&
     ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 }
@@ -28,6 +20,14 @@ export function setLocalWallet(value: string): void {
   const secret = value.trim();
   if (!StrKey.isValidEd25519SecretSeed(secret)) throw new Error('Enter a valid seed from make dev-seed');
   window.sessionStorage.setItem(STORAGE_KEY, secret);
+}
+
+export function clearLocalWallet(): void {
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // A browser can disable session storage.
+  }
 }
 
 export function readLocalWallet(): Keypair | undefined {

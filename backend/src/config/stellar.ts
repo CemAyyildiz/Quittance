@@ -1,18 +1,32 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
-import dotenv from 'dotenv';
-import { readStellarNetworkConfig } from './network-env';
+import { getConfig } from './env';
+import logger from '../utils/log';
 
-dotenv.config();
+const config = getConfig();
 
-const config = readStellarNetworkConfig(process.env);
-export const STELLAR_NETWORK = config.network;
-export const STELLAR_HORIZON_URL = config.endpoint;
-export const NETWORK_PASSPHRASE = config.passphrase;
-export const server = new StellarSdk.Horizon.Server(config.endpoint, { allowHttp: config.allowHttp });
+// Unknown network values remain visible to health reporting and must never
+// silently select the public network.
+export const STELLAR_NETWORK = config.stellarNetwork;
+export const STELLAR_HORIZON_URL = config.stellarHorizonUrl;
+
+// A custom passphrase is honoured only for a LOCAL network, so a stray value
+// can never make TESTNET or PUBLIC verify against the wrong network.
+export const NETWORK_PASSPHRASE =
+  (STELLAR_NETWORK === 'LOCAL' ? process.env.STELLAR_NETWORK_PASSPHRASE?.trim() : undefined) ||
+  (STELLAR_NETWORK === 'PUBLIC'
+    ? StellarSdk.Networks.PUBLIC
+    : STELLAR_NETWORK === 'LOCAL'
+      ? StellarSdk.Networks.STANDALONE
+      : StellarSdk.Networks.TESTNET);
+
+// Stellar server instance
+export const server = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, {
+  allowHttp: STELLAR_NETWORK === 'LOCAL',
+});
 
 // Seller account configuration
-export const SELLER_PUBLIC_KEY = process.env.SELLER_PUBLIC_KEY || '';
-export const SELLER_SECRET_KEY = process.env.SELLER_SECRET_KEY || '';
+export const SELLER_PUBLIC_KEY = config.sellerPublicKey;
+export const SELLER_SECRET_KEY = config.sellerSecretKey;
 
 // Validate configuration
 export const validateStellarConfig = () => {
@@ -32,9 +46,11 @@ export const validateStellarConfig = () => {
     throw new Error('Invalid SELLER_SECRET_KEY');
   }
 
-  console.log(`✅ Stellar configured for ${STELLAR_NETWORK}`);
-  console.log(`📍 Horizon URL: ${STELLAR_HORIZON_URL}`);
-  console.log(`💰 Seller Account: ${SELLER_PUBLIC_KEY}`);
+  logger.info('Stellar configured', {
+    network: STELLAR_NETWORK,
+    horizonUrl: STELLAR_HORIZON_URL,
+    sellerAccount: SELLER_PUBLIC_KEY,
+  });
 };
 
 // Helper to get seller keypair

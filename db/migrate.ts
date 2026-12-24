@@ -1,13 +1,13 @@
 import { Pool } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as dotenv from 'dotenv';
+import { databaseSslOptions, getConfig } from '../backend/src/config/env';
 
-dotenv.config({ path: path.join(__dirname, '../backend/.env') });
+const config = getConfig();
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+  connectionString: config.databaseUrl,
+  ssl: databaseSslOptions(config),
 });
 
 async function migrate() {

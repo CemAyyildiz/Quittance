@@ -2,17 +2,25 @@
   "name": "quittance-backend",
   "version": "1.0.0",
   "description": "Stellar-based invoice system backend",
-  "main": "dist/server.js",
+  "main": "dist/server-mvp.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch src/server-mvp.ts",
     "dev:mvp": "tsx watch src/server-mvp.ts",
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "start:mvp": "tsx src/server-mvp.ts",
+    "dev:legacy": "tsx watch src/server.ts",
+    "generate": "node scripts/generate-runtime-files.mjs",
+    "generate:check": "node scripts/generate-runtime-files.mjs --check",
+    "prebuild": "npm run generate",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --enable-source-maps dist/server-mvp.js",
+    "start:mvp": "npm start",
+    "start:legacy": "node --enable-source-maps dist/server.js",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:integration": "node scripts/run-stellar-integration.mjs",
+    "test:watch": "vitest",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "openapi:check": "tsx scripts/generate-openapi.ts --check"
   },
   "engines": {
     "node": ">=18"
@@ -34,9 +42,9 @@
     "ioredis": "^5.3.2",
     "nanoid": "^3.3.7",
     "nodemailer": "^10.6.1",
+    "pdfkit": "^0.21.0",
     "pg": "^8.11.3",
     "qrcode": "^1.5.3",
-    "tsx": "^4.7.1",
     "uuid": "^9.0.1",
     "zod": "^4.4.3"
   },
@@ -45,13 +53,17 @@
     "@types/express": "^4.17.21",
     "@types/node": "^20.11.19",
     "@types/nodemailer": "^8.0.2",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.11.0",
     "@types/qrcode": "^1.5.6",
     "@types/supertest": "^7.2.1",
     "@types/uuid": "^9.0.8",
     "esbuild": "^0.28.2",
+    "fast-check": "^3.23.2",
     "supertest": "^7.3.2",
+    "tsx": "^4.7.1",
     "typescript": "^5.3.3",
+    "unpdf": "^3.1.0",
     "vitest": "^4.1.10"
   }
 }

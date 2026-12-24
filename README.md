@@ -17,7 +17,7 @@ Quittance helps freelancers create an invoice, accept payment via link or QR on 
 | Optional client email + Send invoice / Email proof (`mailto:`) | Done |
 | Horizon-backed payment verify | Done (memo, amount, destination, asset) |
 | Dashboard scoped to connected wallet | Done |
-| Primary **Download Proof** CTA after paid | Done (PDF print flow in browser) |
+| Primary **Download Proof** CTA after paid | Done (PDF rendered by the API, deterministic, cached by digest) |
 | Simulate-payment UI | Removed from demo UI (`ALLOW_SIMULATE=true` only on API) |
 | Public hosted frontend | Live — see [`EVIDENCE.md`](./EVIDENCE.md) |
 | Public API + filled testnet evidence pack | Phase D (API / tx / video still TBD in EVIDENCE) |

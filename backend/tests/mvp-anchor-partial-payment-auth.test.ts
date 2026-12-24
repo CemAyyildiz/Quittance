@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'http';
 import * as StellarSdk from '@stellar/stellar-sdk';
+import { setConfigForTests } from '../src/config/env';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER_SELLER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
@@ -80,7 +81,7 @@ async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  process.env.RECEIPT_ANCHOR_CONTRACT_ID = CONTRACT_ID;
+  setConfigForTests({ RECEIPT_ANCHOR_CONTRACT_ID: CONTRACT_ID });
   memoryStorage.clear();
   memoCounter = 0;
   getTransaction.mockReset();
@@ -94,7 +95,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  delete process.env.RECEIPT_ANCHOR_CONTRACT_ID;
+  setConfigForTests({});
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 

@@ -1,0 +1,8 @@
+# Quittance InvoiceKey shared fixtures
+# Columns: network_id<TAB>invoice_id<TAB>expected_hex_key
+Test SDF Network ; September 2015	11111111-1111-1111-1111-111111111111	2de847972b40a095aaa76b0212ebea9bc0daaf521d4ac2505949ee6380ad5005 # standard-lowercase-uuid-testnet
+Test SDF Network ; September 2015	550e8400-e29b-41d4-a716-446655440000	d371cbf459f7485b091a288f69a28df0008582f83db0587d001c326ff5d2386f # lowercase-uuid-testnet
+Test SDF Network ; September 2015	550E8400-E29B-41D4-A716-446655440000	e03d5b4c86a05f17a6a057964e9f5c6f74d15e7694f74941f067edb26c229dce # uppercase-uuid-testnet
+Public Global Stellar Network ; September 2015	550e8400-e29b-41d4-a716-446655440000	6281e0ff3aa7212df356f189b40c73f3c0bd8ba45ca4e4c34a2b822361b616fb # lowercase-uuid-public
+Test SDF Network ; September 2015	legacy-import/INV 42	8b4598ef3f22ffae702ca1e9afea08875adaad6571bf2d3ffb8e54d57346b651 # non-uuid-backup-id-testnet
+Test SDF Network ; September 2015		858e1aae58e1381470fc873d8bd8b1be492f0b7329ac9e680f26f99c490316c5 # empty-invoice-id-testnet

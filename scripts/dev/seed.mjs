@@ -48,18 +48,23 @@ async function submit(key, operation, memo) {
   return result.hash;
 }
 
+let sellerToken;
+
 async function api(path, body) {
+  const headers = {
+    ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    ...(sellerToken ? { Authorization: `Bearer ${sellerToken}` } : {}),
+  };
   const response = await fetch(apiUrl + path, {
     signal: AbortSignal.timeout(25_000),
-    ...(body === undefined ? {} : {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    }),
+    headers,
+    ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
   });
   const data = await response.json();
   if (!response.ok || data.success === false) {
     throw new Error(`${path}: HTTP ${response.status} ${data.code ?? data.error ?? ""}`);
   }
-  return data.data?.invoice ?? data.data;
+  return data.data?.invoice ?? data.data ?? data;
 }
 
 const seller = await funded();
@@ -67,6 +72,16 @@ const payer = await funded();
 const issuer = await funded();
 const asset = new Asset("QDTEST", issuer.publicKey());
 const sellerPublicKey = seller.publicKey();
+
+// Sign in as the seller with the wallet challenge (/api/auth), as the
+// dashboard does; seller routes require the resulting session token.
+{
+  const challenge = await api(`/auth/challenge?account=${sellerPublicKey}`);
+  const tx = TransactionBuilder.fromXDR(challenge.transaction, challenge.network_passphrase);
+  tx.sign(seller);
+  const session = await api("/auth/token", { transaction: tx.toXDR() });
+  sellerToken = session.token;
+}
 
 for (const key of [seller, payer]) {
   await submit(key, Operation.changeTrust({ asset, limit: "10000" }));

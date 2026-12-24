@@ -60,7 +60,7 @@ pub const MAX_MEMO_BYTES: u32 = 28;
 /// or raw binary) are also rejected.
 #[inline]
 fn is_printable_ascii(byte: u8) -> bool {
-    byte >= 0x20 && byte <= 0x7E
+    (0x20..=0x7E).contains(&byte)
 }
 
 /// Validate every byte in `buf[..len]` against [`is_printable_ascii`].
@@ -69,8 +69,8 @@ fn is_printable_ascii(byte: u8) -> bool {
 /// non-printable byte is found.
 #[inline]
 fn all_bytes_printable(buf: &[u8], len: u32) -> bool {
-    for i in 0..len as usize {
-        if !is_printable_ascii(buf[i]) {
+    for &byte in &buf[..len as usize] {
+        if !is_printable_ascii(byte) {
             return false;
         }
     }
@@ -178,10 +178,7 @@ mod test {
         // Test a representative sample of allowed characters.
         let chars = [" ", "A", "z", "0", "9", "!", "~"];
         for ch in chars {
-            assert!(
-                validate(&env, &contract_id, ch),
-                "expected valid: '{ch}'"
-            );
+            assert!(validate(&env, &contract_id, ch), "expected valid: '{ch}'");
         }
     }
 
@@ -212,10 +209,10 @@ mod test {
     #[test]
     fn twenty_eight_byte_memo_with_spaces_is_valid() {
         let env = Env::default();
-        let contract_id = env.register_contract(None, MemoValidator);
+        let contract_id = env.register(MemoValidator, ());
         let memo = " ".repeat(MAX_MEMO_BYTES as usize);
         assert_eq!(memo.len(), MAX_MEMO_BYTES as usize);
-        assert!(validate(&env, &contract_id, memo));
+        assert!(validate(&env, &contract_id, &memo));
     }
 
     #[test]

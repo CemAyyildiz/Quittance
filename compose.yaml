@@ -59,6 +59,9 @@ services:
       STELLAR_HORIZON_URL: http://stellar:8000
       FRONTEND_URL: http://localhost:${QUITTANCE_FRONTEND_PORT:-3000}
       PORT: "3001"
+      # Throwaway seller sign-in credentials, generated per backend process.
+      # Development only; production requires the AUTH_* secrets.
+      AUTH_ALLOW_TEST_CONFIG: "1"
     command: ["sh", "-ec", "npm ci && npm run dev:mvp"]
     volumes:
       - ./:/app

@@ -28,16 +28,20 @@ fn a_smaller_later_bracket_does_not_shadow_an_earlier_one() {
     client.set_tier(&admin, &1_000, &25);
 
     // Replacing the list drops the previous bracket entirely.
-    client
-        .set_tiers(
-            &admin,
-            &vec![
-                &env,
-                Tier { upto_amount: 500, bps: 10 },
-                Tier { upto_amount: 1_500, bps: 30 },
-            ],
-        )
-        ;
+    client.set_tiers(
+        &admin,
+        &vec![
+            &env,
+            Tier {
+                upto_amount: 500,
+                bps: 10,
+            },
+            Tier {
+                upto_amount: 1_500,
+                bps: 30,
+            },
+        ],
+    );
 
     assert_eq!(client.tiers().len(), 2);
     assert_eq!(client.fee_bps_for(&500), 10);
@@ -47,9 +51,16 @@ fn a_smaller_later_bracket_does_not_shadow_an_earlier_one() {
 #[test]
 fn set_tier_after_set_tiers_continues_from_the_largest_bound() {
     let (env, admin, client) = common::setup();
-    client
-        .set_tiers(&admin, &vec![&env, Tier { upto_amount: 100, bps: 10 }])
-        ;
+    client.set_tiers(
+        &admin,
+        &vec![
+            &env,
+            Tier {
+                upto_amount: 100,
+                bps: 10,
+            },
+        ],
+    );
     client.set_tier(&admin, &200, &20);
 
     assert_eq!(client.tiers().len(), 2);
@@ -59,21 +70,32 @@ fn set_tier_after_set_tiers_continues_from_the_largest_bound() {
 #[test]
 fn reconfigure_to_a_single_tier_and_back() {
     let (env, admin, client) = common::setup();
-    client
-        .set_tiers(
-            &admin,
-            &vec![
-                &env,
-                Tier { upto_amount: 100, bps: 10 },
-                Tier { upto_amount: 200, bps: 20 },
-            ],
-        )
-        ;
+    client.set_tiers(
+        &admin,
+        &vec![
+            &env,
+            Tier {
+                upto_amount: 100,
+                bps: 10,
+            },
+            Tier {
+                upto_amount: 200,
+                bps: 20,
+            },
+        ],
+    );
     assert_eq!(client.fee_bps_for(&150), 20);
 
-    client
-        .set_tiers(&admin, &vec![&env, Tier { upto_amount: 1_000, bps: 99 }])
-        ;
+    client.set_tiers(
+        &admin,
+        &vec![
+            &env,
+            Tier {
+                upto_amount: 1_000,
+                bps: 99,
+            },
+        ],
+    );
     assert_eq!(client.fee_bps_for(&150), 99);
     assert_eq!(client.fee_bps_for(&5_000), 99);
 }

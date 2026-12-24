@@ -31,7 +31,7 @@ pub fn is_allowed_asset_code(asset_code: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_allowed_asset_code;
+    use super::{is_allowed_asset_code, ALLOWED_ASSET_CODES};
 
     #[test]
     fn allows_canonical_xlm_and_usdc() {
