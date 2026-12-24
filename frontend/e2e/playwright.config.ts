@@ -18,6 +18,7 @@ export default defineConfig({
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:38082',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    ignoreHTTPSErrors: true,
   },
   testMatch: '*.spec.ts',
   testIgnore: process.env.PLAYWRIGHT_USE_WEBSERVER === 'false'
