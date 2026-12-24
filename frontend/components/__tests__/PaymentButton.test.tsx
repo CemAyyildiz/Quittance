@@ -127,7 +127,7 @@ beforeEach(() => {
   mockGetAccountBalance.mockResolvedValue([{ assetCode: 'XLM', balance: '1' }]);
   mockIsValidPublicKey.mockReturnValue(true);
   mockSendPayment.mockResolvedValue(TX_HASH);
-  mockVerify.mockResolvedValue({ verified: true });
+  mockVerify.mockResolvedValue({ success: true, data: { status: 'PAID' } });
 });
 
 afterEach(() => {
@@ -233,8 +233,8 @@ describe('PaymentButton', () => {
 
   it('retries invoice verification while Horizon ingests the submitted transaction', async () => {
     mockVerify
-      .mockRejectedValueOnce({ response: { data: { code: 'TX_PENDING_INGESTION' } } })
-      .mockResolvedValueOnce({ data: { verified: true } });
+      .mockResolvedValueOnce({ success: false, code: 'TX_PENDING_INGESTION', error: 'Pending' })
+      .mockResolvedValueOnce({ success: true, data: { status: 'PAID' } });
     const { onSuccess } = renderButton({ invoiceId: 'inv-482' });
 
     fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));

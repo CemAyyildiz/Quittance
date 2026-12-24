@@ -312,6 +312,7 @@ export default function PaymentPage() {
     dispatch({ type: 'MANUAL_VERIFY_STARTED', txHash: candidate });
     try {
       const result = await invoiceApi.verify(id, candidate);
+      if (result.success === false) throw new Error(result.error);
       verifiedRef.current = true;
       dispatch({
         type: 'VERIFY_SUCCEEDED',
@@ -334,6 +335,7 @@ export default function PaymentPage() {
     dispatch({ type: 'RETRY_VERIFY' });
     try {
       const result = await invoiceApi.verify(id, hash);
+      if (result.success === false) throw new Error(result.error);
       dispatch({
         type: 'VERIFY_SUCCEEDED',
         partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,

@@ -209,12 +209,15 @@ export default function PaymentButton({
     dispatch({ type: 'VERIFY_STARTED', txHash });
     toast.loading(t('ui.verifying.payment.00a55a'), { id: PAY_TOAST_ID });
     try {
-      let result;
+      let result: Awaited<ReturnType<typeof invoiceApi.verify>>;
       let delayMs = 500;
       while (true) {
         try {
           result = await invoiceApi.verify(invoiceId!, txHash, { payerName, payerEmail, submittedAt: sentAt });
-          break;
+          if (result.success) break;
+          if (result.code !== 'TX_PENDING_INGESTION' || Date.now() - sentAt >= 30_000) {
+            throw Object.assign(new Error(result.error), { response: { data: result } });
+          }
         } catch (error) {
           const code = (error as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
           if (code !== 'TX_PENDING_INGESTION' || Date.now() - sentAt >= 30_000) throw error;
@@ -222,7 +225,7 @@ export default function PaymentButton({
           delayMs = Math.min(delayMs * 2, 3_000);
         }
       }
-      const verified = result?.data;
+      const verified = result.data;
       dispatch({
         type: 'VERIFY_SUCCEEDED',
         partiallyPaid: verified?.status === 'PENDING' && Number(verified?.receivedAmount ?? 0) > 0,
