@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useRef, useState } from 'react';
 import { downloadInvoiceBackup } from '@/lib/invoice-backup';
 
@@ -25,11 +27,11 @@ export default function InvoiceBackupExport({ sellerPublicKey }: { sellerPublicK
   }
 
   return (
-    <section aria-label="Invoice JSON backup" className="card mb-4 space-y-3">
-      <p className="text-sm text-gray-600">Back up all invoices for your connected wallet, including invoices outside the current page or filter.</p>
+    <section aria-label={t('ui.invoice.json.backup.3f9983')} className="card mb-4 space-y-3">
+      <p className="text-sm text-gray-600">{t('ui.back.up.all.invoices.for.your.connected.wallet.i.120453')}</p>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={includeEmail} onChange={(event) => setIncludeEmail(event.target.checked)} disabled={exporting} />
-        Include customer email addresses in this backup
+        {t('ui.include.customer.email.addresses.in.this.backup.be48df')}
       </label>
       <button type="button" onClick={exportBackup} disabled={exporting} aria-busy={exporting} className="btn btn-outline">
         {exporting ? 'Exporting JSON…' : 'Download JSON backup'}

@@ -11,17 +11,17 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { getConfig } from '../config/env';
+import logger, { errorFields } from '../utils/log';
 
 let fallbackSecret: string | null = null;
 
 function secret(): string {
-  const configured = process.env.EMAIL_LINK_SECRET;
+  const configured = getConfig().emailLinkSecret;
   if (configured) return configured;
   if (!fallbackSecret) {
     fallbackSecret = randomBytes(32).toString('hex');
-    console.warn(
-      'EMAIL_LINK_SECRET is not set: unsubscribe links will stop working after a restart',
-    );
+    logger.warn('EMAIL_LINK_SECRET is not set: unsubscribe links will stop working after a restart');
   }
   return fallbackSecret;
 }

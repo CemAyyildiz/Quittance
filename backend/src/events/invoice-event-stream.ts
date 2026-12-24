@@ -4,7 +4,8 @@
  * Server-sent event endpoints for invoice changes (issue #1259).
  *
  *   GET /api/invoices/:id/events  public; one invoice, public DTO fields only
- *   GET /api/events               seller; every invoice of that seller
+ *   GET /api/events               seller session (Bearer or ?access_token=);
+ *                                 every invoice of that seller
  *
  * Wire format (text/event-stream):
  *
@@ -31,6 +32,7 @@ import invoiceEventsDefault, {
   type InvoiceEventBus,
   type InvoiceLike,
 } from './invoice-event-bus';
+import logger, { errorFields } from '../utils/log';
 
 function envInt(name: string, fallback: number): number {
   const raw = Number(process.env[name]);
@@ -118,7 +120,7 @@ class SseConnection {
       try {
         handler();
       } catch (error) {
-        console.error('SSE close handler failed:', error);
+        logger.error('SSE close handler failed', errorFields(error));
       }
     }
   }
@@ -323,7 +325,7 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
     try {
       invoice = await deps.getInvoice(id);
     } catch (error: any) {
-      console.error('Invoice event stream lookup failed:', error);
+      logger.error('Invoice event stream lookup failed', errorFields(error));
       return res.status(500).json({ success: false, error: 'Failed to open event stream' });
     }
     if (!invoice) {
@@ -351,7 +353,7 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
         void deps
           .getInvoice(id)
           .then((latest) => (latest ? deps.expireIfDue(latest) : latest))
-          .catch((error) => console.error('Stream expiry check failed:', error));
+          .catch((error) => logger.error('Stream expiry check failed', errorFields(error)));
       }, Math.max(delay, 0));
       expiryTimer.unref?.();
     };
@@ -393,7 +395,7 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
       // Nothing was replayed or changed: still arm the timer from what we know.
       if (!expiryTimer) scheduleExpiry((await deps.getInvoice(id)) ?? invoice);
     } catch (error) {
-      console.error('Invoice event stream failed:', error);
+      logger.error('Invoice event stream failed', errorFields(error));
       connection.close();
     }
   });
@@ -403,8 +405,8 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
     if (!seller) {
       return res.status(401).json({
         success: false,
-        code: 'SELLER_REQUIRED',
-        error: 'A seller is required for this stream',
+        code: 'SESSION_REQUIRED',
+        error: 'A seller session is required for this stream',
       });
     }
 
@@ -443,7 +445,7 @@ export function createInvoiceEventRouter<I extends InvoiceLike>(
         },
       );
     } catch (error) {
-      console.error('Seller event stream failed:', error);
+      logger.error('Seller event stream failed', errorFields(error));
       connection.close();
     }
   });

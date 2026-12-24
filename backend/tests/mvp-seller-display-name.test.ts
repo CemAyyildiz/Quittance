@@ -1,3 +1,4 @@
+import { sellerAuthorization } from './seller-session-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import app from '../src/server-mvp';
@@ -18,7 +19,7 @@ async function create(
   sellerName?: string,
   contacts: { sellerEmail?: string; customerEmail?: string } = {},
 ) {
-  return request(app).post('/api/invoices').send({
+  return request(app).post('/api/invoices').set('Authorization', sellerAuthorization(SELLER)).send({
     amount: 1.5, sellerPublicKey: SELLER, sellerName, ...contacts,
   });
 }
@@ -65,13 +66,13 @@ describe('invoice seller labels', () => {
 
     const sellerRead = await request(app)
       .get(`/api/invoices/${id}`)
-      .query({ sellerPublicKey: SELLER });
+      .set('Authorization', sellerAuthorization(SELLER));
     expect(sellerRead.body.data.sellerEmail).toBe('seller@example.com');
     expect(sellerRead.body.data.customerEmail).toBe('client@example.com');
 
     const sellerList = await request(app)
       .get('/api/invoices')
-      .query({ sellerPublicKey: SELLER });
+      .set('Authorization', sellerAuthorization(SELLER));
     expect(sellerList.body.data[0].sellerEmail).toBe('seller@example.com');
     expect(sellerList.body.data[0].customerEmail).toBe('client@example.com');
 

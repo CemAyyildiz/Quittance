@@ -214,14 +214,14 @@ describe('PaymentReceipt', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download Proof' }));
     expect(openInvoicePDF).toHaveBeenCalledWith(
       expect.objectContaining({ customerEmail: 'client@example.com' }),
-      { includeCustomerEmail: false },
+      expect.objectContaining({ includeCustomerEmail: false }),
     );
 
     fireEvent.click(optIn);
     fireEvent.click(screen.getByRole('button', { name: 'Download Proof' }));
     expect(openInvoicePDF).toHaveBeenLastCalledWith(
       expect.objectContaining({ customerEmail: 'client@example.com' }),
-      { includeCustomerEmail: true },
+      expect.objectContaining({ includeCustomerEmail: true }),
     );
   });
 

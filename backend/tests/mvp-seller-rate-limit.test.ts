@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-seller-rate-limit.test.ts
  *
@@ -39,10 +40,13 @@ async function call(
   method: 'GET' | 'POST',
   path: string,
   body?: unknown,
+  session: string | null = SELLER_A,
 ): Promise<{ status: number; body: any; headers: Headers }> {
+  const key = (body as { sellerPublicKey?: string } | undefined)?.sellerPublicKey;
+  const account = key && [SELLER_A, SELLER_B].includes(key) ? key : session ?? undefined;
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(account, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return {

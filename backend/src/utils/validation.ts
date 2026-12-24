@@ -96,6 +96,8 @@ export const memoByteLengthSchema = z
 
 export const MAX_STELLAR_DECIMALS = 7;
 export const MAX_LINE_ITEMS = 20;
+export const MAX_PAYEES = 8;
+export const BPS_TOTAL = 10_000;
 
 export const lineItemSchema = z.object({
   label: z.string().trim().min(1).max(255),
@@ -118,6 +120,51 @@ export const lineItemSchema = z.object({
 });
 
 export type InvoiceLineItem = z.infer<typeof lineItemSchema>;
+
+/** One payee in a basis-points split. */
+export interface Payee {
+  address: string;
+  bps: number;
+}
+
+/** Validate a payees array for escrow invoices. */
+function validatePayeesInner(payees: Payee[]): string | undefined {
+  if (!Array.isArray(payees)) {
+    return 'payees must be an array';
+  }
+  if (payees.length === 0) {
+    return 'payees array must not be empty';
+  }
+  if (payees.length > MAX_PAYEES) {
+    return `maximum ${MAX_PAYEES} payees allowed`;
+  }
+
+  // Check for duplicate addresses
+  const seen = new Set<string>();
+  for (const payee of payees) {
+    if (!payee.address) {
+      return 'payee address is required';
+    }
+    if (payee.bps === undefined || payee.bps === null) {
+      return 'payee bps is required';
+    }
+    if (payee.bps <= 0) {
+      return 'payee bps must be positive';
+    }
+    if (seen.has(payee.address)) {
+      return 'duplicate payee address';
+    }
+    seen.add(payee.address);
+  }
+
+  // Check that bps sums to exactly 10000
+  const totalBps = payees.reduce((sum, p) => sum + p.bps, 0);
+  if (totalBps !== BPS_TOTAL) {
+    return `bps must sum to ${BPS_TOTAL}, got ${totalBps}`;
+  }
+
+  return undefined;
+}
 
 export function roundStellarAmount(value: number): number {
   return Math.round((value + Number.EPSILON) * 10_000_000) / 10_000_000;
@@ -150,6 +197,7 @@ const createInvoiceObjectSchema = z.object({
     .pipe(z.string().max(12, 'Asset code must be at most 12 characters'))
     .default(NATIVE_ASSET_CODE),
   assetIssuer: stellarPublicKeySchema.optional(),
+  sponsorshipEnabled: z.boolean().optional(),
   description: z.string().max(500).optional(),
   customerName: z.string().trim().max(80).optional().transform((name) => name || undefined),
   customerEmail: z.string().email().optional(),
@@ -159,6 +207,12 @@ const createInvoiceObjectSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }).optional(),
   sellerPublicKey: sellerAddressSchema,
   memo: memoByteLengthSchema.optional(),
+  payees: z.array(
+    z.object({
+      address: stellarPublicKeySchema,
+      bps: z.number().int().positive(),
+    })
+  ).max(MAX_PAYEES, `maximum ${MAX_PAYEES} payees`).optional(),
 }).superRefine((invoice, ctx) => {
   if (invoice.expiresAt !== undefined && !isFutureExpiry(invoice.expiresAt)) {
     ctx.addIssue({
@@ -191,6 +245,18 @@ const createInvoiceObjectSchema = z.object({
         code: 'custom',
         path: ['lineItems'],
         message: `Line items total (${lineTotal}) must equal invoice amount (${invoiceAmount})`,
+      });
+    }
+  }
+
+  // Validate payees if present
+  if (invoice.payees && invoice.payees.length > 0) {
+    const error = validatePayeesInner(invoice.payees);
+    if (error) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['payees'],
+        message: error,
       });
     }
   }

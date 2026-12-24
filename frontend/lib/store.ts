@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { clearSellerSession, readSellerSession } from './seller-session';
 
 interface WalletState {
   publicKey: string | null;
@@ -16,11 +17,16 @@ export const useWalletStore = create<WalletState>()(
       publicKey: null,
       balance: '0',
       connected: false,
-      setWallet: (publicKey, balance) =>
-        set({ publicKey, balance, connected: true }),
+      setWallet: (publicKey, balance) => {
+        // A seller session belongs to one wallet: switching accounts ends it.
+        if (readSellerSession() && !readSellerSession(publicKey)) clearSellerSession();
+        set({ publicKey, balance, connected: true });
+      },
       updateBalance: (balance) => set({ balance }),
-      disconnect: () =>
-        set({ publicKey: null, balance: '0', connected: false }),
+      disconnect: () => {
+        clearSellerSession();
+        set({ publicKey: null, balance: '0', connected: false });
+      },
     }),
     {
       name: 'wallet-storage', // localStorage key
