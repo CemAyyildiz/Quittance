@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryStorage, type Invoice } from '../memory-storage';
 import { PostgresStorage } from '../postgres-storage';
 import type { InvoiceStore } from '../storage-factory';
+import { getConfig } from '../../config/env';
 
 type Store = InvoiceStore & { importInvoices(rows: Invoice[]): void | Promise<void> };
 type Fixture = { store: Store; close?: () => Promise<void> };
 type Factory = () => Fixture | Promise<Fixture>;
-const DB_URL = process.env.INVOICE_TEST_DATABASE_URL;
+const { invoiceTestDatabaseUrl: DB_URL, requireInvoiceTestDatabase } = getConfig();
 const seller = 'GSELLER';
 const payer = 'GPAYER';
 const input = { sellerPublicKey: seller, amount: 1.2345678, assetCode: 'XLM', memo: 'contract' };
@@ -119,6 +120,28 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       expect(await store.markExpiredInvoices()).toBe(0);
     });
 
+    it('finds the invoices an account paid, including partial payments', async () => {
+      const { store } = fixture;
+      const other = 'GOTHERPAYER';
+      const full = await store.createInvoice({ ...input, memo: 'full' });
+      await store.markAsPaid(full.id, 'pay-full', payer, { ledger: 10, paidAt });
+      const shared = await store.createInvoice({ ...input, amount: 2, memo: 'shared' });
+      const later = new Date(paidAt.getTime() + 60_000);
+      await store.recordPayment(shared.id, { txHash: 'part-a', amount: '1', payerPublicKey: other, ledger: 11, paidAt }, '1', false);
+      await store.recordPayment(shared.id, { txHash: 'part-b', amount: '1', payerPublicKey: payer, ledger: 12, paidAt: later }, '2', true);
+      await store.createInvoice({ ...input, memo: 'unpaid' });
+
+      const mine = await store.getInvoicesByPayer(payer, { limit: 10, offset: 0 });
+      expect(mine.total).toBe(2);
+      expect(mine.invoices.map((invoice) => invoice.memo).sort()).toEqual(['full', 'shared']);
+      const theirs = await store.getInvoicesByPayer(other, { limit: 10, offset: 0 });
+      expect(theirs.invoices.map((invoice) => invoice.memo)).toEqual(['shared']);
+      const page = await store.getInvoicesByPayer(payer, { limit: 1, offset: 1 });
+      expect(page).toMatchObject({ total: 2 });
+      expect(page.invoices).toHaveLength(1);
+      expect(await store.getInvoicesByPayer('GNOBODY', { limit: 10, offset: 0 })).toEqual({ invoices: [], total: 0 });
+    });
+
     it('preserves a unique memo when creates compete', async () => {
       const { store } = fixture;
       const create = () => Promise.resolve().then(() => store.createInvoice(input));
@@ -151,6 +174,6 @@ if (DB_URL) {
       throw error;
     }
   }, true);
-} else if (process.env.REQUIRE_INVOICE_TEST_DATABASE === '1') {
+} else if (requireInvoiceTestDatabase) {
   throw new Error('INVOICE_TEST_DATABASE_URL is required for Postgres contract tests.');
 }

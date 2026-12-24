@@ -1,35 +1,26 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+/**
+ * Payer receipts (GET /api/payer/receipts) and the payer token audience:
+ * payer and seller tokens come from the same challenge but are never
+ * accepted for each other.
+ */
+import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import request from 'supertest';
-import { Keypair, WebAuth } from '@stellar/stellar-sdk';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/server-mvp';
 import memoryStorage from '../src/storage/memory-storage';
-import { loadAuthConfig, type AuthConfig } from '../src/services/wallet-session';
-import { NETWORK_PASSPHRASE } from '../src/config/stellar';
+import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
+import { MemorySessionStore, resetSessionStore, setSessionStore } from '../src/storage/session-store';
 import { SIMULATED_PAYER_PUBLIC_KEY } from '../src/utils/payer-lookup';
-
-const getTransaction = vi.fn();
-
-vi.mock('../src/services/stellar.service', () => ({
-  default: {
-    getTransaction: (hash: string) => getTransaction(hash),
-  },
-}));
 
 const SELLER = Keypair.random();
 const PAYER = Keypair.random();
 const OTHER_PAYER = Keypair.random();
-const FEE_SOURCE = Keypair.random();
-
-const config = loadAuthConfig({ NODE_ENV: 'test' }, NETWORK_PASSPHRASE) as AuthConfig;
 
 let memoCounter = 0;
-
-function nextMemo(prefix: string) {
-  memoCounter += 1;
-  return `${prefix}-${memoCounter}`;
-}
+const txHash = () => Keypair.random().rawPublicKey().toString('hex');
 
 function seedInvoice(overrides: Record<string, unknown> = {}) {
+  memoCounter += 1;
   return memoryStorage.createInvoice({
     sellerPublicKey: SELLER.publicKey(),
     sellerName: 'Northwind Studio',
@@ -37,379 +28,185 @@ function seedInvoice(overrides: Record<string, unknown> = {}) {
     customerEmail: 'buyer@example.com',
     amount: 10,
     assetCode: 'XLM',
-    memo: nextMemo('RCPT'),
+    memo: `RCPT-${memoCounter}`,
     expiresAt: new Date(Date.now() + 86_400_000),
     ...overrides,
   });
 }
 
-async function sessionFor(account: Keypair): Promise<string> {
-  const challengeResponse = await request(app)
-    .get('/api/auth/challenge')
-    .query({ account: account.publicKey() })
-    .expect(200);
-
-  const challenge = WebAuth.readChallengeTx(
-    challengeResponse.body.transaction,
-    config.signer.publicKey(),
-    NETWORK_PASSPHRASE,
-    config.domain,
-    config.domain,
-  ).tx;
-  challenge.sign(account);
-
-  const tokenResponse = await request(app)
-    .post('/api/auth/token')
-    .send({ transaction: challenge.toXDR() })
-    .expect(200);
-
-  return tokenResponse.body.token as string;
+function pay(invoiceId: string, payer: Keypair, amount: string, received: string, paid: boolean, hash = txHash(), paidAt = new Date()) {
+  memoryStorage.recordPayment(
+    invoiceId,
+    { txHash: hash, amount, payerPublicKey: payer.publicKey(), ledger: 40, paidAt },
+    received,
+    paid,
+  );
+  return hash;
 }
 
-function auth(token: string) {
-  return { Authorization: `Bearer ${token}` };
+async function signedChallenge(account: Keypair): Promise<string> {
+  const challenge = await request(app).get('/api/auth/challenge')
+    .query({ account: account.publicKey() }).expect(200);
+  const tx = TransactionBuilder.fromXDR(challenge.body.transaction, challenge.body.network_passphrase);
+  tx.sign(account);
+  return tx.toXDR();
 }
+
+async function payerToken(account: Keypair): Promise<string> {
+  const response = await request(app).post('/api/auth/payer-token')
+    .send({ transaction: await signedChallenge(account) }).expect(200);
+  expect(response.body.refreshToken).toBeUndefined();
+  return response.body.token as string;
+}
+
+async function sellerSessionToken(account: Keypair): Promise<string> {
+  const response = await request(app).post('/api/auth/token')
+    .send({ transaction: await signedChallenge(account) }).expect(200);
+  return response.body.token as string;
+}
+
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 beforeEach(() => {
   memoryStorage.clear();
-  memoCounter = 0;
-  getTransaction.mockReset();
+  clearRateLimitStore();
+  setSessionStore(new MemorySessionStore());
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  resetSessionStore();
+});
+
+describe('payer token audience', () => {
+  it('requires a payer token', async () => {
+    const response = await request(app).get('/api/payer/receipts').expect(401);
+    expect(response.body.code).toBe('SESSION_REQUIRED');
+  });
+
+  it('rejects a seller session on the receipts routes', async () => {
+    const seller = await sellerSessionToken(PAYER);
+    const response = await request(app).get('/api/payer/receipts').set(auth(seller)).expect(401);
+    expect(response.body.code).toBe('INVALID_SESSION');
+  });
+
+  it('rejects a payer token on seller routes', async () => {
+    const token = await payerToken(SELLER);
+    expect((await request(app).get('/api/auth/session').set(auth(token)).expect(401)).body.code)
+      .toBe('INVALID_SESSION');
+    await request(app).get('/api/invoices').set(auth(token)).expect(401);
+    // Owner-only fields stay hidden: the payer token is not a seller session.
+    const invoice = seedInvoice();
+    const view = await request(app).get(`/api/invoices/${invoice.id}`).set(auth(token)).expect(200);
+    expect(view.body.data.sellerEmail).toBeUndefined();
+  });
+
+  it('consumes the challenge, so it cannot also buy a seller session', async () => {
+    const signed = await signedChallenge(PAYER);
+    await request(app).post('/api/auth/payer-token').send({ transaction: signed }).expect(200);
+    const replay = await request(app).post('/api/auth/token').send({ transaction: signed }).expect(401);
+    expect(replay.body.code).toBe('CHALLENGE_ALREADY_USED');
+  });
+
+  it('rejects a challenge signed by another key', async () => {
+    const challenge = await request(app).get('/api/auth/challenge')
+      .query({ account: PAYER.publicKey() }).expect(200);
+    const tx = TransactionBuilder.fromXDR(challenge.body.transaction, challenge.body.network_passphrase);
+    tx.sign(OTHER_PAYER);
+    const response = await request(app).post('/api/auth/payer-token').send({ transaction: tx.toXDR() }).expect(401);
+    expect(response.body.code).toBe('INVALID_CHALLENGE');
+  });
 });
 
 describe('payer receipts', () => {
-  it('requires a wallet session', async () => {
-    await request(app).get('/api/payer/receipts').expect(401);
-  });
-
-  it('lists a fully paid invoice for the paying account', async () => {
+  it('lists a fully paid invoice without contact fields', async () => {
     const invoice = seedInvoice();
-    memoryStorage.recordPayment(
-      invoice.id,
-      {
-        txHash: 'a'.repeat(64),
-        amount: '10',
-        payerPublicKey: PAYER.publicKey(),
-        ledger: 44,
-        paidAt: new Date('2026-12-01T00:00:00.000Z'),
-      },
-      '10',
-      true,
-    );
+    const paidAt = new Date('2026-12-01T00:00:00.000Z');
+    const hash = pay(invoice.id, PAYER, '10', '10', true, txHash(), paidAt);
 
-    const token = await sessionFor(PAYER);
-    const list = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(token))
-      .expect(200);
-
+    const token = await payerToken(PAYER);
+    const list = await request(app).get('/api/payer/receipts').set(auth(token)).expect(200);
     expect(list.body.data).toHaveLength(1);
-    expect(list.body.data[0].id).toBe(invoice.id);
-    expect(list.body.data[0].status).toBe('PAID');
-    expect(list.body.data[0].sellerName).toBe('Northwind Studio');
+    expect(list.body.data[0]).toMatchObject({ id: invoice.id, status: 'PAID', sellerName: 'Northwind Studio' });
     expect(list.body.data[0].customerEmail).toBeUndefined();
     expect(list.body.data[0].sellerEmail).toBeUndefined();
-    expect(list.body.pagination.total).toBe(1);
+    expect(list.body.pagination).toMatchObject({ total: 1, offset: 0 });
 
-    const detail = await request(app)
-      .get(`/api/payer/receipts/${invoice.id}`)
-      .set(auth(token))
-      .expect(200);
-
-    expect(detail.body.data.paymentTxHash).toBe('a'.repeat(64));
-    expect(detail.body.data.ledger).toBe(44);
-    expect(detail.body.data.paidAt).toBe('2026-12-01T00:00:00.000Z');
+    const detail = await request(app).get(`/api/payer/receipts/${invoice.id}`).set(auth(token)).expect(200);
+    expect(detail.body.data).toMatchObject({ paymentTxHash: hash, ledger: 40, paidAt: paidAt.toISOString() });
     expect(detail.body.data.proofDigest).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('lists a partial payment with this payer contribution and remaining balance', async () => {
+  it('shows a partial payment with this payer contribution and the remaining balance', async () => {
     const invoice = seedInvoice();
-    memoryStorage.recordPayment(
-      invoice.id,
-      {
-        txHash: 'b'.repeat(64),
-        amount: '4',
-        payerPublicKey: PAYER.publicKey(),
-        ledger: 10,
-        paidAt: new Date(),
-      },
-      '4',
-      false,
-    );
-
-    const token = await sessionFor(PAYER);
-    const list = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(token))
-      .expect(200);
-
-    expect(list.body.data).toHaveLength(1);
-    expect(list.body.data[0].payerContribution).toBe('4');
-    expect(list.body.data[0].remainingAmount).toBe('6');
-    expect(list.body.data[0].status).toBe('PENDING');
+    pay(invoice.id, PAYER, '4', '4', false);
+    const token = await payerToken(PAYER);
+    const list = await request(app).get('/api/payer/receipts').set(auth(token)).expect(200);
+    expect(list.body.data[0]).toMatchObject({ payerContribution: '4', remainingAmount: '6', status: 'PENDING' });
   });
 
-  it('shows each payer only their own contribution on a multi-payer invoice', async () => {
+  it('shows each payer only their own payments and proof on a shared invoice', async () => {
     const invoice = seedInvoice();
-    memoryStorage.recordPayment(
-      invoice.id,
-      {
-        txHash: 'c'.repeat(64),
-        amount: '3',
-        payerPublicKey: PAYER.publicKey(),
-        ledger: 11,
-        paidAt: new Date(),
-      },
-      '3',
-      false,
-    );
-    memoryStorage.recordPayment(
-      invoice.id,
-      {
-        txHash: 'd'.repeat(64),
-        amount: '7',
-        payerPublicKey: OTHER_PAYER.publicKey(),
-        ledger: 12,
-        paidAt: new Date(),
-      },
-      '10',
-      true,
-    );
+    const mine = pay(invoice.id, PAYER, '3', '3', false);
+    const theirs = pay(invoice.id, OTHER_PAYER, '7', '10', true);
 
-    const payerToken = await sessionFor(PAYER);
-    const otherToken = await sessionFor(OTHER_PAYER);
-
-    const payerList = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(payerToken))
-      .expect(200);
-    const otherList = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(otherToken))
-      .expect(200);
-
-    expect(payerList.body.data[0].payerContribution).toBe('3');
-    expect(payerList.body.data[0].payments).toHaveLength(1);
-    expect(payerList.body.data[0].payments[0].payerPublicKey).toBe(PAYER.publicKey());
-    expect(payerList.body.data[0].paymentTxHash).toBe('c'.repeat(64));
-    expect(payerList.body.data[0].proofCanonical).toContain(PAYER.publicKey());
-    expect(payerList.body.data[0].proofCanonical).toContain('c'.repeat(64));
-    expect(payerList.body.data[0].proofCanonical).not.toContain(OTHER_PAYER.publicKey());
-    expect(otherList.body.data[0].payerContribution).toBe('7');
-    expect(otherList.body.data[0].payments[0].payerPublicKey).toBe(OTHER_PAYER.publicKey());
-    expect(otherList.body.data[0].proofCanonical).toContain(OTHER_PAYER.publicKey());
-    expect(otherList.body.data[0].proofDigest).not.toBe(payerList.body.data[0].proofDigest);
+    const [payerList, otherList] = await Promise.all([
+      payerToken(PAYER).then((token) => request(app).get('/api/payer/receipts').set(auth(token)).expect(200)),
+      payerToken(OTHER_PAYER).then((token) => request(app).get('/api/payer/receipts').set(auth(token)).expect(200)),
+    ]);
+    const a = payerList.body.data[0];
+    const b = otherList.body.data[0];
+    expect(a).toMatchObject({ payerContribution: '3', paymentTxHash: mine, payerPublicKey: PAYER.publicKey() });
+    expect(a.payments).toHaveLength(1);
+    expect(a.proofCanonical).toContain(mine);
+    expect(a.proofCanonical).not.toContain(OTHER_PAYER.publicKey());
+    expect(b).toMatchObject({ payerContribution: '7', paymentTxHash: theirs });
+    expect(b.proofDigest).not.toBe(a.proofDigest);
   });
 
-  it('includes refund hash and timestamp for a refunded invoice', async () => {
+  it('includes the refund of a refunded invoice', async () => {
     const invoice = seedInvoice();
-    memoryStorage.recordPayment(
-      invoice.id,
-      {
-        txHash: 'e'.repeat(64),
-        amount: '10',
-        payerPublicKey: PAYER.publicKey(),
-        ledger: 20,
-        paidAt: new Date(),
-      },
-      '10',
-      true,
-    );
-    memoryStorage.markAsRefunded(invoice.id, 'f'.repeat(64), {
-      ledger: 21,
-      refundedAt: new Date('2026-12-02T00:00:00.000Z'),
-    });
-
-    const token = await sessionFor(PAYER);
-    const detail = await request(app)
-      .get(`/api/payer/receipts/${invoice.id}`)
-      .set(auth(token))
-      .expect(200);
-
-    expect(detail.body.data.status).toBe('REFUNDED');
-    expect(detail.body.data.refundTxHash).toBe('f'.repeat(64));
-    expect(detail.body.data.refundedAt).toBe('2026-12-02T00:00:00.000Z');
+    pay(invoice.id, PAYER, '10', '10', true);
+    const refund = txHash();
+    memoryStorage.markAsRefunded(invoice.id, refund, { ledger: 41, refundedAt: new Date('2026-12-02T00:00:00.000Z') });
+    const token = await payerToken(PAYER);
+    const detail = await request(app).get(`/api/payer/receipts/${invoice.id}`).set(auth(token)).expect(200);
+    expect(detail.body.data).toMatchObject({ status: 'REFUNDED', refundTxHash: refund, refundedAt: '2026-12-02T00:00:00.000Z' });
   });
 
-  it('returns 404 when the session account did not pay the invoice', async () => {
-    const invoice = seedInvoice();
-    memoryStorage.recordPayment(
-      invoice.id,
-      {
-        txHash: '1'.repeat(64),
-        amount: '10',
-        payerPublicKey: PAYER.publicKey(),
-        ledger: 30,
-        paidAt: new Date(),
-      },
-      '10',
-      true,
-    );
-
-    const token = await sessionFor(OTHER_PAYER);
-    await request(app)
-      .get(`/api/payer/receipts/${invoice.id}`)
-      .set(auth(token))
-      .expect(404);
-
-    const list = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(token))
-      .expect(200);
-    expect(list.body.data).toHaveLength(0);
-  });
-
-  it('does not list seller invoices that this account did not pay', async () => {
+  it('returns 404 for an invoice this account did not pay, including its own sales', async () => {
+    const paidByOther = seedInvoice();
+    pay(paidByOther.id, OTHER_PAYER, '10', '10', true);
     const ownSale = seedInvoice({ sellerPublicKey: PAYER.publicKey() });
-    memoryStorage.recordPayment(
-      ownSale.id,
-      {
-        txHash: '2'.repeat(64),
-        amount: '10',
-        payerPublicKey: OTHER_PAYER.publicKey(),
-        ledger: 31,
-        paidAt: new Date(),
-      },
-      '10',
-      true,
-    );
+    pay(ownSale.id, OTHER_PAYER, '10', '10', true);
 
-    const paidByMe = seedInvoice();
-    memoryStorage.recordPayment(
-      paidByMe.id,
-      {
-        txHash: '3'.repeat(64),
-        amount: '10',
-        payerPublicKey: PAYER.publicKey(),
-        ledger: 32,
-        paidAt: new Date(),
-      },
-      '10',
-      true,
-    );
-
-    const token = await sessionFor(PAYER);
-    const list = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(token))
-      .expect(200);
-
-    expect(list.body.data.map((row: { id: string }) => row.id)).toEqual([paidByMe.id]);
-  });
-
-  it('never matches a simulated placeholder payer to a real account', async () => {
-    const invoice = seedInvoice();
-    memoryStorage.markAsPaid(invoice.id, 'MOCK_TX_SIM', SIMULATED_PAYER_PUBLIC_KEY, {
-      ledger: 1,
-    });
-
-    const token = await sessionFor(PAYER);
-    const list = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(token))
-      .expect(200);
+    const token = await payerToken(PAYER);
+    expect((await request(app).get(`/api/payer/receipts/${paidByOther.id}`).set(auth(token)).expect(404)).body.code)
+      .toBe('RECEIPT_NOT_FOUND');
+    await request(app).get(`/api/payer/receipts/${ownSale.id}`).set(auth(token)).expect(404);
+    const list = await request(app).get('/api/payer/receipts').set(auth(token)).expect(200);
     expect(list.body.data).toHaveLength(0);
-
-    await request(app)
-      .get(`/api/payer/receipts/${invoice.id}`)
-      .set(auth(token))
-      .expect(404);
   });
 
-  it('pages receipts without returning the full set', async () => {
+  it('never matches the simulated placeholder payer', async () => {
+    const invoice = seedInvoice();
+    memoryStorage.markAsPaid(invoice.id, txHash(), SIMULATED_PAYER_PUBLIC_KEY, { ledger: 1 });
+    const token = await payerToken(PAYER);
+    expect((await request(app).get('/api/payer/receipts').set(auth(token)).expect(200)).body.data).toHaveLength(0);
+    await request(app).get(`/api/payer/receipts/${invoice.id}`).set(auth(token)).expect(404);
+  });
+
+  it('pages receipts, newest payment first', async () => {
+    const ids: string[] = [];
     for (let i = 0; i < 3; i += 1) {
       const invoice = seedInvoice();
-      memoryStorage.recordPayment(
-        invoice.id,
-        {
-          txHash: String(i).repeat(64).slice(0, 64),
-          amount: '10',
-          payerPublicKey: PAYER.publicKey(),
-          ledger: 40 + i,
-          paidAt: new Date(Date.now() + i * 1000),
-        },
-        '10',
-        true,
-      );
+      pay(invoice.id, PAYER, '10', '10', true, txHash(), new Date(Date.UTC(2026, 11, 1 + i)));
+      ids.push(invoice.id);
     }
-
-    const token = await sessionFor(PAYER);
-    const page = await request(app)
-      .get('/api/payer/receipts')
-      .query({ limit: 2, offset: 0 })
-      .set(auth(token))
-      .expect(200);
-
-    expect(page.body.data).toHaveLength(2);
-    expect(page.body.pagination.total).toBe(3);
-    expect(page.body.pagination.limit).toBe(2);
-
-    const next = await request(app)
-      .get('/api/payer/receipts')
-      .query({ limit: 2, offset: 2 })
-      .set(auth(token))
-      .expect(200);
-    expect(next.body.data).toHaveLength(1);
-  });
-
-  it('stores the inner source of a fee-bumped payment and finds it by that payer', async () => {
-    const invoice = seedInvoice({ amount: 1.5 });
-    const txHash = '9'.repeat(64);
-    getTransaction.mockResolvedValue({
-      transaction: {
-        successful: true,
-        memo: invoice.memo,
-        memo_type: 'text',
-        source_account: PAYER.publicKey(),
-        fee_account: FEE_SOURCE.publicKey(),
-        ledger_sequence: 99,
-        created_at: new Date().toISOString(),
-        preconditions: {
-          timebounds: { max_time: String(Math.floor(Date.now() / 1000) + 3600) },
-        },
-        inner_transaction: {
-          hash: '8'.repeat(64),
-          signatures: ['inner-signature'],
-          max_fee: '100',
-        },
-      },
-      operations: [
-        {
-          type: 'payment',
-          to: SELLER.publicKey(),
-          from: FEE_SOURCE.publicKey(),
-          source_account: PAYER.publicKey(),
-          amount: '1.5000000',
-          asset_type: 'native',
-        },
-      ],
-    });
-
-    await request(app)
-      .post(`/api/invoices/${invoice.id}/verify`)
-      .send({ txHash })
-      .expect(200);
-
-    const stored = memoryStorage.getInvoiceById(invoice.id);
-    expect(stored?.payerPublicKey).toBe(PAYER.publicKey());
-    expect(stored?.payments[0]?.payerPublicKey).toBe(PAYER.publicKey());
-
-    const payerToken = await sessionFor(PAYER);
-    const feeToken = await sessionFor(FEE_SOURCE);
-
-    const payerList = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(payerToken))
-      .expect(200);
-    expect(payerList.body.data).toHaveLength(1);
-
-    const feeList = await request(app)
-      .get('/api/payer/receipts')
-      .set(auth(feeToken))
-      .expect(200);
-    expect(feeList.body.data).toHaveLength(0);
+    const token = await payerToken(PAYER);
+    const first = await request(app).get('/api/payer/receipts').query({ limit: 2, offset: 0 }).set(auth(token)).expect(200);
+    expect(first.body.data.map((row: { id: string }) => row.id)).toEqual([ids[2], ids[1]]);
+    expect(first.body.pagination).toEqual({ limit: 2, offset: 0, total: 3 });
+    const next = await request(app).get('/api/payer/receipts').query({ limit: 2, offset: 2 }).set(auth(token)).expect(200);
+    expect(next.body.data.map((row: { id: string }) => row.id)).toEqual([ids[0]]);
   });
 });

@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n/format';
 import { formatDecimalAmount } from '@/lib/utils';
 
 interface AmountDisplayProps {
@@ -44,7 +45,7 @@ export default function AmountDisplay({
         <span className={`text-cyan-600 ${s.code}`}>{assetCode}</span>
       </span>
       {showCreditLabel && (
-        <span className="text-xs font-medium text-gray-600">Credit asset, not native XLM</span>
+        <span className="text-xs font-medium text-gray-600">{t('ui.credit.asset.not.native.xlm.c8b8ae')}</span>
       )}
     </span>
   );

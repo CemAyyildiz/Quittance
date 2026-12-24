@@ -1,67 +1,46 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { STELLAR_NETWORK } from '../config/stellar';
-import { requireWalletSession } from '../middleware/wallet-session';
-import type { AuthConfig } from '../services/wallet-session';
+import { requirePayerSession } from '../middleware/payer-session';
+import type { AuthConfig } from '../services/auth.service';
 import { getStorage } from '../storage/storage-factory';
 import { parsePaginationQuery } from '../utils/parse-pagination';
 import { receiptVisibleToPayer, toPayerReceiptDTO } from '../utils/payer-receipt-dto';
+import { registerMountedRoute } from './define-route';
+import { getPayerReceipt, listPayerReceipts } from './definitions/payer';
+
+const MOUNT = '/api/payer/receipts';
+
+type AsyncHandler = (req: Request, res: Response) => Promise<unknown>;
+const handle = (fn: AsyncHandler) => (req: Request, res: Response, next: NextFunction) => {
+  fn(req, res).catch(next);
+};
 
 export function createPayerReceiptsRouter(config: AuthConfig | undefined) {
   const router = Router();
-  const requireSession = requireWalletSession(config);
+  const requireSession = requirePayerSession(config);
+  const dtoOptions = { network: STELLAR_NETWORK };
 
-  router.get('/', requireSession, async (req: Request, res: Response) => {
-    try {
-      const account = req.walletAccount!;
-      const pagination = parsePaginationQuery(req.query);
-      const storage = await getStorage();
-      const result = await storage.getInvoicesByPayer(account, pagination);
+  registerMountedRoute(router, MOUNT, listPayerReceipts, requireSession, handle(async (req, res) => {
+    const account = req.payerAccount!;
+    const pagination = parsePaginationQuery(req.query);
+    const storage = await getStorage();
+    const result = await storage.getInvoicesByPayer(account, pagination);
+    res.json({
+      success: true,
+      data: result.invoices.map((invoice) => toPayerReceiptDTO(invoice, account, dtoOptions)),
+      pagination: { limit: pagination.limit, offset: pagination.offset, total: result.total },
+    });
+  }));
 
-      res.json({
-        success: true,
-        data: result.invoices.map((invoice) =>
-          toPayerReceiptDTO(invoice, account, { network: STELLAR_NETWORK }),
-        ),
-        pagination: {
-          limit: pagination.limit,
-          offset: pagination.offset,
-          total: result.total,
-        },
-      });
-    } catch (error: any) {
-      console.error('Payer receipts list error:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to list receipts',
-      });
+  registerMountedRoute(router, MOUNT, getPayerReceipt, requireSession, handle(async (req, res) => {
+    const account = req.payerAccount!;
+    const storage = await getStorage();
+    const invoice = await storage.getInvoiceById(String(req.params.id));
+    if (!invoice || !receiptVisibleToPayer(invoice, account)) {
+      return res.status(404).json({ success: false, code: 'RECEIPT_NOT_FOUND', error: 'Receipt not found' });
     }
-  });
-
-  router.get('/:id', requireSession, async (req: Request, res: Response) => {
-    try {
-      const account = req.walletAccount!;
-      const storage = await getStorage();
-      const invoice = await storage.getInvoiceById(req.params.id);
-
-      if (!invoice || !receiptVisibleToPayer(invoice, account)) {
-        return res.status(404).json({
-          success: false,
-          error: 'Receipt not found',
-        });
-      }
-
-      res.json({
-        success: true,
-        data: toPayerReceiptDTO(invoice, account, { network: STELLAR_NETWORK }),
-      });
-    } catch (error: any) {
-      console.error('Payer receipt detail error:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to load receipt',
-      });
-    }
-  });
+    return res.json({ success: true, data: toPayerReceiptDTO(invoice, account, dtoOptions) });
+  }));
 
   return router;
 }

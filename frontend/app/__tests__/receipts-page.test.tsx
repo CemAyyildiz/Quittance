@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { Keypair } from '@stellar/stellar-sdk';
 import ReceiptsPage from '../receipts/page';
 import { payerApi } from '@/lib/api';
 import { useWalletStore } from '@/lib/store';
-import { signInWallet } from '@/lib/auth';
+import { signInPayer } from '@/lib/payer-session';
 
-const WALLET = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+const WALLET = Keypair.random().publicKey();
 
 vi.mock('@/lib/api', () => ({
   payerApi: {
@@ -19,8 +20,8 @@ vi.mock('@/lib/store', () => ({
   useWalletStore: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({
-  signInWallet: vi.fn(),
+vi.mock('@/lib/payer-session', () => ({
+  signInPayer: vi.fn(),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -50,7 +51,7 @@ afterEach(() => {
 describe('ReceiptsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(signInWallet).mockResolvedValue('session-token');
+    vi.mocked(signInPayer).mockResolvedValue({ account: WALLET, token: 'payer-token', expiresAt: 4_102_444_800 });
   });
 
   it('shows the signed-out state when no wallet is connected', () => {
@@ -102,5 +103,17 @@ describe('ReceiptsPage', () => {
     expect(screen.getByText('Northwind Studio')).toBeInTheDocument();
     expect(screen.getByText(/download proof/i)).toBeInTheDocument();
     expect(screen.getByText('Paid')).toBeInTheDocument();
+    expect(signInPayer).toHaveBeenCalledWith(WALLET);
+  });
+
+  it('offers sign-in again when the wallet declines the challenge', async () => {
+    connectWallet(WALLET);
+    vi.mocked(signInPayer).mockRejectedValueOnce(new Error('declined'));
+    render(<ReceiptsPage />);
+
+    expect(await screen.findByTestId('receipts-sign-in')).toBeInTheDocument();
+    expect(payerApi.list).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with wallet' }));
+    await waitFor(() => expect(signInPayer).toHaveBeenCalledTimes(2));
   });
 });

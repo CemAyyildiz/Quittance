@@ -1,3 +1,4 @@
+import { sellerAuthorization } from './seller-session-fixture';
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 
@@ -26,7 +27,7 @@ const invoice = (id: string, overrides: Record<string, unknown> = {}) => ({
 
 const importRows = (rows: unknown) => request(app)
   .post('/api/invoices/import')
-  .query({ sellerPublicKey: SELLER })
+  .set('Authorization', sellerAuthorization(SELLER))
   .send(rows);
 
 beforeEach(() => storage.clear());
@@ -48,7 +49,7 @@ describe('POST /api/invoices/import', () => {
 
   it('rejects the entire backup when a row belongs to another seller', async () => {
     const response = await importRows([invoice('own'), invoice('foreign', { sellerPublicKey: OTHER })]);
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(403);
     expect(storage.size()).toBe(0);
   });
 
@@ -56,7 +57,7 @@ describe('POST /api/invoices/import', () => {
     expect((await importRows([invoice('valid'), { id: 'bad' }])).status).toBe(400);
     const malformed = await request(app)
       .post('/api/invoices/import')
-      .query({ sellerPublicKey: SELLER })
+      .set('Authorization', sellerAuthorization(SELLER))
       .set('Content-Type', 'application/json')
       .send('[{"broken":');
     expect(malformed.status).toBe(400);

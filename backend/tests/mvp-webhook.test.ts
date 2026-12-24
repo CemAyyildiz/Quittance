@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-webhook.test.ts
  *
@@ -17,6 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
 import { createHmac } from 'crypto';
+import { setConfigForTests } from '../src/config/env';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const PAYER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
@@ -37,8 +39,6 @@ const { default: invoiceService } = await import('../src/services/invoice-memory
 const { waitForWebhookDeliveries } = await import('../src/services/webhook.service');
 const { default: logger } = await import('../src/utils/log');
 
-const originalWebhookUrl = process.env.WEBHOOK_URL;
-const originalWebhookSecret = process.env.WEBHOOK_SECRET;
 
 interface ReceivedRequest {
   raw: string;
@@ -88,10 +88,10 @@ function matchingHorizonTx(memo: string) {
   };
 }
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, session: string | null = SELLER) {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(session ?? undefined, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -127,8 +127,10 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', () => resolve()));
   const receiverAddress = receiver.address() as AddressInfo;
 
-  process.env.WEBHOOK_URL = `http://127.0.0.1:${receiverAddress.port}/hook`;
-  process.env.WEBHOOK_SECRET = SECRET;
+  setConfigForTests({
+    WEBHOOK_URL: `http://127.0.0.1:${receiverAddress.port}/hook`,
+    WEBHOOK_SECRET: SECRET,
+  });
 
   await new Promise<void>((resolve) => {
     apiServer = app.listen(0, () => resolve());
@@ -146,12 +148,7 @@ afterEach(async () => {
   receiver.closeAllConnections?.();
   await new Promise<void>((resolve) => receiver.close(() => resolve()));
 
-  if (originalWebhookUrl === undefined) delete process.env.WEBHOOK_URL;
-  else process.env.WEBHOOK_URL = originalWebhookUrl;
-
-  if (originalWebhookSecret === undefined) delete process.env.WEBHOOK_SECRET;
-  else process.env.WEBHOOK_SECRET = originalWebhookSecret;
-
+  setConfigForTests({});
   vi.restoreAllMocks();
 });
 
@@ -273,8 +270,7 @@ describe('paid-invoice webhook', () => {
   });
 
   it('behaves exactly as before when the webhook env vars are unset', async () => {
-    delete process.env.WEBHOOK_URL;
-    delete process.env.WEBHOOK_SECRET;
+    setConfigForTests({});
 
     const invoice = seedInvoice();
     getTransaction.mockResolvedValue(matchingHorizonTx(invoice.memo));
@@ -288,20 +284,12 @@ describe('paid-invoice webhook', () => {
     expect(received).toHaveLength(0);
   });
 
-  it('disables delivery and logs why when the secret is missing', async () => {
-    delete process.env.WEBHOOK_SECRET;
-
-    const warning = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
-
-    const invoice = seedInvoice();
-    getTransaction.mockResolvedValue(matchingHorizonTx(invoice.memo));
-
-    const response = await verify(invoice.id);
-    await waitForWebhookDeliveries();
-
-    expect(response.status).toBe(200);
+  it('refuses a webhook URL without a strong secret at config load time', () => {
+    expect(() => setConfigForTests({ WEBHOOK_URL: 'http://127.0.0.1:1/hook' })).toThrow(/WEBHOOK_SECRET/);
+    expect(() =>
+      setConfigForTests({ WEBHOOK_URL: 'http://127.0.0.1:1/hook', WEBHOOK_SECRET: 'short' }),
+    ).toThrow(/WEBHOOK_SECRET/);
+    setConfigForTests({ WEBHOOK_URL: 'http://127.0.0.1:1/hook', WEBHOOK_SECRET: SECRET });
     expect(received).toHaveLength(0);
-    expect(warning).toHaveBeenCalledTimes(1);
-    expect(String(warning.mock.calls[0][0])).toContain('WEBHOOK_SECRET');
   });
 });

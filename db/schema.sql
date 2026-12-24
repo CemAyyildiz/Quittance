@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount DECIMAL(20, 7) NOT NULL,
   asset_code VARCHAR(12) DEFAULT 'XLM',
   asset_issuer VARCHAR(56),
+  sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   memo TEXT NOT NULL,
   description TEXT,
   customer_name VARCHAR(255),
@@ -38,10 +39,12 @@ CREATE TABLE IF NOT EXISTS invoices (
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
+  payees JSONB,
   metadata JSONB
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (
@@ -74,6 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
 CREATE INDEX IF NOT EXISTS idx_invoices_memo ON invoices(memo);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_pending_memo ON invoices(memo) WHERE status = 'PENDING';
 CREATE INDEX IF NOT EXISTS idx_invoices_created_at ON invoices(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_invoices_payer_public_key ON invoices(payer_public_key);
 CREATE INDEX IF NOT EXISTS idx_transactions_tx_hash ON transactions(tx_hash);
 CREATE INDEX IF NOT EXISTS idx_transactions_invoice_id ON transactions(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_users_stellar_public_key ON users(stellar_public_key);
@@ -87,8 +91,36 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
 CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Seller authentication sessions and one-time challenge nonces
+CREATE TABLE IF NOT EXISTS seller_auth_nonces (
+  nonce_id TEXT PRIMARY KEY,
+  client_key TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS seller_sessions (
+  token_id TEXT PRIMARY KEY,
+  family_id TEXT NOT NULL,
+  account VARCHAR(56) NOT NULL,
+  issued_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_seen TIMESTAMPTZ NOT NULL,
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  refresh_token_hash TEXT NOT NULL UNIQUE,
+  previous_refresh_token_hash TEXT UNIQUE,
+  refresh_expires_at TIMESTAMPTZ NOT NULL,
+  rotated_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_seller_sessions_account ON seller_sessions(account);
+CREATE INDEX IF NOT EXISTS idx_seller_sessions_family ON seller_sessions(family_id);
+CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_expires ON seller_auth_nonces(expires_at);
+CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_client ON seller_auth_nonces(client_key);
 
 -- Sample view for invoice statistics
 CREATE OR REPLACE VIEW invoice_stats AS

@@ -91,7 +91,7 @@ fn very_long_invoice_id() {
     let contract_id = env.register(crate::PayerAllowlistPerInvoice, ());
     let client = crate::PayerAllowlistPerInvoiceClient::new(&env, &contract_id);
 
-    // Soroban Symbol has a maximum length, but let's use a reasonably long one
+    // Long invoice ids hash into the same fixed-width key.
     let invoice = invoice_id(&env, "INV123456789");
     let alice = address(&env);
 

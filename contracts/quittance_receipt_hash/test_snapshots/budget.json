@@ -1,0 +1,38 @@
+{
+  "anchor_already_anchored": {
+    "disk_read_bytes": 0,
+    "disk_read_entries": 0,
+    "instructions": 28808,
+    "mem_bytes": 3780,
+    "memory_read_entries": 4,
+    "write_bytes": 0,
+    "write_entries": 1
+  },
+  "anchor_success": {
+    "disk_read_bytes": 0,
+    "disk_read_entries": 0,
+    "instructions": 59013,
+    "mem_bytes": 7808,
+    "memory_read_entries": 5,
+    "write_bytes": 372,
+    "write_entries": 2
+  },
+  "get_anchor_hit": {
+    "disk_read_bytes": 0,
+    "disk_read_entries": 0,
+    "instructions": 39397,
+    "mem_bytes": 4090,
+    "memory_read_entries": 3,
+    "write_bytes": 0,
+    "write_entries": 0
+  },
+  "get_anchor_miss": {
+    "disk_read_bytes": 0,
+    "disk_read_entries": 0,
+    "instructions": 17686,
+    "mem_bytes": 2003,
+    "memory_read_entries": 2,
+    "write_bytes": 0,
+    "write_entries": 0
+  }
+}

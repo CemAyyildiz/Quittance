@@ -42,6 +42,19 @@ async function submitXlmPayment(
   return (await response.json()) as { hash: string };
 }
 
+// Seller routes need a wallet session: the scripted wallet signs the
+// backend's challenge and the session stays in this tab's sessionStorage.
+async function signInSeller(page: import('@playwright/test').Page) {
+  const exchange = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/auth/token') &&
+      response.request().method() === 'POST',
+  );
+  await page.locator('#create').getByRole('button', { name: 'Sign in with wallet' }).click();
+  const response = await exchange;
+  expect(response.status(), await response.text()).toBe(200);
+}
+
 async function createInvoice(
   page: import('@playwright/test').Page,
   seller: Keypair,
@@ -57,6 +70,7 @@ async function createInvoice(
   await installScriptedFreighter(page, seller);
   await page.goto('/');
   await page.locator('#create').getByRole('button', { name: /connect wallet/i }).click();
+  await signInSeller(page);
   await expect(page.getByLabel('Invoice Amount *')).toBeVisible();
   await page.getByLabel('Invoice Amount *').fill(amount);
   await page.getByLabel('Asset', { exact: true }).selectOption(asset);

@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import CopyButton from './CopyButton';
 
 interface PaymentMemoProps {
@@ -20,7 +22,7 @@ export default function PaymentMemo({ memo }: PaymentMemoProps) {
 
   return (
     <div>
-      <p className="text-xs text-gray-600 mb-1">Memo (Required, text memo)</p>
+      <p className="text-xs text-gray-600 mb-1">{t('ui.memo.required.text.memo.44fe10')}</p>
       <div className="flex items-center gap-2">
         <code
           data-testid="payment-memo"
@@ -39,12 +41,11 @@ export default function PaymentMemo({ memo }: PaymentMemoProps) {
       </div>
       {!copyable && (
         <p className="text-xs text-gray-500 mt-1">
-          This invoice has no usable memo text to copy.
+          {t('ui.this.invoice.has.no.usable.memo.text.to.copy.a701bd')}
         </p>
       )}
       <p className="text-xs text-gray-500 mt-1" data-testid="text-memo-hint">
-        Choose the <strong>Text</strong> memo type in your wallet and enter it
-        exactly as shown. A hash or ID memo will not confirm this invoice.
+        {t('ui.choose.the.a8c6b9')} <strong>{t('ui.text.c3328c')}</strong> {t('ui.memo.type.in.your.wallet.and.enter.it.exactly.as.e82a29')}
       </p>
     </div>
   );

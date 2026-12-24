@@ -3,6 +3,7 @@ import {
   computeProofDigest,
   toInvoiceDTO,
   type InvoiceDTO,
+  type ProofDigestFields,
   type ToInvoiceDTOOptions,
 } from './invoice-dto';
 import {
@@ -62,8 +63,8 @@ export function toPayerReceiptDTO(
     latest &&
     (invoice.status === 'PAID' || invoice.status === 'REFUNDED')
   ) {
-    const proofFields = {
-      network: options?.network || process.env.STELLAR_NETWORK || 'TESTNET',
+    const proofFields: ProofDigestFields = {
+      network: dto.network,
       invoiceId: invoice.id,
       amount: invoice.amount,
       assetCode: invoice.assetCode,

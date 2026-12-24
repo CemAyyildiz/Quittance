@@ -25,7 +25,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 
@@ -130,4 +130,4 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm test -- src/storage/__tests__/invoice-store-contract.test.ts
+      - run: npm test -- src/storage/__tests__/invoice-store-contract.test.ts src/storage/__tests__/session-store-contract.test.ts

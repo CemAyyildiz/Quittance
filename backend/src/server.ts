@@ -1,22 +1,23 @@
 import express, { Application, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import { requestId } from './middleware/request-id';
+import logger from './utils/log';
+import { requestLogging } from './middleware/request-logging';
+import { metricsHandler } from './utils/metrics';
 import routes from './routes';
 import { parseCorsOrigin } from './utils/cors-origin';
 import { pool } from './config/database';
 import { validateStellarConfig } from './config/stellar';
 import paymentMonitorService from './services/payment-monitor.service';
+import { getConfig } from './config/env';
 
-// Load environment variables
-dotenv.config();
-
+const config = getConfig();
 const app: Application = express();
-const PORT = process.env.PORT || 3001;
+const PORT = config.port;
 
 // Middleware
 app.use(cors({
-  origin: parseCorsOrigin(process.env.FRONTEND_URL, 'http://localhost:3000'),
+  origin: parseCorsOrigin(config.frontendOrigins.join(',')),
   credentials: true,
 }));
 
@@ -25,10 +26,9 @@ app.use(express.urlencoded({ extended: true }));
 
 app.use(requestId);
 
-app.use((req: Request, res: Response, next: NextFunction) => {
-  console.log(`${req.method} ${req.path}`);
-  next();
-});
+// One structured line per request on completion (status, duration, size).
+app.use(requestLogging);
+app.get('/metrics', metricsHandler);
 
 // API routes
 app.use('/api', routes);
@@ -44,7 +44,7 @@ app.get('/', (req: Request, res: Response) => {
 });
 
 app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-  console.error('Error:', err);
+  logger.error('Unhandled error', { err });
   res.status(500).json({
     success: false,
     error: err.message || 'Internal server error',
@@ -60,30 +60,29 @@ app.use((req: Request, res: Response) => {
 
 async function initialize() {
   try {
-    console.log('Starting server...');
+    logger.info('Starting server');
     await pool.query('SELECT NOW()');
-    console.log('Database connected');
+    logger.info('Database connected');
     validateStellarConfig();
     paymentMonitorService.start();
     app.listen(PORT, () => {
-      console.log(`Server running on port ${PORT}`);
-      console.log(`API: http://localhost:${PORT}/api`);
+      logger.info('Server listening', { port: Number(PORT), api: `http://localhost:${PORT}/api` });
     });
   } catch (error) {
-    console.error('Failed to start:', error);
+    logger.error('Failed to start', { err: error });
     process.exit(1);
   }
 }
 
 process.on('SIGTERM', async () => {
-  console.log('Shutting down...');
+  logger.info('Shutting down');
   paymentMonitorService.stop();
   await pool.end();
   process.exit(0);
 });
 
 process.on('SIGINT', async () => {
-  console.log('Shutting down...');
+  logger.info('Shutting down');
   paymentMonitorService.stop();
   await pool.end();
   process.exit(0);

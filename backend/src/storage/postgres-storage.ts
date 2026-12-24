@@ -2,8 +2,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
-import { SIMULATED_PAYER_PUBLIC_KEY } from '../utils/payer-lookup';
-
+import { isSimulatedPayer } from '../utils/payer-lookup';
+import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
 import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
@@ -15,6 +15,7 @@ export class PostgresStorage {
   private ensureSchema(): Promise<void> {
     if (!this.schemaReady) {
       this.schemaReady = this.db.query(`
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
         DO $$
         BEGIN
           IF EXISTS (
@@ -40,6 +41,7 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
         CREATE TABLE IF NOT EXISTS invoice_status_history (
           event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
           invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
@@ -76,9 +78,9 @@ export class PostgresStorage {
         END
         $$;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_invoices_payer_public_key ON invoices(payer_public_key);
-        CREATE INDEX IF NOT EXISTS idx_invoices_payments_gin ON invoices USING GIN (payments);
+        CREATE INDEX IF NOT EXISTS idx_invoices_payments_gin ON invoices USING GIN (payments jsonb_path_ops);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
       `).then(() => undefined).catch((error) => {
         // Do not cache a failed setup: the next call tries again.
         this.schemaReady = null;
@@ -100,8 +102,9 @@ export class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        status, created_at, expires_at, original_expires_at, expiry_extended, payees,
+        sponsorship_enabled
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *`,
       [
         id,
@@ -120,10 +123,12 @@ export class PostgresStorage {
         expiresAt,
         originalExpiresAt,
         data.expiryExtended ?? false,
+        data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
+        data.sponsorshipEnabled === true,
       ]
     );
 
-    console.log('✅ Invoice created in Postgres:', id);
+    logger.info('Invoice created in Postgres', { invoiceId: id });
     const created = this.mapRow(result.rows[0]);
     invoiceEvents.publish('created', created);
     return created;
@@ -282,6 +287,10 @@ export class PostgresStorage {
       fields.push(`anchoring_tx_hash = $${paramIndex++}`);
       values.push(updates.anchoringTxHash);
     }
+    if (updates.description !== undefined) {
+      fields.push(`description = $${paramIndex++}`);
+      values.push(updates.description);
+    }
 
     if (fields.length === 0) return invoice;
 
@@ -292,7 +301,7 @@ export class PostgresStorage {
       values
     );
 
-    console.log('✅ Invoice updated in Postgres:', id);
+    logger.debug('Invoice updated in Postgres', { invoiceId: id });
     if (!result.rows[0]) return undefined;
     const updated = this.mapRow(result.rows[0]);
     invoiceEvents.publishChange(invoice, updated);
@@ -409,46 +418,28 @@ export class PostgresStorage {
     return result.rows.map(row => this.mapRow(row));
   }
 
+  /** Invoices this account paid, newest payment first, one page of them. */
   async getInvoicesByPayer(
     payerPublicKey: string,
     pagination: { limit: number; offset: number },
   ): Promise<{ invoices: Invoice[]; total: number }> {
     await this.ensureSchema();
-    if (payerPublicKey === SIMULATED_PAYER_PUBLIC_KEY) {
-      return { invoices: [], total: 0 };
-    }
+    if (!payerPublicKey.trim() || isSimulatedPayer(payerPublicKey)) return { invoices: [], total: 0 };
 
-    const paymentMatch = JSON.stringify([{ payerPublicKey }]);
-    const where = `
-      payer_public_key IS DISTINCT FROM $3
-      AND (
-        payer_public_key = $1
-        OR payments @> $2::jsonb
-      )
-    `;
-
-    const countResult = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM invoices WHERE ${where}`,
-      [payerPublicKey, paymentMatch, SIMULATED_PAYER_PUBLIC_KEY],
-    );
-
-    const result = await pool.query(
-      `SELECT * FROM invoices
-       WHERE ${where}
-       ORDER BY COALESCE(paid_at, created_at) DESC, id DESC
-       LIMIT $4 OFFSET $5`,
-      [
-        payerPublicKey,
-        paymentMatch,
-        SIMULATED_PAYER_PUBLIC_KEY,
-        pagination.limit,
-        pagination.offset,
-      ],
-    );
-
+    const where = 'payer_public_key = $1 OR payments @> $2::jsonb';
+    const params = [payerPublicKey, JSON.stringify([{ payerPublicKey }])];
+    const [count, page] = await Promise.all([
+      this.db.query(`SELECT COUNT(*)::int AS total FROM invoices WHERE ${where}`, params),
+      this.db.query(
+        `SELECT * FROM invoices WHERE ${where}
+         ORDER BY COALESCE(paid_at, created_at) DESC, id DESC
+         LIMIT $3 OFFSET $4`,
+        [...params, pagination.limit, pagination.offset],
+      ),
+    ]);
     return {
-      invoices: result.rows.map((row) => this.mapRow(row)),
-      total: countResult.rows[0]?.total ?? 0,
+      invoices: page.rows.map((row) => this.mapRow(row)),
+      total: count.rows[0]?.total ?? 0,
     };
   }
 
@@ -497,7 +488,7 @@ export class PostgresStorage {
 
     const count = result.rowCount || 0;
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired in Postgres`);
+      logger.info('Marked invoices as expired in Postgres', { count });
     }
 
     return count;
@@ -532,10 +523,12 @@ export class PostgresStorage {
       expiresAt: new Date(row.expires_at),
       originalExpiresAt: row.original_expires_at ? new Date(row.original_expires_at) : new Date(row.expires_at),
       expiryExtended: Boolean(row.expiry_extended),
+      ...(row.sponsorship_enabled ? { sponsorshipEnabled: true } : {}),
       payments: Array.isArray(row.payments)
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],
       receivedAmount: String(row.received_amount ?? '0'),
+      ...(Array.isArray(row.payees) && row.payees.length > 0 ? { payees: row.payees } : {}),
     };
   }
 }

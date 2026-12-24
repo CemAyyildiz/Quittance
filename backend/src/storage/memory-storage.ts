@@ -2,7 +2,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 import { invoicePaidBy, receiptSortTime } from '../utils/payer-lookup';
-
+import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
 export type InvoiceStatus =
@@ -23,6 +23,7 @@ export interface Invoice {
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   memo: string;
   description?: string;
   customerName?: string;
@@ -45,6 +46,13 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+  /** Set when this invoice was created by indexing a recurring charge event. */
+  recurringSubscriptionId?: string;
+  recurringPeriod?: number;
+  /** Proof of the on-chain recurring charge (usually the charge tx hash). */
+  recurringProof?: string;
+  /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
+  payees?: Array<{ address: string; bps: number }>;
 }
 
 export type StatusEventStatus =
@@ -89,37 +97,7 @@ export class MemoryStorage {
   private invoices: Map<string, Invoice> = new Map();
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
-  private invoicesByPayer: Map<string, Set<string>> = new Map(); // payer -> invoice ids
   private statusHistory: Map<string, StatusEvent[]> = new Map();
-
-  private payerAccounts(invoice: Invoice): string[] {
-    const accounts = new Set<string>();
-    if (invoice.payerPublicKey) accounts.add(invoice.payerPublicKey);
-    for (const payment of invoice.payments ?? []) {
-      if (payment.payerPublicKey) accounts.add(payment.payerPublicKey);
-    }
-    return Array.from(accounts);
-  }
-
-  private unindexPayer(invoice: Invoice): void {
-    for (const account of this.payerAccounts(invoice)) {
-      const ids = this.invoicesByPayer.get(account);
-      if (!ids) continue;
-      ids.delete(invoice.id);
-      if (ids.size === 0) this.invoicesByPayer.delete(account);
-    }
-  }
-
-  private indexPayer(invoice: Invoice): void {
-    for (const account of this.payerAccounts(invoice)) {
-      let ids = this.invoicesByPayer.get(account);
-      if (!ids) {
-        ids = new Set();
-        this.invoicesByPayer.set(account, ids);
-      }
-      ids.add(invoice.id);
-    }
-  }
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
@@ -136,27 +114,31 @@ export class MemoryStorage {
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
+      ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
       lineItems: data.lineItems ? [...data.lineItems] : undefined,
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
-      createdAt: new Date(),
+      createdAt: data.createdAt ? new Date(data.createdAt) : new Date(),
+      recurringSubscriptionId: data.recurringSubscriptionId,
+      recurringPeriod: data.recurringPeriod,
+      recurringProof: data.recurringProof,
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
     this.invoices.set(invoice.id, invoice);
     this.invoicesByMemo.set(invoice.memo, invoice.id);
-    this.indexPayer(invoice);
     this.appendStatusEvent(invoice.id, 'CREATED');
     invoiceEvents.publish('created', invoice);
 
-    console.log('✅ Invoice created in memory:', invoice.id);
+    logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -180,7 +162,6 @@ export class MemoryStorage {
       if (!prior || invoice.status === 'PENDING' || (prior.status !== 'PENDING' && invoice.createdAt >= prior.createdAt)) {
         this.invoicesByMemo.set(invoice.memo, invoice.id);
       }
-      this.indexPayer(invoice);
       if (invoice.paymentTxHash) {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
@@ -267,9 +248,7 @@ export class MemoryStorage {
     if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {
       throw new Error('An invoice with that memo already exists');
     }
-    this.unindexPayer(invoice);
     this.invoices.set(id, updated);
-    this.indexPayer(updated);
     if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
     if (updated.status !== invoice.status) {
@@ -278,7 +257,7 @@ export class MemoryStorage {
     }
     invoiceEvents.publishChange(invoice, updated);
 
-    console.log('✅ Invoice updated:', id);
+    logger.debug('Invoice updated', { invoiceId: id });
     return updated;
   }
 
@@ -392,16 +371,14 @@ export class MemoryStorage {
     return invoices.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
 
+  /** Invoices this account paid, newest payment first, one page of them. */
   getInvoicesByPayer(
     payerPublicKey: string,
     pagination: { limit: number; offset: number },
   ): { invoices: Invoice[]; total: number } {
-    const ids = this.invoicesByPayer.get(payerPublicKey);
-    const matched = Array.from(ids ?? [])
-      .map((id) => this.invoices.get(id))
-      .filter((invoice): invoice is Invoice => invoice !== undefined && invoicePaidBy(invoice, payerPublicKey))
-      .sort((a, b) => receiptSortTime(b) - receiptSortTime(a));
-
+    const matched = Array.from(this.invoices.values())
+      .filter((invoice) => invoicePaidBy(invoice, payerPublicKey))
+      .sort((a, b) => receiptSortTime(b) - receiptSortTime(a) || (a.id < b.id ? 1 : -1));
     return {
       invoices: matched.slice(pagination.offset, pagination.offset + pagination.limit),
       total: matched.length,
@@ -449,7 +426,7 @@ export class MemoryStorage {
     });
 
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired`);
+      logger.info('Marked invoices as expired', { count });
     }
 
     return count;
@@ -460,9 +437,8 @@ export class MemoryStorage {
     this.invoices.clear();
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
-    this.invoicesByPayer.clear();
     this.statusHistory.clear();
-    console.log('🗑️ Memory storage cleared');
+    logger.debug('Memory storage cleared');
   }
 
   // Get size
