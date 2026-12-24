@@ -45,7 +45,7 @@ From the crate directory:
 
 ```sh
 cargo test
-cargo build --target wasm32-unknown-unknown --release
+cargo build --target wasm32v1-none --release
 ```
 
 ## Scope guard

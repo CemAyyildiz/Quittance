@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
@@ -8,6 +9,7 @@ export interface StatusHistoryEntryDTO {
   status: StatusEventStatus;
   at: string;
   txHash?: string;
+  detail?: string;
 }
 
 export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
@@ -15,11 +17,16 @@ export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
     status: event.status,
     at: event.at.toISOString(),
     ...(event.txHash ? { txHash: event.txHash } : {}),
+    ...(event.detail ? { detail: event.detail } : {}),
   };
 }
 
 export interface InvoiceDTO {
   id: string;
+  /** Stellar network used for payment verification. */
+  network: 'TESTNET' | 'PUBLIC';
+  /** Fixed-width 32-byte invoice key (hex) derived from domain, network id and id. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -118,8 +125,8 @@ export function computeProofDigest(fields: ProofDigestFields): string {
     .digest('hex');
 }
 
-function resolveNetwork(options?: ToInvoiceDTOOptions): string {
-  return options?.network || process.env.STELLAR_NETWORK || 'TESTNET';
+function resolveNetwork(options?: ToInvoiceDTOOptions): 'TESTNET' | 'PUBLIC' {
+  return resolveInvoiceKeyNetwork(options?.network);
 }
 
 export function toInvoiceDTO(
@@ -171,8 +178,11 @@ export function toInvoiceDTO(
     invoice.invoiceNo,
     invoice.invoice_number,
   ].find((value) => typeof value === 'string' && value.trim());
+  const network = resolveNetwork(options);
   const dto: InvoiceDTO = {
     id: invoice.id,
+    network,
+    invoiceKey: invoiceKeyForNetwork(network, invoice.id),
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
     sellerPublicKey: invoice.sellerPublicKey,
     ...(invoice.sellerMuxedAddress ? { sellerMuxedAddress: invoice.sellerMuxedAddress } : {}),
@@ -218,12 +228,12 @@ export function toInvoiceDTO(
   }
 
   if (
-    (invoice.status === 'PAID' || invoice.status === 'REFUNDED') &&
+    invoice.status === 'PAID' &&
     invoice.paymentTxHash &&
     invoice.payerPublicKey
   ) {
     const proofFields: ProofDigestFields = {
-      network: resolveNetwork(options),
+      network: dto.network,
       invoiceId: invoice.id,
       amount: invoice.amount,
       assetCode: invoice.assetCode,

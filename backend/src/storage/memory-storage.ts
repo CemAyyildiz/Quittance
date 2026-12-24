@@ -1,6 +1,8 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
+import invoiceEvents from '../events/invoice-event-bus';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -20,6 +22,7 @@ export interface Invoice {
   lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
+  sponsorshipEnabled?: boolean;
   memo: string;
   description?: string;
   customerName?: string;
@@ -42,6 +45,13 @@ export interface Invoice {
   expiryExtended: boolean;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
   receivedAmount: string;
+  /** Set when this invoice was created by indexing a recurring charge event. */
+  recurringSubscriptionId?: string;
+  recurringPeriod?: number;
+  /** Proof of the on-chain recurring charge (usually the charge tx hash). */
+  recurringProof?: string;
+  /** Optional payee split for escrow invoices. When absent, seller is sole payee. */
+  payees?: Array<{ address: string; bps: number }>;
 }
 
 export type StatusEventStatus =
@@ -52,12 +62,15 @@ export type StatusEventStatus =
   | 'VOIDED'
   | 'REFUNDED'
   | 'EXPIRED'
-  | 'UNCOLLECTIBLE';
+  | 'UNCOLLECTIBLE'
+  | 'EMAIL_SENT';
 
 export interface StatusEvent {
   status: StatusEventStatus;
   at: Date;
   txHash?: string;
+  /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  detail?: string;
 }
 
 function statusEventFor(
@@ -79,7 +92,7 @@ function statusEventFor(
   }
 }
 
-class MemoryStorage {
+export class MemoryStorage {
   private invoices: Map<string, Invoice> = new Map();
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
@@ -87,6 +100,9 @@ class MemoryStorage {
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
+    if (data.memo && this.getInvoiceByMemo(data.memo)?.status === 'PENDING') {
+      throw new Error('An invoice with that memo already exists');
+    }
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invoice: Invoice = {
       id: data.id || uuidv4(),
@@ -97,37 +113,60 @@ class MemoryStorage {
       amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
+      ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
       lineItems: data.lineItems ? [...data.lineItems] : undefined,
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
-      createdAt: new Date(),
+      createdAt: data.createdAt ? new Date(data.createdAt) : new Date(),
+      recurringSubscriptionId: data.recurringSubscriptionId,
+      recurringPeriod: data.recurringPeriod,
+      recurringProof: data.recurringProof,
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
     this.invoices.set(invoice.id, invoice);
     this.invoicesByMemo.set(invoice.memo, invoice.id);
     this.appendStatusEvent(invoice.id, 'CREATED');
+    invoiceEvents.publish('created', invoice);
 
-    console.log('✅ Invoice created in memory:', invoice.id);
+    logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
   }
 
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
+    const pendingMemos = new Set([...this.invoices.values()].filter(invoice => invoice.status === 'PENDING').map(invoice => invoice.memo));
+    const imported = new Set(this.invoices.keys());
     for (const invoice of invoices) {
+      if (imported.has(invoice.id)) continue;
+      if (invoice.status === 'PENDING') {
+        if (pendingMemos.has(invoice.memo)) throw new Error('An invoice with that memo already exists');
+        pendingMemos.add(invoice.memo);
+      }
+      imported.add(invoice.id);
+    }
+    for (const invoice of invoices) {
+      if (this.invoices.has(invoice.id)) continue;
       this.invoices.set(invoice.id, invoice);
-      this.invoicesByMemo.set(invoice.memo, invoice.id);
+      const prior = this.getInvoiceByMemo(invoice.memo);
+      if (!prior || invoice.status === 'PENDING' || (prior.status !== 'PENDING' && invoice.createdAt >= prior.createdAt)) {
+        this.invoicesByMemo.set(invoice.memo, invoice.id);
+      }
       if (invoice.paymentTxHash) {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
+      if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
+      const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
+      this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }
   }
 
@@ -158,6 +197,7 @@ class MemoryStorage {
     status: StatusEventStatus,
     txHash?: string,
     at: Date = new Date(),
+    detail?: string,
   ): StatusEvent | undefined {
     if (!this.invoices.has(invoiceId)) return undefined;
 
@@ -167,6 +207,7 @@ class MemoryStorage {
       last &&
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
+      (last.detail ?? undefined) === (detail ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -176,6 +217,7 @@ class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(detail ? { detail } : {}),
     };
     events.push(event);
     this.statusHistory.set(invoiceId, events);
@@ -195,14 +237,26 @@ class MemoryStorage {
     const invoice = this.invoices.get(id);
     if (!invoice) return undefined;
 
-    const updated = { ...invoice, ...updates };
-    this.invoices.set(id, updated);
-
-    if (updates.status && updates.status !== invoice.status) {
-      this.appendStatusEvent(id, statusEventFor(updates.status), updates.paymentTxHash);
+    const extending = updates.expiryExtended === true && updates.expiresAt !== undefined;
+    if (extending && (invoice.expiryExtended || (invoice.status !== 'PENDING' && invoice.status !== 'EXPIRED'))) {
+      return undefined;
     }
+    const updated: Invoice = { ...invoice, ...updates };
+    if (extending) updated.status = 'PENDING';
+    const memoOwner = this.getInvoiceByMemo(updated.memo);
+    if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {
+      throw new Error('An invoice with that memo already exists');
+    }
+    this.invoices.set(id, updated);
+    if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
-    console.log('✅ Invoice updated:', id);
+    if (updated.status !== invoice.status) {
+      const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
+      this.appendStatusEvent(id, statusEventFor(updated.status), hash);
+    }
+    invoiceEvents.publishChange(invoice, updated);
+
+    logger.debug('Invoice updated', { invoiceId: id });
     return updated;
   }
 
@@ -286,6 +340,19 @@ class MemoryStorage {
     return invoice;
   }
 
+  /**
+   * Move one invoice from PENDING to EXPIRED if, and only if, it is still
+   * pending and past due. Read routes call this for the invoices they return
+   * instead of sweeping the whole store on every request.
+   */
+  expireInvoice(id: string, now: Date = new Date()): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING' || !(invoice.expiresAt < now)) {
+      return invoice;
+    }
+    return this.updateInvoice(id, { status: 'EXPIRED' });
+  }
+
   markUncollectible(id: string): Invoice | undefined {
     const invoice = this.invoices.get(id);
     if (!invoice || invoice.status !== 'PENDING') return invoice;
@@ -305,15 +372,22 @@ class MemoryStorage {
 
   // Get stats
   getStats(sellerPublicKey: string): any {
+    const now = new Date();
     const invoices = Array.from(this.invoices.values()).filter(
       inv => inv.sellerPublicKey === sellerPublicKey
     );
 
+    const isEffectivePending = (inv: Invoice) =>
+      inv.status === 'PENDING' && (!inv.expiresAt || inv.expiresAt > now);
+    const isEffectiveExpired = (inv: Invoice) =>
+      inv.status === 'EXPIRED' ||
+      (inv.status === 'PENDING' && Boolean(inv.expiresAt) && inv.expiresAt <= now);
+
     return {
       total_invoices: invoices.length,
       paid_invoices: invoices.filter(inv => inv.status === 'PAID').length,
-      pending_invoices: invoices.filter(inv => inv.status === 'PENDING').length,
-      expired_invoices: invoices.filter(inv => inv.status === 'EXPIRED').length,
+      pending_invoices: invoices.filter(isEffectivePending).length,
+      expired_invoices: invoices.filter(isEffectiveExpired).length,
       uncollectible_invoices: invoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
       total_revenue: invoices
         .filter(inv => inv.status === 'PAID')
@@ -331,12 +405,13 @@ class MemoryStorage {
       if (invoice.status === 'PENDING' && invoice.expiresAt < now) {
         invoice.status = 'EXPIRED';
         this.appendStatusEvent(invoice.id, 'EXPIRED');
+        invoiceEvents.publish('expired', invoice);
         count++;
       }
     });
 
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired`);
+      logger.info('Marked invoices as expired', { count });
     }
 
     return count;
@@ -348,7 +423,7 @@ class MemoryStorage {
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
     this.statusHistory.clear();
-    console.log('🗑️ Memory storage cleared');
+    logger.debug('Memory storage cleared');
   }
 
   // Get size

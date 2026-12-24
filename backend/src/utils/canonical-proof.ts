@@ -9,6 +9,7 @@
 import { createHash } from 'crypto';
 
 import { NETWORK_PASSPHRASE } from '../config/stellar';
+import { getConfig } from '../config/env';
 import { amountToStroops } from './amount-compare';
 
 export const RECEIPT_DOMAIN = 'Quittance/ReceiptHash/v1/STELLAR';
@@ -31,17 +32,17 @@ export class AnchorError extends Error {
 }
 
 export interface CanonicalProofInvoice {
-  id: string;
+  id?: string;
   paymentTxHash?: string;
   paymentLedger?: number;
   /** Ledger sequence as stored on the invoice by `markAsPaid`. */
   ledger?: number;
   sellerPublicKey: string;
   payerPublicKey?: string;
-  amount: number;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
-  memo: string;
+  memo?: string;
 }
 
 function u32be(value: number): Buffer {
@@ -120,6 +121,5 @@ export function canonicalDigestMatches(
 
 /** Configured Soroban contract id the seller calls to write the anchor. */
 export function getAnchorContractId(): string | undefined {
-  const id = process.env.RECEIPT_ANCHOR_CONTRACT_ID || process.env.ANCHOR_CONTRACT_ID;
-  return id && id.trim() !== '' ? id.trim() : undefined;
+  return getConfig().anchorContractId;
 }

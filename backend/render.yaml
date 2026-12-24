@@ -8,12 +8,19 @@ services:
     runtime: node
     rootDir: backend
     plan: free
-    buildCommand: npm install
-    startCommand: npm run start:mvp
-    healthCheckPath: /api/health
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    # Readiness, not liveness: 503 until storage/network/Horizon are OK and
+    # again while draining, so Render only routes traffic to ready instances.
+    healthCheckPath: /api/health/ready
+    # Render waits this long after SIGTERM before SIGKILL; keep it above the
+    # app's drain deadline (QUITTANCE_SHUTDOWN_DEADLINE_MS below).
+    maxShutdownDelaySeconds: 35
     envVars:
       - key: NODE_ENV
         value: production
+      - key: QUITTANCE_SHUTDOWN_DEADLINE_MS
+        value: "25000"
       - key: STELLAR_NETWORK
         value: TESTNET
       - key: STELLAR_HORIZON_URL
@@ -21,4 +28,13 @@ services:
       - key: ALLOW_SIMULATE
         value: "false"
       - key: FRONTEND_URL
+        sync: false
+      # Seller sign-in (required in production): a dedicated Stellar signing
+      # seed, an independent random secret of at least 32 bytes, and the API
+      # host name used as the challenge home domain.
+      - key: AUTH_SIGNING_SECRET
+        sync: false
+      - key: AUTH_TOKEN_SECRET
+        sync: false
+      - key: AUTH_HOME_DOMAIN
         sync: false

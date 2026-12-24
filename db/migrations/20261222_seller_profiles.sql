@@ -8,21 +8,6 @@ CREATE TABLE IF NOT EXISTS seller_profiles (
   PRIMARY KEY (network, wallet)
 );
 
-CREATE TABLE IF NOT EXISTS seller_profile_sessions (
-  network TEXT NOT NULL,
-  token_hash TEXT NOT NULL,
-  wallet VARCHAR(56) NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
-  PRIMARY KEY (network, token_hash)
-);
-
-CREATE TABLE IF NOT EXISTS seller_profile_used_challenges (
-  network TEXT NOT NULL,
-  challenge_hash TEXT NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
-  PRIMARY KEY (network, challenge_hash)
-);
-
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_name VARCHAR(255);
 
 -- Preserve any historical invoice foreign keys while adopting the old

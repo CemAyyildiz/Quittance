@@ -7,6 +7,38 @@ const validInvoiceId = '123e4567-e89b-12d3-a456-426614174000';
 const validTxHash = 'a'.repeat(64);
 
 describe('createInvoiceSchema', () => {
+  it('accepts payees whose basis points sum to 10000 and rejects bad splits', () => {
+    const payeeA = 'G' + 'B'.repeat(55);
+    const payeeB = 'G' + 'C'.repeat(55);
+    const base = { amount: 10, sellerPublicKey: validSellerPublicKey };
+
+    const valid = createInvoiceSchema.safeParse({
+      ...base,
+      payees: [{ address: payeeA, bps: 6000 }, { address: payeeB, bps: 4000 }],
+    });
+    expect(valid.success).toBe(true);
+
+    expect(createInvoiceSchema.safeParse({
+      ...base,
+      payees: [{ address: payeeA, bps: 6000 }, { address: payeeB, bps: 3000 }],
+    }).success).toBe(false);
+    expect(createInvoiceSchema.safeParse({
+      ...base,
+      payees: [{ address: payeeA, bps: 5000 }, { address: payeeA, bps: 5000 }],
+    }).success).toBe(false);
+    expect(createInvoiceSchema.safeParse({
+      ...base,
+      payees: [{ address: payeeA, bps: 10000 }, { address: payeeB, bps: 0 }],
+    }).success).toBe(false);
+    expect(createInvoiceSchema.safeParse({
+      ...base,
+      payees: Array.from({ length: 9 }, (_, index) => ({
+        address: 'G' + String.fromCharCode(66 + index).repeat(55),
+        bps: index === 0 ? 2000 : 1000,
+      })),
+    }).success).toBe(false);
+  });
+
   it('accepts matching line items and rejects a mismatched total', () => {
     const matching = createInvoiceSchema.safeParse({
       amount: 25,
@@ -235,6 +267,39 @@ describe('createInvoiceSchema', () => {
       assetCode: 'XLM',
       sellerPublicKey: validSellerPublicKey,
     }).success).toBe(true);
+  });
+
+  it('rejects empty or whitespace-only assetCode while defaulting omitted field to XLM', () => {
+    expect(createInvoiceSchema.safeParse({
+      amount: 25.5,
+      assetCode: '',
+      sellerPublicKey: validSellerPublicKey,
+    }).success).toBe(false);
+
+    expect(createInvoiceSchema.safeParse({
+      amount: 25.5,
+      assetCode: '   ',
+      sellerPublicKey: validSellerPublicKey,
+    }).success).toBe(false);
+
+    const lowercaseXlm = createInvoiceSchema.safeParse({
+      amount: 25.5,
+      assetCode: 'xlm',
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(lowercaseXlm.success).toBe(true);
+    if (lowercaseXlm.success) {
+      expect(lowercaseXlm.data.assetCode).toBe('XLM');
+    }
+
+    const omitted = createInvoiceSchema.safeParse({
+      amount: 25.5,
+      sellerPublicKey: validSellerPublicKey,
+    });
+    expect(omitted.success).toBe(true);
+    if (omitted.success) {
+      expect(omitted.data.assetCode).toBe('XLM');
+    }
   });
 
   it('rejects asset codes longer than 12 characters and accepts 12', () => {

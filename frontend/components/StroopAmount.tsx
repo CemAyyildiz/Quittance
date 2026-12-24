@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n/format';
 import { amountToStroops } from '@/lib/formatStroops';
 
 interface StroopAmountProps {
@@ -20,7 +21,7 @@ export default function StroopAmount({ amount, className = '' }: StroopAmountPro
 
   return (
     <span className={className} data-testid="stroop-amount">
-      = <span className="font-mono">{stroops}</span> stroops
+      = <span className="font-mono">{stroops}</span> {t('ui.stroops.4e6ff4')}
     </span>
   );
 }

@@ -3,7 +3,9 @@
 //! These tests cover specific scenarios relevant to conversion hint validation
 //! on Stellar, such as multiple currency pairs, rate updates, and integration patterns.
 
-use conversion_hint_store::{validate_currency, validate_hint_entry, hint_key, disclaimer_key, is_non_authoritative};
+use conversion_hint_store::{
+    disclaimer_key, hint_key, is_non_authoritative, validate_currency, validate_hint_entry,
+};
 
 #[test]
 fn multiple_currency_pairs_independent() {

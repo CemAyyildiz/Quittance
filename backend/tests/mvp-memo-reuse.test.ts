@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-memo-reuse.test.ts
  *
@@ -39,7 +40,7 @@ let baseUrl: string;
 async function createInvoice(body: Record<string, unknown>) {
   const response = await fetch(`${baseUrl}/api/invoices`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: sellerHeaders(typeof body.sellerPublicKey === 'string' ? body.sellerPublicKey : SELLER_A, true),
     body: JSON.stringify({ amount: 12.34, sellerPublicKey: SELLER_A, ...body }),
   });
   return { status: response.status, body: (await response.json()) as any };

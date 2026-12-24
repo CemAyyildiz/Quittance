@@ -1,12 +1,10 @@
-[workspace]
-
 [package]
 name        = "payer-rate-limit"
-version     = "0.1.0"
-edition     = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Limits the number of payment attempts a single payer can make within a ledger window."
-license     = "MIT"
-publish     = false
+license.workspace = true
+publish.workspace = true
 
 [lib]
 crate-type = ["rlib"]

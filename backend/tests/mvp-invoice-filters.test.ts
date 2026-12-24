@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Server } from 'http';
 
@@ -37,7 +38,7 @@ function seedInvoice({
 }
 
 async function get(path: string) {
-  const response = await fetch(`${baseUrl}${path}`);
+  const response = await fetch(`${baseUrl}${path}`, { headers: sellerHeaders(SELLER) });
   return { status: response.status, body: (await response.json()) as any };
 }
 
@@ -57,6 +58,62 @@ afterEach(async () => {
 });
 
 describe('MVP invoice filters', () => {
+  it('uses inclusive UTC day bounds with either bound omitted', async () => {
+    const previous = seedInvoice({ createdAt: '2026-02-09T23:59:59.999Z' });
+    const first = seedInvoice({ createdAt: '2026-02-10T00:00:00.000Z' });
+    const last = seedInvoice({ createdAt: '2026-02-28T23:59:59.999Z' });
+    const next = seedInvoice({ createdAt: '2026-03-01T00:00:00.000Z' });
+    const originalTimezone = process.env.TZ;
+
+    try {
+      process.env.TZ = 'America/Los_Angeles';
+      for (const [bounds, expected] of [
+        [{ createdFrom: '2026-02-10' }, [first.id, last.id, next.id]],
+        [{ createdTo: '2026-02-28' }, [previous.id, first.id, last.id]],
+        [
+          { createdFrom: '2026-02-10', createdTo: '2026-02-28' },
+          [first.id, last.id],
+        ],
+      ] as const) {
+        const query = new URLSearchParams({ sellerPublicKey: SELLER, ...bounds });
+        const { status, body } = await get(`/api/invoices?${query}`);
+        expect(status).toBe(200);
+        expect(body.data.map((invoice: { id: string }) => invoice.id).sort()).toEqual(
+          [...expected].sort()
+        );
+      }
+    } finally {
+      if (originalTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimezone;
+    }
+  });
+
+  it('rejects a timestamp without a timezone', async () => {
+    const query = new URLSearchParams({
+      sellerPublicKey: SELLER,
+      createdTo: '2026-02-28T12:00:00',
+    });
+    const { status, body } = await get(`/api/invoices?${query}`);
+
+    expect(status).toBe(400);
+    expect(body.error).toContain('valid date');
+  });
+
+  it('keeps an explicitly zoned timestamp bound exact', async () => {
+    const included = seedInvoice({ createdAt: '2026-02-28T11:00:00.000Z' });
+    seedInvoice({ createdAt: '2026-02-28T11:00:00.001Z' });
+    const query = new URLSearchParams({
+      sellerPublicKey: SELLER,
+      createdTo: '2026-02-28T12:00:00+01:00',
+    });
+    const { status, body } = await get(`/api/invoices?${query}`);
+
+    expect(status).toBe(200);
+    expect(body.data.map((invoice: { id: string }) => invoice.id)).toEqual([
+      included.id,
+    ]);
+  });
+
   it('applies status, asset, and inclusive date filters without widening seller scope', async () => {
     const expected = seedInvoice({
       assetCode: 'USDC',

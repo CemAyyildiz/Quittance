@@ -14,11 +14,14 @@ vi.mock('@stellar/freighter-api', () => ({
 
 import {
   formatStellarAmount,
+  verifySponsoredTrustlineEnvelope,
+  NETWORK_PASSPHRASE,
   isValidPublicKey,
   checkWalletConnection,
   requestWalletAccess,
   getUserPublicKey,
   buildPaymentTransaction,
+  buildPathPaymentTransaction,
   buildFeeBumpPaymentTransaction,
   getWalletNetwork,
   getConfiguredNetwork,
@@ -341,5 +344,49 @@ describe('buildPaymentTransaction time bounds', () => {
     const max = Number(tx.timeBounds?.maxTime);
     expect(max).toBeGreaterThan(Math.floor(Date.now() / 1000));
     expect(max).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 181);
+  });
+});
+
+
+it('builds one strict-receive operation with exact delivery, bounded spend and invoice expiry', () => {
+  const payer = StellarSdk.Keypair.random().publicKey();
+  const account = new StellarSdk.Account(payer, '10') as unknown as StellarSdk.Horizon.AccountResponse;
+  const destination = new StellarSdk.Asset('USDC', VALID_KEY);
+  const maxTime = Math.floor(Date.now() / 1000) + 40;
+  const tx = buildPathPaymentTransaction(account, VALID_KEY, '5', 'invoice', {
+    payer, source: StellarSdk.Asset.native(), destination, sourceAmount: '6',
+    destinationAmount: '5', path: [], quotedAt: Date.now(), available: 100_000_000n,
+  }, 50, maxTime);
+  expect(tx.operations).toHaveLength(1);
+  expect(tx.operations[0]).toMatchObject({
+    type: 'pathPaymentStrictReceive', destination: VALID_KEY, destAmount: '5.0000000',
+    sendMax: '6.0300000',
+  });
+  expect(tx.memo.value?.toString()).toBe('invoice');
+  expect(tx.timeBounds?.maxTime).toBe(String(maxTime));
+});
+
+describe('sponsored trustline envelope validation', () => {
+  it('accepts the exact signed three-operation envelope and rejects a different asset or hash', () => {
+    const payer = StellarSdk.Keypair.random();
+    const sponsor = StellarSdk.Keypair.random();
+    const issuer = StellarSdk.Keypair.random().publicKey();
+    const tx = new StellarSdk.TransactionBuilder(new StellarSdk.Account(payer.publicKey(), '10'), {
+      fee: StellarSdk.BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(StellarSdk.Operation.beginSponsoringFutureReserves({
+        source: sponsor.publicKey(), sponsoredId: payer.publicKey(),
+      }))
+      .addOperation(StellarSdk.Operation.changeTrust({ asset: new StellarSdk.Asset('USDC', issuer) }))
+      .addOperation(StellarSdk.Operation.endSponsoringFutureReserves({}))
+      .setTimeout(120)
+      .build();
+    tx.sign(sponsor);
+    const verify = (hash: string, code = 'USDC') => verifySponsoredTrustlineEnvelope(
+      tx.toXDR(), hash, sponsor.publicKey(), payer.publicKey(), code, issuer,
+    );
+    expect(verify(tx.hash().toString('hex')).transaction.source).toBe(payer.publicKey());
+    expect(() => verify(tx.hash().toString('hex'), 'EURC')).toThrow(/match this trustline/);
+    expect(() => verify('a'.repeat(64))).toThrow(/Invalid sponsorship envelope/);
   });
 });

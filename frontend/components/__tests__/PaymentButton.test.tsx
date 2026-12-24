@@ -2,13 +2,21 @@ import { describe, it, expect, vi, beforeEach, afterEach, type ComponentProps } 
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentButton from '../PaymentButton';
+import { Asset } from '@stellar/stellar-sdk';
+import { RequotePathPayment } from '@/lib/pathPayment';
 
 const {
   mockSendPayment,
+  mockCheckAssetReadiness,
+  mockGetTrustlineReserveRisk,
+  mockOpenSponsoredTrustline,
+  mockRequestTrustlineSponsorship,
+  mockConfirmTrustlineSponsorship,
   mockCheckWalletConnection,
   mockRequestWalletAccess,
   mockGetUserPublicKey,
   mockGetAccountBalance,
+  mockGetPaymentPathQuotes,
   mockRequestFriendbotFunding,
   mockIsValidPublicKey,
   mockVerify,
@@ -16,10 +24,16 @@ const {
   mockToast,
 } = vi.hoisted(() => ({
   mockSendPayment: vi.fn(),
+  mockCheckAssetReadiness: vi.fn(),
+  mockGetTrustlineReserveRisk: vi.fn(),
+  mockOpenSponsoredTrustline: vi.fn(),
+  mockRequestTrustlineSponsorship: vi.fn(),
+  mockConfirmTrustlineSponsorship: vi.fn(),
   mockCheckWalletConnection: vi.fn(),
   mockRequestWalletAccess: vi.fn(),
   mockGetUserPublicKey: vi.fn(),
   mockGetAccountBalance: vi.fn(),
+  mockGetPaymentPathQuotes: vi.fn(),
   mockRequestFriendbotFunding: vi.fn(),
   mockIsValidPublicKey: vi.fn(),
   mockVerify: vi.fn(),
@@ -34,10 +48,14 @@ const {
 
 vi.mock('@/lib/stellar', () => ({
   sendPayment: mockSendPayment,
+  checkAssetReadiness: mockCheckAssetReadiness,
+  getTrustlineReserveRisk: mockGetTrustlineReserveRisk,
+  openSponsoredTrustline: mockOpenSponsoredTrustline,
   checkWalletConnection: mockCheckWalletConnection,
   requestWalletAccess: mockRequestWalletAccess,
   getUserPublicKey: mockGetUserPublicKey,
   getAccountBalance: mockGetAccountBalance,
+  getPaymentPathQuotes: mockGetPaymentPathQuotes,
   requestFriendbotFunding: mockRequestFriendbotFunding,
   isValidPublicKey: mockIsValidPublicKey,
   getWalletNetwork: mockGetWalletNetwork,
@@ -54,6 +72,8 @@ vi.mock('@/lib/stellar', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  requestTrustlineSponsorship: mockRequestTrustlineSponsorship,
+  confirmTrustlineSponsorship: mockConfirmTrustlineSponsorship,
   invoiceApi: {
     verify: mockVerify,
   },
@@ -393,5 +413,46 @@ describe('PaymentButton testnet fee funding', () => {
     expect(mockRequestFriendbotFunding).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: FRIENDBOT_LABEL })).not.toBeInTheDocument();
     expect(screen.getByText(USDC_TRUSTLINE_GUIDANCE)).toBeInTheDocument();
+  });
+});
+
+it('uses the selected path and refreshes the quote when the order book moves', async () => {
+  const quote = {
+    payer: PAYER_PUBLIC_KEY, source: Asset.native(), destination: new Asset('USDC', DESTINATION),
+    sourceAmount: '20.0', destinationAmount: '10', path: [], quotedAt: Date.now(), available: 300_000_000n,
+  };
+  mockGetPaymentPathQuotes.mockResolvedValue([quote]);
+  mockSendPayment.mockRejectedValueOnce(new RequotePathPayment('Refresh the quote'));
+  renderButton({ walletAddress: PAYER_PUBLIC_KEY, assetCode: 'USDC', assetIssuer: DESTINATION });
+  const picker = await screen.findByRole('combobox', { name: /pay with/i });
+  fireEvent.change(picker, { target: { value: 'XLM' } });
+  expect(screen.getByText('10 USDC', { exact: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+  await waitFor(() => expect(mockSendPayment).toHaveBeenCalledWith(DESTINATION, '10', 'memo-482',
+    'USDC', DESTINATION, expect.objectContaining({ pathPayment: { quote, slippageBps: 50 } })));
+  await waitFor(() => expect(mockToast.warning).toHaveBeenCalledWith('Refresh the quote', expect.anything()));
+  await waitFor(() => expect(mockGetPaymentPathQuotes.mock.calls.length).toBeGreaterThan(1));
+});
+
+describe('sponsored trustline payment guidance', () => {
+  it('opens the reserve-sponsored trustline without submitting or verifying a payment', async () => {
+    const grant = { xdr: 'fixture', txHash: 'b'.repeat(64), sponsor: DESTINATION, expiresAt: '2030-01-01' };
+    mockCheckAssetReadiness.mockResolvedValue('no-trustline');
+    mockGetTrustlineReserveRisk.mockResolvedValue('needs-sponsor');
+    mockRequestTrustlineSponsorship.mockResolvedValue(grant);
+    mockOpenSponsoredTrustline.mockResolvedValue(grant.txHash);
+    mockConfirmTrustlineSponsorship.mockResolvedValue({ success: true });
+    const { onSuccess } = renderButton({ invoiceId: 'invoice', assetCode: 'USDC',
+      assetIssuer: DESTINATION, sponsorshipEnabled: true });
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+    const open = await screen.findByRole('button', { name: 'Open sponsored trustline' });
+    fireEvent.click(open);
+    await screen.findByText(/Trustline opened. Add USDC/);
+    expect(mockRequestTrustlineSponsorship).toHaveBeenCalledWith('invoice', PAYER_PUBLIC_KEY);
+    expect(mockOpenSponsoredTrustline).toHaveBeenCalledWith(grant, PAYER_PUBLIC_KEY, 'USDC', DESTINATION);
+    expect(mockConfirmTrustlineSponsorship).toHaveBeenCalledWith('invoice', grant.txHash);
+    expect(mockSendPayment).not.toHaveBeenCalled();
+    expect(mockVerify).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });

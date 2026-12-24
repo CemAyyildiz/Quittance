@@ -31,19 +31,51 @@ Quittance is designed around the Stellar testnet MVP and keeps the initial payme
 - No mainnet configuration is required for the documented flow.
 - The goal is to keep the asset model clear, predictable, and suitable for early testing and demos.
 
+## Sponsored payer trustlines
+
+Credit-asset invoices can opt in to reserve sponsorship. Enable the feature
+on a persistent PostgreSQL backend using a dedicated Stellar account seed
+in `SPONSORED_TRUSTLINE_SEED` and a comma-separated
+`SPONSORED_TRUSTLINE_SELLERS` allowlist of seller account addresses.
+Keep the sponsor seed server-side. The configured Horizon network must
+match the signing network. The sponsor must have enough free reserve.
+
+The payer asks for a sponsored trustline when the credit asset is absent.
+The backend verifies the invoice, the payer and sponsor's account reserves,
+and the issuer's authorization flag. The short-lived, partially signed
+transaction contains begin sponsoring (sponsor), change trust (payer),
+and end sponsoring (payer). Freighter signs this exact transaction.
+The payer must still fund the new trustline with the invoice asset, then
+submit the standard invoice payment. Sponsorship only covers the XLM
+reserve. The invoice remains pending until the payment independently
+passes its existing settlement checks.
+
+Grants are capped at ten per sponsor per UTC day and one per payer per
+UTC day. Pending signatures reserve capacity. The signing route requires
+PostgreSQL so concurrent grants are serialized and caps survive restarts.
+The payer is responsible for transaction fees. Without the configuration,
+the application offers ordinary wallet guidance.
+
+Run `cd backend && npx tsx scripts/list-trustline-sponsorships.ts --reconcile`
+to list issued sponsorships and update their confirmed ledgers. The command
+does read-only Horizon lookups and stores confirmations. Check that the
+trustline is still sponsored by the listed account on Horizon before
+preparing a separate revoke-sponsorship operation. The payer must be able
+to carry its own reserve when sponsorship ends. Revocation is an explicit
+operator action.
+
 ## Seller profiles
 
-Apply `db/migrations/20261222_seller_profiles.sql` to PostgreSQL. To
-import historical seller contact rows, set `quittance.stellar_network`
-to `TESTNET` or `PUBLIC` in the migration session. The old user rows
-remain available to historical invoice foreign keys. Without
-`DATABASE_URL`, profiles and authenticated sessions live in memory.
+Seller settings live in the `seller_profiles` table (`db/schema.sql`). For an
+existing database apply `db/migrations/20261222_seller_profiles.sql`. To
+import historical seller contact rows, set `quittance.stellar_network` to
+`TESTNET` or `PUBLIC` in the migration session. Without `DATABASE_URL`,
+profiles live in memory.
 
-Configure a dedicated `SELLER_PROFILE_AUTH_SEED` and
-`SELLER_PROFILE_AUTH_DOMAIN`. Open Settings and verify the connected seller
-wallet to access its Profile, Assets and Defaults. No transaction is broadcast
-during verification. Credit assets are validated against the configured
-network and identified by code and issuer. The create form imports the
-browser's remembered asset on the first authenticated visit with no profile.
-Profile changes apply to new invoices, and older invoices without a written
-seller name can display the current profile name.
+Open Settings, connect the seller wallet and sign in with the same seller
+session the dashboard uses. Profile, Assets and Defaults are read and saved
+for the signed-in account only. Credit assets are validated against the
+configured network and identified by code and issuer. The create form
+imports the browser's remembered asset on the first signed-in visit with no
+profile. Profile changes apply to new invoices, and older invoices without a
+written seller name can display the current profile name.

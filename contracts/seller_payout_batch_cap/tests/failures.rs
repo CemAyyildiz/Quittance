@@ -1,6 +1,4 @@
-use seller_payout_batch_cap::{
-    Error, SellerPayoutBatchCap, SellerPayoutBatchCapClient,
-};
+use seller_payout_batch_cap::{Error, SellerPayoutBatchCap, SellerPayoutBatchCapClient};
 use soroban_sdk::{testutils::Address as _, Address, Env};
 
 #[test]

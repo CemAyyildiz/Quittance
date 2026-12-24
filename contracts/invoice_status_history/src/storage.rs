@@ -1,4 +1,4 @@
-use soroban_sdk::{Env, Symbol, Vec};
+use soroban_sdk::{BytesN, Env, Vec};
 
 use crate::types::{DataKey, Transition};
 
@@ -7,8 +7,8 @@ use crate::types::{DataKey, Transition};
 const BUMP_THRESHOLD: u32 = 30 * 17_280;
 const BUMP_TO: u32 = 90 * 17_280;
 
-pub(crate) fn load(env: &Env, invoice_id: &Symbol) -> Vec<Transition> {
-    let key = DataKey::History(invoice_id.clone());
+pub(crate) fn load(env: &Env, invoice_key: &BytesN<32>) -> Vec<Transition> {
+    let key = DataKey::HistoryV2(invoice_key.clone());
     let history = env
         .storage()
         .persistent()
@@ -24,11 +24,11 @@ pub(crate) fn load(env: &Env, invoice_id: &Symbol) -> Vec<Transition> {
 
 pub(crate) fn append(
     env: &Env,
-    invoice_id: &Symbol,
+    invoice_key: &BytesN<32>,
     entry: Transition,
     mut history: Vec<Transition>,
 ) {
-    let key = DataKey::History(invoice_id.clone());
+    let key = DataKey::HistoryV2(invoice_key.clone());
     history.push_back(entry);
     env.storage().persistent().set(&key, &history);
     env.storage()
