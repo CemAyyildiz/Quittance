@@ -1,10 +1,12 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 
 interface PaymentStatusProps {
-  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED';
+  status: 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
   txHash?: string;
 }
 
@@ -12,13 +14,15 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
   const getStatusIcon = () => {
     switch (status) {
       case 'PAID':
-        return <CheckCircle className="w-16 h-16 text-green-500" />;
+        return <CheckCircle aria-hidden="true" className="w-16 h-16 text-green-500" />;
       case 'EXPIRED':
-        return <XCircle className="w-16 h-16 text-red-500" />;
+        return <XCircle aria-hidden="true" className="w-16 h-16 text-red-500" />;
       case 'CANCELLED':
-        return <XCircle className="w-16 h-16 text-gray-500" />;
+        return <XCircle aria-hidden="true" className="w-16 h-16 text-gray-500" />;
+      case 'REFUNDED':
+        return <CheckCircle aria-hidden="true" className="w-16 h-16 text-blue-500" />;
       default:
-        return <Clock className="w-16 h-16 text-yellow-500" />;
+        return <Clock aria-hidden="true" className="w-16 h-16 text-yellow-500" />;
     }
   };
 
@@ -42,6 +46,12 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
           description: 'This invoice has been cancelled.',
           color: 'text-gray-600',
         };
+      case 'REFUNDED':
+        return {
+          title: 'Payment Refunded',
+          description: 'The seller returned this payment on Stellar.',
+          color: 'text-blue-600',
+        };
       default:
         return {
           title: 'Waiting for Payment',
@@ -58,7 +68,7 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
       <div className="flex flex-col items-center gap-4">
         {getStatusIcon()}
 
-        <div>
+        <div role="status" aria-label={statusInfo.title}>
           <h2 className={`text-2xl font-bold ${statusInfo.color}`}>{statusInfo.title}</h2>
           <p className="text-gray-600 mt-2">{statusInfo.description}</p>
         </div>
@@ -66,11 +76,12 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
         {txHash && (
           <a
             href={explorerTxUrl(txHash)}
+            aria-label={`View transaction ${txHash} on Stellar Explorer`}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-outline mt-4"
           >
-            View on Stellar Explorer
+            {t('ui.view.on.stellar.explorer.9eac5f')}
           </a>
         )}
       </div>

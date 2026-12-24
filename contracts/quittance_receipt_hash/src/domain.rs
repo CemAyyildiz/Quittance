@@ -4,6 +4,8 @@
 //! produced a hash commitment. Two separators with labels that differ in any
 //! byte produce completely different hashes for the same proof fields.
 
+use alloc::vec::Vec;
+
 /// Domain separator used to namespace Quittance receipt hashes.
 ///
 /// The default separator is `Quittance/ReceiptHash/v1/STELLAR`. Callers that
@@ -23,7 +25,9 @@ impl DomainSeparator {
 
     /// Build a domain separator from an arbitrary label.
     pub fn new(label: &str) -> Self {
-        Self { bytes: label.as_bytes().to_vec() }
+        Self {
+            bytes: label.as_bytes().to_vec(),
+        }
     }
 
     /// Return the default Quittance receipt hash domain separator.
@@ -60,6 +64,21 @@ mod tests {
         assert_ne!(
             DomainSeparator::new("a").as_bytes(),
             DomainSeparator::new("b").as_bytes()
+        );
+    }
+
+    #[test]
+    fn empty_label_has_empty_bytes() {
+        // An empty label is allowed (not rejected); it simply stores no bytes.
+        assert!(DomainSeparator::new("").as_bytes().is_empty());
+    }
+
+    #[test]
+    fn case_change_is_a_different_separator() {
+        let lowercase_default = DomainSeparator::DEFAULT_LABEL.to_lowercase();
+        assert_ne!(
+            DomainSeparator::new(&lowercase_default).as_bytes(),
+            DomainSeparator::quittance_v1().as_bytes()
         );
     }
 }

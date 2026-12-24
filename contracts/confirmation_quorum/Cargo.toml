@@ -1,0 +1,17 @@
+[package]
+name = "confirmation-quorum"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract for N-of-M payment confirmation quorum."
+license.workspace = true
+repository = "https://github.com/CemAyyildiz/Quittance"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

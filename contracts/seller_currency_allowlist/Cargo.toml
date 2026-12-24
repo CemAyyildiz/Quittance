@@ -1,0 +1,21 @@
+[package]
+name = "seller-currency-allowlist"
+version.workspace = true
+edition.workspace = true
+description = "Soroban contract implementing a per-seller allowlist of accepted asset codes for new invoices."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "allowlist", "currency", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "seller_currency_allowlist"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

@@ -1,0 +1,16 @@
+[package]
+name = "dispute-evidence-hash-store"
+version.workspace = true
+edition.workspace = true
+description = "Immutable Soroban storage for dispute evidence commitment hashes"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

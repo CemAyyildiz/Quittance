@@ -1,0 +1,20 @@
+[package]
+name = "invoice-grace-fee-waiver"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Standalone Soroban contract that grants a one-time late-fee waiver per invoice."
+license.workspace = true
+readme = "README.md"
+publish.workspace = true
+
+[lib]
+name = "invoice_grace_fee_waiver"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

@@ -1,0 +1,18 @@
+[package]
+name = "payout-split"
+version.workspace = true
+edition.workspace = true
+description = "Basis-point payout splitter. Splits a payment across payees whose shares sum to exactly 10000."
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

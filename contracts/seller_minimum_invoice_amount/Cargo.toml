@@ -1,0 +1,17 @@
+[package]
+name = "seller-minimum-invoice-amount"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract that rejects invoices below a per-seller minimum."
+license.workspace = true
+readme = "README.md"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

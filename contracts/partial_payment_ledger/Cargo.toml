@@ -1,0 +1,15 @@
+[package]
+name = "partial-payment-ledger"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Partial payment tracker that rejects overpayment for Quittance invoices."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "payment", "ledger", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "partial_payment_ledger"
+path = "src/lib.rs"

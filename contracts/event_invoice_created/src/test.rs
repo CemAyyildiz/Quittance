@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 //! Unit tests for `event_invoice_created`.
 //!
 //! These tests build a Soroban `Env::default()` and assert against
@@ -15,12 +13,13 @@
 //!   feature. `soroban-sdk v22.0.0` hard-pins
 //!   `soroban-env-host = "=22.1.0"`, and env-host 22.1.0's
 //!   `builtin_contracts::testutils::with_test_prng` lambda is
-//!   uncompilable under the resolved `rand 0.8` /
-//!   `ed25519-dalek 3.x` trait graph (an upstream
-//!   `ChaCha20Rng: CryptoRng` trait-bound mismatch). We therefore
-//!   do not enable `testutils` and these tests cover the **topic**
-//!   and **data** builders only — not the full
-//!   `env.events().publish(...) → .all()` round-trip.
+//!   uncompilable against a freshly resolved `ed25519-dalek 3.x` (an
+//!   upstream `ChaCha20Rng: CryptoRng` trait-bound mismatch). We
+//!   therefore do not enable `testutils` and these tests cover the
+//!   **topic** and **data** builders only — not the full
+//!   `env.events().publish(...) → .all()` round-trip. Issue #50
+//!   asks explicitly for "Topic builder covered by unit tests" so
+//!   this is the canonical fit.
 //! * The crate is `#![no_std]`, so `alloc` is not in scope in the
 //!   test module either; we avoid `Symbol::to_string` /
 //!   the Soroban `String::to_string` calls entirely and instead
@@ -179,12 +178,7 @@ fn data_handles_zero_and_large_values() {
     let decoded_zero: (i128, Address, u64) = zero.into_val(&env);
     assert_eq!(decoded_zero, (0_i128, asset.clone(), 0_u64));
 
-    let big: Val = data(
-        &env,
-        i128::MAX / 2,
-        &asset,
-        u64::MAX,
-    );
+    let big: Val = data(&env, i128::MAX / 2, &asset, u64::MAX);
     let decoded_big: (i128, Address, u64) = big.into_val(&env);
     assert_eq!(decoded_big, (i128::MAX / 2, asset, u64::MAX));
 }

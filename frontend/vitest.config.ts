@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, defaultExclude } from 'vitest/config';
 import { resolve } from 'path';
 
 // Tests that fail on `main` today. Each entry is either fixed or explicitly

@@ -1,0 +1,18 @@
+[package]
+name = "payment-channel-tag"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban write-once payment origination channel tag"
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

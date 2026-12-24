@@ -1,0 +1,18 @@
+[package]
+name = "seller-payout-batch-cap"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Standalone Soroban guard for seller payout batch size"
+license.workspace = true
+readme = "README.md"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

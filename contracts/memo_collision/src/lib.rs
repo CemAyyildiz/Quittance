@@ -228,6 +228,15 @@ mod tests {
         assert!(!guard.note("")); // second empty string is a collision
     }
 
+    #[test]
+    fn note_treats_space_as_distinct_from_empty_string() {
+        let mut guard = MemoCollisionGuard::new();
+        assert!(guard.note(""));
+        assert!(!guard.has_seen(" "));
+        assert!(guard.note(" "));
+        assert!(guard.has_seen(" "));
+    }
+
     // -----------------------------------------------------------------
     // has_seen
     // -----------------------------------------------------------------
@@ -305,10 +314,7 @@ mod tests {
 
     #[test]
     fn default_is_equivalent_to_new() {
-        assert_eq!(
-            MemoCollisionGuard::default(),
-            MemoCollisionGuard::new()
-        );
+        assert_eq!(MemoCollisionGuard::default(), MemoCollisionGuard::new());
     }
 
     #[test]
@@ -347,5 +353,17 @@ mod tests {
         assert!(guard.note("ХМemo")); // Cyrillic Х
         assert!(guard.note("XMemo")); // Latin X
         assert!(!guard.note("ХМemo")); // repeat of Cyrillic — collision
+    }
+
+    #[test]
+    fn distinct_memos_are_tracked_independently() {
+        let mut guard = MemoCollisionGuard::new();
+        assert!(guard.note("memo-a"));
+        assert!(guard.note("memo-b"));
+        assert!(guard.has_seen("memo-a"));
+        assert!(guard.has_seen("memo-b"));
+        assert_eq!(guard.len(), 2);
+        assert!(!guard.note("memo-a"));
+        assert!(!guard.note("memo-b"));
     }
 }

@@ -38,10 +38,33 @@
 export enum VerifyErrorCode {
   /** Caller did not supply a `txHash`. */
   TX_HASH_REQUIRED = 'TX_HASH_REQUIRED',
+  /** The supplied hash is not 64 hexadecimal characters. */
+  INVALID_TX_HASH = 'INVALID_TX_HASH',
   /** Invoice id in the URL did not match any invoice on record. */
   INVOICE_NOT_FOUND = 'INVOICE_NOT_FOUND',
+  /**
+   * Horizon has no record of the transaction hash (404). It may still be
+   * pending, so the invoice is left untouched and the caller can retry.
+   */
+  TX_NOT_FOUND = 'TX_NOT_FOUND',
+  /** Horizon knows the transaction but it failed (`successful` is not true). */
+  TX_FAILED = 'TX_FAILED',
   /** The matched transaction contained no payment operation. */
   NO_PAYMENT_OPERATION = 'NO_PAYMENT_OPERATION',
+  /** The matched transaction did not expose a usable ledger sequence. */
+  MISSING_LEDGER_SEQUENCE = 'MISSING_LEDGER_SEQUENCE',
+  /** Transaction was fetched from a Stellar network different from API config. */
+  NETWORK_MISMATCH = 'NETWORK_MISMATCH',
+  /**
+   * A fee-bump transaction did not wrap exactly one payment operation, or it
+   * wrapped another fee-bump transaction.
+   */
+  INVALID_FEE_BUMP = 'INVALID_FEE_BUMP',
+  /**
+   * The transaction hash is already stored on a different invoice, so it
+   * cannot settle this one.
+   */
+  TX_HASH_ALREADY_USED = 'TX_HASH_ALREADY_USED',
   /** The transaction memo does not match the invoice memo. */
   MEMO_MISMATCH = 'MEMO_MISMATCH',
   /** The transferred amount does not match the invoice amount. */
@@ -58,12 +81,18 @@ export enum VerifyErrorCode {
    */
   ASSET_MISMATCH = 'ASSET_MISMATCH',
   /**
+   * The payment was sent by the invoice seller. Paying yourself produces a
+   * memo/amount match that is not a client payment, so it cannot settle the
+   * invoice.
+   */
+  SELF_PAYMENT = 'SELF_PAYMENT',
+  /**
    * The invoice has already been marked paid in our records.
    * Reserved for the full-server payment-verification path.
    */
   INVOICE_ALREADY_PAID = 'INVOICE_ALREADY_PAID',
   /**
-   * The invoice status is not PENDING (e.g. CANCELLED, DRAFT, or
+   * The invoice status is not PENDING (e.g. CANCELLED, UNCOLLECTIBLE, DRAFT, or
    * expired). Raised as a separate code from INVOICE_ALREADY_PAID
    * so the consumer can distinguish duplicate payments from
    * invoices that cannot be settled at all.
@@ -74,6 +103,11 @@ export enum VerifyErrorCode {
    * Reserved for the full-server payment-verification path.
    */
   INVOICE_EXPIRED = 'INVOICE_EXPIRED',
+  /**
+   * The transaction carries no usable max time (or Horizon reported no ledger
+   * time), so it cannot be shown to be bound by the invoice expiry.
+   */
+  TX_TIME_BOUNDS_INVALID = 'TX_TIME_BOUNDS_INVALID',
   /**
    * Catch-all for Horizon / network / unexpected-derive failures
    * that the MVP collapses into a single generic error. Replace
@@ -93,16 +127,29 @@ export enum VerifyErrorCode {
  */
 export const VerifyErrorMessages: Readonly<Record<VerifyErrorCode, string>> = Object.freeze({
   [VerifyErrorCode.TX_HASH_REQUIRED]: 'Transaction hash is required',
+  [VerifyErrorCode.INVALID_TX_HASH]:
+    'Transaction hash must be 64 hexadecimal characters.',
   [VerifyErrorCode.INVOICE_NOT_FOUND]: 'Invoice not found',
+  [VerifyErrorCode.TX_NOT_FOUND]: 'Transaction not found on Stellar',
+  [VerifyErrorCode.TX_FAILED]: 'Transaction failed on Stellar',
   [VerifyErrorCode.NO_PAYMENT_OPERATION]: 'No payment operation found',
+  [VerifyErrorCode.MISSING_LEDGER_SEQUENCE]: 'Transaction is missing a ledger sequence',
+  [VerifyErrorCode.NETWORK_MISMATCH]:
+    'Transaction was fetched from a different Stellar network than the API is configured for',
+  [VerifyErrorCode.INVALID_FEE_BUMP]: 'Invalid fee-bump transaction',
+  [VerifyErrorCode.TX_HASH_ALREADY_USED]:
+    'This transaction hash has already been used.',
   [VerifyErrorCode.MEMO_MISMATCH]: 'Memo mismatch',
   [VerifyErrorCode.AMOUNT_MISMATCH]: 'Amount mismatch',
   [VerifyErrorCode.DESTINATION_MISMATCH]:
     'Payment destination does not match the invoice seller.',
   [VerifyErrorCode.ASSET_MISMATCH]: 'Payment asset does not match the invoice asset.',
+  [VerifyErrorCode.SELF_PAYMENT]: 'The invoice seller cannot settle their own invoice.',
   [VerifyErrorCode.INVOICE_ALREADY_PAID]: 'Invoice has already been paid.',
   [VerifyErrorCode.INVOICE_NOT_PENDING]: 'Invoice is not pending',
   [VerifyErrorCode.INVOICE_EXPIRED]: 'Invoice settlement window has expired.',
+  [VerifyErrorCode.TX_TIME_BOUNDS_INVALID]:
+    'Transaction must set a max time no later than the invoice expiry.',
   [VerifyErrorCode.VERIFY_FAILED]: 'Failed to verify payment',
 });
 

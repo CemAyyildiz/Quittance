@@ -1,5 +1,15 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { rateLimitStub, rateLimitIfEnabled } from '../rate-limit-stub';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import {
+  rateLimitStub,
+  rateLimitIfEnabled,
+  sellerCreateRateLimit,
+  invoiceVerifyRateLimit,
+  clearRateLimitStore,
+} from '../rate-limit-stub';
+import { setConfigForTests } from '../../config/env';
+
+const SELLER_A = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
+const SELLER_B = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
 // The stub keeps a module-level store keyed by `ip|path`, so each test uses a
 // unique client IP to avoid cross-test pollution.
@@ -39,8 +49,14 @@ function nextSpy() {
   return vi.fn();
 }
 
+beforeEach(() => {
+  clearRateLimitStore();
+  setConfigForTests({});
+});
+
 afterEach(() => {
   vi.useRealTimers();
+  setConfigForTests({});
 });
 
 describe('rateLimitStub', () => {
@@ -197,15 +213,50 @@ describe('rateLimitStub', () => {
     expect(res.statusCode).toBe(429);
     expect(next).toHaveBeenCalledTimes(1);
   });
+
+  it('uses the default 60-request window when called with no options', () => {
+    const middleware = rateLimitStub();
+    const req = mockReq('/api/rate-limit-defaults');
+    const res = mockRes();
+    const next = nextSpy();
+
+    middleware(req, res, next);
+
+    expect(res.statusCode).toBe(200);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.headers['X-RateLimit-Limit']).toBe('60');
+    expect(res.headers['X-RateLimit-Remaining']).toBe('59');
+  });
+
+  it('shares one unknown client counter when ip and remoteAddress are missing', () => {
+    const middleware = rateLimitStub({ windowMs: 60_000, maxRequests: 1 });
+    const req: any = {
+      socket: { remoteAddress: undefined },
+      path: '/api/rate-limit-unknown-client',
+    };
+    const res = mockRes();
+    const next = nextSpy();
+
+    middleware(req, res, next);
+    middleware(req, res, next);
+
+    expect(res.statusCode).toBe(429);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.body).toMatchObject({
+      success: false,
+      error: 'Too many requests. Please try again later.',
+      retryAfter: expect.any(Number),
+    });
+  });
 });
 
 describe('rateLimitIfEnabled', () => {
   afterEach(() => {
-    delete process.env.RATE_LIMIT_ENABLED;
+    setConfigForTests({});
   });
 
   it('is a no-op pass-through when RATE_LIMIT_ENABLED is not "true"', () => {
-    delete process.env.RATE_LIMIT_ENABLED;
+    setConfigForTests({});
     const middleware = rateLimitIfEnabled({ windowMs: 60_000, maxRequests: 1 });
 
     const req = mockReq();
@@ -221,7 +272,7 @@ describe('rateLimitIfEnabled', () => {
   });
 
   it('enforces the limit when RATE_LIMIT_ENABLED is "true"', () => {
-    process.env.RATE_LIMIT_ENABLED = 'true';
+    setConfigForTests({ RATE_LIMIT_ENABLED: 'true' });
     const middleware = rateLimitIfEnabled({ windowMs: 60_000, maxRequests: 1 });
 
     const req = mockReq();
@@ -234,5 +285,87 @@ describe('rateLimitIfEnabled', () => {
     expect(res.statusCode).toBe(429);
     expect(next).toHaveBeenCalledTimes(1);
     expect(res.headers['Retry-After']).toMatch(/^\d+$/);
+  });
+});
+
+describe('sellerCreateRateLimit', () => {
+  it('returns 400 for missing or invalid seller keys without counting', () => {
+    const middleware = sellerCreateRateLimit({ windowMs: 60_000, maxRequests: 1 });
+
+    const missingReq: any = { body: {}, params: {} };
+    const missingRes = mockRes();
+    const missingNext = nextSpy();
+    middleware(missingReq, missingRes, missingNext);
+    expect(missingRes.statusCode).toBe(400);
+    expect(missingNext).not.toHaveBeenCalled();
+
+    const invalidReq: any = { body: { sellerPublicKey: 'short' }, params: {} };
+    const invalidRes = mockRes();
+    const invalidNext = nextSpy();
+    middleware(invalidReq, invalidRes, invalidNext);
+    expect(invalidRes.statusCode).toBe(400);
+    expect(invalidNext).not.toHaveBeenCalled();
+
+    // Still allowed once after invalid attempts (quota unused).
+    const okReq: any = { body: { sellerPublicKey: SELLER_A }, params: {} };
+    const okRes = mockRes();
+    const okNext = nextSpy();
+    middleware(okReq, okRes, okNext);
+    expect(okNext).toHaveBeenCalledTimes(1);
+    expect(okRes.statusCode).toBe(200);
+  });
+
+  it('limits one seller while leaving another seller unrestricted', () => {
+    const middleware = sellerCreateRateLimit({ windowMs: 60_000, maxRequests: 1 });
+
+    const reqA: any = { body: { sellerPublicKey: SELLER_A }, params: {} };
+    const resA = mockRes();
+    const nextA = nextSpy();
+    middleware(reqA, resA, nextA);
+    middleware(reqA, resA, nextA);
+    expect(resA.statusCode).toBe(429);
+    expect(nextA).toHaveBeenCalledTimes(1);
+
+    const reqB: any = { body: { sellerPublicKey: SELLER_B }, params: {} };
+    const resB = mockRes();
+    const nextB = nextSpy();
+    middleware(reqB, resB, nextB);
+    expect(resB.statusCode).toBe(200);
+    expect(nextB).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a no-op when SELLER_RATE_LIMIT_ENABLED=false', () => {
+    setConfigForTests({ SELLER_RATE_LIMIT_ENABLED: 'false' });
+    const middleware = sellerCreateRateLimit({ windowMs: 60_000, maxRequests: 1 });
+    const req: any = { body: { sellerPublicKey: SELLER_A }, params: {} };
+    const res = mockRes();
+    const next = nextSpy();
+
+    middleware(req, res, next);
+    middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(res.statusCode).toBe(200);
+  });
+});
+
+describe('invoiceVerifyRateLimit', () => {
+  it('limits per invoice id independently', () => {
+    const middleware = invoiceVerifyRateLimit({ windowMs: 60_000, maxRequests: 1 });
+
+    const reqA: any = { body: {}, params: { id: 'inv-a' } };
+    const resA = mockRes();
+    const nextA = nextSpy();
+    middleware(reqA, resA, nextA);
+    middleware(reqA, resA, nextA);
+    expect(resA.statusCode).toBe(429);
+    expect(resA.headers['Retry-After']).toMatch(/^\d+$/);
+
+    const reqB: any = { body: {}, params: { id: 'inv-b' } };
+    const resB = mockRes();
+    const nextB = nextSpy();
+    middleware(reqB, resB, nextB);
+    expect(resB.statusCode).toBe(200);
+    expect(nextB).toHaveBeenCalledTimes(1);
   });
 });

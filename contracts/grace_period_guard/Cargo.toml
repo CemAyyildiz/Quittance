@@ -1,0 +1,15 @@
+[package]
+name = "grace-period-guard"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Grace-period payment window check for Quittance invoices on Stellar."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "payment", "grace", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "grace_period_guard"
+path = "src/lib.rs"

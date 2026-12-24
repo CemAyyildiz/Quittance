@@ -3,7 +3,7 @@
  *
  * This is a pure, additive helper that returns a human-readable label
  * for each invoice status. It handles the four canonical statuses:
- * `'PENDING'`, `'PAID'`, `'EXPIRED'`, and `'CANCELLED'` (also accepts US spelling `'CANCELED'`). Unknown
+ * `'PENDING'`, `'PAID'`, `'EXPIRED'`, `'CANCELLED'`, and `'UNCOLLECTIBLE'` (also accepts US spelling `'CANCELED'`). Unknown
  * inputs return the fallback label `'Unknown'`.
  *
  * The input is normalised by trimming whitespace and lower-casing so
@@ -15,29 +15,33 @@
  * function and rendering the returned label however they like.
  */
 
+import { formatMessage, type Locale } from './i18n/format';
+import type { MessageDescriptor, MessageKey } from './i18n/en';
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
 /** The canonical invoice statuses used across the backend and frontend. */
-export type InvoiceStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED';
+export type InvoiceStatus = 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 /** Lookup map — lower-cased status → English label. */
-const STATUS_LABELS: Readonly<Record<string, string>> = {
-  pending: 'Pending',
-  paid: 'Paid',
-  expired: 'Expired',
-  cancelled: 'Cancelled',
-  // US spelling variant sometimes seen in JSON payloads
-  canceled: 'Cancelled',
+const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
+  pending: 'status.pending',
+  paid: 'status.paid',
+  refunded: 'status.refunded',
+  expired: 'status.expired',
+  cancelled: 'status.cancelled',
+  uncollectible: 'status.uncollectible',
+  canceled: 'status.cancelled',
 };
 
 /** Fallback label returned for any unrecognised or invalid input. */
-const FALLBACK_LABEL = 'Unknown';
+const FALLBACK_KEY: MessageKey = 'status.unknown';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -62,11 +66,13 @@ const FALLBACK_LABEL = 'Unknown';
  * invoiceStatusLabel('')          // "Unknown"
  * invoiceStatusLabel(null)        // "Unknown"
  */
-export function invoiceStatusLabel(status: unknown): string {
-  if (typeof status !== 'string') return FALLBACK_LABEL;
+export function invoiceStatusDescriptor(status: unknown): MessageDescriptor {
+  if (typeof status !== 'string') return { key: FALLBACK_KEY };
+  return { key: STATUS_KEYS[status.trim().toLowerCase()] ?? FALLBACK_KEY };
+}
 
-  const normalized = status.trim().toLowerCase();
-  return STATUS_LABELS[normalized] ?? FALLBACK_LABEL;
+export function invoiceStatusLabel(status: unknown, locale: Locale = 'en'): string {
+  return formatMessage(invoiceStatusDescriptor(status).key, {}, locale);
 }
 
 /**
@@ -81,9 +87,8 @@ export function invoiceStatusLabel(status: unknown): string {
  * invoiceStatusLabelSafe('PENDING') // "Pending"
  * // invoiceStatusLabelSafe('INVALID') // TypeScript error
  */
-export function invoiceStatusLabelSafe(status: InvoiceStatus): string {
-  // The lookup is guaranteed to succeed for canonical statuses.
-  return STATUS_LABELS[status.toLowerCase()]!;
+export function invoiceStatusLabelSafe(status: InvoiceStatus, locale: Locale = 'en'): string {
+  return formatMessage(STATUS_KEYS[status.toLowerCase()]!, {}, locale);
 }
 
 
@@ -94,7 +99,7 @@ export function invoiceStatusLabelSafe(status: InvoiceStatus): string {
 export function isKnownInvoiceStatus(status: unknown): boolean {
   if (typeof status !== 'string') return false;
   const normalized = status.trim().toLowerCase();
-  return Object.prototype.hasOwnProperty.call(STATUS_LABELS, normalized);
+  return Object.prototype.hasOwnProperty.call(STATUS_KEYS, normalized);
 }
 
 export default invoiceStatusLabel;

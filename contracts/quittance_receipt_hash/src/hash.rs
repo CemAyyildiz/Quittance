@@ -1,5 +1,6 @@
 //! SHA-256 receipt hash computation and the `ReceiptHash` value type.
 
+use alloc::string::String;
 use sha2::{Digest, Sha256};
 
 use crate::domain::DomainSeparator;
@@ -40,7 +41,7 @@ pub fn compute(domain: &DomainSeparator, fields: &ReceiptFields) -> ReceiptHash 
     hasher.update(&preimage);
     let digest = hasher.finalize();
     let mut out = [0u8; 32];
-    out.copy_from_slice(digest.as_slice());
+    out.copy_from_slice(&digest[..]);
     ReceiptHash(out)
 }
 
@@ -54,6 +55,7 @@ pub fn compute_hex(domain: &DomainSeparator, fields: &ReceiptFields) -> String {
 mod tests {
     use super::*;
     use crate::receipt::{Asset, ReceiptFieldsBuilder};
+    use alloc::string::ToString;
 
     fn sample() -> ReceiptFields {
         ReceiptFieldsBuilder::default()
@@ -80,5 +82,26 @@ mod tests {
     fn hex_is_64_chars() {
         let hex = compute_hex(&DomainSeparator::quittance_v1(), &sample());
         assert_eq!(hex.len(), 64);
+    }
+
+    #[test]
+    fn hex_uses_lowercase_alphabet_only() {
+        let hex = compute_hex(&DomainSeparator::quittance_v1(), &sample());
+        assert_eq!(hex.len(), 64);
+        assert!(
+            hex.chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "hex `{hex}` must match ^[0-9a-f]{{64}}$"
+        );
+    }
+
+    #[test]
+    fn display_matches_to_hex() {
+        let hash = compute(&DomainSeparator::quittance_v1(), &sample());
+        assert_eq!(hash.to_string(), hash.to_hex());
+        assert_eq!(
+            hash.to_string(),
+            compute_hex(&DomainSeparator::quittance_v1(), &sample())
+        );
     }
 }

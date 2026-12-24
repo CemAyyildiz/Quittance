@@ -1,0 +1,18 @@
+[package]
+name = "invoice-void-reason"
+version.workspace = true
+edition.workspace = true
+description = "Void an invoice with a fixed reason code and lock it against payment."
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

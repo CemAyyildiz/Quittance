@@ -1,0 +1,13 @@
+[package]
+name        = "invoice-expiry-extend"
+version.workspace = true
+edition.workspace = true
+description = "Lets an issuer extend an invoice's expiry exactly once, with an audit trail of the old and new value."
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+[dependencies]

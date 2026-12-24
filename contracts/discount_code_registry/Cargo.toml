@@ -1,0 +1,17 @@
+[package]
+name = "discount-code-registry"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Admin-managed discount code registry with an expiry ledger and a usage cap."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "discount", "registry", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "discount_code_registry"
+path = "src/lib.rs"
+
+[dependencies]

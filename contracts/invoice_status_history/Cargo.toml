@@ -1,0 +1,17 @@
+[package]
+name = "invoice-status-history"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban invoice status audit log"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

@@ -1,3 +1,7 @@
 target/
 **/*.rs.bk
 Cargo.lock.bak
+# Per-test SDK snapshots are not committed for this crate; the resource
+# budget snapshot (tests/budget.rs) is.
+test_snapshots/*
+!test_snapshots/budget.json

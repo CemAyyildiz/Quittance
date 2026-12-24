@@ -1,0 +1,19 @@
+[package]
+name = "payer-allowlist-per-invoice"
+version.workspace = true
+edition.workspace = true
+description = "Per-invoice payer allowlist contract for Quittance."
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

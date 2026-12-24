@@ -2,12 +2,15 @@ import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { generateInvoiceMemo } from '../utils/memo';
 import { CreateInvoiceInput } from '../utils/validation';
-import { SELLER_PUBLIC_KEY } from '../config/stellar';
+import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
+import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
 
 export interface Invoice {
   id: string;
   userId?: string;
   sellerPublicKey: string;
+  sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
   amount: number;
@@ -17,7 +20,7 @@ export interface Invoice {
   description?: string;
   customerName?: string;
   customerEmail?: string;
-  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED';
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
   payerPublicKey?: string;
   payerName?: string;
@@ -35,23 +38,32 @@ class InvoiceService {
   async createInvoice(input: CreateInvoiceInput, userId?: string): Promise<Invoice> {
     const id = uuidv4();
     const memo = generateInvoiceMemo();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
+    const expiresAt = input.expiresAt
+      ? new Date(input.expiresAt)
+      : new Date();
+    if (!input.expiresAt) {
+      expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
+    }
+    const sellerMuxedAddress = StrKey.isValidMed25519PublicKey(input.sellerPublicKey)
+      ? input.sellerPublicKey
+      : undefined;
 
     const query = `
       INSERT INTO invoices (
-        id, user_id, seller_public_key, amount, asset_code, asset_issuer,
+        id, user_id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, status, expires_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
       RETURNING *
     `;
 
     const values = [
       id,
       userId || null,
-      SELLER_PUBLIC_KEY,
+      sellerMuxedAddress ? extractBaseAddress(sellerMuxedAddress) : input.sellerPublicKey,
+      sellerMuxedAddress || null,
+      input.sellerEmail || null,
       input.amount,
-      input.assetCode || 'XLM',
+      normalizeAssetCode(input.assetCode),
       input.assetIssuer || null,
       memo,
       input.description || null,
@@ -63,10 +75,10 @@ class InvoiceService {
 
     try {
       const result = await pool.query(query, values);
-      console.log('✅ Invoice created:', result.rows[0].id);
+      logger.info('Invoice created', { invoiceId: result.rows[0].id });
       return this.mapRowToInvoice(result.rows[0]);
     } catch (error: any) {
-      console.error('Error creating invoice:', error);
+      logger.error('Error creating invoice', { err: error });
       throw new Error(`Failed to create invoice: ${error.message}`);
     }
   }
@@ -124,7 +136,7 @@ class InvoiceService {
         throw new Error('Invoice not found');
       }
 
-      console.log('✅ Invoice marked as paid:', invoiceId);
+      logger.info('Invoice marked as paid', { invoiceId });
       
       // Log payment event
       await this.logPaymentEvent(invoiceId, 'PAYMENT_CONFIRMED', {
@@ -134,7 +146,7 @@ class InvoiceService {
 
       return this.mapRowToInvoice(result.rows[0]);
     } catch (error: any) {
-      console.error('Error marking invoice as paid:', error);
+      logger.error('Error marking invoice as paid', { err: error });
       throw new Error(`Failed to update invoice: ${error.message}`);
     }
   }
@@ -195,7 +207,7 @@ class InvoiceService {
     `;
 
     const result = await pool.query(query);
-    console.log(`⏰ Marked ${result.rowCount} invoices as expired`);
+    logger.info('Marked invoices as expired', { count: result.rowCount });
     return result.rowCount || 0;
   }
 
@@ -219,8 +231,8 @@ class InvoiceService {
       SELECT 
         COUNT(*) as total_invoices,
         SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END) as paid_invoices,
-        SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) as pending_invoices,
-        SUM(CASE WHEN status = 'EXPIRED' THEN 1 ELSE 0 END) as expired_invoices,
+        SUM(CASE WHEN status = 'PENDING' AND (expires_at IS NULL OR expires_at > NOW()) THEN 1 ELSE 0 END) as pending_invoices,
+        SUM(CASE WHEN status = 'EXPIRED' OR (status = 'PENDING' AND expires_at IS NOT NULL AND expires_at <= NOW()) THEN 1 ELSE 0 END) as expired_invoices,
         SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END) as total_revenue,
         asset_code
       FROM invoices
@@ -240,6 +252,7 @@ class InvoiceService {
       id: row.id,
       userId: row.user_id,
       sellerPublicKey: row.seller_public_key,
+      sellerMuxedAddress: row.seller_muxed_address || undefined,
       sellerName: row.seller_name,
       sellerEmail: row.seller_email,
       amount: parseFloat(row.amount),

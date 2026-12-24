@@ -1,0 +1,20 @@
+[package]
+name        = "settlement-batch-id"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract: groups invoice ids into settlement batches with a maximum batch size."
+license.workspace = true
+publish.workspace = true
+readme      = "README.md"
+
+[lib]
+name       = "settlement_batch_id"
+path       = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

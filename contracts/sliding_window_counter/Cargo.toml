@@ -1,0 +1,21 @@
+[package]
+name = "sliding-window-counter"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Soroban contract implementing a generic sliding ledger-window event counter for 'N events per window' rules."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "counter", "window", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

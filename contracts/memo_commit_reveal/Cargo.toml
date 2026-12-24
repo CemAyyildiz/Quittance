@@ -1,0 +1,24 @@
+[package]
+name = "memo-commit-reveal"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Soroban contract implementing the commit-reveal pattern for payment memo hashes."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "commit-reveal", "memo", "quittance"]
+categories = ["cryptography"]
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+# `default-features = false` keeps the crate `no_std`, so the same digest
+# helper can be compiled into the wasm contract and into off-chain tooling.
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

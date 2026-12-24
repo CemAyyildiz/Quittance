@@ -1,0 +1,20 @@
+[package]
+name = "invoice-id-format-validator"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Standalone Soroban contract that validates Quittance invoice ids (fixed prefix, digit body, mod-97 checksum)."
+license.workspace = true
+readme = "README.md"
+publish.workspace = true
+
+[lib]
+name = "invoice_id_format_validator"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

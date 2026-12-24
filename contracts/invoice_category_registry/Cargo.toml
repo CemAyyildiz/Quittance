@@ -1,0 +1,21 @@
+[package]
+name = "invoice-category-registry"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract: a bounded invoice category registry with seller tagging."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "invoice", "registry", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "invoice_category_registry"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

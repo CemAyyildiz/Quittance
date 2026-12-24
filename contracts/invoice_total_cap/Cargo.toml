@@ -1,0 +1,21 @@
+[package]
+name = "invoice-total-cap"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Soroban contract that tracks a running invoice total per seller and enforces an admin-configured cap."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "invoice", "cap", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

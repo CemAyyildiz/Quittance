@@ -1,18 +1,34 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { t } from '@/lib/i18n/format';
+
+import { useState, useEffect, useRef } from 'react';
 import {
   checkWalletConnection,
   requestWalletAccess,
   getUserPublicKey,
   getAccountBalance,
+  getConfiguredNetwork,
+  getNetworkMismatch,
+  getWalletNetwork,
+  type WalletNetwork,
 } from '@/lib/stellar';
+import { clearLocalWallet, localWalletAvailable, setLocalWallet } from '@/lib/dev-wallet';
 import { useWalletStore } from '@/lib/store';
 import { paymentMonitor } from '@/lib/payment-monitor';
+import type { StreamState } from '@/lib/account-stream-manager';
 import { Wallet, LogOut, Loader2, ExternalLink, Bell, BellOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAddress } from '@/lib/utils';
 import { explorerAccountUrl } from '@/lib/explorerUrl';
+
+const MONITORING_TITLES: Record<StreamState, string> = {
+  idle: 'Monitoring active',
+  connecting: 'Monitoring active (connecting)',
+  live: 'Monitoring active',
+  retrying: 'Monitoring active (reconnecting)',
+  paused: 'Monitoring active (paused while hidden or offline)',
+};
 
 interface WalletConnectProps {
   onConnect?: (publicKey: string) => void;
@@ -20,9 +36,51 @@ interface WalletConnectProps {
 }
 
 export default function WalletConnect({ onConnect, onConnectionFailure }: WalletConnectProps = {}) {
+  const [localAvailable, setLocalAvailable] = useState(false);
+  useEffect(() => setLocalAvailable(localWalletAvailable()), []);
   const [loading, setLoading] = useState(false);
   const [monitoringActive, setMonitoringActive] = useState(false);
+  const [streamState, setStreamState] = useState<StreamState>('idle');
+  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
+  const [networkMismatch, setNetworkMismatch] = useState(false);
+  const reportedWalletRef = useRef<string | null>(null);
+  const configuredNetwork = getConfiguredNetwork();
   const { publicKey, balance, connected, setWallet, updateBalance, disconnect } = useWalletStore();
+
+  useEffect(() => {
+    if (!connected || !publicKey) {
+      reportedWalletRef.current = null;
+      return;
+    }
+
+    if (onConnect && reportedWalletRef.current !== publicKey) {
+      reportedWalletRef.current = publicKey;
+      onConnect(publicKey);
+    }
+  }, [connected, publicKey, onConnect]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const recheckNetwork = async () => {
+      if (!connected || !publicKey) {
+        if (!cancelled) setNetworkMismatch(false);
+        return;
+      }
+      const wallet = await getWalletNetwork();
+      if (!cancelled) {
+        setWalletNetwork(wallet);
+        setNetworkMismatch(getNetworkMismatch(wallet, configuredNetwork));
+      }
+    };
+    void recheckNetwork();
+    const interval = window.setInterval(recheckNetwork, 500);
+    window.addEventListener('focus', recheckNetwork);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', recheckNetwork);
+    };
+  }, [connected, publicKey, configuredNetwork]);
 
   useEffect(() => {
     if (connected && publicKey && !paymentMonitor.isMonitoring(publicKey)) {
@@ -37,6 +95,16 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
     };
   }, [connected, publicKey]);
 
+  // Connection state of the shared payments stream, for the bell's tooltip.
+  useEffect(() => {
+    if (!publicKey) {
+      setStreamState('idle');
+      return;
+    }
+    setStreamState(paymentMonitor.getState(publicKey));
+    return paymentMonitor.onStateChange(publicKey, setStreamState);
+  }, [publicKey]);
+
   const loadBalance = async (key: string) => {
     try {
       const balances = await getAccountBalance(key);
@@ -46,7 +114,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
     } catch (error: any) {
       if (error.message?.includes('Not Found') || error.response?.status === 404) {
         setWallet(key, '0.00');
-        toast.warning('Account needs funding');
+        toast.warning(t('ui.account.needs.funding.b95f83'));
       }
     }
   };
@@ -59,17 +127,18 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
         const key = await getUserPublicKey();
         if (key) {
           await loadBalance(key);
-          toast.success('Wallet connected');
+          reportedWalletRef.current = key;
+          toast.success(t('ui.wallet.connected.b67733'));
           onConnect?.(key);
         } else {
           onConnectionFailure?.();
         }
       } else {
-        toast.error('Access denied');
+        toast.error(t('ui.access.denied.64343a'));
         onConnectionFailure?.();
       }
     } catch (error: any) {
-      toast.error('Failed to connect. Install Freighter wallet.');
+      toast.error(t('ui.failed.to.connect.install.freighter.wallet.239ae8'));
       onConnectionFailure?.();
     } finally {
       setLoading(false);
@@ -81,8 +150,9 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
       paymentMonitor.stopMonitoring(publicKey);
     }
     setMonitoringActive(false);
+    clearLocalWallet();
     disconnect();
-    toast.info('Wallet disconnected');
+    toast.info(t('ui.wallet.disconnected.fa03ea'));
   };
 
   const toggleMonitoring = () => {
@@ -91,7 +161,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
     if (monitoringActive) {
       paymentMonitor.stopMonitoring(publicKey);
       setMonitoringActive(false);
-      toast.info('Monitoring paused');
+      toast.info(t('ui.monitoring.paused.da15e4'));
     } else {
       paymentMonitor.startMonitoring(publicKey, () => loadBalance(publicKey));
       setMonitoringActive(true);
@@ -106,9 +176,23 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
   if (connected && publicKey) {
     return (
       <div className="flex items-center gap-2">
+        {networkMismatch && (
+          <div role="alert" className="flex items-center gap-2 mb-2 px-3 py-2 bg-red-100 border border-red-200 rounded-lg text-sm text-red-800">
+            <span>
+              Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+            </span>
+            <button
+              type="button"
+              onClick={() => setNetworkMismatch(false)}
+              className="ms-2 text-red-600 hover:underline"
+            >
+              {t('ui.dismiss.70afe9')}
+            </button>
+          </div>
+        )}
         {/* Balance */}
-        <div className="hidden md:flex flex-col items-end mr-2">
-          <span className="text-xs text-gray-500 font-medium">Balance</span>
+        <div className="hidden md:flex flex-col items-end me-2">
+          <span className="text-xs text-gray-500 font-medium">{t('ui.balance.90eef6')}</span>
           <span className="text-sm font-semibold text-gray-900">{balance} XLM</span>
         </div>
 
@@ -116,6 +200,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
         <button
           onClick={openExplorer}
           className="hidden sm:flex items-center gap-2 px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
+          aria-label={t('ui.view.wallet.on.stellar.explorer.b1c0fd')}
         >
           <Wallet className="w-4 h-4 text-cyan-600" />
           <span className="text-sm font-mono text-gray-900">{formatAddress(publicKey, 4)}</span>
@@ -126,7 +211,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
         <button
           onClick={openExplorer}
           className="sm:hidden p-2 bg-gray-100 hover:bg-gray-200 rounded-lg"
-          aria-label="View wallet on Stellar Explorer"
+          aria-label={t('ui.view.wallet.on.stellar.explorer.b1c0fd')}
         >
           <Wallet className="w-5 h-5 text-cyan-600" />
         </button>
@@ -139,7 +224,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
               ? 'text-green-600 bg-green-50 hover:bg-green-100'
               : 'text-gray-500 bg-gray-100 hover:bg-gray-200'
           }`}
-          title={monitoringActive ? 'Monitoring active' : 'Start monitoring'}
+          title={monitoringActive ? MONITORING_TITLES[streamState] : 'Start monitoring'}
           aria-label={monitoringActive ? 'Monitoring active' : 'Start monitoring'}
         >
           {monitoringActive ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
@@ -149,8 +234,8 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
         <button
           onClick={handleDisconnect}
           className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-          title="Disconnect wallet"
-          aria-label="Disconnect wallet"
+          title={t('ui.disconnect.wallet.5071a7')}
+          aria-label={t('ui.disconnect.wallet.5071a7')}
         >
           <LogOut className="w-5 h-5" />
         </button>
@@ -158,21 +243,47 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
     );
   }
 
+  if (localAvailable) {
+    return (
+      <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        try {
+          setLocalWallet(String(data.get('localSeed') ?? ''));
+          form.reset();
+          void handleConnect();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t('devWallet.connectFailed'));
+        }
+      }}>
+        <input type="password" name="localSeed" required autoComplete="off"
+          aria-label={t('devWallet.seedLabel')} placeholder={t('devWallet.seedLabel')}
+          className="input" />
+        <button type="submit" disabled={loading} className="btn btn-primary">
+          {t('devWallet.connect')}
+        </button>
+      </form>
+    );
+  }
+
   return (
     <button
       onClick={handleConnect}
       disabled={loading}
+      aria-busy={loading}
+      aria-label={t('ui.connect.wallet.234d7c')}
       className="btn btn-primary flex items-center gap-2"
     >
       {loading ? (
         <>
-          <Loader2 className="w-5 h-5 animate-spin" />
-          <span className="hidden sm:inline">Connecting...</span>
+          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+          <span className="hidden sm:inline">{t('ui.connecting.b98e3f')}</span>
         </>
       ) : (
         <>
           <Wallet className="w-5 h-5" />
-          <span className="hidden sm:inline">Connect Wallet</span>
+          <span className="hidden sm:inline">{t('ui.connect.wallet.234d7c')}</span>
         </>
       )}
     </button>

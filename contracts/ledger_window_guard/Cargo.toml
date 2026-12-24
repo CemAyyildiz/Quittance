@@ -1,0 +1,21 @@
+[package]
+name = "ledger-window-guard"
+version.workspace = true
+edition.workspace = true
+description = "Soroban contract implementing a generic, overflow-safe 'is this timestamp within [start, end]' guard."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "window", "guard", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "ledger_window_guard"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

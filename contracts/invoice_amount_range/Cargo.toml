@@ -1,0 +1,19 @@
+[package]
+name        = "invoice-amount-range"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract: per-seller invoice amount range validator."
+license.workspace = true
+publish.workspace = true
+readme      = "README.md"
+
+[lib]
+name       = "invoice_amount_range"
+path       = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

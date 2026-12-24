@@ -1,0 +1,21 @@
+[package]
+name = "seller-invoice-rate-summary"
+version.workspace = true
+edition.workspace = true
+description = "Soroban contract reporting a rolling summary of how many invoices were created within a recent ledger window."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "rate", "window", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "seller_invoice_rate_summary"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

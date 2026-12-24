@@ -1,0 +1,21 @@
+[package]
+name = "multi-currency-invoice-tag"
+version.workspace = true
+edition.workspace = true
+description = "Soroban contract that tags an invoice with the single asset code it may be settled in and validates proposed payment assets against that tag."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "soroban", "invoice", "currency", "quittance"]
+categories = ["finance"]
+publish.workspace = true
+
+[lib]
+name = "multi_currency_invoice_tag"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

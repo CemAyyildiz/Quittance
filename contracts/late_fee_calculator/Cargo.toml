@@ -1,0 +1,19 @@
+[package]
+name = "quittance-late-fee-calculator"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.74"
+description = "Pure helper: late fee for an overdue invoice, capped at a configurable maximum percentage."
+license.workspace = true
+readme = "README.md"
+keywords = ["stellar", "quittance", "invoice", "fee"]
+categories = ["algorithms"]
+publish.workspace = true
+
+# This crate is intentionally dependency-free so it can be reused both inside
+# future Soroban contracts and in off-chain workers with no extra compile cost.
+
+[lib]
+name = "quittance_late_fee_calculator"
+path = "src/lib.rs"
+crate-type = ["rlib"]

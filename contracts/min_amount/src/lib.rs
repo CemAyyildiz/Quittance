@@ -132,18 +132,11 @@ mod test {
 
     /// Deploy `MinAmount` with the given `floor` and hand back a client.
     ///
-    /// soroban-sdk generates a client that deliberately omits functions
-    /// whose names start with `__` (they are reserved for host callbacks
-    /// and hooks), and the host forbids invoking those reserved functions
-    /// directly. So, to reproduce a native (non-WASM) deployment, this runs
-    /// the real `__constructor` body inside the contract's storage context
-    /// via `Env::as_contract` — the same storage the on-chain constructor
-    /// would write to.
+    /// `__constructor` is reserved for the host and runs as part of
+    /// registration. `Env::register` supplies the constructor arguments and
+    /// returns a client bound to the initialized instance.
     fn deploy(env: &Env, floor: i128) -> MinAmountClient<'_> {
-        let contract_id = env.register_contract(None, MinAmount);
-        env.as_contract(&contract_id, || {
-            MinAmount::__constructor(env.clone(), floor);
-        });
+        let contract_id = env.register(MinAmount, (floor,));
         MinAmountClient::new(env, &contract_id)
     }
 
@@ -258,6 +251,38 @@ mod test {
     }
 
     // ----- boundary regression tests ---------------------------------
+
+    #[test]
+    fn zero_payment_rejected_by_positive_floor() {
+        // Zero is only ever acceptable when the floor is itself zero. Against
+        // any positive floor it is simply the smallest underpayment, so a
+        // regression that guarded on sign alone (`payment > 0`, or a `0`
+        // short-circuit before the floor comparison) would let it through.
+        let env = Env::default();
+        let client = deploy(&env, TEN_XLM_STROOPS);
+
+        assert!(!client.check(&0));
+        // The floor itself remains the smallest accepted payment, so this
+        // pins `0` as the rejected neighbour rather than the whole range.
+        assert!(client.check(&TEN_XLM_STROOPS));
+
+        // The tightest possible positive floor, where `0` is exactly one
+        // stroop below the bar, must reject it too.
+        let tightest = deploy(&env, 1);
+        assert!(!tightest.check(&0));
+        assert!(tightest.check(&1));
+    }
+
+    #[test]
+    #[should_panic(expected = "payment below configured minimum floor")]
+    fn require_panics_on_zero_payment_against_positive_floor() {
+        // `require` must reject the same zero payment that `check` refuses,
+        // with the same message, so callers gating on either helper agree.
+        let env = Env::default();
+        let client = deploy(&env, TEN_XLM_STROOPS);
+
+        client.require(&0);
+    }
 
     #[test]
     fn off_by_one_boundary_with_irrational_floor() {

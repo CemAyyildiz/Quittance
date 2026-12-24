@@ -26,12 +26,13 @@ another wallet.
 [ Next.js frontend :3000 ]  --HTTP API-->  [ Express MVP :3001 ]  --Horizon-->  [ Stellar testnet ]
         |                                          |
    Freighter wallet                          In-memory invoices
-   Client-side PDF proof / mailto            POST /verify → Horizon chain check
+   mailto                                    POST /verify → Horizon chain check
+                                             Proof PDF rendered from the stored invoice
 ```
 
 | Component | Role | Notes |
 |-----------|------|-------|
-| **Frontend** — Next.js 14 | UI for create / pay / dashboard / proof | Freighter is the identity; renders the PDF proof in-browser |
+| **Frontend** — Next.js 14 | UI for create / pay / dashboard / proof | Freighter is the identity; downloads the proof PDF the API renders |
 | **Backend** — Express `server-mvp.ts` | Invoice API + Horizon-backed verify | In-memory store for the demo; **data is lost on restart** |
 | **Horizon** | Read the Stellar network | Testnet by default; used to confirm a payment landed |
 | **Stellar testnet** | Settlement | Real on-chain transactions; tx hashes prove payment |
@@ -68,13 +69,17 @@ These are load-bearing and must not drift:
 
 1. Open `/pay/[id]` — no Google, no account required.
 2. Pay on Stellar via Freighter, QR, or a manual transfer carrying the memo.
-3. `POST /api/invoices/:id/verify` asks Horizon whether a matching payment
-   landed (memo + amount + destination + asset). Fake hashes are rejected; a
-   real matching tx flips the invoice to **PAID**.
+3. `POST /api/invoices/:id/verify` checks the invoice itself before it asks
+   Horizon anything: an already paid invoice is rejected with
+   `INVOICE_ALREADY_PAID`, an expired invoice with `INVOICE_EXPIRED`, and
+   any other non-pending invoice with `INVOICE_NOT_PENDING`. Only then does
+   it ask Horizon whether a matching payment landed (memo + amount +
+   destination + asset). Fake hashes are rejected; a real matching tx flips
+   the invoice to **PAID**.
 
 **Proof**
 
-- Primary CTA after paid: **Download Proof** (PDF, generated in the browser).
+- Primary CTA after paid: **Download Proof** (PDF rendered by the API from the stored invoice; see [`PROOF_FIELDS.md`](./PROOF_FIELDS.md#proof-pdf)).
 - Secondary: **Email proof** via `mailto:` when a client email exists.
 - Proof content: amount, asset, memo, tx hash, explorer link, and the parties
   when available.

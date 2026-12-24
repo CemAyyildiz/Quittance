@@ -1,0 +1,13 @@
+[package]
+name        = "memo-template-validator"
+version.workspace = true
+edition.workspace = true
+description = "Validates a Quittance payment memo against the INV-<digits> template."
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+[dependencies]

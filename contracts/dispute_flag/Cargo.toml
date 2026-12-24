@@ -1,0 +1,17 @@
+[package]
+name = "dispute-flag"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban payment dispute flag and finalization guard"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

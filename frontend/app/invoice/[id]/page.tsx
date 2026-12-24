@@ -1,20 +1,29 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
+import StatusHistory, { type StatusHistoryRow } from '@/components/StatusHistory';
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
-import { openInvoicePDF } from '@/lib/export';
-import { useCountdown } from '@/lib/useCountdown';
-import { ArrowLeft, Share2, Loader2, Download } from 'lucide-react';
+import { formatUtc } from '@/lib/formatUtc';
+import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from '@/lib/export';
+import { submitAnchorTransaction } from '@/lib/anchor';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import Countdown from '@/components/Countdown';
+import SellerSignIn from '@/components/SellerSignIn';
+import { useSellerSession } from '@/lib/seller-session';
+import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
+import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function InvoiceDetailPage() {
@@ -25,24 +34,66 @@ export default function InvoiceDetailPage() {
   const [invoice, setInvoice] = useState<any>(null);
   const [paymentInfo, setPaymentInfo] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [voiding, setVoiding] = useState(false);
+  const [uncollecting, setUncollecting] = useState(false);
+  const [uncollectibleOpen, setUncollectibleOpen] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState('');
+  const [savingDescription, setSavingDescription] = useState(false);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
+  const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
+  const [anchoring, setAnchoring] = useState(false);
   const [userWallet, setUserWallet] = useState<string | null>(null);
-  const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
+  const [refundTxHash, setRefundTxHash] = useState('');
+  const [refunding, setRefunding] = useState(false);
+  // Seller actions call seller routes, which need the wallet's session.
+  const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
+  const isOwnerWallet =
+    Boolean(userWallet) &&
+    Boolean(invoice) &&
+    userWallet!.toLowerCase() === String(invoice?.sellerPublicKey ?? '').toLowerCase();
+  const isSeller = isOwnerWallet && signedIn;
+  const sessionToken = session?.token;
+
+  // Reloaded after sign-in so the owner also receives the private fields.
+  useEffect(() => {
+    void loadInvoice(userWallet ?? undefined);
+  }, [id, userWallet, sessionToken]);
 
   useEffect(() => {
-    loadInvoice();
-  }, [id]);
+    setDescriptionDraft(invoice?.description ?? '');
+  }, [invoice?.id, invoice?.description]);
 
-  const loadInvoice = async () => {
+  // Live updates while pending. The stream carries only public fields, and
+  // the seller's copy has private ones, so a change triggers one refetch
+  // rather than replacing the invoice with the pushed copy.
+  useInvoiceEvents({
+    url: invoiceEventsUrl(id),
+    enabled: invoice?.status === 'PENDING',
+    onSnapshot: (snapshot) => {
+      if (snapshot?.invoice?.status && snapshot.invoice.status !== invoice?.status) {
+        void loadInvoice(userWallet ?? undefined);
+      }
+    },
+    onEvent: () => {
+      void loadInvoice(userWallet ?? undefined);
+    },
+    poll: () => loadInvoice(userWallet ?? undefined),
+  });
+
+  const loadInvoice = async (sellerPublicKey?: string) => {
     try {
       const [invoiceResult, paymentResult] = await Promise.all([
-        invoiceApi.getById(id),
+        invoiceApi.getById(id, sellerPublicKey),
         invoiceApi.getPaymentInfo(id),
       ]);
 
       setInvoice(invoiceResult.data);
       setPaymentInfo(paymentResult.data);
     } catch (error) {
-      toast.error('Failed to load invoice');
+      toast.error(t('ui.failed.to.load.invoice.eaf5d8'));
       console.error(error);
     } finally {
       setLoading(false);
@@ -67,14 +118,152 @@ export default function InvoiceDetailPage() {
     } else {
       const success = await copyToClipboard(url);
       if (success) {
-        toast.success('Invoice link copied');
+        toast.success(t('ui.invoice.link.copied.f9e7a0'));
       }
     }
   };
 
-  const handleDownloadProof = () => {
-    openInvoicePDF(invoice);
-    toast.success('Opening payment proof');
+  const handleDownloadProof = async () => {
+    if (!isSeller) return;
+    try {
+      await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
+      toast.success(t('ui.payment.proof.downloaded'));
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
+  };
+
+  const handleCopyProofLink = async () => {
+    if (!isSeller) return;
+    try {
+      const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
+      if (await copyToClipboard(url)) {
+        toast.success(t('ui.proof.link.copied', { expiresAt: formatUtc(expiresAt) }));
+      }
+    } catch (error) {
+      toast.error(proofDownloadErrorMessage(error));
+    }
+  };
+
+  const handleRefund = async () => {
+    if (!userWallet || userWallet !== invoice.sellerPublicKey || !refundTxHash.trim()) return;
+    setRefunding(true);
+    try {
+      const result = await invoiceApi.refund(id, {
+        sellerPublicKey: userWallet,
+        refundTxHash: refundTxHash.trim(),
+      });
+      setInvoice(result.data);
+      setRefundTxHash('');
+      setRefundError(null);
+      toast.success(t('ui.refund.verified.on.stellar.2e5283'));
+    } catch (error: any) {
+      const message = error.response?.data?.error ?? 'Refund could not be verified';
+      setRefundError(message);
+      toast.error(message);
+    } finally {
+      setRefunding(false);
+    }
+  };
+
+  const handleSaveDescription = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
+    setSavingDescription(true);
+    try {
+      const result = await invoiceApi.updateDescription(id, {
+        sellerPublicKey: userWallet,
+        description: descriptionDraft,
+      });
+      setInvoice(result.data);
+      toast.success(t('ui.invoice.description.updated'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? t('ui.could.not.update.invoice'));
+    } finally {
+      setSavingDescription(false);
+    }
+  };
+
+  const handleMarkUncollectible = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
+    setUncollecting(true);
+    try {
+      const result = await invoiceApi.markUncollectible(id, userWallet);
+      setInvoice(result.data);
+      setUncollectibleOpen(false);
+      toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? t('ui.could.not.mark.invoice.uncollectible.188deb'));
+    } finally {
+      setUncollecting(false);
+    }
+  };
+
+  const handleVoidInvoice = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || voiding) return;
+    setVoiding(true);
+    try {
+      const result = await invoiceApi.cancel(id, userWallet);
+      setInvoice(result.data);
+      setVoidOpen(false);
+      toast.success(t('ui.invoice.voided.641a97'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? 'Could not void invoice');
+    } finally {
+      setVoiding(false);
+    }
+  };
+
+  const handleDuplicate = async () => {
+    if (!userWallet || !isSeller || duplicating) return;
+    setDuplicating(true);
+    try {
+      const result = await invoiceApi.duplicate(id, {
+        sellerPublicKey: userWallet,
+        copyCustomerEmail,
+      });
+      const duplicatedInvoice = result.data?.invoice;
+      if (!duplicatedInvoice?.id) {
+        throw new Error('The duplicated invoice response is invalid');
+      }
+      setDuplicateOpen(false);
+      toast.success(t('ui.invoice.duplicated.af561c'));
+      router.push(`/invoice/${duplicatedInvoice.id}`);
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? error.message ?? 'Could not duplicate invoice');
+    } finally {
+      setDuplicating(false);
+    }
+  };
+
+  const handleAnchorProof = async () => {
+    if (!userWallet || !isSeller || invoice.status !== 'PAID' || anchoring) return;
+    setAnchoring(true);
+    try {
+      const digestResult = await invoiceApi.getProofDigest(id, userWallet);
+      const digest = digestResult.data?.digest;
+      if (typeof digest !== 'string' || !digest) {
+        throw new Error('Could not compute the invoice proof digest');
+      }
+
+      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet);
+      const contractId = preparedResult.data?.contractId;
+      if (typeof contractId !== 'string' || !contractId) {
+        throw new Error('Receipt anchoring contract is not configured');
+      }
+
+      const txHash = await submitAnchorTransaction(contractId, id, digest);
+      const result = await invoiceApi.anchorProof(id, {
+        digest,
+        txHash,
+        sellerPublicKey: userWallet,
+      });
+      setInvoice(result.data);
+      toast.success(t('ui.proof.anchored.on.chain.8bd05c'));
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? error.message ?? 'Could not anchor proof');
+    } finally {
+      setAnchoring(false);
+    }
   };
 
   if (loading) {
@@ -83,9 +272,13 @@ export default function InvoiceDetailPage() {
         <div className="orb orb-1"></div>
         <div className="orb orb-2"></div>
         <div className="orb orb-3"></div>
-        <div className="relative">
-          <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 to-blue-500 rounded-full blur-2xl opacity-30"></div>
-          <Loader2 className="w-16 h-16 animate-spin text-cyan-400 relative z-10" />
+        <div className="relative" role="status">
+          <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 to-blue-500 rounded-full blur-2xl opacity-30" aria-hidden="true"></div>
+          <Loader2
+            className="w-16 h-16 animate-spin text-cyan-400 relative z-10"
+            aria-label={t('ui.loading.invoice.details.7a51ea')}
+          />
+          <span className="sr-only">{t('ui.loading.invoice.details.7a51ea')}</span>
         </div>
       </div>
     );
@@ -98,7 +291,7 @@ export default function InvoiceDetailPage() {
         <div className="orb orb-2"></div>
         <div className="orb orb-3"></div>
         <div className="card text-center max-w-md relative z-10">
-          <h2 className="text-2xl font-bold text-red-600 mb-2">Invoice Not Found</h2>
+          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('ui.invoice.not.found.337b2d')}</h2>
         </div>
       </div>
     );
@@ -111,18 +304,19 @@ export default function InvoiceDetailPage() {
       <div className="orb orb-3"></div>
 
       <div className="max-w-4xl mx-auto relative z-10">
-        <header className="fixed top-0 left-0 right-0 z-50 premium-header border-b border-gray-200">
+        <header className="fixed top-0 start-0 end-0 z-50 premium-header border-b border-gray-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => router.back()}
                 className="btn btn-outline flex items-center gap-2"
+                aria-label={t('ui.back.b52b36')}
               >
-                <ArrowLeft className="w-5 h-5" />
-                <span className="hidden sm:inline">Back</span>
+                <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('ui.back.b52b36')}</span>
               </button>
               <Link href="/" className="hover:opacity-90 transition-opacity">
-                <span className="font-display text-xl tracking-tight text-[var(--ink)]">Quittance</span>
+                <span className="font-display text-xl tracking-tight text-[var(--ink)]">{t('ui.quittance.4488b8')}</span>
               </Link>
             </div>
 
@@ -136,37 +330,123 @@ export default function InvoiceDetailPage() {
                 <button
                   onClick={handleShare}
                   className="btn btn-primary flex items-center gap-2"
+                  aria-label={t('ui.share.09ca55')}
                 >
-                  <Share2 className="w-5 h-5" />
-                  <span className="hidden sm:inline">Share</span>
+                  <Share2 className="w-5 h-5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t('ui.share.09ca55')}</span>
                 </button>
               )}
-              {invoice.status === 'PAID' && (
+              {invoice.status === 'PENDING' &&
+                isSeller && (
+                  <button
+                    type="button"
+                    onClick={() => setVoidOpen(true)}
+                    disabled={voiding}
+                    className="btn btn-outline flex items-center gap-2 text-red-700"
+                  >
+                    {voiding ? (
+                      <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Ban className="w-5 h-5" aria-hidden="true" />
+                    )}
+                    <span>{t('ui.void.invoice.43748e')}</span>
+                  </button>
+                )}
+              {invoice.status === 'PENDING' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={() => setUncollectibleOpen(true)}
+                    disabled={uncollecting}
+                    className="btn btn-outline flex items-center gap-2"
+                  >
+                    {t('ui.mark.invoice.uncollectible.4b763a')}
+                  </button>
+                )}
+              {invoice.status === 'PAID' && isSeller && (
                 <button
                   onClick={handleDownloadProof}
                   className="btn btn-primary flex items-center gap-2"
+                  aria-label={t('ui.download.proof.869ab2')}
                 >
-                  <Download className="w-5 h-5" />
-                  <span className="hidden sm:inline">Download Proof</span>
+                  <Download className="w-5 h-5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t('ui.download.proof.869ab2')}</span>
+                </button>
+              )}
+              {isSeller && (
+                <button
+                  onClick={() => setDuplicateOpen(true)}
+                  className="btn btn-outline flex items-center gap-2"
+                  aria-label={t('ui.duplicate.invoice.80f77a')}
+                >
+                  <Copy className="w-5 h-5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t('ui.duplicate.972d57')}</span>
                 </button>
               )}
             </div>
           </div>
         </header>
 
-        <div className="pt-20">
+        <ConfirmDialog
+          open={duplicateOpen}
+          title={t('ui.duplicate.invoice.80f77a')}
+          description="A new pending invoice will be created with a new ID and payment memo."
+          confirmLabel={duplicating ? 'Duplicating…' : 'Duplicate invoice'}
+          busy={duplicating}
+          onCancel={() => setDuplicateOpen(false)}
+          onConfirm={() => void handleDuplicate()}
+        >
+          <label className="flex items-center gap-3 text-sm text-gray-700 mb-6">
+            <input
+              type="checkbox"
+              checked={copyCustomerEmail}
+              onChange={(event) => setCopyCustomerEmail(event.target.checked)}
+            />
+            {t('ui.copy.client.email.6e1fb7')}
+          </label>
+        </ConfirmDialog>
+        <ConfirmDialog
+          open={voidOpen}
+          title={t('ui.void.this.invoice.13cd95')}
+          description="The payer will no longer be able to pay this invoice. This cannot be undone."
+          confirmLabel={voiding ? 'Voiding…' : 'Void invoice'}
+          busy={voiding}
+          danger
+          onCancel={() => setVoidOpen(false)}
+          onConfirm={() => void handleVoidInvoice()}
+        />
+        <ConfirmDialog
+          open={uncollectibleOpen}
+          title={t('ui.mark.invoice.uncollectible.e0997c')}
+          description={t('ui.the.payer.will.see.this.status.confirm.only.if.t.ad2716')}
+          confirmLabel={uncollecting ? t('ui.saving.invoice') : t('ui.confirm.uncollectible')}
+          busy={uncollecting}
+          onCancel={() => {
+            if (!uncollecting) setUncollectibleOpen(false);
+          }}
+          onConfirm={() => void handleMarkUncollectible()}
+        />
+
+        <main id="main" className="pt-20">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
             <div className="card">
-              <h2 className="text-3xl font-bold text-gray-900 mb-8">Invoice Details</h2>
+              <h2 className="text-3xl font-bold text-gray-900 mb-8">{t('ui.invoice.details.397a6f')}</h2>
 
               <div className="space-y-5">
+                <div className="border-b pb-4">
+                  <p className="text-sm text-gray-600 mb-1">{t('ui.seller.ec3ef0')}</p>
+                  {invoice.sellerName && <p className="text-gray-900">{invoice.sellerName}</p>}
+                  {isSeller && invoice.sellerEmail && <p className="text-sm text-gray-700">{invoice.sellerEmail}</p>}
+                  <p className="font-mono text-sm text-gray-900" title={invoice.sellerPublicKey}>
+                    {invoice.sellerPublicKey.slice(0, 8)}…{invoice.sellerPublicKey.slice(-8)}
+                  </p>
+                </div>
                 <div className="bg-gradient-to-br from-gray-50 to-slate-50 p-5 rounded-2xl border border-gray-200/50">
-                  <p className="text-xs text-gray-600 mb-2 font-semibold uppercase tracking-wide">Invoice ID</p>
-                  <p className="font-mono text-sm text-gray-900 break-all">{invoice.id}</p>
+                  <p className="text-xs text-gray-600 mb-2 font-semibold uppercase tracking-wide">{t('ui.invoice.number.775468')}</p>
+                  <p className="font-mono text-sm text-gray-900 break-all">{invoice.invoiceNumber?.trim() || invoice.id}</p>
                 </div>
 
                 <div className="bg-gradient-to-br from-cyan-50 to-blue-50 p-6 rounded-2xl border-2 border-cyan-200/50 shadow-lg">
-                  <p className="text-xs text-gray-600 mb-3 font-semibold uppercase tracking-wide">Amount</p>
+                  <p className="text-xs text-gray-600 mb-3 font-semibold uppercase tracking-wide">{t('ui.amount.43dc85')}</p>
                   <div className="flex items-center gap-3">
                     <AssetLogo code={invoice.assetCode} size={40} showName={false} />
                     <p className="text-4xl sm:text-5xl font-bold bg-gradient-to-r from-cyan-600 to-blue-600 bg-clip-text text-transparent">
@@ -176,86 +456,261 @@ export default function InvoiceDetailPage() {
                   </div>
                 </div>
 
-                {invoice.status === 'PAID' && (
+                {invoice.lineItems?.length > 0 && (
+                  <div className="bg-white border border-gray-200 rounded-2xl p-5">
+                    <p className="text-xs text-gray-600 mb-3 font-semibold uppercase tracking-wide">{t('ui.line.items.7cea20')}</p>
+                    <div className="space-y-3">
+                      {invoice.lineItems.map((line: any, index: number) => (
+                        <div key={`${line.label}-${index}`} className="grid grid-cols-[1fr_auto] gap-3 border-b last:border-b-0 pb-3 last:pb-0">
+                          <div>
+                            <p className="font-medium text-gray-900">{line.label}</p>
+                            <p className="text-xs text-gray-500">
+                              {line.quantity} × {formatAmount(line.unitPrice, 7)} {invoice.assetCode}
+                            </p>
+                          </div>
+                          <p className="font-semibold text-gray-900">
+                            {formatAmount(Number(line.quantity) * Number(line.unitPrice), 7)} {invoice.assetCode}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border-t mt-3 pt-3 flex justify-between font-bold">
+                      <span>{t('ui.total.b25928')}</span>
+                      <span>{formatAmount(invoice.amount, 7)} {invoice.assetCode}</span>
+                    </div>
+                  </div>
+                )}
+
+                {invoice.status === 'PAID' && isSeller && (
                   <button
                     type="button"
                     onClick={handleDownloadProof}
                     className="btn btn-primary w-full flex items-center justify-center gap-2"
+                    aria-label={t('ui.download.proof.869ab2')}
                   >
-                    <Download className="w-5 h-5" />
-                    Download Proof
+                    <Download className="w-5 h-5" aria-hidden="true" />
+                    {t('ui.download.proof.869ab2')}
                   </button>
                 )}
 
-                {invoice.description && (
+                {invoice.status === 'PAID' && isSeller && (
+                  <button
+                    type="button"
+                    onClick={handleCopyProofLink}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                    aria-label={t('ui.copy.proof.link.payer')}
+                    title={t('ui.copy.proof.link.payer.title')}
+                  >
+                    <Copy className="w-5 h-5" aria-hidden="true" />
+                    {t('ui.copy.proof.link.payer')}
+                  </button>
+                )}
+
+                {invoice.status === 'PAID' && (
+                  <Link
+                    href={`/verify/${encodeURIComponent(invoice.id)}`}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                  >
+                    <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                    {t('verify.link.invoice')}
+                  </Link>
+                )}
+
+                {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
+                  <button
+                    type="button"
+                    onClick={handleAnchorProof}
+                    disabled={anchoring}
+                    className="btn btn-outline w-full flex items-center justify-center gap-2"
+                    aria-label={t('ui.anchor.proof.8c673b')}
+                  >
+                    {anchoring ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                        {t('ui.anchoring.3baf2b')}
+                      </>
+                    ) : (
+                      'Anchor Proof On Chain'
+                    )}
+                  </button>
+                )}
+
+                {invoice.anchoringTxHash && (
                   <div className="border-b pb-4">
-                    <p className="text-sm text-gray-600 mb-1">Description</p>
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.proof.anchored.on.chain.8bd05c')}</p>
+                    <p className="font-mono text-sm text-gray-900 break-all">{invoice.anchoringTxHash}</p>
+                  </div>
+                )}
+
+                {invoice.description && !(isSeller && invoice.status === 'PENDING') && (
+                  <div className="border-b pb-4">
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.description.55f8eb')}</p>
                     <p className="text-gray-900">{invoice.description}</p>
                   </div>
                 )}
 
+                {isSeller && invoice.status === 'PENDING' && (
+                  <form
+                    className="border-b pb-4 space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleSaveDescription();
+                    }}
+                  >
+                    <label htmlFor="invoice-description" className="text-sm text-gray-600">
+                      {t('ui.description.55f8eb')}
+                    </label>
+                    <textarea
+                      id="invoice-description"
+                      value={descriptionDraft}
+                      onChange={(event) => setDescriptionDraft(event.target.value)}
+                      className="input w-full"
+                      maxLength={500}
+                      rows={3}
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={savingDescription}>
+                      {savingDescription ? t('ui.saving.invoice') : t('ui.save.description')}
+                    </button>
+                  </form>
+                )}
+
                 {invoice.customerName && (
                   <div className="border-b pb-4">
-                    <p className="text-sm text-gray-600 mb-1">Client</p>
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.client.1bdd79')}</p>
                     <p className="text-gray-900">{invoice.customerName}</p>
                   </div>
                 )}
 
                 {invoice.customerEmail && (
                   <div className="border-b pb-4">
-                    <p className="text-sm text-gray-600 mb-1">Client Email</p>
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.client.email.d1b1fc')}</p>
                     <p className="text-gray-900">{invoice.customerEmail}</p>
                   </div>
                 )}
 
                 <div className="border-b pb-4">
-                  <p className="text-sm text-gray-600 mb-1">Memo</p>
+                  <p className="text-sm text-gray-600 mb-1">{t('ui.memo.1fd79b')}</p>
                   <p className="font-mono text-sm text-gray-900">{invoice.memo}</p>
                 </div>
 
                 <div className="border-b pb-4">
-                  <p className="text-sm text-gray-600 mb-1">Created</p>
-                  <p className="text-gray-900">{formatDate(invoice.createdAt)}</p>
+                  <p className="text-sm text-gray-600 mb-1">{t('ui.created.utc.729350')}</p>
+                  <p className="text-gray-900" data-testid="invoice-created-utc">{formatUtc(invoice.createdAt)}</p>
                 </div>
-
-                {invoice.status === 'PENDING' && (
-                  <div className="border-b pb-4">
-                    <p className="text-sm text-gray-600 mb-1">Expires In</p>
-                    <p className="text-gray-900 font-semibold">
-                      {timeRemaining}
-                    </p>
-                  </div>
-                )}
 
                 {invoice.paidAt && (
                   <div className="border-b pb-4">
-                    <p className="text-sm text-gray-600 mb-1">Paid At</p>
-                    <p className="text-gray-900">{formatDate(invoice.paidAt)}</p>
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.paid.utc.aee07b')}</p>
+                    <p className="text-gray-900" data-testid="invoice-paid-utc">{formatUtc(invoice.paidAt)}</p>
                   </div>
                 )}
+
+                {invoice.ledger && (
+                  <div className="border-b pb-4">
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.ledger.1aa2f3')}</p>
+                    <p className="font-mono text-sm text-gray-900">{invoice.ledger}</p>
+                  </div>
+                )}
+
+                {invoice.payerPublicKey && (
+                  <div className="border-b pb-4">
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.payer.9b33e0')}</p>
+                    <p className="font-mono text-sm text-gray-900">{invoice.payerPublicKey}</p>
+                  </div>
+                )}
+
+                {invoice.refundTxHash && (
+                  <div className="border-b pb-4">
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.refund.transaction.29a7e2')}</p>
+                    <p className="font-mono text-sm text-gray-900 break-all">{invoice.refundTxHash}</p>
+                    {invoice.refundedAt && <p className="mt-1 text-sm text-gray-600">Refunded {formatDate(invoice.refundedAt)}</p>}
+                  </div>
+                )}
+
+                {invoice.status === 'PENDING' && (
+                  <div className="border-b pb-4">
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.expires.in.d94012')}</p>
+                    <Countdown expiresAt={invoice.expiresAt} className="text-gray-900 font-semibold" />
+                  </div>
+                )}
+
+                {invoice.expiryExtended ? (
+                  <>
+                    <div className="border-b pb-4">
+                      <p className="text-sm text-gray-600 mb-1">{t('ui.original.expiry.9ccce4')}</p>
+                      <p className="text-gray-900">{formatDate(invoice.originalExpiresAt)}</p>
+                    </div>
+                    <div className="border-b pb-4">
+                      <p className="text-sm text-gray-600 mb-1">{t('ui.extended.expiry.64eec2')}</p>
+                      <p className="text-gray-900 font-semibold">{formatDate(invoice.expiresAt)}</p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="border-b pb-4">
+                    <p className="text-sm text-gray-600 mb-1">{t('ui.expires.at.764a14')}</p>
+                    <p className="text-gray-900">{formatDate(invoice.expiresAt)}</p>
+                  </div>
+                )}
+
               </div>
             </div>
 
             <div className="space-y-6">
+              {isOwnerWallet && !signedIn && (
+                <div className="card">
+                  <SellerSignIn
+                    variant="inline"
+                    onSignIn={() => void signIn()}
+                    signingIn={signingIn}
+                    failed={signInFailed}
+                  />
+                </div>
+              )}
+
               {invoice.status !== 'PAID' && (
-                <PaymentStatus status={invoice.status} txHash={invoice.paymentTxHash} />
+                <PaymentStatus status={invoice.status} txHash={invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash} />
               )}
 
               {invoice.status === 'PAID' && (
-                <PaymentReceipt invoice={invoice} />
+                <PaymentReceipt invoice={invoice} userWallet={userWallet} />
+              )}
+
+              {invoice.status === 'PAID' && isSeller && (
+                <div className="card">
+                  <h3 className="text-lg font-semibold mb-2">{t('ui.record.a.refund.68f6f7')}</h3>
+                  <p id="refund-hash-help" className="text-sm text-gray-600 mb-4">
+                    Submit the Stellar transaction hash after returning the full amount to {invoice.payerPublicKey} with memo {invoice.memo}.
+                  </p>
+                  <label htmlFor="refund-hash" className="block text-sm font-medium text-gray-700 mb-1">{t('ui.refund.transaction.hash.e563ba')}</label>
+                  <input
+                    id="refund-hash"
+                    value={refundTxHash}
+                    onChange={(event) => setRefundTxHash(event.target.value)}
+                    className="input w-full font-mono"
+                    placeholder={t('ui.64.character.transaction.hash.92872f')}
+                    aria-describedby={refundError ? 'refund-hash-help refund-hash-error' : 'refund-hash-help'}
+                    aria-invalid={refundError ? true : undefined}
+                  />
+                  {refundError && (
+                    <p id="refund-hash-error" role="alert" className="mt-2 text-sm text-red-700">{refundError}</p>
+                  )}
+                  <button type="button" aria-busy={refunding} onClick={() => void handleRefund()} disabled={refunding || !refundTxHash.trim()} className="btn btn-primary w-full mt-3">
+                    {refunding ? 'Verifying refund…' : 'Verify refund'}
+                  </button>
+                </div>
               )}
 
               {invoice.status === 'PENDING' && paymentInfo && (
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-4 text-center">
-                    Payment QR Code
+                    {t('ui.payment.qr.code.7260f7')}
                   </h3>
                   <PaymentQrCodes
                     paymentUrl={paymentInfo.paymentUrl}
                     stellarPaymentUri={
                       paymentInfo.stellarPaymentUri ??
                       buildStellarPaymentUri(
-                        invoice.sellerPublicKey,
+                        invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
                         invoice.amount.toString(),
                         invoice.assetCode,
                         invoice.memo,
@@ -268,13 +723,13 @@ export default function InvoiceDetailPage() {
                     href={`/pay/${invoice.id}`}
                     className="btn btn-primary w-full mt-4"
                   >
-                    Go to Payment Page
+                    {t('ui.go.to.payment.page.f9bde4')}
                   </Link>
                 </div>
               )}
             </div>
           </div>
-        </div>
+        </main>
       </div>
     </div>
   );

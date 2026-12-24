@@ -142,3 +142,83 @@ export function isDecimalGreaterThan(a: string, b: string): boolean {
 export const decimalsEqual = isDecimalEqual;
 export const decimalsLessThan = isDecimalLessThan;
 export const decimalsGreaterThan = isDecimalGreaterThan;
+
+const STELLAR_SCALE = 7;
+export const STROOPS_PER_UNIT = 10n ** BigInt(STELLAR_SCALE);
+export const MAX_STROOPS = 9_223_372_036_854_775_807n;
+
+function expandScientificNotation(value: string): string {
+  const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value);
+  if (!match) return value;
+
+  const [, sign, whole, fraction = '', exponentText = '0'] = match;
+  const digits = whole + fraction;
+  const decimalPosition = whole.length + Number(exponentText);
+
+  if (decimalPosition <= 0) {
+    return `${sign}0.${'0'.repeat(-decimalPosition)}${digits}`;
+  }
+  if (decimalPosition >= digits.length) {
+    return `${sign}${digits}${'0'.repeat(decimalPosition - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`;
+}
+
+export function amountToStroops(value: string | number): bigint {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error('Amount must be finite');
+  }
+  const trimmed = expandScientificNotation(String(value).trim());
+  if (!/^\d+(?:\.\d{0,7})?$/.test(trimmed)) {
+    throw new Error(
+      'Amount must be a non-negative decimal with at most 7 decimal places',
+    );
+  }
+  const [whole, fraction = ''] = trimmed.split('.');
+  const stroops =
+    BigInt(whole) * STROOPS_PER_UNIT +
+    BigInt(fraction.padEnd(STELLAR_SCALE, '0'));
+  if (stroops > MAX_STROOPS) {
+    throw new Error('Amount exceeds the signed int64 stroop limit');
+  }
+  return stroops;
+}
+
+export function amountsMatch(
+  first: string | number,
+  second: string | number,
+): boolean {
+  try {
+    return amountToStroops(first) === amountToStroops(second);
+  } catch {
+    return false;
+  }
+}
+
+export function isValidAmount(value: unknown): value is string | number {
+  if (typeof value !== 'string' && typeof value !== 'number') return false;
+  try {
+    amountToStroops(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function fromScaledUnits(value: bigint): string {
+  const whole = value / STROOPS_PER_UNIT;
+  const fraction = (value % STROOPS_PER_UNIT).toString().padStart(STELLAR_SCALE, '0').replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+/** Add Stellar decimal amounts without IEEE-754 rounding. */
+export function addDecimalAmounts(a: string, b: string): string {
+  return fromScaledUnits(amountToStroops(a) + amountToStroops(b));
+}
+
+/** Subtract non-negative Stellar decimal amounts without rounding. */
+export function subtractDecimalAmounts(a: string, b: string): string {
+  const result = amountToStroops(a) - amountToStroops(b);
+  if (result < 0n) throw new Error('Amount subtraction cannot be negative');
+  return fromScaledUnits(result);
+}

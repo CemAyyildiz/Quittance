@@ -1,0 +1,17 @@
+[package]
+name = "stale-price-rejector"
+version.workspace = true
+edition.workspace = true
+description = "Standalone Soroban contract for stale price timestamp rejection."
+license.workspace = true
+repository = "https://github.com/CemAyyildiz/Quittance"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
