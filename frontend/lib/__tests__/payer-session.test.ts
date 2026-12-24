@@ -2,7 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Keypair, Networks, TransactionBuilder, WebAuth } from '@stellar/stellar-sdk';
 
 const client = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-const wallet = vi.hoisted(() => ({ signTransaction: vi.fn() }));
+// The Freighter adapter reads the current result-object API, so the mock
+// answers in that shape (error wrapper plus signerAddress).
+const wallet = vi.hoisted(() => ({
+  isConnected: vi.fn(),
+  getAddress: vi.fn(),
+  getNetworkDetails: vi.fn(),
+  requestAccess: vi.fn(),
+  signTransaction: vi.fn(),
+  signAuthEntry: vi.fn(),
+  WatchWalletChanges: class {
+    watch() {}
+    stop() {}
+  },
+}));
 
 vi.mock('axios', () => ({ default: { create: () => client } }));
 vi.mock('@stellar/freighter-api', () => wallet);
@@ -17,10 +30,13 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 beforeEach(() => {
   sessionStorage.clear();
   vi.clearAllMocks();
+  wallet.isConnected.mockResolvedValue({ isConnected: true });
+  wallet.getAddress.mockResolvedValue({ address: payer.publicKey() });
+  wallet.getNetworkDetails.mockResolvedValue({ networkPassphrase: Networks.TESTNET });
   wallet.signTransaction.mockImplementation(async (xdr: string) => {
     const transaction = TransactionBuilder.fromXDR(xdr, Networks.TESTNET);
     transaction.sign(payer);
-    return transaction.toXDR();
+    return { signedTxXdr: transaction.toXDR(), signerAddress: payer.publicKey() };
   });
   client.get.mockResolvedValue({
     data: {

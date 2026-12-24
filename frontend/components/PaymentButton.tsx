@@ -42,6 +42,7 @@ import { extractHorizonCode, mapHorizonError } from '@/lib/horizonErrorMap';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
 import { amountToStroops } from '@/lib/formatStroops';
+import { getActiveWalletAdapter } from '@/lib/wallet/registry';
 import {
   canBuildPayment,
   initialPayFlow,
@@ -192,6 +193,9 @@ export default function PaymentButton({
   const networkMismatch = useNetworkMismatch();
   const storeWalletAddress = useWalletAddress();
   const effectiveWalletAddress = walletAddress ?? storeWalletAddress;
+  // The registry starts on the Freighter adapter; the effect below swaps in
+  // the active adapter's name once one is chosen.
+  const [walletName, setWalletName] = useState('Freighter');
   const [quotes, setQuotes] = useState<PathQuote[]>([]);
   const [selectedAsset, setSelectedAsset] = useState('');
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
@@ -206,6 +210,18 @@ export default function PaymentButton({
   const escrowSetupPending = Boolean(escrow && !escrow.escrowCreateTxHash);
   const quoteRequest = useRef<AbortController | undefined>();
   const activeQuote = quotes.find((quote) => assetId(quote.source) === selectedAsset);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getActiveWalletAdapter()
+      .then((adapter) => {
+        if (!cancelled) setWalletName(adapter.name);
+      })
+      .catch((error) => console.error('Could not load the active wallet adapter:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Live fee statistics and tier selection (#1240)
   const [feeStats, setFeeStats] = useState<FeeStatsResult | null>(null);
@@ -543,7 +559,7 @@ export default function PaymentButton({
       if (wallet.networkMismatch) {
         dispatch({ type: 'BUILD_FAILED', message: 'Network mismatch' });
         toast.error(
-          `Network mismatch: Freighter is on ${wallet.walletNetwork}, but the API is configured for ${wallet.configuredNetwork}.`,
+          `Network mismatch: wallet is on ${wallet.walletNetwork}, but the API is configured for ${wallet.configuredNetwork}.`,
         );
         return;
       }
@@ -924,7 +940,7 @@ export default function PaymentButton({
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 p-3 mb-4 text-sm text-red-800"
         >
-          Network mismatch: Freighter is on {walletNetwork}, but the API is configured for{' '}
+          Network mismatch: wallet is on {walletNetwork}, but the API is configured for{' '}
           {configuredNetwork}.
         </div>
       )}
@@ -935,7 +951,7 @@ export default function PaymentButton({
             {isTestnetNetwork() ? ' (testnet)' : ''}
           </p>
           <p className="text-xs text-amber-700 break-all">
-            Your Freighter wallet needs a {assetCode} trustline to issuer {issuer} and at least{' '}
+            Your {walletName} wallet needs a {assetCode} trustline to issuer {issuer} and at least{' '}
             {amount} {assetCode}. Without it the payment cannot go through.
           </p>
         </div>
@@ -1285,7 +1301,7 @@ export default function PaymentButton({
         ) : (
           <>
             <Wallet aria-hidden="true" className="w-5 h-5" />
-            {t('ui.pay.with.freighter.0309a2')}
+            {t('ui.pay.with.wallet.adapter', { wallet: walletName })}
           </>
         )}
       </button>
