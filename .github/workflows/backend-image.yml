@@ -48,8 +48,15 @@ jobs:
 
       - name: Smoke test (read-only root, non-root user, health)
         run: |
+          # Production requires seller sign-in secrets: fresh ones per run.
+          signing_secret="$(docker run --rm quittance-api:ci node -e \
+            "console.log(require('@stellar/stellar-sdk').Keypair.random().secret())")"
           docker run -d --name api --read-only --tmpfs /tmp -p 3001:3001 \
-            -e FRONTEND_URL=https://app.example.com quittance-api:ci
+            -e FRONTEND_URL=https://app.example.com \
+            -e AUTH_SIGNING_SECRET="$signing_secret" \
+            -e AUTH_TOKEN_SECRET="$(openssl rand -hex 32)" \
+            -e AUTH_HOME_DOMAIN=api.example.com \
+            quittance-api:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3001/api/health; then ok=1; break; fi
             sleep 1

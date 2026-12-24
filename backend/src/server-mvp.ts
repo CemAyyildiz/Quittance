@@ -79,8 +79,10 @@ import recurringIndexingService, { RecurringIndexingService } from './services/r
 import { SorobanRpcClient } from './services/soroban-rpc-client';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
-import { STELLAR_NETWORK } from './config/stellar';
+import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { getConfig } from './config/env';
+import { createSellerAuthRouter } from './routes/seller-auth';
+import { loadAuthConfig } from './services/auth.service';
 import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
@@ -94,6 +96,8 @@ import {
 } from './utils/idempotency';
 
 const config = getConfig();
+
+const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 
 const app: Application = express();
 const PORT = config.port;
@@ -141,6 +145,8 @@ app.use(requestId);
 app.use(requestLogging);
 // Prometheus metrics; 404 unless METRICS_TOKEN is set (see deploy/vps/README.md)
 registerRoute(app, defs.system.getMetrics, metricsHandler);
+
+app.use('/api/auth', createSellerAuthRouter(authConfig));
 
 // Root endpoint
 registerRoute(app, defs.system.getRoot, (req: Request, res: Response) => {
