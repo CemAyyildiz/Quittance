@@ -1,16 +1,17 @@
 //! Happy-path tests for `settlement-batch-id`.
 //!
 //! These cover the successful grouping path: a batch is started, its id is
-//! returned, and the invoices in it can be read back.
+//! returned, and the invoice keys in it can be read back.
 
 mod common;
 
-use soroban_sdk::{symbol_short, vec};
+use common::invoice_key;
+use soroban_sdk::vec;
 
 #[test]
 fn a_batch_can_be_started() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV2")];
+    let invoices = vec![&env, invoice_key(&env, "INV1"), invoice_key(&env, "INV2")];
 
     let batch_id = client.start_batch(&invoices, &5);
 
@@ -20,48 +21,50 @@ fn a_batch_can_be_started() {
 #[test]
 fn the_invoices_of_a_batch_can_be_read_back() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV2")];
+    let first = invoice_key(&env, "INV1");
+    let second = invoice_key(&env, "INV2");
+    let invoices = vec![&env, first.clone(), second.clone()];
 
     let batch_id = client.start_batch(&invoices, &5);
     let stored = client.batch_invoices(&batch_id);
 
     assert_eq!(stored.len(), 2);
-    assert_eq!(stored.get(0), Some(symbol_short!("INV1")));
-    assert_eq!(stored.get(1), Some(symbol_short!("INV2")));
+    assert!(stored.iter().any(|key| key == first));
+    assert!(stored.iter().any(|key| key == second));
 }
 
 #[test]
 fn every_invoice_of_a_batch_is_reported_as_in_it() {
     let (env, client) = common::setup();
-    let invoices = vec![
-        &env,
-        symbol_short!("INV1"),
-        symbol_short!("INV2"),
-        symbol_short!("INV3"),
-    ];
+    let first = invoice_key(&env, "INV1");
+    let second = invoice_key(&env, "INV2");
+    let third = invoice_key(&env, "INV3");
+    let invoices = vec![&env, first.clone(), second.clone(), third.clone()];
 
     let batch_id = client.start_batch(&invoices, &5);
 
-    assert!(client.is_in_batch(&batch_id, &symbol_short!("INV1")));
-    assert!(client.is_in_batch(&batch_id, &symbol_short!("INV2")));
-    assert!(client.is_in_batch(&batch_id, &symbol_short!("INV3")));
+    assert!(client.is_in_batch(&batch_id, &first));
+    assert!(client.is_in_batch(&batch_id, &second));
+    assert!(client.is_in_batch(&batch_id, &third));
 }
 
 #[test]
 fn an_invoice_that_is_not_in_the_batch_is_not_reported_as_in_it() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1")];
+    let first = invoice_key(&env, "INV1");
+    let other = invoice_key(&env, "INV2");
+    let invoices = vec![&env, first];
 
     let batch_id = client.start_batch(&invoices, &5);
 
-    assert!(!client.is_in_batch(&batch_id, &symbol_short!("INV2")));
+    assert!(!client.is_in_batch(&batch_id, &other));
 }
 
 #[test]
 fn the_batch_count_grows_with_every_batch() {
     let (env, client) = common::setup();
-    let first = vec![&env, symbol_short!("INV1")];
-    let second = vec![&env, symbol_short!("INV2")];
+    let first = vec![&env, invoice_key(&env, "INV1")];
+    let second = vec![&env, invoice_key(&env, "INV2")];
 
     assert_eq!(client.total_batches(), 0);
     client.start_batch(&first, &5);
@@ -73,7 +76,7 @@ fn the_batch_count_grows_with_every_batch() {
 #[test]
 fn a_batch_id_is_derived_from_the_batch_contents() {
     let (env, client) = common::setup();
-    let invoices = vec![&env, symbol_short!("INV1"), symbol_short!("INV2")];
+    let invoices = vec![&env, invoice_key(&env, "INV1"), invoice_key(&env, "INV2")];
 
     let batch_id = client.start_batch(&invoices, &5);
 

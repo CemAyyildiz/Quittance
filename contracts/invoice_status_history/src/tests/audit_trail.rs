@@ -1,5 +1,6 @@
+use super::invoice_key;
 use crate::{InvoiceStatusHistory, InvoiceStatusHistoryClient, Status};
-use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env};
+use soroban_sdk::{testutils::Address as _, Address, Env};
 
 #[test]
 fn interleaved_invoices_keep_independent_histories() {
@@ -8,8 +9,8 @@ fn interleaved_invoices_keep_independent_histories() {
     let contract_id = env.register(InvoiceStatusHistory, (admin,));
     let client = InvoiceStatusHistoryClient::new(&env, &contract_id);
     env.mock_all_auths();
-    let first = symbol_short!("FIRST");
-    let second = symbol_short!("SECOND");
+    let first = invoice_key(&env, "FIRST");
+    let second = invoice_key(&env, "SECOND");
 
     client.append(&first, &Status::Pending, &Status::Paid);
     client.append(&second, &Status::Pending, &Status::Expired);

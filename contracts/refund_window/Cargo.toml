@@ -1,16 +1,14 @@
 [package]
 name = "refund-window"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 rust-version = "1.74"
 description = "Refund window check measured in Stellar ledger sequences."
-license = "MIT"
+license.workspace = true
 readme = "README.md"
 keywords = ["stellar", "soroban", "refund", "ledger", "quittance"]
 categories = ["finance"]
-publish = false
-
-[workspace]
+publish.workspace = true
 
 [lib]
 name = "refund_window"

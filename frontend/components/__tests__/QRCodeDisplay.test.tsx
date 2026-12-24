@@ -89,30 +89,30 @@ describe('QRCodeDisplay', () => {
   });
 
   // The copy control is icon-only, so its aria-label is the whole accessible name.
-  it('names the copy control "Copy to clipboard" while idle', () => {
+  it('names the copy control "Copy QR code" while idle', () => {
     render(<QRCodeDisplay value={validPaymentUrl} />);
 
-    expect(screen.getByRole('button', { name: 'Copy to clipboard' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy QR code' })).toBeInTheDocument();
   });
 
-  it('renames the copy control to "Copied to clipboard" after a successful copy', async () => {
+  it('renames the copy control to "Copied QR code" after a successful copy', async () => {
     render(<QRCodeDisplay value={validPaymentUrl} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy QR code' }));
 
     await waitFor(() => expect(copyMock).toHaveBeenCalledWith(validPaymentUrl));
-    expect(screen.getByRole('button', { name: 'Copied to clipboard' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copied QR code' })).toBeInTheDocument();
   });
 
   it('keeps the idle copy name when the clipboard write fails', async () => {
     copyMock.mockResolvedValue(false);
     render(<QRCodeDisplay value={validPaymentUrl} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy QR code' }));
 
     await waitFor(() => expect(copyMock).toHaveBeenCalledWith(validPaymentUrl));
-    expect(screen.getByRole('button', { name: 'Copy to clipboard' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Copied to clipboard' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy QR code' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied QR code' })).not.toBeInTheDocument();
   });
 
   it('hides both copy icons from assistive technology', async () => {
@@ -122,9 +122,9 @@ describe('QRCodeDisplay', () => {
     expect(idleIcon).not.toBeNull();
     expect(idleIcon).toHaveAttribute('aria-hidden', 'true');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy QR code' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Copied to clipboard' })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: 'Copied QR code' })).toBeInTheDocument(),
     );
 
     const copiedIcon = container.querySelector('button svg');

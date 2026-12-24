@@ -1,4 +1,5 @@
 // Invoice service with in-memory storage
+import { invalidateProofPdf } from '../pdf/proof-cache';
 import {
   MAX_MEMO_GENERATION_ATTEMPTS,
   MemoError,
@@ -6,7 +7,7 @@ import {
   validateMemoByteLength,
 } from '../utils/memo';
 import { CreateInvoiceInput } from '../utils/validation';
-import { assertCanExtendExpiry } from '../utils/invoice-expiry';
+import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
@@ -16,6 +17,19 @@ import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
+import logger, { errorFields } from '../utils/log';
+import { recordSettlement } from '../utils/metrics';
+import { getEmailOutbox } from '../email';
+
+/**
+ * Tell the email outbox about a lifecycle change without ever letting email
+ * delay or fail the change itself.
+ */
+function emailHook(name: string, run: () => Promise<void>): void {
+  void Promise.resolve()
+    .then(run)
+    .catch((error) => logger.error(`Email outbox ${name} hook failed`, errorFields(error)));
+}
 
 class InvoiceMemoryService {
   // Serializes creation so the memo check and the insert cannot interleave
@@ -110,9 +124,10 @@ class InvoiceMemoryService {
       customerName: input.customerName,
       customerEmail: input.customerEmail,
       expiresAt,
+      ...(input.payees && input.payees.length > 0 ? { payees: input.payees } : {}),
     });
 
-    console.log('✅ Invoice created:', invoice.id);
+    logger.info('Invoice created', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -199,9 +214,12 @@ class InvoiceMemoryService {
       throw new Error('Invoice not found');
     }
 
-    console.log('✅ Invoice marked as paid:', invoiceId);
+    logger.info('Invoice marked as paid', { invoiceId });
+    // Source (monitor / verify / simulate) comes from the async scope.
+    recordSettlement();
 
     queueInvoicePaidWebhook(invoice);
+    emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
 
     return invoice;
   }
@@ -218,7 +236,9 @@ class InvoiceMemoryService {
     const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
+      recordSettlement();
       queueInvoicePaidWebhook(invoice);
+      emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
     }
     return invoice;
   }
@@ -231,6 +251,8 @@ class InvoiceMemoryService {
     }
     const updated = await storage.markAsRefunded(invoiceId, refundTxHash, { ledger, refundedAt });
     if (!updated) throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
+    // A cached proof no longer shows the refund.
+    invalidateProofPdf(invoiceId);
     return updated;
   }
 
@@ -256,11 +278,15 @@ class InvoiceMemoryService {
       : DEFAULT_PAGE_LIMIT;
 
     const storage = await getStorage();
-    let invoices = await storage.getAllInvoices(status ? { status } : undefined);
+    // Load without the status filter: a pending invoice that has just passed
+    // its expiry is expired here first, so it is listed under EXPIRED and not
+    // under PENDING, without sweeping every seller's invoices on each read.
+    let invoices = await storage.getAllInvoices();
 
     invoices = invoices.filter(
       (invoice) => invoice.sellerPublicKey === sellerPublicKey
     );
+    invoices = await Promise.all(invoices.map((invoice) => this.expireIfDue(invoice)));
     if (status) {
       invoices = invoices.filter((invoice) => invoice.status === status);
     }
@@ -361,7 +387,9 @@ class InvoiceMemoryService {
       });
     }
 
-    return storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    const voided = await storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    emailHook('voided', () => getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-voided'));
+    return voided;
   }
 
   /** Mark a pending invoice as uncollectible for its owning seller. */
@@ -381,7 +409,11 @@ class InvoiceMemoryService {
       });
     }
 
-    return storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    const closed = await storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    emailHook('uncollectible', () =>
+      getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-uncollectible'),
+    );
+    return closed;
   }
 
   /**
@@ -420,7 +452,8 @@ class InvoiceMemoryService {
     }
 
     const updated = await storage.updateInvoice(invoiceId, updates);
-    console.log('✅ Invoice expiry extended:', invoiceId);
+    logger.info('Invoice expiry extended', { invoiceId });
+    if (updated) emailHook('extended', () => getEmailOutbox().onExpiryChanged(updated));
     return updated;
   }
 
@@ -541,7 +574,24 @@ class InvoiceMemoryService {
     if (!updated) {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
+    // A cached proof no longer shows the anchor.
+    invalidateProofPdf(invoiceId);
     return updated;
+  }
+
+  /**
+   * Expire this one invoice if it is still pending and past due, publishing
+   * the `expired` event, and return its current state. Cheap when nothing is
+   * due: no write happens.
+   */
+  async expireIfDue<T extends { id: string; status: string; expiresAt: Date | string } | null | undefined>(
+    invoice: T,
+  ): Promise<T> {
+    if (!invoice || invoice.status !== 'PENDING' || !isInvoiceExpired(invoice)) {
+      return invoice;
+    }
+    const storage = await getStorage();
+    return ((await storage.expireInvoice(invoice.id)) ?? invoice) as T;
   }
 
   /**

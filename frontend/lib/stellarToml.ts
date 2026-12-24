@@ -1,18 +1,11 @@
-import { server } from './stellar';
+import { getPublicConfig } from './config';
 
-const hasMatchingCurrency = (
-  toml: string,
-  assetCode: string,
-  issuer: string
-): boolean =>
-  toml.split('[[CURRENCIES]]').slice(1).some((currency) => {
-    const code = currency.match(/^\s*code\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1];
-    const currencyIssuer = currency.match(
-      /^\s*issuer\s*=\s*"([^"]+)"\s*(?:#.*)?$/m
-    )?.[1];
-    return code === assetCode && currencyIssuer === issuer;
-  });
-
+/**
+ * Asks the API whether the asset's issuer publishes it in its stellar.toml and
+ * returns the verified home domain, or null. The API does the fetching (HTTPS
+ * only, size and time limits, cached): the browser never connects to an issuer's
+ * domain, which keeps `connect-src` closed and the payer's IP address private.
+ */
 export const loadAssetIssuerDomain = async (
   assetCode: string,
   issuer: string
@@ -21,25 +14,13 @@ export const loadAssetIssuerDomain = async (
     return null;
   }
 
-  const account = await server.loadAccount(issuer);
-  const domain = account.home_domain?.trim();
-  if (!domain || !/^[a-z0-9.-]+$/i.test(domain)) {
-    return null;
+  const { apiUrl } = getPublicConfig();
+  const query = new URLSearchParams({ code: assetCode, issuer });
+  const response = await fetch(`${apiUrl}/assets/issuer-domain?${query}`);
+  if (!response.ok) {
+    throw new Error(`Failed to verify the asset issuer (${response.status})`);
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4000);
-  try {
-    const response = await fetch(`https://${domain}/.well-known/stellar.toml`, {
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`Failed to load stellar.toml (${response.status})`);
-    }
-
-    const toml = await response.text();
-    return hasMatchingCurrency(toml, assetCode, issuer) ? domain : null;
-  } finally {
-    clearTimeout(timeout);
-  }
+  const body = (await response.json()) as { data?: { domain?: string | null } };
+  return body.data?.domain ?? null;
 };

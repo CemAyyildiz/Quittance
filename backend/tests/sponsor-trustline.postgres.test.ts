@@ -10,6 +10,7 @@ describe.skipIf(!databaseUrl)('durable sponsorship caps in PostgreSQL', () => {
 
   it('serializes concurrent grants and limits repeat payers across invoices', async () => {
     process.env.DATABASE_URL = databaseUrl!;
+    (await import('../src/config/env')).resetConfigForTests();
     const { reservePermit } = await import('../src/services/trustline-sponsor');
     const { pool } = await import('../src/config/database');
     close = () => pool.end();
@@ -49,6 +50,7 @@ describe.skipIf(!databaseUrl)('durable sponsorship caps in PostgreSQL', () => {
     const issuer = Keypair.random().publicKey();
     process.env.SPONSORED_TRUSTLINE_SEED = sponsor.secret();
     process.env.SPONSORED_TRUSTLINE_SELLERS = seller;
+    (await import('../src/config/env')).resetConfigForTests();
     const { server, NETWORK_PASSPHRASE } = await import('../src/config/stellar');
     const invoiceService = (await import('../src/services/invoice-memory.service')).default;
     const app = (await import('../src/server-mvp')).default;

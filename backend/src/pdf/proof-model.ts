@@ -1,0 +1,238 @@
+/**
+ * The proof document's content, built from the stored invoice (issue #1262).
+ *
+ * Everything the PDF shows is decided here, as plain JSON: the renderer only
+ * lays it out, and a hash of this model keys the cache. Values are formatted
+ * without locale or clock so the same invoice state always yields the same
+ * model, and therefore the same bytes.
+ */
+import { createHash } from 'crypto';
+
+import { computeCanonicalDigest, RECEIPT_DOMAIN } from '../utils/canonical-proof';
+import { amountToStroops } from '../utils/amount-compare';
+import type { Invoice } from '../storage/memory-storage';
+
+/** Bump when the layout changes, so cached files and ETags roll over. */
+export const PROOF_LAYOUT_VERSION = 1;
+
+export type ProofNetwork = 'TESTNET' | 'PUBLIC';
+
+export interface ProofModel {
+  layoutVersion: number;
+  title: string;
+  status: 'PAID' | 'REFUNDED';
+  network: ProofNetwork;
+  invoiceId: string;
+  invoiceNumber?: string;
+  amount: string;
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  destination: string;
+  destinationMuxed?: string;
+  payerPublicKey: string;
+  paymentTxHash: string;
+  ledger?: number;
+  paidAt: string;
+  description?: string;
+  sellerName?: string;
+  sellerEmail?: string;
+  customerName?: string;
+  customerEmail?: string;
+  lineItems: Array<{ label: string; quantity: string; unitPrice: string; total: string }>;
+  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: string }>;
+  refund?: { txHash: string; refundedAt?: string; ledger?: number; explorerUrl?: string };
+  anchor?: { txHash: string; explorerUrl?: string };
+  digest: { scheme: string; hex: string };
+  verifyUrl: string;
+  explorerUrl: string;
+  /** PDF metadata dates: fixed by the invoice, never the render time. */
+  createdAt: string;
+  modifiedAt: string;
+}
+
+export interface ProofModelOptions {
+  network: ProofNetwork;
+  frontendUrl: string;
+  /** Only the owning seller can opt in; payer links never include it. */
+  includeCustomerEmail?: boolean;
+}
+
+export type ProofUnavailableReason = 'NOT_PAID' | 'NO_ONCHAIN_PAYMENT' | 'MISSING_ASSET_ISSUER';
+
+export const PROOF_UNAVAILABLE_MESSAGES: Record<ProofUnavailableReason, string> = {
+  NOT_PAID: 'A proof exists only for a paid or refunded invoice',
+  NO_ONCHAIN_PAYMENT: 'This invoice has no on-chain payment to prove',
+  MISSING_ASSET_ISSUER: 'A credit asset payment proof needs the asset issuer',
+};
+
+export class ProofUnavailableError extends Error {
+  constructor(public readonly reason: ProofUnavailableReason, message: string) {
+    super(message);
+    this.name = 'ProofUnavailableError';
+  }
+}
+
+const TX_HASH = /^[0-9a-f]{64}$/;
+
+/** Exact decimal string for a stroop amount: 7 decimals, trailing zeros trimmed. */
+export function formatStroops(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const abs = negative ? -stroops : stroops;
+  const whole = abs / 10_000_000n;
+  const fraction = (abs % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
+  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+export function formatAmount(value: number | string): string {
+  try {
+    return formatStroops(amountToStroops(value));
+  } catch {
+    return String(value);
+  }
+}
+
+/** `2026-01-15 10:30:00 UTC`: no locale, no time zone of the server. */
+export function formatUtc(date: Date | string | undefined): string {
+  if (!date) return '';
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+}
+
+function iso(date: Date | string | undefined): string | undefined {
+  if (!date) return undefined;
+  const d = date instanceof Date ? date : new Date(date);
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+export function explorerTxUrl(network: ProofNetwork, txHash: string): string | undefined {
+  const hash = txHash.trim().toLowerCase();
+  if (!TX_HASH.test(hash)) return undefined;
+  return `https://stellar.expert/explorer/${network === 'PUBLIC' ? 'public' : 'testnet'}/tx/${hash}`;
+}
+
+function clean(value: string | undefined | null): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  // Control characters would break lines in the layout; keep newlines in
+  // free text and let the renderer wrap.
+  const text = value.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, ' ').trim();
+  return text || undefined;
+}
+
+/** True when the invoice has a proof: paid (or refunded) by a real on-chain payment. */
+export function proofAvailability(
+  invoice: Pick<Invoice, 'status' | 'paymentTxHash'> & Partial<Pick<Invoice, 'assetCode' | 'assetIssuer'>>,
+): ProofUnavailableReason | null {
+  if (invoice.status !== 'PAID' && invoice.status !== 'REFUNDED') return 'NOT_PAID';
+  // A simulated payment stores a MOCK_TX_* hash: no transaction, no proof.
+  if (!invoice.paymentTxHash || !TX_HASH.test(invoice.paymentTxHash.toLowerCase())) return 'NO_ONCHAIN_PAYMENT';
+  // A credit asset is identified by code AND issuer: without the issuer the
+  // proof would be ambiguous between assets that share a code (#1149).
+  const assetCode = (invoice.assetCode || 'XLM').trim().toUpperCase();
+  const issuer = invoice.assetIssuer?.trim() ?? '';
+  if (assetCode !== 'XLM' && (!issuer || /^(null|undefined)$/i.test(issuer))) return 'MISSING_ASSET_ISSUER';
+  return null;
+}
+
+export function buildProofModel(invoice: Invoice, options: ProofModelOptions): ProofModel {
+  const unavailable = proofAvailability(invoice);
+  if (unavailable) {
+    throw new ProofUnavailableError(unavailable, PROOF_UNAVAILABLE_MESSAGES[unavailable]);
+  }
+
+  const network = options.network;
+  const paymentTxHash = invoice.paymentTxHash!.toLowerCase();
+  const digestHex = computeCanonicalDigest({ ...invoice, paymentTxHash });
+  const paidAt = iso(invoice.paidAt) ?? iso(invoice.payments?.at(-1)?.paidAt) ?? iso(invoice.createdAt)!;
+  const refundedAt = invoice.status === 'REFUNDED' ? iso(invoice.refundedAt) : undefined;
+  const base = options.frontendUrl.replace(/\/+$/, '');
+
+  const invoiceNumber = clean((invoice as { invoiceNumber?: string }).invoiceNumber);
+  const lineItems = (invoice.lineItems ?? []).map((line) => ({
+    label: clean(line.label) ?? 'Item',
+    quantity: String(line.quantity),
+    unitPrice: formatAmount(line.unitPrice),
+    total: formatAmount(Math.round(Number(line.quantity) * Number(line.unitPrice) * 1e7) / 1e7),
+  }));
+
+  const model: ProofModel = {
+    layoutVersion: PROOF_LAYOUT_VERSION,
+    title: `Payment proof ${invoiceNumber ?? invoice.id}`,
+    status: invoice.status as 'PAID' | 'REFUNDED',
+    network,
+    invoiceId: invoice.id,
+    amount: formatAmount(invoice.amount),
+    assetCode: invoice.assetCode || 'XLM',
+    memo: invoice.memo,
+    destination: invoice.sellerPublicKey,
+    payerPublicKey: invoice.payerPublicKey ?? '',
+    paymentTxHash,
+    paidAt,
+    lineItems,
+    payments: (invoice.payments ?? []).map((payment) => ({
+      txHash: payment.txHash.toLowerCase(),
+      amount: formatAmount(payment.amount),
+      payerPublicKey: payment.payerPublicKey,
+      ledger: payment.ledger,
+      paidAt: iso(payment.paidAt) ?? '',
+    })),
+    digest: { scheme: RECEIPT_DOMAIN, hex: digestHex },
+    verifyUrl: `${base}/pay/${encodeURIComponent(invoice.id)}`,
+    explorerUrl: explorerTxUrl(network, paymentTxHash)!,
+    createdAt: paidAt,
+    modifiedAt: refundedAt && refundedAt > paidAt ? refundedAt : paidAt,
+  };
+
+  if (invoiceNumber) model.invoiceNumber = invoiceNumber;
+  if (invoice.assetCode !== 'XLM' && invoice.assetIssuer) model.assetIssuer = invoice.assetIssuer.trim();
+  if (invoice.sellerMuxedAddress) model.destinationMuxed = invoice.sellerMuxedAddress;
+  const ledger = invoice.paymentLedger ?? invoice.ledger;
+  if (typeof ledger === 'number') model.ledger = ledger;
+  const description = clean(invoice.description);
+  if (description) model.description = description;
+  const sellerName = clean(invoice.sellerName);
+  if (sellerName) model.sellerName = sellerName;
+  const sellerEmail = clean(invoice.sellerEmail);
+  if (sellerEmail) model.sellerEmail = sellerEmail;
+  const customerName = clean(invoice.customerName);
+  if (customerName) model.customerName = customerName;
+  const customerEmail = clean(invoice.customerEmail);
+  if (customerEmail && options.includeCustomerEmail) model.customerEmail = customerEmail;
+
+  if (invoice.status === 'REFUNDED' && invoice.refundTxHash) {
+    const txHash = invoice.refundTxHash.toLowerCase();
+    model.refund = {
+      txHash,
+      ...(refundedAt ? { refundedAt } : {}),
+      ...(typeof invoice.refundLedger === 'number' ? { ledger: invoice.refundLedger } : {}),
+      ...(explorerTxUrl(network, txHash) ? { explorerUrl: explorerTxUrl(network, txHash) } : {}),
+    };
+  }
+  if (invoice.anchoringTxHash) {
+    const txHash = invoice.anchoringTxHash.toLowerCase();
+    model.anchor = {
+      txHash,
+      ...(explorerTxUrl(network, txHash) ? { explorerUrl: explorerTxUrl(network, txHash) } : {}),
+    };
+  }
+
+  return model;
+}
+
+/** Stable hash of everything the document shows; part of the cache key. */
+export function proofModelHash(model: ProofModel): string {
+  return createHash('sha256').update(stableStringify(model)).digest('hex');
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.keys(value as Record<string, unknown>)
+      .sort()
+      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value);
+}

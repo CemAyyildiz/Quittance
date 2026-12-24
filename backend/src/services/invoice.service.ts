@@ -4,6 +4,7 @@ import { generateInvoiceMemo } from '../utils/memo';
 import { CreateInvoiceInput } from '../utils/validation';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
 
 export interface Invoice {
   id: string;
@@ -74,10 +75,10 @@ class InvoiceService {
 
     try {
       const result = await pool.query(query, values);
-      console.log('✅ Invoice created:', result.rows[0].id);
+      logger.info('Invoice created', { invoiceId: result.rows[0].id });
       return this.mapRowToInvoice(result.rows[0]);
     } catch (error: any) {
-      console.error('Error creating invoice:', error);
+      logger.error('Error creating invoice', { err: error });
       throw new Error(`Failed to create invoice: ${error.message}`);
     }
   }
@@ -135,7 +136,7 @@ class InvoiceService {
         throw new Error('Invoice not found');
       }
 
-      console.log('✅ Invoice marked as paid:', invoiceId);
+      logger.info('Invoice marked as paid', { invoiceId });
       
       // Log payment event
       await this.logPaymentEvent(invoiceId, 'PAYMENT_CONFIRMED', {
@@ -145,7 +146,7 @@ class InvoiceService {
 
       return this.mapRowToInvoice(result.rows[0]);
     } catch (error: any) {
-      console.error('Error marking invoice as paid:', error);
+      logger.error('Error marking invoice as paid', { err: error });
       throw new Error(`Failed to update invoice: ${error.message}`);
     }
   }
@@ -206,7 +207,7 @@ class InvoiceService {
     `;
 
     const result = await pool.query(query);
-    console.log(`⏰ Marked ${result.rowCount} invoices as expired`);
+    logger.info('Marked invoices as expired', { count: result.rowCount });
     return result.rowCount || 0;
   }
 
@@ -230,8 +231,8 @@ class InvoiceService {
       SELECT 
         COUNT(*) as total_invoices,
         SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END) as paid_invoices,
-        SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) as pending_invoices,
-        SUM(CASE WHEN status = 'EXPIRED' THEN 1 ELSE 0 END) as expired_invoices,
+        SUM(CASE WHEN status = 'PENDING' AND (expires_at IS NULL OR expires_at > NOW()) THEN 1 ELSE 0 END) as pending_invoices,
+        SUM(CASE WHEN status = 'EXPIRED' OR (status = 'PENDING' AND expires_at IS NOT NULL AND expires_at <= NOW()) THEN 1 ELSE 0 END) as expired_invoices,
         SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END) as total_revenue,
         asset_code
       FROM invoices

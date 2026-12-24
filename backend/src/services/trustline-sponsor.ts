@@ -1,5 +1,6 @@
 import * as Stellar from '@stellar/stellar-sdk';
 import { pool } from '../config/database';
+import { getConfig } from '../config/env';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK, server } from '../config/stellar';
 import { amountToStroops } from '../utils/amount-compare';
 import type { Invoice } from '../storage/memory-storage';
@@ -26,9 +27,16 @@ type Permit = {
   expiresAt: Date;
 };
 
+/** True when a sponsor seed and a database are configured. */
+export function sponsorshipConfigured(): boolean {
+  const config = getConfig();
+  return Boolean(config.sponsoredTrustlineSeed && config.databaseUrl);
+}
+
 export function sponsorshipEnabled(invoice: Pick<Invoice, 'sponsorshipEnabled' | 'assetCode' | 'assetIssuer' | 'sellerPublicKey'>) {
-  const allowed = (process.env.SPONSORED_TRUSTLINE_SELLERS ?? '').split(',').map((entry) => entry.trim());
-  return Boolean(process.env.SPONSORED_TRUSTLINE_SEED && process.env.DATABASE_URL &&
+  const config = getConfig();
+  const allowed = config.sponsoredTrustlineSellers;
+  return Boolean(sponsorshipConfigured() &&
     invoice.sponsorshipEnabled && invoice.assetCode !== 'XLM' && invoice.assetIssuer &&
     allowed.includes(invoice.sellerPublicKey));
 }
@@ -146,7 +154,7 @@ export async function reservePermit(permit: Permit, reserve: bigint, capacity: b
 export async function issueSponsoredTrustline(invoice: Invoice, address: string) {
   if (!sponsorshipEnabled(invoice)) throw new SponsorshipError(404, 'Sponsorship is not enabled.');
   if (!Stellar.StrKey.isValidEd25519PublicKey(address)) throw new SponsorshipError(400, 'Invalid payer address.');
-  const signer = Stellar.Keypair.fromSecret(process.env.SPONSORED_TRUSTLINE_SEED!);
+  const signer = Stellar.Keypair.fromSecret(getConfig().sponsoredTrustlineSeed!);
   const [payer, sponsor, issuer, ledgers, root] = await Promise.all([
     server.loadAccount(address), server.loadAccount(signer.publicKey()),
     server.loadAccount(invoice.assetIssuer!), server.ledgers().order('desc').limit(1).call(), fetch(server.serverURL.toString(), { signal: AbortSignal.timeout(5000) }),
@@ -163,7 +171,7 @@ export async function issueSponsoredTrustline(invoice: Invoice, address: string)
 }
 
 export async function confirmSponsoredTrustline(invoiceId: string, hash: string) {
-  if (!process.env.SPONSORED_TRUSTLINE_SEED || !process.env.DATABASE_URL) throw new SponsorshipError(404, 'Sponsorship is not enabled.');
+  if (!sponsorshipConfigured()) throw new SponsorshipError(404, 'Sponsorship is not enabled.');
   await ensureSponsorshipTable();
   const { rows: [row] } = await pool.query(
     'SELECT * FROM trustline_sponsorships WHERE invoice_id = $1 AND tx_hash = $2 AND network = $3',
@@ -172,7 +180,9 @@ export async function confirmSponsoredTrustline(invoiceId: string, hash: string)
   if (!row) throw new SponsorshipError(404, 'Unknown sponsorship.');
   const receipt = await server.transactions().transaction(hash).call();
   if (!receipt.successful || receipt.hash !== hash) throw new SponsorshipError(409, 'Sponsorship is not confirmed.');
+  // Horizon's record exposes the ledger number as ledger_attr (ledger() fetches it).
+  const ledger = Number(receipt.ledger_attr);
   await pool.query('UPDATE trustline_sponsorships SET ledger = $1 WHERE tx_hash = $2 AND network = $3',
-    [receipt.ledger, hash, STELLAR_NETWORK]);
-  return { txHash: hash, ledger: receipt.ledger };
+    [ledger, hash, STELLAR_NETWORK]);
+  return { txHash: hash, ledger };
 }

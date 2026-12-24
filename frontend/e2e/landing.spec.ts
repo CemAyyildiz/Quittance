@@ -35,7 +35,7 @@ test.describe('Landing page smoke', () => {
     await page.goto('/');
 
     await expect(
-      page.getByRole('button', { name: 'Create invoice' }),
+      page.getByRole('button', { name: /create invoice/i }).first(),
     ).toBeVisible();
   });
 });

@@ -2,6 +2,11 @@ import { assertInvoiceSettleable, runExpirySweep } from '../utils/invoice-expiry
 import { verifyInvoicePayment } from '../utils/verify-invoice-payment';
 import { amountsMatch } from '../utils/amount-compare';
 import type { PaymentRecord } from './stellar.service';
+import logger, { runWithLogContext } from '../utils/log';
+import { metrics, secondsSince } from '../utils/metrics';
+
+const log = logger.child({ component: 'mvp-payment-monitor' });
+const MONITOR = 'mvp';
 
 export interface MvpPaymentStore {
   markExpiredInvoices(): Promise<number> | number;
@@ -22,15 +27,42 @@ export interface MvpPaymentFeed {
 
 export const MVP_PAYMENT_POLL_INTERVAL_MS = 5_000;
 
+/**
+ * One monitor pass, instrumented: duration, failures, last-finished time and
+ * the pending backlog are exported as metrics, and the pass runs in a
+ * `{ job: 'payment-monitor' }` log scope so every line it (and the services it
+ * calls) writes is tagged, and settlements are attributed to the monitor.
+ * Only the pass is instrumented, not the timer that schedules it, so moving
+ * scheduling into a job runner does not lose these metrics.
+ */
 export async function runMvpPaymentMonitorPass(
   store: MvpPaymentStore,
   feed: MvpPaymentFeed,
   now: number = Date.now(),
   limit: number = 50,
 ): Promise<void> {
+  const start = process.hrtime.bigint();
+  try {
+    await runWithLogContext({ job: 'payment-monitor' }, () => monitorPass(store, feed, now, limit));
+  } catch (error) {
+    metrics.monitorPassFailures.inc({ monitor: MONITOR });
+    throw error;
+  } finally {
+    metrics.monitorPassDuration.observe({ monitor: MONITOR }, secondsSince(start));
+    metrics.monitorLastPass.set({ monitor: MONITOR }, Date.now() / 1000);
+  }
+}
+
+async function monitorPass(
+  store: MvpPaymentStore,
+  feed: MvpPaymentFeed,
+  now: number,
+  limit: number,
+): Promise<void> {
   await runExpirySweep(store);
 
   const pending = store.getPendingInvoices();
+  metrics.monitorPending.set({ monitor: MONITOR }, pending.length);
   const sellers = new Map<string, any[]>();
   for (const invoice of pending) {
     const settleable = assertInvoiceSettleable(invoice, now);
@@ -45,7 +77,7 @@ export async function runMvpPaymentMonitorPass(
     try {
       payments = await feed.getRecentPayments(sellerPublicKey, limit);
     } catch (error) {
-      console.error(`Horizon payment poll failed for seller ${sellerPublicKey}:`, error);
+      log.error('Horizon payment poll failed', { seller: sellerPublicKey, err: error });
       continue;
     }
 
@@ -86,10 +118,15 @@ export async function runMvpPaymentMonitorPass(
           payment.ledger,
           payment.createdAt ? new Date(payment.createdAt) : undefined,
         );
-        console.log('Payment auto-confirmed:', {
+        // Lag = time from the payment landing on-chain to this confirmation.
+        const createdAtMs = payment.createdAt ? Date.parse(payment.createdAt) : NaN;
+        if (Number.isFinite(createdAtMs)) {
+          metrics.monitorLag.observe({ monitor: MONITOR }, Math.max(0, (Date.now() - createdAtMs) / 1000));
+        }
+        log.info('Payment auto-confirmed', {
           invoiceId: invoice.id,
           txHash: payment.txHash,
-          payerPublicKey: payment.from,
+          payer: payment.from,
         });
       }
     }
