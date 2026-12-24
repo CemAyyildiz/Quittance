@@ -439,6 +439,72 @@ export interface GetAuthChallengeOperation {
   };
 }
 
+/** POST /api/auth/logout: Revoke the bearer session */
+export type LogoutAuthSessionResponse = {
+  ok: true;
+};
+export interface LogoutAuthSessionOperation {
+  method: "post";
+  path: "/api/auth/logout";
+  responses: {
+    200: {
+      ok: true;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+/** POST /api/auth/logout-all: Revoke every session of the signed-in seller */
+export type LogoutAllAuthSessionsResponse = {
+  ok: true;
+  revoked: number;
+};
+export interface LogoutAllAuthSessionsOperation {
+  method: "post";
+  path: "/api/auth/logout-all";
+  responses: {
+    200: {
+      ok: true;
+      revoked: number;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type RefreshAuthSessionBody = {
+  /** The refresh token from the last token or refresh response. */
+  refreshToken?: unknown;
+};
+/** POST /api/auth/refresh: Exchange a refresh token for a new access and refresh token */
+export type RefreshAuthSessionResponse = {
+  /** Access token for `Authorization: Bearer`. */
+  token: string;
+  /** Single-use refresh token; each refresh returns a new one. */
+  refreshToken: string;
+  /** Access token expiry as Unix seconds. */
+  expiresAt: number;
+};
+export interface RefreshAuthSessionOperation {
+  method: "post";
+  path: "/api/auth/refresh";
+  body: RefreshAuthSessionBody;
+  responses: {
+    200: {
+      /** Access token for `Authorization: Bearer`. */
+      token: string;
+      /** Single-use refresh token; each refresh returns a new one. */
+      refreshToken: string;
+      /** Access token expiry as Unix seconds. */
+      expiresAt: number;
+    };
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/auth/session: Return the seller account of the bearer session */
 export type GetAuthSessionResponse = {
   account: string;
@@ -455,14 +521,49 @@ export interface GetAuthSessionOperation {
   };
 }
 
+/** GET /api/auth/sessions: List the active sessions of the signed-in seller */
+export type ListAuthSessionsResponse = {
+  sessions: Array<{
+    /** Session id (stable across refreshes). */
+    id: string;
+    issuedAt: number;
+    /** Refresh token expiry as Unix seconds. */
+    expiresAt: number;
+    lastSeen: number;
+    current: boolean;
+  }>;
+};
+export interface ListAuthSessionsOperation {
+  method: "get";
+  path: "/api/auth/sessions";
+  responses: {
+    200: {
+      sessions: Array<{
+        /** Session id (stable across refreshes). */
+        id: string;
+        issuedAt: number;
+        /** Refresh token expiry as Unix seconds. */
+        expiresAt: number;
+        lastSeen: number;
+        current: boolean;
+      }>;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type ExchangeAuthTokenBody = {
   /** The challenge transaction signed by the seller (base64 XDR). */
   transaction?: unknown;
 };
 /** POST /api/auth/token: Exchange a signed challenge for a seller session token */
 export type ExchangeAuthTokenResponse = {
+  /** Access token for `Authorization: Bearer`. */
   token: string;
-  /** Expiry as Unix seconds. */
+  /** Single-use refresh token; each refresh returns a new one. */
+  refreshToken: string;
+  /** Access token expiry as Unix seconds. */
   expiresAt: number;
 };
 export interface ExchangeAuthTokenOperation {
@@ -471,8 +572,11 @@ export interface ExchangeAuthTokenOperation {
   body: ExchangeAuthTokenBody;
   responses: {
     200: {
+      /** Access token for `Authorization: Bearer`. */
       token: string;
-      /** Expiry as Unix seconds. */
+      /** Single-use refresh token; each refresh returns a new one. */
+      refreshToken: string;
+      /** Access token expiry as Unix seconds. */
       expiresAt: number;
     };
     400: ErrorEnvelope;
@@ -1415,7 +1519,11 @@ export interface Operations {
   getRoot: GetRootOperation;
   getIssuerDomain: GetIssuerDomainOperation;
   getAuthChallenge: GetAuthChallengeOperation;
+  logoutAuthSession: LogoutAuthSessionOperation;
+  logoutAllAuthSessions: LogoutAllAuthSessionsOperation;
+  refreshAuthSession: RefreshAuthSessionOperation;
   getAuthSession: GetAuthSessionOperation;
+  listAuthSessions: ListAuthSessionsOperation;
   exchangeAuthToken: ExchangeAuthTokenOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;

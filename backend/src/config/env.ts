@@ -47,6 +47,7 @@ export const CONFIG_KEYS = [
   'AUTH_TOKEN_SECRET',
   'AUTH_HOME_DOMAIN',
   'AUTH_TOKEN_LIFETIME_SECONDS',
+  'AUTH_REFRESH_LIFETIME_SECONDS',
   'SPONSORED_TRUSTLINE_SEED',
   'SPONSORED_TRUSTLINE_SELLERS',
   'IDEMPOTENCY_MAX_KEYS',
@@ -281,6 +282,7 @@ const rawSchema = z.object({
   AUTH_TOKEN_SECRET: optionalString,
   AUTH_HOME_DOMAIN: optionalString,
   AUTH_TOKEN_LIFETIME_SECONDS: optionalString,
+  AUTH_REFRESH_LIFETIME_SECONDS: optionalString,
   // Reserve-sponsored payer trustlines (#1242): a dedicated sponsor seed and a
   // comma-separated allowlist of seller accounts. Requires DATABASE_URL.
   SPONSORED_TRUSTLINE_SEED: optionalString,

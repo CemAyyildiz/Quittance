@@ -24,7 +24,7 @@ import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
-import { createExpirySweepJob, createPaymentMonitorJob } from './jobs/mvp-jobs';
+import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
 import { startServer } from './lifecycle/server-lifecycle';
 import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
 import stellarService, {
@@ -83,8 +83,11 @@ import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { getConfig } from './config/env';
 import { createSellerAuthRouter } from './routes/seller-auth';
-import { loadAuthConfig, verifySellerToken } from './services/auth.service';
-import { optionalSellerSession, requireSellerSession } from './middleware/seller-session';
+import { loadAuthConfig } from './services/auth.service';
+import {
+  authenticateSellerToken, optionalSellerSession, requireSellerSession,
+} from './middleware/seller-session';
+import { getSessionStore, setSessionDatabase } from './storage/session-store';
 import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
@@ -113,6 +116,7 @@ import {
 const config = getConfig();
 
 const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
+setSessionDatabase(pool);
 
 // Seller routes take the seller from a verified wallet session (see
 // routes/seller-auth.ts), never from a sellerPublicKey in the request.
@@ -239,13 +243,13 @@ const { router: invoiceEventRouter, hub: invoiceEventHub } = createInvoiceEventR
   }),
   // The seller stream needs a seller session. EventSource cannot send
   // headers, so this route also reads the token from `access_token`.
-  authenticateSeller: (req) => {
+  authenticateSeller: async (req) => {
     if (!authConfig) return null;
     const header = /^Bearer ([^\s]+)$/i.exec(req.get('Authorization') ?? '');
     const token = header ? header[1] : req.query.access_token;
     if (typeof token !== 'string' || !token) return null;
     try {
-      return verifySellerToken(authConfig, token);
+      return (await authenticateSellerToken(authConfig, token)).account;
     } catch {
       return null;
     }
@@ -2111,6 +2115,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     jobs: [
       createExpirySweepJob(invoiceService),
       createPaymentMonitorJob(invoiceService, stellarService),
+      createSessionSweepJob(getSessionStore),
     ],
     onListening: (port) => {
       logger.info('Quittance backend (MVP mode) listening', {
