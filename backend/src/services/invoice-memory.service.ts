@@ -1,4 +1,5 @@
 // Invoice service with in-memory storage
+import { invalidateProofPdf } from '../pdf/proof-cache';
 import {
   MAX_MEMO_GENERATION_ATTEMPTS,
   MemoError,
@@ -16,6 +17,8 @@ import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { queueInvoicePaidWebhook } from './webhook.service';
+import logger, { errorFields } from '../utils/log';
+import { recordSettlement } from '../utils/metrics';
 import { getEmailOutbox } from '../email';
 
 /**
@@ -25,7 +28,7 @@ import { getEmailOutbox } from '../email';
 function emailHook(name: string, run: () => Promise<void>): void {
   void Promise.resolve()
     .then(run)
-    .catch((error) => console.error(`Email outbox ${name} hook failed:`, error));
+    .catch((error) => logger.error(`Email outbox ${name} hook failed`, errorFields(error)));
 }
 
 class InvoiceMemoryService {
@@ -120,9 +123,10 @@ class InvoiceMemoryService {
       customerName: input.customerName,
       customerEmail: input.customerEmail,
       expiresAt,
+      ...(input.payees && input.payees.length > 0 ? { payees: input.payees } : {}),
     });
 
-    console.log('✅ Invoice created:', invoice.id);
+    logger.info('Invoice created', { invoiceId: invoice.id });
     return invoice;
   }
 
@@ -209,7 +213,9 @@ class InvoiceMemoryService {
       throw new Error('Invoice not found');
     }
 
-    console.log('✅ Invoice marked as paid:', invoiceId);
+    logger.info('Invoice marked as paid', { invoiceId });
+    // Source (monitor / verify / simulate) comes from the async scope.
+    recordSettlement();
 
     queueInvoicePaidWebhook(invoice);
     emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
@@ -229,6 +235,7 @@ class InvoiceMemoryService {
     const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
+      recordSettlement();
       queueInvoicePaidWebhook(invoice);
       emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
     }
@@ -302,6 +309,8 @@ class InvoiceMemoryService {
     }
     const updated = await storage.markAsRefunded(invoiceId, refundTxHash, { ledger, refundedAt });
     if (!updated) throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
+    // A cached proof no longer shows the refund.
+    invalidateProofPdf(invoiceId);
     return updated;
   }
 
@@ -513,7 +522,7 @@ class InvoiceMemoryService {
     }
 
     const updated = await storage.updateInvoice(invoiceId, updates);
-    console.log('✅ Invoice expiry extended:', invoiceId);
+    logger.info('Invoice expiry extended', { invoiceId });
     if (updated) emailHook('extended', () => getEmailOutbox().onExpiryChanged(updated));
     return updated;
   }
@@ -635,6 +644,8 @@ class InvoiceMemoryService {
     if (!updated) {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
+    // A cached proof no longer shows the anchor.
+    invalidateProofPdf(invoiceId);
     return updated;
   }
 

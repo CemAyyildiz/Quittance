@@ -49,6 +49,19 @@ This matches the product thesis: settlement stays on-chain, the proof goes to th
 
 When the owner downloads a paid proof PDF, the browser filename is built as `invoice-proof-{invoice-number}-{UTC-paid-date}.pdf`. If the invoice has no number, the invoice id is used instead. The filename never includes the customer email or a full Stellar public key. Unpaid invoices do not offer this download. PDF body fields are unchanged by the naming rule.
 
+## Proof PDF
+
+The proof document is rendered by the API from its stored invoice, not by the browser (issue #1262), so every download of the same invoice state is the same file.
+
+- **Route:** `GET /api/invoices/:id/proof.pdf`, for paid and refunded invoices. A simulated payment (`ALLOW_SIMULATE`) has no transaction and therefore no proof (409 `PROOF_NOT_AVAILABLE`).
+- **Who can download it:** the owning seller (`?sellerPublicKey=`), or anyone holding a signed link the seller created with `POST /api/invoices/:id/proof-link` (7 days by default, at most 30). An expired link answers 410, a tampered or foreign one 403. A link never shows the seller's or the customer's email.
+- **Customer email:** printed only when the seller asks for it with `includeCustomerEmail=true`.
+- **Contents:** every field in the table above as selectable text, the receipt digest (`Quittance/ReceiptHash/v1/STELLAR`, the value anchored on chain), the network, the explorer and verification links, a QR code for the verification link, line items, every payment of a partially paid invoice, the refund, and the anchoring transaction.
+- **Deterministic bytes:** metadata dates come from the invoice (paid at, refunded at), never the render time, and the file contains no random identifiers. The response carries the file's SHA-256 in `X-Content-SHA256` and `Repr-Digest`, and as a strong `ETag`; `If-None-Match` answers 304.
+- **Caching:** files are cached by invoice, receipt digest and a hash of everything the document shows. Recording a refund or an anchor drops the invoice's cached files.
+- **Bounded rendering:** worker threads with a heap limit and a timeout (`PROOF_PDF_CONCURRENCY`, `PROOF_PDF_QUEUE`, `PROOF_PDF_TIMEOUT_MS`, `PROOF_PDF_MAX_HEAP_MB`). When they are saturated the API answers 503 with `Retry-After`.
+- **Font:** DejaVu Sans, embedded as a subset (`backend/assets/fonts`, licence alongside). It covers Latin, Greek, Cyrillic, Armenian and Georgian; right-to-left scripts are not reordered, and CJK characters are not covered.
+
 ## Verifying the field set
 
 Field semantics and the exact comparison rules for memo, amount, destination, and asset are defined in [`docs/VERIFY.md`](./VERIFY.md). A quittance is only produced after the backend's verify call confirms each on-chain field matches the invoice against Horizon. Asset-specific guidance (XLM-first MVP, testnet USDC) is in [`docs/ASSETS.md`](./ASSETS.md).

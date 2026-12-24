@@ -5,6 +5,9 @@ import memoryStorage from './memory-storage';
 import type { InvoiceRefund, StatusEvent, StatusEventStatus } from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
+import { getConfig } from '../config/env';
+import logger from '../utils/log';
+import { instrumentStore } from '../utils/metrics';
 
 export interface InvoiceStore {
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
@@ -74,28 +77,28 @@ export async function getStorage(): Promise<InvoiceStore> {
     return storageInstance;
   }
 
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = getConfig().databaseUrl;
 
   if (databaseUrl) {
     // DATABASE_URL is set - must use Postgres and fail if unavailable
     try {
       // Test the connection
       await pool.query('SELECT 1');
-      console.log('✅ Postgres connection established');
-      storageInstance = postgresStorage;
-      return postgresStorage;
+      logger.info('Postgres connection established');
+      // Every store call is timed in one place (quittance_store_operation_duration_seconds).
+      storageInstance = instrumentStore(postgresStorage as InvoiceStore);
+      return storageInstance;
     } catch (error: any) {
-      console.error('❌ Failed to connect to Postgres:', error.message);
-      console.error('DATABASE_URL is set but database is unavailable');
+      logger.error('DATABASE_URL is set but the database is unavailable', { err: error });
       throw new Error(
         `DATABASE_URL is set but database connection failed: ${error.message}`
       );
     }
   } else {
     // No DATABASE_URL - use memory storage
-    console.log('💾 Using in-memory storage (DATABASE_URL not set)');
-    storageInstance = memoryStorage;
-    return memoryStorage;
+    logger.info('Using in-memory storage (DATABASE_URL not set)');
+    storageInstance = instrumentStore(memoryStorage as InvoiceStore);
+    return storageInstance;
   }
 }
 

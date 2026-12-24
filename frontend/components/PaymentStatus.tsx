@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 
@@ -95,7 +97,7 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
             rel="noopener noreferrer"
             className="btn btn-outline mt-4"
           >
-            View on Stellar Explorer
+            {t('ui.view.on.stellar.explorer.9eac5f')}
           </a>
         )}
       </div>

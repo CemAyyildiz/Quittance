@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   anchoring_tx_hash VARCHAR(64),
   refunds JSONB NOT NULL DEFAULT '[]'::jsonb,
   refunded_amount DECIMAL(20, 7) NOT NULL DEFAULT 0,
+  payees JSONB,
   metadata JSONB
 );
 

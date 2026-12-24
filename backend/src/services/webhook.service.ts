@@ -5,6 +5,8 @@
 // being marked paid: failures are retried with backoff and then dropped.
 import { createHmac } from 'crypto';
 import logger from '../utils/log';
+import { getConfig } from '../config/env';
+import { metrics } from '../utils/metrics';
 
 export const WEBHOOK_SIGNATURE_HEADER = 'X-Quittance-Signature';
 export const WEBHOOK_EVENT = 'invoice.paid';
@@ -59,17 +61,12 @@ export function signWebhookBody(body: string, secret: string): string {
  * misconfiguration, which is logged once per attempted delivery.
  */
 export function readWebhookConfig(): WebhookConfig | null {
-  const url = process.env.WEBHOOK_URL?.trim();
-  if (!url) {
+  const config = getConfig();
+  const url = config.webhookUrl;
+  const secret = config.webhookSecret;
+  if (!url || !secret) {
     return null;
   }
-
-  const secret = process.env.WEBHOOK_SECRET;
-  if (!secret) {
-    logger.warn('Webhook delivery disabled: WEBHOOK_SECRET is not set');
-    return null;
-  }
-
   return { url, secret };
 }
 
@@ -111,6 +108,7 @@ async function postOnce(body: string, config: WebhookConfig): Promise<boolean> {
 export async function deliverInvoicePaid(invoice: WebhookInvoice): Promise<boolean> {
   const config = readWebhookConfig();
   if (!config) {
+    metrics.webhookDeliveries.inc({ outcome: 'disabled' });
     return false;
   }
 
@@ -119,6 +117,7 @@ export async function deliverInvoicePaid(invoice: WebhookInvoice): Promise<boole
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     if (await postOnce(body, config)) {
       logger.info('Paid-invoice webhook delivered', { invoiceId: invoice.id, attempt });
+      metrics.webhookDeliveries.inc({ outcome: 'delivered' });
       return true;
     }
 
@@ -127,6 +126,7 @@ export async function deliverInvoicePaid(invoice: WebhookInvoice): Promise<boole
     }
   }
 
+  metrics.webhookDeliveries.inc({ outcome: 'dropped' });
   logger.error('Paid-invoice webhook dropped after retries', {
     invoiceId: invoice.id,
     attempts: MAX_ATTEMPTS,
@@ -144,6 +144,7 @@ export function queueInvoicePaidWebhook(invoice: WebhookInvoice): void {
   const task: Promise<void> = deliverInvoicePaid(invoice).then(
     () => undefined,
     (error) => {
+      metrics.webhookDeliveries.inc({ outcome: 'error' });
       logger.error('Paid-invoice webhook failed unexpectedly', {
         invoiceId: invoice.id,
         reason: error instanceof Error ? error.message : String(error),

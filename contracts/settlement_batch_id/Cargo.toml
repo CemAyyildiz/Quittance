@@ -17,3 +17,4 @@ soroban-sdk = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+invoice_key = { package = "quittance-invoice-key", path = "../invoice_key" }

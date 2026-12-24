@@ -2,6 +2,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
 import type { Invoice, InvoiceRefund, StatusEvent, StatusEventStatus } from './memory-storage';
@@ -45,6 +46,7 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claim_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaim_at TIMESTAMPTZ;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaimed_at TIMESTAMPTZ;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
         CREATE TABLE IF NOT EXISTS invoice_status_history (
           event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
           invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
@@ -119,8 +121,8 @@ export class PostgresStorage {
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
-        status, created_at, expires_at, original_expires_at, expiry_extended, fee_sponsorship_enabled
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        status, created_at, expires_at, original_expires_at, expiry_extended, fee_sponsorship_enabled, payees
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
       RETURNING *`,
       [
         id,
@@ -140,10 +142,11 @@ export class PostgresStorage {
         originalExpiresAt,
         data.expiryExtended ?? false,
         data.feeSponsorshipEnabled ?? false,
+        data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
       ]
     );
 
-    console.log('✅ Invoice created in Postgres:', id);
+    logger.info('Invoice created in Postgres', { invoiceId: id });
     const created = this.mapRow(result.rows[0]);
     invoiceEvents.publish('created', created);
     return created;
@@ -363,7 +366,7 @@ export class PostgresStorage {
       values
     );
 
-    console.log('✅ Invoice updated in Postgres:', id);
+    logger.debug('Invoice updated in Postgres', { invoiceId: id });
     if (!result.rows[0]) return undefined;
     const updated = this.mapRow(result.rows[0]);
     invoiceEvents.publishChange(invoice, updated);
@@ -663,7 +666,7 @@ export class PostgresStorage {
 
     const count = result.rowCount || 0;
     if (count > 0) {
-      console.log(`⏰ Marked ${count} invoices as expired in Postgres`);
+      logger.info('Marked invoices as expired in Postgres', { count });
     }
 
     return count;
@@ -714,7 +717,8 @@ export class PostgresStorage {
       payments: Array.isArray(row.payments)
         ? row.payments.map((payment: any) => ({ ...payment, paidAt: new Date(payment.paidAt) }))
         : [],
-      receivedAmount: normalizeDecimal(row.received_amount),
+      receivedAmount: String(row.received_amount ?? '0'),
+      ...(Array.isArray(row.payees) && row.payees.length > 0 ? { payees: row.payees } : {}),
     };
   }
 }

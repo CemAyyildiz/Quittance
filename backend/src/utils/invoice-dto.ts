@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
 import { getRefundReference } from './refund-reference';
 
@@ -25,6 +26,8 @@ export interface InvoiceDTO {
   id: string;
   /** Stellar network used for payment verification. */
   network: 'TESTNET' | 'PUBLIC';
+  /** Fixed-width 32-byte invoice key (hex) derived from domain, network id and id. */
+  invoiceKey: string;
   invoiceNumber?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
@@ -140,9 +143,7 @@ export function computeProofDigest(fields: ProofDigestFields): string {
 }
 
 function resolveNetwork(options?: ToInvoiceDTOOptions): 'TESTNET' | 'PUBLIC' {
-  return (options?.network || process.env.STELLAR_NETWORK)?.trim().toUpperCase() === 'PUBLIC'
-    ? 'PUBLIC'
-    : 'TESTNET';
+  return resolveInvoiceKeyNetwork(options?.network);
 }
 
 export function toInvoiceDTO(
@@ -209,9 +210,11 @@ export function toInvoiceDTO(
     invoice.invoiceNo,
     invoice.invoice_number,
   ].find((value) => typeof value === 'string' && value.trim());
+  const network = resolveNetwork(options);
   const dto: InvoiceDTO = {
     id: invoice.id,
-    network: resolveNetwork(options),
+    network,
+    invoiceKey: invoiceKeyForNetwork(network, invoice.id),
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
     sellerPublicKey: invoice.sellerPublicKey,
     ...(invoice.sellerMuxedAddress ? { sellerMuxedAddress: invoice.sellerMuxedAddress } : {}),

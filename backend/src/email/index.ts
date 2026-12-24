@@ -4,6 +4,7 @@
  */
 
 import { pool } from '../config/database';
+import { getConfig } from '../config/env';
 import { getStorage } from '../storage/storage-factory';
 import { EmailOutbox } from './email-outbox';
 import { SmtpTransport } from './email-transport';
@@ -14,7 +15,7 @@ let instance: EmailOutbox | null = null;
 export function getEmailOutbox(): EmailOutbox {
   if (!instance) {
     instance = new EmailOutbox({
-      store: process.env.DATABASE_URL ? new PostgresOutboxStore(pool) : new MemoryOutboxStore(),
+      store: getConfig().databaseUrl ? new PostgresOutboxStore(pool) : new MemoryOutboxStore(),
       transport: new SmtpTransport(),
       loadInvoice: async (id) => (await getStorage()).getInvoiceById(id),
       recordSent: async (invoiceId, template, at) => {

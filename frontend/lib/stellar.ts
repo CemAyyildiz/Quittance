@@ -1,5 +1,6 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { hasAssetTrustline } from './assets';
+import { getPublicConfig } from './config';
 import {
   createHorizonPaymentSource,
   getSharedAccountStreamManager,
@@ -10,12 +11,7 @@ import { findPathQuotes, isPathQuoteFailure, isQuoteStale, pathSendMax, RequoteP
 import { getActiveWalletAdapter } from './wallet/registry';
 
 // Network configuration
-const STELLAR_NETWORK = process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET';
-const HORIZON_URL =
-  process.env.NEXT_PUBLIC_HORIZON_URL ||
-  (STELLAR_NETWORK === 'TESTNET'
-    ? 'https://horizon-testnet.stellar.org'
-    : 'https://horizon.stellar.org');
+const { network: STELLAR_NETWORK, horizonUrl: HORIZON_URL } = getPublicConfig();
 
 export const NETWORK_PASSPHRASE =
   STELLAR_NETWORK === 'TESTNET'
@@ -35,12 +31,7 @@ export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
 
 export type WalletNetwork = 'TESTNET' | 'PUBLIC' | 'UNKNOWN';
 
-export const getConfiguredNetwork = (): 'TESTNET' | 'PUBLIC' =>
-  (process.env.NEXT_PUBLIC_STELLAR_NETWORK || 'TESTNET')
-    .trim()
-    .toUpperCase() === 'PUBLIC'
-    ? 'PUBLIC'
-    : 'TESTNET';
+export const getConfiguredNetwork = (): 'TESTNET' | 'PUBLIC' => getPublicConfig().network;
 
 export const isTestnetNetwork = (): boolean => getConfiguredNetwork() === 'TESTNET';
 

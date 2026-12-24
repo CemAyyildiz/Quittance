@@ -1,3 +1,5 @@
+import { getPublicConfig } from './config';
+
 /**
  * Mock API selection guard.
  *
@@ -11,8 +13,6 @@
  * Unset / `"false"` / any other value → real API (safe default).
  */
 export function isMockEnabled(): boolean {
-  if (process.env.NODE_ENV === 'production') {
-    return false;
-  }
-  return process.env.NEXT_PUBLIC_USE_MOCK === 'true';
+  // `useMock` is false outside the development profile, whatever the variable says.
+  return getPublicConfig().useMock;
 }

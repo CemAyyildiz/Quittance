@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n/format';
+
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'motion/react';
@@ -29,9 +31,9 @@ function FreighterInstallGuidance() {
         rel="noopener noreferrer"
         className="font-medium text-[var(--teal)] underline underline-offset-4 hover:text-[var(--ink)]"
       >
-        Install Freighter
+        {t('ui.install.freighter.fb9c6e')}
       </a>
-      , unlock it, then try connecting again.
+      {t('ui.unlock.it.then.try.connecting.again.b78a32')}
     </p>
   );
 }
@@ -69,16 +71,18 @@ export default function HomePage() {
   }, [connected]);
 
   const scrollToCreate = () => {
-    document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('create')?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
   };
 
   return (
     <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
-      <header className="fixed top-0 left-0 right-0 z-50 premium-header">
+      <header className="fixed top-0 start-0 end-0 z-50 premium-header">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link href="/" className="font-display text-2xl tracking-tight text-[var(--ink)]">
-              Quittance
+              {t('ui.quittance.4488b8')}
             </Link>
             <NetworkBadge />
           </div>
@@ -87,7 +91,7 @@ export default function HomePage() {
               href="/dashboard"
               className="hidden sm:inline text-sm text-[var(--muted)] hover:text-[var(--ink)] transition-colors"
             >
-              Dashboard
+              {t('ui.dashboard.d87f47')}
             </Link>
             {!connected ? (
               <WalletConnect
@@ -111,7 +115,7 @@ export default function HomePage() {
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
           >
             <p className="font-display text-[clamp(3.5rem,12vw,8.5rem)] leading-[0.9] tracking-tight text-[var(--ink)] max-w-4xl">
-              Quittance
+              {t('ui.quittance.4488b8')}
             </p>
           </motion.div>
 
@@ -121,7 +125,7 @@ export default function HomePage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
           >
-            Invoice on Stellar. Get paid. Keep the proof.
+            {t('ui.invoice.on.stellar.get.paid.keep.the.proof.bff068')}
           </motion.p>
 
           <motion.div
@@ -132,7 +136,7 @@ export default function HomePage() {
           >
             {connected ? (
               <button type="button" onClick={scrollToCreate} className="btn btn-primary px-7 py-3">
-                Create invoice
+                {t('ui.create.invoice.a0567c')}
               </button>
             ) : (
               <WalletConnect
@@ -141,7 +145,7 @@ export default function HomePage() {
               />
             )}
             <Link href="/dashboard" className="btn btn-outline px-7 py-3">
-              Dashboard
+              {t('ui.dashboard.d87f47')}
             </Link>
           </motion.div>
           {!connected && showFreighterGuidance && (
@@ -167,7 +171,7 @@ export default function HomePage() {
             viewport={{ once: true, margin: '-80px' }}
             transition={{ duration: 0.5 }}
           >
-            How it works
+            {t('ui.how.it.works.1dd6a1')}
           </motion.h2>
           <ol className="grid grid-cols-1 md:grid-cols-3 gap-12 md:gap-10">
             {[
@@ -210,9 +214,9 @@ export default function HomePage() {
       <section id="create" className="border-t border-[var(--line)] bg-[var(--paper)]">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
           <div className="mb-12 max-w-xl">
-            <h2 className="font-display text-3xl sm:text-4xl text-[var(--ink)]">Create an invoice</h2>
+            <h2 className="font-display text-3xl sm:text-4xl text-[var(--ink)]">{t('ui.create.an.invoice.04f898')}</h2>
             <p className="mt-3 text-[var(--muted)]">
-              Payments go to your connected wallet. Client email is optional — only for sending the link.
+              {t('ui.payments.go.to.your.connected.wallet.client.emai.9e08ba')}
             </p>
           </div>
 
@@ -220,9 +224,9 @@ export default function HomePage() {
             <div className="card">
               {!connected ? (
                 <div className="py-8 text-center">
-                  <p className="font-display text-2xl text-[var(--ink)] mb-3">Connect Freighter</p>
+                  <p className="font-display text-2xl text-[var(--ink)] mb-3">{t('ui.connect.freighter.c0ddb4')}</p>
                   <p className="text-[var(--muted)] text-sm mb-8 max-w-sm mx-auto">
-                    Your wallet is your identity. No Google account required.
+                    {t('ui.your.wallet.is.your.identity.no.google.account.r.b7c6fd')}
                   </p>
                   <div className="flex justify-center">
                     <WalletConnect
@@ -238,7 +242,7 @@ export default function HomePage() {
                 </div>
               ) : (
                 <>
-                  <p className="text-xs text-[var(--muted)] mb-1">Receiving to</p>
+                  <p className="text-xs text-[var(--muted)] mb-1">{t('ui.receiving.to.fbdadb')}</p>
                   <p className="font-mono text-xs text-[var(--ink)] mb-6 break-all">{publicKey}</p>
                   <InvoiceForm onSuccess={handleInvoiceCreated} userWallet={publicKey || undefined} />
                 </>
@@ -250,15 +254,15 @@ export default function HomePage() {
                 <div className="card space-y-5">
                   <div>
                     <p className="text-xs tracking-wide text-[var(--teal)] font-medium uppercase">
-                      Ready to share
+                      {t('ui.ready.to.share.b9772c')}
                     </p>
-                    <h3 className="font-display text-2xl mt-1">Invoice created</h3>
+                    <h3 className="font-display text-2xl mt-1">{t('ui.invoice.created.d0a024')}</h3>
                   </div>
 
                   <div className="flex justify-center py-4 bg-[var(--paper)] rounded-md border border-[var(--line)]">
                     <QRCodeDisplay
                       value={createdInvoice.paymentUrl}
-                      title="Scan to pay"
+                      title={t('ui.scan.to.pay.b700c0')}
                       size={180}
                     />
                   </div>
@@ -281,13 +285,13 @@ export default function HomePage() {
                     <div className="text-sm space-y-1 border-t border-[var(--line)] pt-4">
                       {createdInvoice.invoice.customerName && (
                         <p>
-                          <span className="text-[var(--muted)]">Client · </span>
+                          <span className="text-[var(--muted)]">{t('ui.client.1837d1')} </span>
                           {createdInvoice.invoice.customerName}
                         </p>
                       )}
                       {createdInvoice.invoice.customerEmail && (
                         <p>
-                          <span className="text-[var(--muted)]">Email · </span>
+                          <span className="text-[var(--muted)]">{t('ui.email.be36d4')} </span>
                           {createdInvoice.invoice.customerEmail}
                         </p>
                       )}
@@ -303,23 +307,23 @@ export default function HomePage() {
                       type="button"
                       onClick={async () => {
                         await navigator.clipboard.writeText(createdInvoice.paymentUrl);
-                        toast.success('Link copied');
+                        toast.success(t('ui.link.copied.c2e984'));
                       }}
                       className="btn btn-primary flex-1"
                     >
-                      Copy link
+                      {t('ui.copy.link.2f84ee')}
                     </button>
                     {createdInvoice.invoice.customerEmail && (
                       <button
                         type="button"
                         onClick={() => {
                           shareInvoiceByEmail(createdInvoice.invoice);
-                          toast.success('Opening email');
+                          toast.success(t('ui.opening.email.1b1bf6'));
                         }}
                         className="btn btn-secondary"
                       >
                         <Mail className="w-4 h-4" aria-hidden="true" />
-                        Send
+                        {t('ui.send.9bc257')}
                       </button>
                     )}
                     <button
@@ -327,15 +331,15 @@ export default function HomePage() {
                       onClick={() => setCreatedInvoice(null)}
                       className="btn btn-outline"
                     >
-                      New
+                      {t('ui.new.6403f2')}
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="border border-dashed border-[var(--line)] rounded-lg p-10 text-center min-h-[280px] flex flex-col items-center justify-center">
-                  <p className="font-display text-xl text-[var(--ink)]">Payment link appears here</p>
+                  <p className="font-display text-xl text-[var(--ink)]">{t('ui.payment.link.appears.here.aac469')}</p>
                   <p className="mt-2 text-sm text-[var(--muted)] max-w-xs">
-                    After you create an invoice, the QR and URL show up for sharing.
+                    {t('ui.after.you.create.an.invoice.the.qr.and.url.show.6df80e')}
                   </p>
                 </div>
               )}
@@ -347,23 +351,23 @@ export default function HomePage() {
       <footer className="border-t border-[var(--line)] bg-white">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 flex flex-col sm:flex-row sm:items-end justify-between gap-8">
           <div>
-            <p className="font-display text-2xl">Quittance</p>
+            <p className="font-display text-2xl">{t('ui.quittance.4488b8')}</p>
             <p className="mt-2 text-sm text-[var(--muted)] max-w-xs">
-              Stellar invoices with downloadable payment proof.
+              {t('ui.stellar.invoices.with.downloadable.payment.proof.111582')}
             </p>
           </div>
           <div className="flex flex-wrap gap-6 text-sm text-[var(--muted)]">
             <Link href="/dashboard" className="hover:text-[var(--ink)]">
-              Dashboard
+              {t('ui.dashboard.d87f47')}
             </Link>
             <Link href="/feedback" className="hover:text-[var(--ink)]">
-              Feedback
+              {t('ui.feedback.c8d767')}
             </Link>
             <a href="https://www.stellar.org" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--ink)]">
-              Stellar
+              {t('ui.stellar.756b00')}
             </a>
             <a href="https://stellar.expert/explorer/testnet" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--ink)]">
-              Explorer
+              {t('ui.explorer.8b3ee4')}
             </a>
           </div>
         </div>

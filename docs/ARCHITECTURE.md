@@ -26,12 +26,13 @@ another wallet.
 [ Next.js frontend :3000 ]  --HTTP API-->  [ Express MVP :3001 ]  --Horizon-->  [ Stellar testnet ]
         |                                          |
    Freighter wallet                          In-memory invoices
-   Client-side PDF proof / mailto            POST /verify → Horizon chain check
+   mailto                                    POST /verify → Horizon chain check
+                                             Proof PDF rendered from the stored invoice
 ```
 
 | Component | Role | Notes |
 |-----------|------|-------|
-| **Frontend** — Next.js 14 | UI for create / pay / dashboard / proof | Freighter is the identity; renders the PDF proof in-browser |
+| **Frontend** — Next.js 14 | UI for create / pay / dashboard / proof | Freighter is the identity; downloads the proof PDF the API renders |
 | **Backend** — Express `server-mvp.ts` | Invoice API + Horizon-backed verify | In-memory store for the demo; **data is lost on restart** |
 | **Horizon** | Read the Stellar network | Testnet by default; used to confirm a payment landed |
 | **Stellar testnet** | Settlement | Real on-chain transactions; tx hashes prove payment |
@@ -78,7 +79,7 @@ These are load-bearing and must not drift:
 
 **Proof**
 
-- Primary CTA after paid: **Download Proof** (PDF, generated in the browser).
+- Primary CTA after paid: **Download Proof** (PDF rendered by the API from the stored invoice; see [`PROOF_FIELDS.md`](./PROOF_FIELDS.md#proof-pdf)).
 - Secondary: **Email proof** via `mailto:` when a client email exists.
 - Proof content: amount, asset, memo, tx hash, explorer link, and the parties
   when available.

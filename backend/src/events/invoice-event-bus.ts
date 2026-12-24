@@ -19,6 +19,7 @@
  */
 
 import { randomUUID } from 'crypto';
+import logger, { errorFields } from '../utils/log';
 
 export type InvoiceEventType =
   | 'created'
@@ -253,7 +254,7 @@ export class InvoiceEventBus {
       try {
         listener(event);
       } catch (error) {
-        console.error('Invoice event listener failed:', error);
+        logger.error('Invoice event listener failed', errorFields(error));
       }
     }
 
@@ -261,7 +262,7 @@ export class InvoiceEventBus {
       try {
         this.remotePublisher(event);
       } catch (error) {
-        console.error('Invoice event fan-out failed:', error);
+        logger.error('Invoice event fan-out failed', errorFields(error));
       }
     }
 

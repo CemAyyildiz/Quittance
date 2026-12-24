@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { toInvoiceDTO, type InvoiceDTO } from '../invoice-dto';
 import { getRefundReference } from '../refund-reference';
+import { invoiceKeyForNetwork } from '../invoice-key';
 
 function makeInvoice(overrides: Partial<Parameters<typeof toInvoiceDTO>[0]> = {}) {
   return {
@@ -39,6 +40,7 @@ describe('toInvoiceDTO', () => {
     expect(result).toEqual({
       id: 'inv-001',
       network: 'TESTNET',
+      invoiceKey: invoiceKeyForNetwork('TESTNET', 'inv-001'),
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
       lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
@@ -130,6 +132,7 @@ describe('toInvoiceDTO', () => {
     expect(result).toEqual({
       id: 'inv-001',
       network: 'TESTNET',
+      invoiceKey: invoiceKeyForNetwork('TESTNET', 'inv-001'),
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
       lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
@@ -169,6 +172,7 @@ describe('toInvoiceDTO', () => {
     expect(result).toEqual({
       id: 'inv-001',
       network: 'TESTNET',
+      invoiceKey: invoiceKeyForNetwork('TESTNET', 'inv-001'),
       sellerPublicKey: 'GD5Q...ABCD',
       amount: 100,
       lineItems: [{ label: 'Test invoice', quantity: 1, unitPrice: 100 }],
@@ -213,6 +217,16 @@ describe('toInvoiceDTO', () => {
     expect(result.expiryExtended).toBe(true);
   });
 
+  it('exposes invoiceKey derived from the DTO network and invoice id', () => {
+    const id = '550e8400-e29b-41d4-a716-446655440000';
+    expect(toInvoiceDTO(makeInvoice({ id })).invoiceKey).toBe(
+      invoiceKeyForNetwork('TESTNET', id),
+    );
+    expect(toInvoiceDTO(makeInvoice({ id }), { network: 'PUBLIC' }).invoiceKey).toBe(
+      invoiceKeyForNetwork('PUBLIC', id),
+    );
+  });
+
   it('locks the DTO field list to the current invoice-scoped keys', () => {
     const result = toInvoiceDTO(makeInvoice());
 
@@ -227,6 +241,7 @@ describe('toInvoiceDTO', () => {
       'expiryExtended',
       'feeSponsorshipEnabled',
       'id',
+      'invoiceKey',
       'ledger',
       'lineItems',
       'memo',
