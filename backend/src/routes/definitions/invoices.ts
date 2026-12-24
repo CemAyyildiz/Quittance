@@ -644,7 +644,7 @@ export const sponsorTrustline = defineRoute({
   operationId: 'sponsorTrustline',
   summary: 'Get a reserve-sponsored trustline transaction for a payer',
   description:
-    'Only on deployments with a configured sponsor. Returns a transaction, already signed by the sponsor, that opens the payer\'s trustline for the invoice asset with the reserve sponsored (begin sponsoring, change trust, end sponsoring). It does not pay the invoice. Per-payer and daily caps apply.',
+    'Answers 404 unless a sponsor is configured. Returns a transaction, already signed by the sponsor, that opens the payer\'s trustline for the invoice asset with the reserve sponsored (begin sponsoring, change trust, end sponsoring). It does not pay the invoice. Per-payer and daily caps apply.',
   tags: TAGS,
   params: invoiceIdParams,
   body: z.object({ payerAddress: stellarPublicKeySchema }).strict(),

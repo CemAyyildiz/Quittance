@@ -1491,8 +1491,14 @@ function sponsorshipFailure(res: Response, error: unknown, unavailable: string) 
   return res.status(503).json({ success: false, code: 'SPONSORSHIP_UNAVAILABLE', error: unavailable });
 }
 
-if (sponsorshipConfigured()) {
+// Without a sponsor seed and a database both routes answer 404, as if absent.
+function sponsorshipAbsent(res: Response) {
+  return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Not found' });
+}
+
+{
   registerRoute(app, defs.invoices.sponsorTrustline, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    if (!sponsorshipConfigured()) return sponsorshipAbsent(res);
     try {
       const invoice = await invoiceService.getInvoiceById(req.params.id);
       if (!invoice) {
@@ -1505,6 +1511,7 @@ if (sponsorshipConfigured()) {
     }
   });
   registerRoute(app, defs.invoices.confirmSponsoredTrustline, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+    if (!sponsorshipConfigured()) return sponsorshipAbsent(res);
     try {
       const data = await confirmSponsoredTrustline(req.params.id, req.body.txHash);
       return res.json({ success: true, data });
