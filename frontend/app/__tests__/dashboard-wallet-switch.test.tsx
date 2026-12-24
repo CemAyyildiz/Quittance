@@ -16,18 +16,25 @@ vi.mock('@/lib/api', () => ({
     getStats: vi.fn(),
     importInvoiceBackup: vi.fn(),
   },
-  sellerApi: { getMemberships: vi.fn().mockResolvedValue({ data: [] }) },
-  roleAllows: () => true,
-  setActingForAccount: vi.fn(),
-  setSellerSessionToken: vi.fn(),
-}));
-
-vi.mock('@/lib/seller-session', () => ({
-  signInSeller: vi.fn().mockResolvedValue('session-token'),
 }));
 
 vi.mock('@/lib/store', () => ({
   useWalletStore: vi.fn(),
+}));
+
+// The wallet session the dashboard needs before it calls any seller route.
+const sellerSession = vi.hoisted(() => ({ signedIn: true, signIn: vi.fn() }));
+vi.mock('@/lib/seller-session', () => ({
+  useSellerSession: (account: string | null | undefined) => {
+    const signedIn = Boolean(account) && sellerSession.signedIn;
+    return {
+      session: signedIn ? { account, token: 'test-session', expiresAt: 4_102_444_800 } : null,
+      signedIn,
+      signingIn: false,
+      signInFailed: false,
+      signIn: sellerSession.signIn,
+    };
+  },
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -76,6 +83,7 @@ afterEach(() => {
 describe('dashboard wallet switching', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sellerSession.signedIn = true;
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
     vi.mocked(invoiceApi.getAll).mockImplementation(async (params) => {
       const seller = params?.sellerPublicKey;
@@ -117,6 +125,17 @@ describe('dashboard wallet switching', () => {
     await waitFor(() =>
       expect(screen.queryByText('first-wallet-invoice')).not.toBeInTheDocument(),
     );
+  });
+
+  it('asks a connected wallet without a session to sign in before loading invoices', async () => {
+    sellerSession.signedIn = false;
+    connectWallet(FIRST_WALLET);
+    render(<DashboardPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with wallet' }));
+    expect(sellerSession.signIn).toHaveBeenCalledTimes(1);
+    expect(invoiceApi.getAll).not.toHaveBeenCalled();
+    expect(invoiceApi.getStats).not.toHaveBeenCalled();
   });
 
   it('clears the list when the wallet disconnects', async () => {

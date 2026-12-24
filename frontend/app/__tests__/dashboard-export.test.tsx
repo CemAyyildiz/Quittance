@@ -15,14 +15,6 @@ vi.mock('@/lib/api', () => ({
     getAll: vi.fn(),
     getStats: vi.fn(),
   },
-  sellerApi: { getMemberships: vi.fn().mockResolvedValue({ data: [] }) },
-  roleAllows: () => true,
-  setActingForAccount: vi.fn(),
-  setSellerSessionToken: vi.fn(),
-}));
-
-vi.mock('@/lib/seller-session', () => ({
-  signInSeller: vi.fn().mockResolvedValue('session-token'),
 }));
 
 vi.mock('@/lib/store', () => ({
@@ -32,6 +24,17 @@ vi.mock('@/lib/store', () => ({
 vi.mock('@/lib/export', () => ({
   downloadAllInvoicesCSV: vi.fn(),
   downloadPaidInvoiceCSV: vi.fn(),
+}));
+
+// Seller pages load only with a wallet session; these tests run signed in.
+vi.mock('@/lib/seller-session', () => ({
+  useSellerSession: (account: string | null | undefined) => ({
+    session: account ? { account, token: 'test-session', expiresAt: 4_102_444_800 } : null,
+    signedIn: Boolean(account),
+    signingIn: false,
+    signInFailed: false,
+    signIn: vi.fn(),
+  }),
 }));
 
 vi.mock('sonner', () => ({

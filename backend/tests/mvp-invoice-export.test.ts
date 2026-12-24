@@ -1,3 +1,4 @@
+import { sellerAuthorization } from './seller-session-fixture';
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import app from '../src/server-mvp';
@@ -12,7 +13,7 @@ function seed(id: string, sellerPublicKey = SELLER) {
   return storage.createInvoice({ id, sellerPublicKey, memo: `MEMO-${id}`, amount: 1.25, assetCode: 'XLM', customerEmail: 'private@example.com' });
 }
 function backup(query: Record<string, string> = {}) {
-  return request(app).get('/api/invoices/export').query({ sellerPublicKey: SELLER, ...query });
+  return request(app).get('/api/invoices/export').set('Authorization', sellerAuthorization(SELLER)).query(query);
 }
 
 describe('invoice JSON backup export', () => {
@@ -60,10 +61,9 @@ describe('invoice JSON backup export', () => {
     expect((await backup()).body).toEqual([]);
   });
 
-  it('rejects invalid keys, ambiguous query values and non-boolean consent', async () => {
-    expect((await request(app).get('/api/invoices/export')).status).toBe(400);
-    expect((await backup({ sellerPublicKey: 'not-a-key' })).status).toBe(400);
+  it('ignores caller-supplied seller keys and requires a session and boolean consent', async () => {
+    expect((await request(app).get('/api/invoices/export')).status).toBe(401);
+    expect((await backup({ sellerPublicKey: OTHER })).status).toBe(200);
     expect((await backup({ includeCustomerEmail: 'yes' })).status).toBe(400);
-    expect((await request(app).get('/api/invoices/export').query({ sellerPublicKey: [SELLER, OTHER] })).status).toBe(400);
   });
 });

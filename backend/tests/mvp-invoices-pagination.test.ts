@@ -1,3 +1,4 @@
+import { sellerHeaders } from './seller-session-fixture';
 /**
  * mvp-invoices-pagination.test.ts
  *
@@ -10,8 +11,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { Server } from 'http';
 
-const SELLER = 'G' + 'A'.repeat(55);
-const OTHER_SELLER = 'G' + 'B'.repeat(55);
+const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
+const OTHER_SELLER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
 const { default: app } = await import('../src/server-mvp');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
@@ -32,7 +33,7 @@ function seed(sellerPublicKey: string = SELLER) {
 }
 
 async function list(query: string) {
-  const response = await fetch(`${baseUrl}/api/invoices?${query}`);
+  const response = await fetch(`${baseUrl}/api/invoices?${query}`, { headers: sellerHeaders(SELLER) });
   return { status: response.status, body: (await response.json()) as any };
 }
 

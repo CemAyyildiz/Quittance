@@ -1,17 +1,13 @@
 //! Pure batch logic: validation, ordering, and deterministic batch-id
 //! derivation.
 //!
-//! Kept free of `Env` (except where the hash needs the host) so the rules can
-//! be unit-tested on the host target.
+//! Invoice ids are supplied as 32-byte keys (see `contracts/invoice_key`).
 
 use crate::types::{BatchError, BATCH_ID_HEX_LEN, MAX_BATCH_SIZE};
 use alloc::{string::String, vec::Vec};
-use soroban_sdk::{Bytes, Env, String as SorobanString, Symbol};
+use soroban_sdk::{Bytes, BytesN, Env, Symbol};
 
-/// The separator placed between invoice ids before hashing.
-///
-/// It is excluded from valid invoice ids, so two different sets of invoice
-/// ids can never produce the same byte string.
+/// The separator placed between invoice keys before hashing.
 const SEPARATOR: u8 = b'|';
 
 /// The prefix every batch id carries.
@@ -24,8 +20,8 @@ const BATCH_ID_PREFIX: &str = "B";
 /// 1. `max_size` must be at least one and at most [`MAX_BATCH_SIZE`].
 /// 2. The batch must contain at least one invoice.
 /// 3. The batch must not contain more invoices than `max_size`.
-/// 4. An invoice id may appear only once.
-pub fn validate(invoices: &[SorobanString], max_size: u32) -> Result<(), BatchError> {
+/// 4. An invoice key may appear only once.
+pub fn validate(invoices: &[BytesN<32>], max_size: u32) -> Result<(), BatchError> {
     if max_size == 0 {
         return Err(BatchError::InvalidMaxSize);
     }
@@ -38,25 +34,15 @@ pub fn validate(invoices: &[SorobanString], max_size: u32) -> Result<(), BatchEr
     if invoices.len() > max_size as usize {
         return Err(BatchError::BatchTooLarge);
     }
-    if invoices.iter().any(|invoice| {
-        let bytes = invoice.to_bytes();
-        bytes.is_empty()
-            || bytes.len() > 32
-            || !bytes
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    }) {
-        return Err(BatchError::InvalidInvoiceId);
-    }
     if has_duplicates(invoices) {
         return Err(BatchError::DuplicateInvoice);
     }
     Ok(())
 }
 
-/// Whether an invoice id appears more than once.
-pub fn has_duplicates(invoices: &[SorobanString]) -> bool {
-    let mut seen: Vec<&SorobanString> = Vec::with_capacity(invoices.len());
+/// Whether an invoice key appears more than once.
+pub fn has_duplicates(invoices: &[BytesN<32>]) -> bool {
+    let mut seen: Vec<&BytesN<32>> = Vec::with_capacity(invoices.len());
     for invoice in invoices {
         if seen.contains(&invoice) {
             return true;
@@ -66,35 +52,33 @@ pub fn has_duplicates(invoices: &[SorobanString]) -> bool {
     false
 }
 
-/// Return the invoice ids in a stable order.
-///
-/// The batch id is derived from the sorted ids, so grouping the same invoices
-/// in a different order still yields the same batch.
-pub fn sorted(invoices: &[SorobanString]) -> Vec<SorobanString> {
-    let mut ordered: Vec<SorobanString> = invoices.to_vec();
-    ordered.sort();
+/// Return the invoice keys in ascending lexicographic order of their raw
+/// unsigned bytes (byte 0 first).
+pub fn sorted(invoices: &[BytesN<32>]) -> Vec<BytesN<32>> {
+    let mut ordered: Vec<BytesN<32>> = invoices.to_vec();
+    ordered.sort_by_key(|left| left.to_array());
     ordered
 }
 
 /// Build the byte string that is hashed to derive a batch id.
 ///
-/// The sorted invoice ids are joined with a separator, so the input is
-/// unambiguous: `["A", "BC"]` and `["AB", "C"]` hash differently.
-pub fn id_preimage(invoices: &[SorobanString]) -> Vec<u8> {
+/// The sorted 32-byte keys are written in full, each followed by a `|`
+/// separator. Ordering is the raw-byte order defined by [`sorted`].
+pub fn id_preimage(invoices: &[BytesN<32>]) -> Vec<u8> {
     let mut data: Vec<u8> = Vec::new();
     for invoice in sorted(invoices) {
-        data.extend(invoice.to_bytes().iter());
+        data.extend_from_slice(&invoice.to_array());
         data.push(SEPARATOR);
     }
     data
 }
 
-/// Derive the batch id for a set of invoice ids.
+/// Derive the batch id for a set of invoice keys.
 ///
 /// The id is `B` followed by the first 16 hex characters of the SHA-256
-/// digest of the sorted, separator-joined invoice ids. It is stable across
+/// digest of the sorted, separator-joined 32-byte keys. It is stable across
 /// runs and machines, so the same invoices always group under the same batch.
-pub fn derive_batch_id(env: &Env, invoices: &[SorobanString]) -> Symbol {
+pub fn derive_batch_id(env: &Env, invoices: &[BytesN<32>]) -> Symbol {
     let data = id_preimage(invoices);
     let digest = env.crypto().sha256(&Bytes::from_slice(env, &data));
     let bytes = digest.to_array();

@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import http, { type IncomingMessage } from 'http';
 import type { Server } from 'http';
+import { sellerHeaders, sellerToken } from './seller-session-fixture';
 
 process.env.SSE_HEARTBEAT_MS = '60';
 process.env.SSE_MAX_CONNECTIONS_PER_CLIENT = '3';
@@ -130,15 +131,21 @@ function openStream(path: string, headers: Record<string, string> = {}): Promise
   });
 }
 
+/** The seller stream URL; EventSource sends the session as access_token. */
+function sellerStreamPath(seller: string): string {
+  return `/api/events?access_token=${encodeURIComponent(sellerToken(seller))}`;
+}
+
 async function readJson(stream: Stream): Promise<any> {
   await new Promise((r) => setTimeout(r, 20));
   return JSON.parse(stream.body());
 }
 
-async function call(method: 'GET' | 'POST', path: string, body?: unknown) {
+/** `seller` sends that seller's session (for the seller routes). */
+async function call(method: 'GET' | 'POST', path: string, body?: unknown, seller?: string) {
   const response = await fetch(`http://127.0.0.1:${port}${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: sellerHeaders(seller, body !== undefined),
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: (await response.json()) as any };
@@ -263,12 +270,11 @@ describe('GET /api/invoices/:id/events', () => {
     const s = await stream(`/api/invoices/${watched.id}/events`);
     await s.next((f) => f.event === 'snapshot');
 
-    await call('POST', `/api/invoices/${other.id}/cancel`, { sellerPublicKey: SELLER });
-    await call('POST', `/api/invoices/${watched.id}/uncollectible`, { sellerPublicKey: SELLER });
+    await call('POST', `/api/invoices/${other.id}/cancel`, {}, SELLER);
+    await call('POST', `/api/invoices/${watched.id}/uncollectible`, {}, SELLER);
     await call('POST', `/api/invoices/${watched.id}/extend-expiry`, {
-      sellerPublicKey: SELLER,
       expiresAt: new Date(Date.now() + 8 * 24 * 3600 * 1000).toISOString(),
-    });
+    }, SELLER);
 
     const first = await s.next((f) => f.event === 'invoice');
     expect(first.data.type).toBe('uncollectible');
@@ -281,7 +287,7 @@ describe('GET /api/invoices/:id/events', () => {
     const snapshot = await first.next((f) => f.event === 'snapshot');
     first.close();
 
-    await call('POST', `/api/invoices/${invoice.id}/cancel`, { sellerPublicKey: SELLER });
+    await call('POST', `/api/invoices/${invoice.id}/cancel`, {}, SELLER);
 
     const resumed = await stream(`/api/invoices/${invoice.id}/events`, {
       'Last-Event-ID': snapshot.id!,
@@ -298,7 +304,7 @@ describe('GET /api/invoices/:id/events', () => {
     const first = await stream(`/api/invoices/${invoice.id}/events`);
     const snapshot = await first.next((f) => f.event === 'snapshot');
     first.close();
-    await call('POST', `/api/invoices/${invoice.id}/cancel`, { sellerPublicKey: SELLER });
+    await call('POST', `/api/invoices/${invoice.id}/cancel`, {}, SELLER);
 
     const resumed = await stream(
       `/api/invoices/${invoice.id}/events?lastEventId=${encodeURIComponent(snapshot.id!)}`,
@@ -374,18 +380,29 @@ describe('GET /api/invoices/:id/events', () => {
 });
 
 describe('GET /api/events (seller stream)', () => {
-  it('requires a seller', async () => {
+  it('requires a seller session', async () => {
     const missing = await stream('/api/events');
     expect(missing.status).toBe(401);
     expect(missing.headers['content-type']).toMatch(/application\/json/);
+    expect((await readJson(missing)).code).toBe('SESSION_REQUIRED');
 
-    const invalid = await stream('/api/events?sellerPublicKey=not-a-key');
+    // A public key alone is not a session.
+    const keyOnly = await stream(`/api/events?sellerPublicKey=${SELLER}`);
+    expect(keyOnly.status).toBe(401);
+
+    const invalid = await stream('/api/events?access_token=not.a.token');
     expect(invalid.status).toBe(401);
+  });
+
+  it('accepts the session as a Bearer header too', async () => {
+    const s = await stream('/api/events', { Authorization: `Bearer ${sellerToken(SELLER)}` });
+    const snapshot = await s.next((f) => f.event === 'snapshot');
+    expect(snapshot.data.sellerPublicKey).toBe(SELLER);
   });
 
   it('sends stats in the snapshot and only that seller\'s events, with contacts', async () => {
     seedInvoice();
-    const s = await stream(`/api/events?sellerPublicKey=${SELLER}`);
+    const s = await stream(sellerStreamPath(SELLER));
     const snapshot = await s.next((f) => f.event === 'snapshot');
     expect(snapshot.data.sellerPublicKey).toBe(SELLER);
     expect(snapshot.data.stats.total_invoices).toBe(1);
@@ -403,14 +420,14 @@ describe('GET /api/events (seller stream)', () => {
 
   it('replays the seller\'s missed events after Last-Event-ID', async () => {
     const invoice = seedInvoice();
-    const first = await stream(`/api/events?sellerPublicKey=${SELLER}`);
+    const first = await stream(sellerStreamPath(SELLER));
     const snapshot = await first.next((f) => f.event === 'snapshot');
     first.close();
 
     getTransaction.mockResolvedValue(matchingHorizonTx(invoice.memo));
     await call('POST', `/api/invoices/${invoice.id}/verify`, { txHash: TX_HASH });
 
-    const resumed = await stream(`/api/events?sellerPublicKey=${SELLER}`, {
+    const resumed = await stream(sellerStreamPath(SELLER), {
       'Last-Event-ID': snapshot.id!,
     });
     const paid = await resumed.next((f) => f.event === 'invoice');
@@ -423,7 +440,7 @@ describe('read routes', () => {
   it('expire only the past-due invoice that is read, and publish it', async () => {
     const stale = seedInvoice({ expiresAt: new Date(Date.now() - 1000) });
     const fresh = seedInvoice();
-    const s = await stream(`/api/events?sellerPublicKey=${SELLER}`);
+    const s = await stream(sellerStreamPath(SELLER));
     await s.next((f) => f.event === 'snapshot');
 
     const { body } = await call('GET', `/api/invoices/${stale.id}`);

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   amount DECIMAL(20, 7) NOT NULL,
   asset_code VARCHAR(12) DEFAULT 'XLM',
   asset_issuer VARCHAR(56),
+  sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   memo TEXT NOT NULL,
   description TEXT,
   customer_name VARCHAR(255),
@@ -50,10 +51,12 @@ CREATE TABLE IF NOT EXISTS invoices (
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
+  payees JSONB,
   metadata JSONB
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (
@@ -99,6 +102,7 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
+DROP TRIGGER IF EXISTS update_users_updated_at ON users;
 CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 

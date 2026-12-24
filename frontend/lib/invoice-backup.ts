@@ -1,8 +1,9 @@
-import api from './api';
+import { sellerApi } from './api';
 
 export async function downloadInvoiceBackup(sellerPublicKey: string, includeCustomerEmail = false) {
-  const response = await api.get('/invoices/export', {
-    params: { sellerPublicKey, includeCustomerEmail },
+  // The backend exports the signed-in seller's invoices (session token).
+  const response = await sellerApi.get('/invoices/export', {
+    params: { includeCustomerEmail },
     responseType: 'blob',
   });
   const url = URL.createObjectURL(new Blob([response.data], { type: 'application/json' }));
