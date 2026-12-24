@@ -25,7 +25,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
-import { invoiceApi } from '@/lib/api';
+import { invoiceApi, restoreArchivedAnchor } from '@/lib/api';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 import { t } from '@/lib/i18n/format';
 import type { MessageKey } from '@/lib/i18n/en';
@@ -187,9 +187,38 @@ function Notice({
   );
 }
 
-function AnchorSection({ report }: { report: ReceiptVerificationReport }) {
+function AnchorSection({
+  report,
+  onRestoreComplete,
+}: {
+  report: ReceiptVerificationReport;
+  onRestoreComplete?: () => void;
+}) {
   const { anchor } = report;
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   if (!anchor) return null;
+
+  const handleRestore = async () => {
+    const id = report.receipt.id;
+    if (!id || restoring) return;
+    setRestoring(true);
+    setRestoreError(null);
+    try {
+      await restoreArchivedAnchor(id);
+      onRestoreComplete?.();
+    } catch (error: any) {
+      const status = error?.response?.status ?? error?.status;
+      setRestoreError(
+        status === 429
+          ? t('verify.anchor.archived.rateLimited')
+          : error?.response?.data?.error || t('verify.anchor.archived.restoreFailed'),
+      );
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   return (
     <section className="card space-y-3">
       <div className="border-b pb-3">
@@ -241,6 +270,24 @@ function AnchorSection({ report }: { report: ReceiptVerificationReport }) {
         <Notice Icon={Archive} tone="amber" testId="anchor-archived-notice">
           <p className="font-semibold">{t('verify.anchor.archived.title')}</p>
           <p className="mt-0.5">{t('verify.anchor.archived.body')}</p>
+          {report.source === 'api' && report.receipt.id && (
+            <div className="mt-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => void handleRestore()}
+                disabled={restoring}
+                className="btn btn-outline text-xs"
+                data-testid="restore-anchor-button"
+              >
+                {restoring ? t('verify.anchor.archived.restoring') : t('verify.anchor.archived.restore')}
+              </button>
+              {restoreError && (
+                <p role="alert" className="text-xs text-red-700">
+                  {restoreError}
+                </p>
+              )}
+            </div>
+          )}
         </Notice>
       )}
 
@@ -260,7 +307,13 @@ function AnchorSection({ report }: { report: ReceiptVerificationReport }) {
   );
 }
 
-function ReportView({ report }: { report: ReceiptVerificationReport }) {
+function ReportView({
+  report,
+  onRestoreComplete,
+}: {
+  report: ReceiptVerificationReport;
+  onRestoreComplete?: () => void;
+}) {
   const display = OUTCOMES[report.outcome];
   const StatusIcon = display.Icon;
   const inputs = report.digestInputs;
@@ -436,7 +489,7 @@ function ReportView({ report }: { report: ReceiptVerificationReport }) {
         </section>
       )}
 
-      <AnchorSection report={report} />
+      <AnchorSection report={report} onRestoreComplete={onRestoreComplete} />
     </>
   );
 }
@@ -587,7 +640,9 @@ export default function VerifyReceiptClient({ invoiceId }: VerifyReceiptClientPr
           </section>
         )}
 
-        {state.kind === 'report' && <ReportView report={state.report} />}
+        {state.kind === 'report' && (
+          <ReportView report={state.report} onRestoreComplete={() => void runApiVerification()} />
+        )}
 
         <section className="card space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3">

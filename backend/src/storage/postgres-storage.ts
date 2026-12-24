@@ -38,6 +38,9 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_ledger BIGINT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchor_ledger_key TEXT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchor_live_until_ledger BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchor_expires_at TIMESTAMP;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
@@ -286,6 +289,18 @@ export class PostgresStorage {
       fields.push(`anchoring_tx_hash = $${paramIndex++}`);
       values.push(updates.anchoringTxHash);
     }
+    if (updates.anchorLedgerKey !== undefined) {
+      fields.push(`anchor_ledger_key = $${paramIndex++}`);
+      values.push(updates.anchorLedgerKey);
+    }
+    if (updates.anchorLiveUntilLedger !== undefined) {
+      fields.push(`anchor_live_until_ledger = $${paramIndex++}`);
+      values.push(updates.anchorLiveUntilLedger);
+    }
+    if (updates.anchorExpiresAt !== undefined) {
+      fields.push(`anchor_expires_at = $${paramIndex++}`);
+      values.push(updates.anchorExpiresAt);
+    }
     if (updates.description !== undefined) {
       fields.push(`description = $${paramIndex++}`);
       values.push(updates.description);
@@ -487,6 +502,12 @@ export class PostgresStorage {
       status: row.status,
       paymentTxHash: row.payment_tx_hash || undefined,
       anchoringTxHash: row.anchoring_tx_hash || undefined,
+      anchorLedgerKey: row.anchor_ledger_key || undefined,
+      anchorLiveUntilLedger:
+        row.anchor_live_until_ledger === null || row.anchor_live_until_ledger === undefined
+          ? undefined
+          : Number(row.anchor_live_until_ledger),
+      anchorExpiresAt: row.anchor_expires_at ? new Date(row.anchor_expires_at) : undefined,
       payerPublicKey: row.payer_public_key || undefined,
       ledger: row.ledger === null || row.ledger === undefined ? undefined : Number(row.ledger),
       createdAt: new Date(row.created_at),

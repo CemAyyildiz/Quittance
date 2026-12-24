@@ -86,6 +86,15 @@ export const Invoice = z
     remainingAmount: z.string(),
     proofDigest: z.string().optional().meta({ description: 'Hex SHA-256 of proofCanonical; only set when the invoice is paid.' }),
     proofCanonical: z.string().optional().meta({ description: 'Canonical proof string; only set when the invoice is paid.' }),
+    anchor: z
+      .object({
+        txHash: z.string().optional(),
+        ledgerKey: z.string().optional(),
+        liveUntilLedger: z.number().int().optional(),
+        approximateExpiresAt: isoDateTime.optional(),
+      })
+      .optional()
+      .meta({ description: 'On-chain receipt anchor metadata and TTL tracking (#1238).' }),
   })
   .meta({ id: 'Invoice' });
 

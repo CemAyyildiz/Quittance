@@ -62,6 +62,143 @@
         }
       }
     },
+    "/api/anchors/{id}/restore": {
+      "post": {
+        "operationId": "restoreAnchor",
+        "summary": "Restore an archived on-chain receipt anchor (public, rate-limited)",
+        "description": "Used by the public verify flow when a receipt anchor entry has been archived on Soroban. Restores and extends the entry using the backend keeper account. Rate-limited per invoice and client.",
+        "tags": [
+          "Anchoring"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Anchor restored or already live.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "restored",
+                            "already_live"
+                          ]
+                        },
+                        "invoiceId": {
+                          "type": "string"
+                        },
+                        "ledgerKey": {
+                          "type": "string"
+                        },
+                        "liveUntilLedger": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "approximateExpiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "restoreTxHash": {
+                          "type": "string"
+                        },
+                        "extendTxHash": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "invoiceId",
+                        "ledgerKey",
+                        "liveUntilLedger",
+                        "approximateExpiresAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assets/issuer-domain": {
       "get": {
         "operationId": "getIssuerDomain",
@@ -5054,6 +5191,9 @@
           "jobsStalled": {
             "type": "boolean",
             "description": "True when any job led by this instance is stalled."
+          },
+          "keeper": {
+            "$ref": "#/components/schemas/KeeperHealth"
           }
         },
         "required": [
@@ -5070,7 +5210,8 @@
           "shuttingDown",
           "storage",
           "jobs",
-          "jobsStalled"
+          "jobsStalled",
+          "keeper"
         ],
         "additionalProperties": false
       },
@@ -5261,6 +5402,28 @@
           "proofCanonical": {
             "description": "Canonical proof string; only set when the invoice is paid.",
             "type": "string"
+          },
+          "anchor": {
+            "description": "On-chain receipt anchor metadata and TTL tracking (#1238).",
+            "type": "object",
+            "properties": {
+              "txHash": {
+                "type": "string"
+              },
+              "ledgerKey": {
+                "type": "string"
+              },
+              "liveUntilLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "approximateExpiresAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -5570,6 +5733,28 @@
           },
           "remainingAmount": {
             "type": "string"
+          },
+          "anchor": {
+            "description": "On-chain receipt anchor metadata and TTL tracking (#1238).",
+            "type": "object",
+            "properties": {
+              "txHash": {
+                "type": "string"
+              },
+              "ledgerKey": {
+                "type": "string"
+              },
+              "liveUntilLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "approximateExpiresAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -5798,6 +5983,96 @@
           "lastError",
           "nextRunAt",
           "stalled"
+        ],
+        "additionalProperties": false
+      },
+      "KeeperHealth": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "accountPublicKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "balanceXlm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextExpiryLedger": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextExpiryApproximateAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dailySpentStroops": {
+            "type": "string"
+          },
+          "dailyBudgetStroops": {
+            "type": "string"
+          },
+          "lastRunAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastStopReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "accountPublicKey",
+          "balanceXlm",
+          "nextExpiryLedger",
+          "nextExpiryApproximateAt",
+          "dailySpentStroops",
+          "dailyBudgetStroops",
+          "lastRunAt",
+          "lastStopReason"
         ],
         "additionalProperties": false
       },

@@ -8,6 +8,7 @@ import { runtime } from '../lifecycle/runtime';
 import { checkStorage } from '../lifecycle/storage-check';
 import { registerMountedRoute } from './define-route';
 import { getHealthDetail } from './definitions/system';
+import ttlKeeper from '../services/ttl-keeper.service';
 
 const router = Router();
 
@@ -120,11 +121,13 @@ async function jobAndStorageFields() {
     ...job,
     lastError: job.lastError ? 'Last run failed; see the server logs' : null,
   }));
+  const keeper = await ttlKeeper.getHealthSnapshot();
   return {
     shuttingDown: runtime.shuttingDown,
     storage,
     jobs,
     jobsStalled: jobs.some((job) => job.stalled),
+    keeper,
   };
 }
 
