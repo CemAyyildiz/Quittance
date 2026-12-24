@@ -3,8 +3,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoiceApi } from '@/lib/api';
 import { useI18n } from '@/lib/i18n/I18nProvider';
+import type { MessageKey } from '@/lib/i18n/en';
 
 type Entry = Awaited<ReturnType<typeof invoiceApi.getUnmatchedPayments>>['data']['items'][number];
+const reasonMessageKeys: Record<Entry['reason'], MessageKey> = {
+  overpaid: 'unmatchedPayments.reason.overpaid',
+  'wrong-asset': 'unmatchedPayments.reason.wrong-asset',
+  late: 'unmatchedPayments.reason.late',
+  'invoice-closed': 'unmatchedPayments.reason.invoice-closed',
+  'unknown-memo': 'unmatchedPayments.reason.unknown-memo',
+};
+const statusMessageKeys: Record<Entry['status'], MessageKey> = {
+  open: 'unmatchedPayments.status.open',
+  refunded: 'unmatchedPayments.status.refunded',
+  dismissed: 'unmatchedPayments.status.dismissed',
+  applied: 'unmatchedPayments.status.applied',
+};
 
 export default function UnmatchedPaymentsPanel({ invoiceId }: { invoiceId?: string }) {
   const { t } = useI18n();
@@ -70,8 +84,8 @@ export default function UnmatchedPaymentsPanel({ invoiceId }: { invoiceId?: stri
           <li key={entry.id} className="py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="font-medium">{entry.amount} {entry.assetCode} · {t(`unmatchedPayments.reason.${entry.reason}`)}</p>
-                <p className="text-sm text-gray-600">{t('unmatchedPayments.payer')} {entry.payerPublicKey.slice(0, 8)}… · {t('unmatchedPayments.ledger')} {entry.ledger} · {t(`unmatchedPayments.status.${entry.status}`)}</p>
+                <p className="font-medium">{entry.amount} {entry.assetCode} · {t(reasonMessageKeys[entry.reason])}</p>
+                <p className="text-sm text-gray-600">{t('unmatchedPayments.payer')} {entry.payerPublicKey.slice(0, 8)}… · {t('unmatchedPayments.ledger')} {entry.ledger} · {t(statusMessageKeys[entry.status])}</p>
                 {entry.memo && <p className="text-sm text-gray-600">{t('unmatchedPayments.memo')}: {entry.memo}</p>}
                 <a className="text-sm text-cyan-700 underline" href={`https://stellar.expert/explorer/${process.env.NEXT_PUBLIC_STELLAR_NETWORK?.toLowerCase() === 'public' ? 'public' : 'testnet'}/tx/${entry.txHash}`} target="_blank" rel="noreferrer">{t('unmatchedPayments.explorer')}</a>
               </div>
