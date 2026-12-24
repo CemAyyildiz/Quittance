@@ -328,6 +328,16 @@ export type RecurringSubscription = {
   charges: RecurringCharge[];
 };
 
+export type SellerDelegate = {
+  /** Delegate wallet (G...). */
+  account: string;
+  role: SellerDelegateRole;
+  /** ISO 8601 time the delegation was first granted. */
+  createdAt: string;
+};
+
+export type SellerDelegateRole = "manager" | "operator" | "viewer";
+
 export type SellerProfile = {
   displayName: string;
   contactEmail: string | null;
@@ -344,6 +354,8 @@ export type SellerProfile = {
   preferredMuxedAddress: string | null;
 };
 
+export type SellerRole = "owner" | "manager" | "operator" | "viewer";
+
 export type SellerSettings = {
   profile: SellerProfile;
   hasProfile: boolean;
@@ -358,6 +370,8 @@ export type StatusHistoryEntry = {
   status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
   txHash?: string;
+  /** Delegate wallet that made the change while acting for the seller. */
+  actor?: string;
 };
 
 export type StellarAccount = {
@@ -689,6 +703,7 @@ export interface ListInvoicesOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -732,6 +747,7 @@ export interface ExportInvoicesCsvAliasOperation {
     200: string;
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -750,6 +766,7 @@ export interface ExportInvoicesOperation {
     200: InvoiceBackupRecord[];
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -769,6 +786,7 @@ export interface ExportInvoicesCsvOperation {
     200: string;
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -822,6 +840,7 @@ export interface LookupInvoicesOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -842,6 +861,7 @@ export interface GetInvoiceStatsOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -894,6 +914,7 @@ export interface UpdateInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -924,6 +945,7 @@ export interface AnchorInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
@@ -956,6 +978,7 @@ export interface PrepareAnchorOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
@@ -1070,6 +1093,7 @@ export interface GetInvoiceHistoryOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1101,6 +1125,7 @@ export interface RecordPartialPaymentOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1150,6 +1175,7 @@ export interface GetProofDigestOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1182,6 +1208,7 @@ export interface RefundInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1218,6 +1245,7 @@ export interface SendInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     429: ErrorEnvelope;
@@ -1425,6 +1453,7 @@ export interface ListRecurringSubscriptionsOperation {
       data: RecurringSubscription[];
     };
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -1465,6 +1494,107 @@ export interface SyncRecurringChargesOperation {
   };
 }
 
+/** GET /api/seller/delegates: List the session seller's delegates */
+export type ListSellerDelegatesResponse = {
+  success: true;
+  data: SellerDelegate[];
+};
+export interface ListSellerDelegatesOperation {
+  method: "get";
+  path: "/api/seller/delegates";
+  responses: {
+    200: {
+      success: true;
+      data: SellerDelegate[];
+    };
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type PutSellerDelegateBody = {
+  /** Delegate wallet (G...). */
+  account?: unknown;
+  /** viewer, operator or manager. */
+  role?: unknown;
+};
+/** POST /api/seller/delegates: Grant or change a delegate role */
+export type PutSellerDelegateResponse = {
+  success: true;
+  data: SellerDelegate;
+};
+export interface PutSellerDelegateOperation {
+  method: "post";
+  path: "/api/seller/delegates";
+  body: PutSellerDelegateBody;
+  responses: {
+    201: {
+      success: true;
+      data: SellerDelegate;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    409: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type DeleteSellerDelegateParams = {
+  /** Delegate wallet (G...). */
+  account: string;
+};
+/** DELETE /api/seller/delegates/{account}: Revoke a delegate */
+export type DeleteSellerDelegateResponse = {
+  success: true;
+  data: {
+    account: string;
+  };
+};
+export interface DeleteSellerDelegateOperation {
+  method: "delete";
+  path: "/api/seller/delegates/{account}";
+  params: DeleteSellerDelegateParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        account: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+/** GET /api/seller/memberships: Sellers the session account can act for */
+export type ListSellerMembershipsResponse = {
+  success: true;
+  data: Array<{
+    sellerAccount: string;
+    role: SellerRole;
+  }>;
+};
+export interface ListSellerMembershipsOperation {
+  method: "get";
+  path: "/api/seller/memberships";
+  responses: {
+    200: {
+      success: true;
+      data: Array<{
+        sellerAccount: string;
+        role: SellerRole;
+      }>;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/seller/profile: The session seller's settings and invoice defaults */
 export type GetSellerProfileResponse = {
   success: true;
@@ -1479,6 +1609,7 @@ export interface GetSellerProfileOperation {
       data: SellerSettings;
     };
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1514,6 +1645,7 @@ export interface UpdateSellerProfileOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1595,6 +1727,10 @@ export interface Operations {
   getOpenApiDocument: GetOpenApiDocumentOperation;
   listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
   syncRecurringCharges: SyncRecurringChargesOperation;
+  listSellerDelegates: ListSellerDelegatesOperation;
+  putSellerDelegate: PutSellerDelegateOperation;
+  deleteSellerDelegate: DeleteSellerDelegateOperation;
+  listSellerMemberships: ListSellerMembershipsOperation;
   getSellerProfile: GetSellerProfileOperation;
   updateSellerProfile: UpdateSellerProfileOperation;
   getStellarAccount: GetStellarAccountOperation;
