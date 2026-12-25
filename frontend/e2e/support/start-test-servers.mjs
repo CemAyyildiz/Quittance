@@ -163,6 +163,7 @@ const horizon = createServer({
   // fields returned by Horizon's `/` endpoint.
   if (req.method === 'GET' && url.pathname === '/') {
     sendJson(res, 200, {
+      network_passphrase: networkPassphrase,
       history_latest_ledger: ledger,
       history_latest_ledger_closed_at: new Date().toISOString(),
       core_latest_ledger: ledger,
