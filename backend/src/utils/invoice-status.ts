@@ -1,6 +1,7 @@
 export type InvoiceStatus =
   | 'PENDING'
   | 'PAID'
+  | 'CLAIMABLE'
   | 'REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'

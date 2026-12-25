@@ -14,18 +14,72 @@ mod types;
 pub use crate::quorum::{ActionDescriptor, ActionKind};
 pub use crate::state::extend_invoice_ttl;
 pub use crate::types::{
-    CancelledEvent, DataKey, EscrowCreatedEvent, EscrowError, EscrowRecord, EscrowState,
-    FundedEvent, QuorumUpdatedEvent, ReclaimedEvent, RefundedEvent, ReleasedEvent,
+    CancelledEvent, DataKey, EscrowCreatedEvent, EscrowError, EscrowError as ErrorCode,
+    EscrowRecord, EscrowState, EscrowState as State, FundedEvent, QuorumUpdatedEvent,
+    ReclaimedEvent, RefundClaimedEvent, RefundedEvent, ReleasedEvent,
 };
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
 
 use crate::quorum::QuorumClient;
-use crate::types::EscrowState as State;
 
-/// Most distinct payers one escrow accepts, so a refund stays within the
-/// per-transaction resource limits.
+/// Most distinct payers one escrow accepts, keeping per-escrow state bounded.
 pub const MAX_CONTRIBUTORS: u32 = 32;
+
+/// Most contributions `refund` pays back in one invocation so it stays inside
+/// per-transaction resource limits. Additional contributions are claimable one
+/// by one through `claim_refund`.
+pub const MAX_DIRECT_REFUNDS: u32 = 20;
+
+/// Shared implementation for `create` and `create_with_quorum`.
+#[allow(clippy::too_many_arguments)]
+fn create_escrow(
+    env: &Env,
+    seller: Address,
+    invoice_key: BytesN<32>,
+    token: Address,
+    amount: i128,
+    expires_at: u64,
+    hold_secs: u64,
+    quorum: Option<Address>,
+) -> Result<(), EscrowError> {
+    seller.require_auth();
+    if state::has_invoice(env, &invoice_key) {
+        return Err(EscrowError::AlreadyExists);
+    }
+    if amount <= 0 {
+        return Err(EscrowError::InvalidAmount);
+    }
+    let now = env.ledger().timestamp();
+    if expires_at <= now {
+        return Err(EscrowError::InvalidExpiry);
+    }
+    let release_after = now.checked_add(hold_secs).ok_or(EscrowError::Overflow)?;
+
+    let record = EscrowRecord {
+        seller: seller.clone(),
+        token: token.clone(),
+        amount,
+        expires_at,
+        release_after,
+        funded: 0,
+        state: State::Open,
+        quorum: quorum.clone(),
+        contributors: Vec::new(env),
+    };
+    state::set_invoice(env, &invoice_key, &record);
+
+    env.events().publish_event(&EscrowCreatedEvent {
+        invoice_key,
+        seller,
+        token,
+        amount,
+        expires_at,
+        release_after,
+        quorum,
+    });
+    Ok(())
+}
 
 /// Invoice escrow contract.
 #[contract]
@@ -33,14 +87,39 @@ pub struct InvoiceEscrow;
 
 #[contractimpl]
 impl InvoiceEscrow {
-    #[allow(clippy::too_many_arguments)]
     /// Create an escrow for `invoice_key`.
     ///
     /// `seller` authorizes the call. `expires_at` must be in the future and
     /// `amount` must be positive. `hold_secs` is added to the current ledger
-    /// timestamp to form `release_after`. `quorum` is an optional confirmation
-    /// quorum contract address.
+    /// timestamp to form `release_after`.
     pub fn create(
+        env: Env,
+        seller: Address,
+        invoice_key: BytesN<32>,
+        token: Address,
+        amount: i128,
+        expires_at: u64,
+        hold_secs: u64,
+    ) -> Result<(), EscrowError> {
+        create_escrow(
+            &env,
+            seller,
+            invoice_key,
+            token,
+            amount,
+            expires_at,
+            hold_secs,
+            None,
+        )
+    }
+
+    /// Create an escrow with an optional confirmation quorum contract.
+    ///
+    /// Same rules as [`InvoiceEscrow::create`]. The quorum contract can gate
+    /// `release` and `refund`; it can also be set later with `set_quorum`
+    /// while nothing is funded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_quorum(
         env: Env,
         seller: Address,
         invoice_key: BytesN<32>,
@@ -50,42 +129,16 @@ impl InvoiceEscrow {
         hold_secs: u64,
         quorum: Option<Address>,
     ) -> Result<(), EscrowError> {
-        seller.require_auth();
-        if state::has_invoice(&env, &invoice_key) {
-            return Err(EscrowError::AlreadyExists);
-        }
-        if amount <= 0 {
-            return Err(EscrowError::InvalidAmount);
-        }
-        let now = env.ledger().timestamp();
-        if expires_at <= now {
-            return Err(EscrowError::InvalidExpiry);
-        }
-        let release_after = now.checked_add(hold_secs).ok_or(EscrowError::Overflow)?;
-
-        let record = EscrowRecord {
-            seller: seller.clone(),
-            token: token.clone(),
-            amount,
-            expires_at,
-            release_after,
-            funded: 0,
-            state: State::Open,
-            quorum: quorum.clone(),
-            contributors: Vec::new(&env),
-        };
-        state::set_invoice(&env, &invoice_key, &record);
-
-        env.events().publish_event(&EscrowCreatedEvent {
-            invoice_key,
+        create_escrow(
+            &env,
             seller,
+            invoice_key,
             token,
             amount,
             expires_at,
-            release_after,
+            hold_secs,
             quorum,
-        });
-        Ok(())
+        )
     }
 
     /// Fund an escrow. Partial funding is supported up to the total amount.
@@ -149,8 +202,12 @@ impl InvoiceEscrow {
     }
 
     /// Release the escrowed funds to the seller.
+    ///
+    /// The seller authorizes the call. The escrow must be fully funded and the
+    /// hold period must have elapsed.
     pub fn release(env: Env, invoice_key: BytesN<32>) -> Result<(), EscrowError> {
         let mut invoice = state::invoice(&env, &invoice_key).ok_or(EscrowError::NotFound)?;
+        invoice.seller.require_auth();
         if invoice.state != State::Funded {
             return Err(EscrowError::InvalidState);
         }
@@ -221,24 +278,62 @@ impl InvoiceEscrow {
         invoice.funded = 0;
         state::set_invoice(&env, &invoice_key, &invoice);
 
+        let token = TokenClient::new(&env, &invoice.token);
         let contributors = invoice.contributors.clone();
+        let mut paid_directly = 0_u32;
         for payer in contributors.iter() {
+            if paid_directly >= MAX_DIRECT_REFUNDS {
+                break;
+            }
             let paid = state::contribution(&env, &invoice_key, &payer);
             if paid <= 0 {
                 continue;
             }
             state::set_contribution(&env, &invoice_key, &payer, 0);
-            TokenClient::new(&env, &invoice.token).transfer(
-                &env.current_contract_address(),
-                &payer,
-                &paid,
-            );
+            token.transfer(&env.current_contract_address(), &payer, &paid);
+            paid_directly = paid_directly.saturating_add(1);
         }
 
         env.events().publish_event(&RefundedEvent {
             invoice_key,
             seller: invoice.seller,
             amount: refunded,
+        });
+        Ok(())
+    }
+
+    /// Claim a refund after the seller started a large refund.
+    ///
+    /// `refund` pays up to [`MAX_DIRECT_REFUNDS`] contributors immediately.
+    /// Contributors beyond that batch claim their own contribution with this
+    /// function. The payer authorizes the call.
+    pub fn claim_refund(
+        env: Env,
+        payer: Address,
+        invoice_key: BytesN<32>,
+    ) -> Result<(), EscrowError> {
+        payer.require_auth();
+        let invoice = state::invoice(&env, &invoice_key).ok_or(EscrowError::NotFound)?;
+        if invoice.state != State::Refunded {
+            return Err(EscrowError::InvalidState);
+        }
+
+        let paid = state::contribution(&env, &invoice_key, &payer);
+        if paid <= 0 {
+            return Err(EscrowError::NothingToReclaim);
+        }
+        state::set_contribution(&env, &invoice_key, &payer, 0);
+
+        TokenClient::new(&env, &invoice.token).transfer(
+            &env.current_contract_address(),
+            &payer,
+            &paid,
+        );
+
+        env.events().publish_event(&RefundClaimedEvent {
+            invoice_key,
+            payer,
+            amount: paid,
         });
         Ok(())
     }

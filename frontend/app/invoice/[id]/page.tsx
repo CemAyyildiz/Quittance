@@ -7,7 +7,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
@@ -240,12 +240,13 @@ export default function InvoiceDetailPage() {
     setAnchoring(true);
     try {
       const digestResult = await invoiceApi.getProofDigest(id, userWallet);
-      const digest = digestResult.data?.digest;
+      const digest = digestResult.data?.receiptDigest?.hex ?? digestResult.data?.digest;
+      const scheme = digestResult.data?.receiptDigest?.scheme ?? digestResult.data?.scheme;
       if (typeof digest !== 'string' || !digest) {
-        throw new Error('Could not compute the invoice proof digest');
+        throw new Error('Could not compute the invoice receipt digest');
       }
 
-      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet);
+      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet, scheme);
       const contractId = preparedResult.data?.contractId;
       if (typeof contractId !== 'string' || !contractId) {
         throw new Error('Receipt anchoring contract is not configured');
@@ -254,6 +255,7 @@ export default function InvoiceDetailPage() {
       const txHash = await submitAnchorTransaction(contractId, id, digest);
       const result = await invoiceApi.anchorProof(id, {
         digest,
+        scheme,
         txHash,
         sellerPublicKey: userWallet,
       });
@@ -716,6 +718,18 @@ export default function InvoiceDetailPage() {
                         invoice.memo,
                         invoice.assetIssuer
                       )
+                    }
+                    stellarTxUri={
+                      paymentInfo.stellarTxUri ??
+                      buildStellarTxUri({
+                        invoiceId: invoice.id,
+                        destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+                        amount: invoice.amount.toString(),
+                        assetCode: invoice.assetCode,
+                        assetIssuer: invoice.assetIssuer,
+                        memo: invoice.memo,
+                        expiresAt: invoice.expiresAt,
+                      })
                     }
                     size={200}
                   />

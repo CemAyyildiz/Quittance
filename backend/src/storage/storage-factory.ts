@@ -28,6 +28,28 @@ export interface InvoiceStore {
     meta?: { ledger?: number; paidAt?: Date },
     outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
+  recordClaimable(
+    id: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<any> | any;
+  markClaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<any> | any;
+  markClaimableReclaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    reclaimedAt: Date,
+  ): Promise<any> | any;
   markAsRefunded(
     id: string,
     refundTxHash: string,

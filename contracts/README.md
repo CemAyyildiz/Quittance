@@ -11,6 +11,12 @@ members are formatted, linted, and tested together. Only members whose library
 target includes `cdylib` are built as WebAssembly contracts; `rlib`-only
 helpers are deliberately excluded from that build.
 
+## Contract crates
+
+| Crate | Package | Use |
+|---|---|---|
+| [`invoice_escrow`](invoice_escrow/README.md) | `invoice-escrow` | Holds a token payment for an invoice key until release, refund, or reclaim; optional confirmation quorum gating. |
+
 ## Invoice key derivation
 
 The shared rlib crate `contracts/invoice_key` (package `quittance-invoice-key`)

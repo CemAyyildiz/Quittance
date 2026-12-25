@@ -29,6 +29,9 @@ import { Networks, hash } from '@stellar/stellar-sdk';
 import { getPublicConfig } from './config';
 import { amountToStroops } from './formatStroops';
 
+/** Scheme identifier of the single receipt digest (#1263), named wherever it appears. */
+export const RECEIPT_DIGEST_SCHEME = 'quittance-receipt-v1' as const;
+
 export const RECEIPT_DOMAIN = 'Quittance/ReceiptHash/v1/STELLAR';
 export const RECEIPT_VERSION = 1;
 export const DIGEST_HEX_LENGTH = 64;
@@ -207,4 +210,100 @@ export async function computeReceiptDigest(invoice: CanonicalReceiptInput): Prom
 
 export function isValidDigestHex(digest: unknown): digest is string {
   return typeof digest === 'string' && TX_HASH.test(digest.trim());
+}
+
+export interface ReceiptDigest {
+  scheme: typeof RECEIPT_DIGEST_SCHEME;
+  hex: string;
+}
+
+/**
+ * Exactly the inputs of the `quittance-receipt-v1` digest, published by the
+ * API as `receiptFields` next to `receiptDigest` so a client can recompute
+ * it. Byte layout documented in docs/PROOF_FIELDS.md and pinned by
+ * fixtures/receipt-digest.json (backend, frontend and Rust tests).
+ */
+export interface ReceiptFields {
+  networkPassphrase: string;
+  /** Lowercase 64-char hex hash of the settling payment. */
+  paymentTxHash: string;
+  ledger: number;
+  /** Base account for a muxed seller, never the muxed address itself. */
+  sellerPublicKey: string;
+  sellerIsBaseAccountForMuxedAddress: boolean;
+  payerPublicKey: string;
+  /** Decimal string: stroops are an i64 and may exceed a JSON number. */
+  amountStroops: string;
+  assetCode: string;
+  assetIssuer: string | null;
+  memo: string | null;
+  invoiceId: string | null;
+}
+
+function validateReceiptFields(fields: ReceiptFields): ReceiptFields {
+  if (!fields.networkPassphrase?.trim()) {
+    throw new Error('Receipt digest requires the network passphrase');
+  }
+  if (!TX_HASH.test(fields.paymentTxHash ?? '')) {
+    throw new Error('Invoice has no valid payment transaction hash');
+  }
+  if (!Number.isInteger(fields.ledger) || fields.ledger < 1 || fields.ledger > 0xffffffff) {
+    throw new Error('Receipt digest requires the ledger sequence of the settling payment');
+  }
+  if (!fields.sellerPublicKey?.trim()) {
+    throw new Error('Receipt digest requires the seller public key');
+  }
+  if (!fields.payerPublicKey?.trim()) {
+    throw new Error('Receipt digest requires the payer public key');
+  }
+  if (!/^\d+$/.test(fields.amountStroops ?? '') || BigInt(fields.amountStroops) > 9223372036854775807n) {
+    throw new Error('Receipt digest requires the amount in stroops as a non-negative i64 decimal string');
+  }
+  if (!fields.assetCode?.trim()) {
+    throw new Error('Receipt digest requires the asset code');
+  }
+  if (fields.assetCode === 'XLM') {
+    if (fields.assetIssuer) {
+      throw new Error('Native XLM has no asset issuer in the receipt digest');
+    }
+  } else if (!fields.assetIssuer?.trim()) {
+    throw new Error(`Receipt digest requires the issuer for credit asset ${fields.assetCode}`);
+  }
+  return {
+    ...fields,
+    paymentTxHash: fields.paymentTxHash.toLowerCase(),
+    assetIssuer: fields.assetCode === 'XLM' ? null : fields.assetIssuer,
+    memo: fields.memo ?? null,
+    invoiceId: fields.invoiceId ?? null,
+  };
+}
+
+/**
+ * The exact SHA-256 preimage of the `quittance-receipt-v1` digest from its
+ * published fields. Unlike `buildCanonicalPreimage` (display/verify helper),
+ * missing inputs are rejected instead of defaulted to ledger 0 / empty payer.
+ */
+export function buildReceiptDigestPreimage(fields: ReceiptFields): Uint8Array {
+  const valid = validateReceiptFields(fields);
+  const domainBytes = utf8Encoder.encode(RECEIPT_DOMAIN);
+  return concatBytes([
+    u32be(domainBytes.length),
+    domainBytes,
+    u32be(RECEIPT_VERSION),
+    field('network', utf8Encoder.encode(valid.networkPassphrase)),
+    field('tx_hash', hexToBytes(valid.paymentTxHash)),
+    field('ledger', u32be(valid.ledger)),
+    field('seller', utf8Encoder.encode(valid.sellerPublicKey)),
+    field('payer', utf8Encoder.encode(valid.payerPublicKey)),
+    field('amount', i64be(BigInt(valid.amountStroops))),
+    field('asset_code', utf8Encoder.encode(valid.assetCode)),
+    field('asset_issuer', optional(valid.assetIssuer)),
+    field('memo', optional(valid.memo)),
+    field('invoice_id', optional(valid.invoiceId)),
+  ]);
+}
+
+/** Recompute the `quittance-receipt-v1` hex digest from its published fields. */
+export async function computeReceiptDigestHex(fields: ReceiptFields): Promise<string> {
+  return hash(Buffer.from(buildReceiptDigestPreimage(fields))).toString('hex');
 }
