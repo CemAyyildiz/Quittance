@@ -823,7 +823,9 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         {selectedAsset?.issuer && (
           <div className="text-xs text-gray-500 mt-2 break-all">
             <p>
-              {t('invoiceForm.trustlineNote', { code: selectedAsset.code, issuer: selectedAsset.issuer })}
+              {selectedAsset.code} payments require a {selectedAsset.code} trustline in the
+              payer&apos;s Freighter wallet (testnet issuer {selectedAsset.issuer}). XLM needs no
+              setup.
             </p>
             {trustlineWarning && (
               <p className="text-amber-600 font-semibold mt-1">{trustlineWarning}</p>

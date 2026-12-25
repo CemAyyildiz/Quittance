@@ -167,8 +167,10 @@ const realInvoiceApi: InvoiceApi = {
   createProofLink: (id, body = {}) =>
     data(sellerApi.post(invoicePath(id, '/proof-link'), withoutSeller(body))),
 
-  prepareAnchorProof: (id, digest) =>
-    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest })),
+  // Unified receipt digest (scheme quittance-receipt-v1) the seller writes
+  // on chain — the same value the invoice DTO publishes as receiptDigest.
+  prepareAnchorProof: (id, digest, _sellerPublicKey, scheme) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest, scheme })),
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
 
@@ -197,6 +199,11 @@ const realInvoiceApi: InvoiceApi = {
 
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
+
+  // Claimable-balance payments (#1244). Sent with the seller session when one
+  // exists, because a seller claim requires it.
+  verifyClaimable: (id, txHash) =>
+    data(sellerApi.post(invoicePath(id, '/claimable/verify'), { txHash })),
 
   // Map transaction hashes to this seller's invoices (#1270).
   lookupInvoices: (_sellerPublicKey, txHashes) =>

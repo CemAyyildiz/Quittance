@@ -51,42 +51,75 @@ pub enum DataKey {
 }
 
 /// Errors returned by the escrow contract.
+///
+/// Numeric values reuse the shared `contracts/error_codes` ranges and codes:
+/// general (`1-99`), invoice (`100-199`), payment (`200-299`), and
+/// amount/scale (`400-499`). Unassigned values in those ranges are reserved
+/// for this contract's escrow-specific conditions.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum EscrowError {
-    /// An escrow already exists for this invoice key.
-    AlreadyExists = 1,
+    /// The caller does not have permission for this operation.
+    Unauthorized = 2,
     /// No escrow exists for this invoice key.
-    NotFound = 2,
-    /// The amount must be strictly positive.
-    InvalidAmount = 3,
-    /// The expiry must be in the future.
-    InvalidExpiry = 4,
+    NotFound = 4,
+    /// An escrow already exists for this invoice key.
+    AlreadyExists = 5,
     /// The escrow has expired.
-    Expired = 5,
-    /// Funding would exceed the escrow amount.
-    Overfunded = 6,
+    Expired = 102,
+    /// The expiry must be strictly in the future.
+    InvalidExpiry = 104,
     /// The escrow is not in the required state.
-    InvalidState = 7,
+    InvalidState = 105,
     /// The hold period has not elapsed yet.
-    HoldNotElapsed = 8,
-    /// The optional quorum contract has not confirmed the action.
-    QuorumNotConfirmed = 9,
+    HoldNotElapsed = 106,
     /// The escrow has not expired yet.
-    NotExpired = 10,
+    NotExpired = 107,
     /// There is no contribution to reclaim.
-    NothingToReclaim = 11,
+    NothingToReclaim = 108,
     /// There are no funds to refund.
-    NothingFunded = 12,
+    NothingFunded = 109,
     /// The address is not a contributor.
-    NotContributor = 13,
-    /// The caller is not the configured seller.
-    Unauthorized = 14,
-    /// Checked arithmetic overflowed.
-    Overflow = 15,
+    NotContributor = 110,
     /// The escrow already has the maximum number of distinct payers.
-    TooManyContributors = 16,
+    TooManyContributors = 111,
+    /// Funding would exceed the escrow amount.
+    Overfunded = 200,
+    /// The optional quorum contract has not confirmed the action.
+    QuorumNotConfirmed = 205,
+    /// The amount must be strictly positive.
+    InvalidAmount = 400,
+    /// Checked arithmetic overflowed.
+    Overflow = 401,
+}
+
+impl EscrowError {
+    /// Return a static English message describing the error.
+    pub fn message(&self) -> &'static str {
+        match self {
+            EscrowError::Unauthorized => "The caller does not have permission for this operation.",
+            EscrowError::NotFound => "No escrow exists for this invoice key.",
+            EscrowError::AlreadyExists => "An escrow already exists for this invoice key.",
+            EscrowError::Expired => "The escrow has expired.",
+            EscrowError::InvalidExpiry => "The expiry must be strictly in the future.",
+            EscrowError::InvalidState => "The escrow is not in the required state.",
+            EscrowError::HoldNotElapsed => "The hold period has not elapsed yet.",
+            EscrowError::NotExpired => "The escrow has not expired yet.",
+            EscrowError::NothingToReclaim => "There is no contribution to reclaim.",
+            EscrowError::NothingFunded => "There are no funds to refund.",
+            EscrowError::NotContributor => "The address is not a contributor.",
+            EscrowError::TooManyContributors => {
+                "The escrow already has the maximum number of distinct payers."
+            }
+            EscrowError::Overfunded => "Funding would exceed the escrow amount.",
+            EscrowError::QuorumNotConfirmed => {
+                "The optional quorum contract has not confirmed the action."
+            }
+            EscrowError::InvalidAmount => "The amount must be strictly positive.",
+            EscrowError::Overflow => "Checked arithmetic overflowed.",
+        }
+    }
 }
 
 /// Emitted when an escrow is created.
@@ -149,6 +182,20 @@ pub struct RefundedEvent {
     /// Seller that initiated the refund.
     pub seller: Address,
     /// Total amount refunded.
+    pub amount: i128,
+}
+
+/// Emitted when a payer claims a deferred refund contribution.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefundClaimedEvent {
+    /// Invoice key of the escrow.
+    #[topic]
+    pub invoice_key: BytesN<32>,
+    /// Payer that claimed the refund.
+    #[topic]
+    pub payer: Address,
+    /// Amount claimed.
     pub amount: i128,
 }
 

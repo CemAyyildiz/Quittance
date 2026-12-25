@@ -8,6 +8,7 @@ export type InvoiceStatus =
   | 'PENDING'
   | 'ESCROWED'
   | 'PAID'
+  | 'CLAIMABLE'
   | 'REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'
@@ -39,6 +40,10 @@ export interface Invoice {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: Date;
+  claimableReclaimedAt?: Date;
   anchoringTxHash?: string;
   paymentLedger?: number;
   payerPublicKey?: string;
@@ -70,6 +75,7 @@ export type StatusEventStatus =
   | 'ESCROWED'
   | 'PARTIALLY_PAID'
   | 'PAID'
+  | 'CLAIMABLE'
   | 'EXTENDED'
   | 'VOIDED'
   | 'REFUNDED'
@@ -95,6 +101,8 @@ function statusEventFor(
       return 'ESCROWED';
     case 'PAID':
       return 'PAID';
+    case 'CLAIMABLE':
+      return 'CLAIMABLE';
     case 'REFUNDED':
       return 'REFUNDED';
     case 'EXPIRED':
@@ -189,6 +197,7 @@ export class MemoryStorage {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
       if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
+      if (invoice.claimTxHash) this.invoicesByTxHash.set(invoice.claimTxHash, invoice.id);
       const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
       this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }
@@ -275,8 +284,19 @@ export class MemoryStorage {
     if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
     if (updated.status !== invoice.status) {
-      const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
-      this.appendStatusEvent(id, statusEventFor(updated.status), hash);
+      const hash = updated.status === 'REFUNDED'
+        ? updates.refundTxHash
+        : updated.status === 'PAID' && updates.claimTxHash
+          ? updates.claimTxHash
+          : updated.status === 'CLAIMABLE'
+            ? updates.paymentTxHash
+            : updated.status === 'EXPIRED' && updates.claimTxHash
+              ? updates.claimTxHash
+              : updates.paymentTxHash;
+      const detail = updated.status === 'EXPIRED' && updates.claimableReclaimedAt
+        ? 'Payer reclaimed the claimable balance'
+        : undefined;
+      this.appendStatusEvent(id, statusEventFor(updated.status), hash, new Date(), detail);
     }
     invoiceEvents.publishChange(invoice, updated);
 
@@ -346,6 +366,76 @@ export class MemoryStorage {
         : {}),
     });
     if (updated) this.invoicesByTxHash.set(payment.txHash, id);
+    return updated;
+  }
+
+  recordClaimable(
+    id: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING') return undefined;
+    const updated = this.updateInvoice(id, {
+      status: 'CLAIMABLE',
+      paymentTxHash,
+      payerPublicKey,
+      ledger,
+      paidAt: createdAt,
+      claimableBalanceId: balanceId,
+      claimableReclaimAt: reclaimAt,
+    });
+    if (updated) this.invoicesByTxHash.set(paymentTxHash, id);
+    return updated;
+  }
+
+  markClaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'CLAIMABLE' || invoice.claimableBalanceId !== balanceId) {
+      return undefined;
+    }
+    const updated = this.updateInvoice(id, {
+      status: 'PAID',
+      claimTxHash: txHash,
+      ledger,
+      paidAt: claimedAt,
+    });
+    if (updated) this.invoicesByTxHash.set(txHash, id);
+    return updated;
+  }
+
+  markClaimableReclaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    reclaimedAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (
+      !invoice ||
+      invoice.status !== 'CLAIMABLE' ||
+      invoice.claimableBalanceId !== balanceId ||
+      !invoice.claimableReclaimAt ||
+      reclaimedAt < invoice.claimableReclaimAt
+    ) {
+      return undefined;
+    }
+    const updated = this.updateInvoice(id, {
+      status: 'EXPIRED',
+      claimTxHash: txHash,
+      claimableReclaimedAt: reclaimedAt,
+    });
+    if (updated) this.invoicesByTxHash.set(txHash, id);
     return updated;
   }
 

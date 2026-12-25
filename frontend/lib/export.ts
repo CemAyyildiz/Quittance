@@ -423,6 +423,7 @@ interface Invoice {
   sellerPublicKey: string;
   payerPublicKey?: string;
   paymentTxHash?: string;
+  receiptDigest?: { scheme: string; hex: string };
   invoiceNumber?: string;
   lineItems?: Array<{
     label?: string;
