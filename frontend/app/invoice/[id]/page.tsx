@@ -17,7 +17,7 @@ import {
   useVoidInvoice,
 } from '@/lib/queries/invoice-queries';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
@@ -721,6 +721,18 @@ export default function InvoiceDetailPage() {
                         invoice.memo,
                         invoice.assetIssuer
                       )
+                    }
+                    stellarTxUri={
+                      paymentInfo.stellarTxUri ??
+                      buildStellarTxUri({
+                        invoiceId: invoice.id,
+                        destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+                        amount: invoice.amount.toString(),
+                        assetCode: invoice.assetCode,
+                        assetIssuer: invoice.assetIssuer,
+                        memo: invoice.memo,
+                        expiresAt: invoice.expiresAt,
+                      })
                     }
                     size={200}
                   />

@@ -415,6 +415,12 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice, message: 'Payment verified on Stellar' };
   },
 
+  verifyClaimable: async (id: string) => {
+    await delay(500);
+    const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
+    return { success: true as const, data: invoice, message: 'Claimable state recorded' };
+  },
+
   getStats: async (_sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
     await delay(500, options?.signal);
     

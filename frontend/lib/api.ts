@@ -202,6 +202,11 @@ const realInvoiceApi: InvoiceApi = {
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
 
+  // Claimable-balance payments (#1244). Sent with the seller session when one
+  // exists, because a seller claim requires it.
+  verifyClaimable: (id, txHash) =>
+    data(sellerApi.post(invoicePath(id, '/claimable/verify'), { txHash })),
+
   // Map transaction hashes to this seller's invoices (#1270).
   lookupInvoices: (_sellerPublicKey, txHashes) =>
     data(sellerApi.post('/invoices/lookup', { txHashes })),

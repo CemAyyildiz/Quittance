@@ -15,6 +15,7 @@ import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { invoiceApi } from '@/lib/api';
 import { useMarkUncollectible } from '@/lib/queries/invoice-queries';
+import { checkAssetReadiness, claimClaimableBalance } from '@/lib/stellar';
 import { useWalletStore } from '@/lib/store';
 import {
   describeEmailDelivery,
@@ -27,6 +28,7 @@ interface Invoice {
   id: string;
   amount: number;
   assetCode: string;
+  assetIssuer?: string;
   description?: string;
   customerName?: string;
   customerEmail?: string;
@@ -42,6 +44,8 @@ interface Invoice {
   payerEmail?: string;
   paymentTxHash?: string;
   paidAt?: string;
+  /** Set while a claimable balance waits for the seller (#1244). */
+  claimableBalanceId?: string;
   /** Seller-only email delivery summary from the API. */
   emailDelivery?: EmailDeliverySummary;
 }
@@ -122,6 +126,40 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
   const canMarkUncollectible =
     invoice.status === 'PENDING' && Boolean(publicKey) && publicKey === invoice.sellerPublicKey;
 
+  // A waiting claimable balance is claimed from this card (#1244). The
+  // trustline operation is added only when the seller still lacks it.
+  const canClaim = invoice.status === 'CLAIMABLE' && isSeller && Boolean(invoice.claimableBalanceId);
+  const [claiming, setClaiming] = useState(false);
+
+  const handleClaim = async () => {
+    if (!canClaim || claiming || !publicKey || !invoice.claimableBalanceId) return;
+    setClaiming(true);
+    try {
+      const needsTrustline =
+        invoice.assetCode !== 'XLM' && Boolean(invoice.assetIssuer) &&
+        (await checkAssetReadiness(
+          publicKey,
+          invoice.assetCode,
+          invoice.assetIssuer as string,
+          String(invoice.amount),
+        )) === 'no-trustline';
+      const txHash = await claimClaimableBalance({
+        balanceId: invoice.claimableBalanceId,
+        assetCode: invoice.assetCode,
+        assetIssuer: invoice.assetIssuer,
+        amount: String(invoice.amount),
+        needsTrustline,
+      });
+      await invoiceApi.verifyClaimable(invoice.id, txHash);
+      toast.success(t('claimable.claimed'));
+      onUpdated?.();
+    } catch (error: any) {
+      toast.error(error?.message ?? t('claimable.failed'));
+    } finally {
+      setClaiming(false);
+    }
+  };
+
   const handleRequestUncollectible = () => {
     // A paid invoice is already settled; the payer-facing status must not change.
     if (invoice.status === 'PAID' || !canMarkUncollectible) return;
@@ -189,6 +227,20 @@ export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
           <div className="flex items-center gap-2 text-xs text-gray-500">
             <Clock className="w-4 h-4" aria-hidden="true" />
             <span>Expires: {timeRemaining}</span>
+          </div>
+        )}
+        {canClaim && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 p-3">
+            <p className="text-xs text-sky-900 mb-2">{t('claimable.waiting')}</p>
+            <button
+              type="button"
+              onClick={handleClaim}
+              disabled={claiming}
+              aria-busy={claiming}
+              className="btn btn-primary w-full text-sm"
+            >
+              {claiming ? t('claimable.claiming') : t('claimable.claim')}
+            </button>
           </div>
         )}
         {canMarkUncollectible && (

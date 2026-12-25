@@ -43,11 +43,16 @@ export interface InvoiceDTO {
   status:
     | 'PENDING'
     | 'PAID'
+    | 'CLAIMABLE'
     | 'REFUNDED'
     | 'EXPIRED'
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -151,11 +156,16 @@ export function toInvoiceDTO(
     status:
       | 'PENDING'
       | 'PAID'
+      | 'CLAIMABLE'
       | 'REFUNDED'
       | 'EXPIRED'
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
     paymentTxHash?: string;
+    claimableBalanceId?: string;
+    claimTxHash?: string;
+    claimableReclaimAt?: Date;
+    claimableReclaimedAt?: Date;
     payerPublicKey?: string;
     ledger?: number;
     createdAt: Date;
@@ -201,6 +211,14 @@ export function toInvoiceDTO(
     customerName: invoice.customerName,
     status: invoice.status,
     paymentTxHash: invoice.paymentTxHash,
+    ...(invoice.claimableBalanceId ? { claimableBalanceId: invoice.claimableBalanceId } : {}),
+    ...(invoice.claimTxHash ? { claimTxHash: invoice.claimTxHash } : {}),
+    ...(invoice.claimableReclaimAt
+      ? { claimableReclaimAt: invoice.claimableReclaimAt.toISOString() }
+      : {}),
+    ...(invoice.claimableReclaimedAt
+      ? { claimableReclaimedAt: invoice.claimableReclaimedAt.toISOString() }
+      : {}),
     payerPublicKey: invoice.payerPublicKey,
     ledger: invoice.ledger,
     createdAt: invoice.createdAt.toISOString(),

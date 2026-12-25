@@ -28,9 +28,13 @@ function readPublicEnv(): Record<string, string | undefined> {
     NEXT_PUBLIC_HORIZON_URL: process.env.NEXT_PUBLIC_HORIZON_URL,
     NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
     NEXT_PUBLIC_USE_MOCK: process.env.NEXT_PUBLIC_USE_MOCK,
+    NEXT_PUBLIC_DEPLOY_PROFILE: process.env.NEXT_PUBLIC_DEPLOY_PROFILE,
     NEXT_PUBLIC_DEV_WALLET: process.env.NEXT_PUBLIC_DEV_WALLET,
     NEXT_PUBLIC_FEEDBACK_EMAIL: process.env.NEXT_PUBLIC_FEEDBACK_EMAIL,
     NEXT_PUBLIC_APP_NAME: process.env.NEXT_PUBLIC_APP_NAME,
+    NEXT_PUBLIC_SEP7_SIGNING_KEY: process.env.NEXT_PUBLIC_SEP7_SIGNING_KEY,
+    NEXT_PUBLIC_URI_REQUEST_SIGNING_KEY: process.env.NEXT_PUBLIC_URI_REQUEST_SIGNING_KEY,
+    URI_REQUEST_SIGNING_KEY: process.env.URI_REQUEST_SIGNING_KEY,
     QUITTANCE_SERVER_API_URL: process.env.QUITTANCE_SERVER_API_URL,
     // `next.config.js` records the profile it validated against; the Vercel
     // variables themselves are not available in the browser.

@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
@@ -65,6 +65,10 @@ export const Invoice = z
     customerEmail: z.string().optional().meta({ description: OWNER_ONLY }),
     status: InvoiceStatus,
     paymentTxHash: z.string().optional(),
+    claimableBalanceId: z.string().optional(),
+    claimTxHash: z.string().optional(),
+    claimableReclaimAt: isoDateTime.optional(),
+    claimableReclaimedAt: isoDateTime.optional(),
     payerPublicKey: z.string().optional(),
     ledger: z.number().int().optional(),
     createdAt: isoDateTime,
@@ -101,7 +105,7 @@ export const InvoiceBackupRecord = Invoice.omit({
 
 export const StatusHistoryEntry = z
   .object({
-    status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
+    status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'CLAIMABLE', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
     at: isoDateTime,
     txHash: z.string().optional(),
   })
@@ -121,7 +125,12 @@ export const InvoiceStats = z
 
 export const PaymentLinks = {
   paymentUrl: z.string(),
-  stellarPaymentUri: z.string(),
+  stellarPaymentUri: z.string().meta({
+    description: 'SEP-7 payment request URI; signed with origin_domain and signature when configured.',
+  }),
+  stellarTxUri: z.string().optional().meta({
+    description: 'SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.',
+  }),
 };
 
 export const CreateInvoiceResult = z
