@@ -92,6 +92,7 @@ import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
+import sorobanRpcService from './services/soroban-rpc.service';
 import { getSellerProfileHandler, putSellerProfileHandler } from './routes/seller-profile';
 import { readSellerProfile } from './storage/seller-profile-storage';
 import { applySellerProfile } from './utils/seller-profile';
@@ -2110,42 +2111,44 @@ app.use((req: Request, res: Response) => {
 // app without binding a port or starting jobs. startServer() owns the job
 // runner, readiness and graceful shutdown (issue #1279).
 if (!config.testMode && config.nodeEnv !== 'test') {
-  // With Postgres, several API instances may serve one database: fan events
-  // out between them so a stream on one instance sees changes made on another.
-  const stopFanout = process.env.DATABASE_URL
-    ? startPgInvoiceEventFanout({
-        bus: invoiceEvents,
-        connectionString: process.env.DATABASE_URL,
-        ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-        notify: (sql, params) => pool.query(sql, params),
-        loadInvoice: (id) => invoiceService.getInvoiceById(id),
-      })
-    : async () => undefined;
+  void sorobanRpcService.assertMatchesHorizonNetwork().then(() => {
+    // With Postgres, several API instances may serve one database: fan events
+    // out between them so a stream on one instance sees changes made on another.
+    const stopFanout = process.env.DATABASE_URL
+      ? startPgInvoiceEventFanout({
+          bus: invoiceEvents,
+          connectionString: process.env.DATABASE_URL,
+          ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+          notify: (sql, params) => pool.query(sql, params),
+          loadInvoice: (id) => invoiceService.getInvoiceById(id),
+        })
+      : async () => undefined;
 
-  // The outbox worker sends queued email in the background.
-  getEmailOutbox().start(config.email.workerIntervalMs);
+    // The outbox worker sends queued email in the background.
+    getEmailOutbox().start(config.email.workerIntervalMs);
 
-  startServer(app, {
-    port: PORT,
-    jobs: [
-      createExpirySweepJob(invoiceService),
-      createPaymentMonitorJob(invoiceService, stellarService),
-      createSessionSweepJob(getSessionStore),
-    ],
-    onListening: (port) => {
-      logger.info('Quittance backend (MVP mode) listening', {
-        port,
-        api: `http://localhost:${port}/api`,
-        health: `http://localhost:${port}/api/health`,
-        storage: 'in-memory',
-        frontend: FRONTEND_URL,
-      });
-    },
-    // Event streams never end on their own, so the HTTP server would wait on
-    // them until the drain deadline: end them first (browsers reconnect, to
-    // another instance if there is one).
-    preDrainHooks: [() => invoiceEventHub.closeAll()],
-    shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
+    startServer(app, {
+      port: PORT,
+      jobs: [
+        createExpirySweepJob(invoiceService),
+        createPaymentMonitorJob(invoiceService, stellarService),
+        createSessionSweepJob(getSessionStore),
+      ],
+      onListening: (port) => {
+        logger.info('Quittance backend (MVP mode) listening', {
+          port,
+          api: `http://localhost:${port}/api`,
+          health: `http://localhost:${port}/api/health`,
+          storage: 'in-memory',
+          frontend: FRONTEND_URL,
+        });
+      },
+      preDrainHooks: [() => invoiceEventHub.closeAll()],
+      shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
+    });
+  }).catch((error: unknown) => {
+    logger.error('Soroban RPC startup network validation failed', errorFields(error));
+    process.exitCode = 1;
   });
 }
 

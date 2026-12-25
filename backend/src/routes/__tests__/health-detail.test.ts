@@ -7,12 +7,17 @@ vi.mock('../../services/stellar.service', () => ({
     checkHorizonHealth: vi.fn(),
   },
 }));
+vi.mock('../../services/soroban-rpc.service', () => ({
+  default: { checkHealth: vi.fn() },
+}));
 
 import healthDetailRouter from '../health-detail';
 import stellarService from '../../services/stellar.service';
 import { setConfigForTests } from '../../config/env';
+import sorobanRpcService from '../../services/soroban-rpc.service';
 
 const checkHorizonHealth = vi.mocked(stellarService.checkHorizonHealth);
+const checkSorobanRpcHealth = vi.mocked(sorobanRpcService.checkHealth);
 
 describe('GET /health/detail', () => {
   let server: Server;
@@ -42,12 +47,14 @@ describe('GET /health/detail', () => {
       reachable: true,
       latestLedger: 5_432_100,
     });
+    checkSorobanRpcHealth.mockResolvedValue({ configured: true, reachable: true, latestLedger: 7_654_321 });
   });
 
   afterEach(async () => {
     vi.unstubAllEnvs();
     setConfigForTests({});
     checkHorizonHealth.mockReset();
+    checkSorobanRpcHealth.mockReset();
     if (server) {
       await new Promise((resolve) => server.close(resolve));
       server = undefined as unknown as Server;
@@ -62,6 +69,7 @@ describe('GET /health/detail', () => {
       status: 'ok',
       network: expect.any(String),
       latestLedger: 5_432_100,
+      sorobanRpc: { configured: true, reachable: true, latestLedger: 7_654_321 },
       timestamp: expect.any(String),
       uptime: {
         seconds: expect.any(Number),
@@ -75,6 +83,13 @@ describe('GET /health/detail', () => {
     // uptime.seconds must be a non-negative integer and uptime.human derived from it
     expect(Number.isInteger(body.uptime.seconds)).toBe(true);
     expect(body.uptime.seconds).toBeGreaterThanOrEqual(0);
+  });
+
+  it('reports Soroban RPC as unconfigured without failing Horizon health', async () => {
+    checkSorobanRpcHealth.mockResolvedValue({ configured: false, reachable: false });
+    const { status, body } = await request();
+    expect(status).toBe(200);
+    expect(body.sorobanRpc).toEqual({ configured: false, reachable: false });
   });
 
   it('returns 503 when Horizon is unreachable', async () => {
