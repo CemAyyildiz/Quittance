@@ -234,19 +234,18 @@ describe('MVP invoice expiry', () => {
     expect(getTransaction).not.toHaveBeenCalled();
   });
 
-  it('leaves an already-paid invoice alone', async () => {
-    // The handler answers INVOICE_ALREADY_PAID before the expiry check runs;
-    // this pins that the new check did not take that answer over.
+  it('accepts an idempotent verification retry for the recorded payment', async () => {
     const invoice = seedInvoice(nextWeek());
     memoryStorage.markAsPaid(invoice.id, TX_HASH, PAYER, { ledger: 1 });
 
     const { body } = await call('GET', `/api/invoices/${invoice.id}`);
     expect(body.data.status).toBe('PAID');
 
-    getTransaction.mockResolvedValue(matchingHorizonTx(invoice.memo));
     const verify = await call('POST', `/api/invoices/${invoice.id}/verify`, { txHash: TX_HASH });
 
-    expect(verify.status).toBe(400);
-    expect(verify.body.code).toBe('INVOICE_ALREADY_PAID');
+    expect(verify.status).toBe(200);
+    expect(verify.body.success).toBe(true);
+    expect(verify.body.data.status).toBe('PAID');
+    expect(getTransaction).not.toHaveBeenCalled();
   });
 });
