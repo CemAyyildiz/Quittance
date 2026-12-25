@@ -54,6 +54,7 @@ const TUNNEL_HOST_SUFFIXES = [
 ];
 
 const FEEDBACK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STELLAR_PUBLIC_KEY_PATTERN = /^G[A-Z2-7]{55}$/;
 
 /** @typedef {'development' | 'preview' | 'production'} Profile */
 
@@ -159,6 +160,7 @@ function checkUrl(name, raw, rules, errors) {
  *     devWallet: boolean,
  *     feedbackEmail: string,
  *     appName: string,
+ *     sep7SigningKey: string,
  *   },
  *   errors: Array<{ variable: string, message: string }>,
  * }}
@@ -253,6 +255,19 @@ function validatePublicConfig(env) {
     errors.push({ variable: 'NEXT_PUBLIC_FEEDBACK_EMAIL', message: 'is not a valid email address' });
   }
 
+  // SEP-7 request signing public key published as URI_REQUEST_SIGNING_KEY in
+  // /.well-known/stellar.toml. It is optional: with no key, URIs stay unsigned.
+  const sep7SigningKey =
+    clean(env.NEXT_PUBLIC_SEP7_SIGNING_KEY) ||
+    clean(env.NEXT_PUBLIC_URI_REQUEST_SIGNING_KEY) ||
+    clean(env.URI_REQUEST_SIGNING_KEY);
+  if (sep7SigningKey && !STELLAR_PUBLIC_KEY_PATTERN.test(sep7SigningKey)) {
+    errors.push({
+      variable: 'NEXT_PUBLIC_SEP7_SIGNING_KEY',
+      message: 'must be a valid Stellar public key',
+    });
+  }
+
   return {
     profile,
     errors,
@@ -268,6 +283,7 @@ function validatePublicConfig(env) {
       devWallet: isDev && network === LOCAL_NETWORK_ID && env.NEXT_PUBLIC_DEV_WALLET === 'true',
       feedbackEmail,
       appName: clean(env.NEXT_PUBLIC_APP_NAME) || 'Quittance',
+      sep7SigningKey,
     },
   };
 }

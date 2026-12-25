@@ -26,7 +26,8 @@ import invoiceService from './services/invoice-memory.service';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
 import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
 import { startServer } from './lifecycle/server-lifecycle';
-import { generatePaymentQR, generateStellarPaymentQR, buildStellarPaymentUri } from './utils/qrcode';
+import { generatePaymentQR, generateStellarPaymentQR, configuredSep7Signing } from './utils/qrcode';
+import { buildSep7InvoiceRequests } from './utils/sep7';
 import stellarService, {
   HorizonUnavailableError,
   UnfundedAccountError,
@@ -109,6 +110,10 @@ import {
   sponsorshipEnabled,
   SponsorshipError,
 } from './services/trustline-sponsor';
+import {
+  processSep7Callback,
+  Sep7CallbackError,
+} from './services/sep7-callback.service';
 import {
   IDEMPOTENCY_KEY_HEADER,
   IdempotencyConflictError,
@@ -309,21 +314,39 @@ registerRoute(app, defs.assets.getIssuerDomain, issuerDomainLimiter, async (req:
   }
 });
 
+/** The amount still payable, or the total once settled. */
+function payableInvoiceAmount(invoice: any): string {
+  const remaining = remainingInvoiceAmount(invoice.amount, invoice.receivedAmount ?? '0');
+  return compareDecimals(remaining, '0') > 0 ? remaining : String(invoice.amount);
+}
+
+/** Signed SEP-7 pay and callback tx requests for an invoice. */
+function buildInvoiceSep7Requests(invoice: any) {
+  return buildSep7InvoiceRequests({
+    invoiceId: invoice.id,
+    destination: invoice.sellerMuxedAddress || invoice.sellerPublicKey,
+    amount: payableInvoiceAmount(invoice),
+    assetCode: invoice.assetCode,
+    assetIssuer: invoice.assetIssuer,
+    memo: invoice.memo,
+    expiresAt: invoice.expiresAt,
+    apiPublicUrl: getConfig().apiPublicUrl,
+    networkPassphrase: NETWORK_PASSPHRASE,
+    network: STELLAR_NETWORK,
+    signing: configuredSep7Signing(),
+  });
+}
+
 /** Builds the create-invoice response payload (shared by new creates and replays). */
 async function buildCreateInvoiceResponse(invoice: any) {
   const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
   const paymentDestination = invoice.sellerMuxedAddress || invoice.sellerPublicKey;
+  const payableAmount = payableInvoiceAmount(invoice);
+  const { stellarPaymentUri, stellarTxUri } = buildInvoiceSep7Requests(invoice);
   const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
   const stellarQrCode = await generateStellarPaymentQR(
     paymentDestination,
-    invoice.amount.toString(),
-    invoice.assetCode,
-    invoice.memo,
-    invoice.assetIssuer
-  );
-  const stellarPaymentUri = buildStellarPaymentUri(
-    paymentDestination,
-    invoice.amount.toString(),
+    payableAmount,
     invoice.assetCode,
     invoice.memo,
     invoice.assetIssuer
@@ -335,6 +358,7 @@ async function buildCreateInvoiceResponse(invoice: any) {
     qrCode: qrCodeDataUrl,
     stellarQrCode,
     stellarPaymentUri,
+    stellarTxUri,
   };
 
   // Include payee split info if this is an escrow invoice
@@ -1217,17 +1241,13 @@ registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Respo
     }
 
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
+    const paymentDestination = invoice.sellerMuxedAddress ?? invoice.sellerPublicKey;
+    const payableAmount = payableInvoiceAmount(invoice);
+    const { stellarPaymentUri, stellarTxUri } = buildInvoiceSep7Requests(invoice);
     const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
     const stellarQrCode = await generateStellarPaymentQR(
-      invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
-      invoice.assetCode,
-      invoice.memo,
-      invoice.assetIssuer
-    );
-    const stellarPaymentUri = buildStellarPaymentUri(
-      invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
-      invoice.amount.toString(),
+      paymentDestination,
+      payableAmount,
       invoice.assetCode,
       invoice.memo,
       invoice.assetIssuer
@@ -1240,6 +1260,7 @@ registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Respo
         qrCode: qrCodeDataUrl,
         stellarQrCode,
         stellarPaymentUri,
+        stellarTxUri,
         invoice: toInvoiceDTO(invoice),
       },
     });
@@ -1268,13 +1289,7 @@ registerRoute(app, defs.invoices.duplicateInvoice, sellerOnly, ownedInvoice, asy
 
     const invoice = await invoiceService.duplicateInvoice(id, req.sellerAccount!, copyCustomerEmail);
     const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
-    const stellarPaymentUri = buildStellarPaymentUri(
-      invoice.sellerPublicKey,
-      invoice.amount.toString(),
-      invoice.assetCode,
-      invoice.memo,
-      invoice.assetIssuer,
-    );
+    const { stellarPaymentUri, stellarTxUri } = buildInvoiceSep7Requests(invoice);
 
     res.status(201).json({
       success: true,
@@ -1282,6 +1297,7 @@ registerRoute(app, defs.invoices.duplicateInvoice, sellerOnly, ownedInvoice, asy
         invoice: toInvoiceDTO(invoice, { includePrivateContacts: true }),
         paymentUrl,
         stellarPaymentUri,
+        stellarTxUri,
       },
     });
   } catch (error: any) {
@@ -1532,6 +1548,55 @@ function sponsorshipAbsent(res: Response) {
     }
   });
 }
+
+// SEP-7 wallet callback (issue #1247): a wallet posts the signed `tx`
+// envelope here; the backend validates it like a sponsored payment, submits it
+// through Horizon and settles the invoice. Idempotent per transaction hash.
+registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+  try {
+    await runExpirySweep(invoiceService);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const candidate = [
+      body.xdr,
+      body.signed_envelope_xdr,
+      body.signedXdr,
+      body.signedEnvelopeXdr,
+    ].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    if (!candidate) {
+      return res.status(400).json({
+        success: false,
+        code: VerifyErrorCode.INVALID_ENVELOPE,
+        error: VerifyErrorMessages[VerifyErrorCode.INVALID_ENVELOPE],
+      });
+    }
+    const result = await processSep7Callback(req.params.invoiceId, candidate.trim());
+    return res.json({
+      success: true,
+      data: toInvoiceDTO(result.invoice),
+      message: result.message,
+      txHash: result.txHash,
+      replayed: result.replayed,
+    });
+  } catch (error: any) {
+    if (error instanceof Sep7CallbackError) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+      });
+    }
+    logger.error('SEP-7 callback error', {
+      requestId: req.requestId,
+      invoiceId: req.params.invoiceId,
+      ...errorFields(error),
+    });
+    return res.status(500).json({
+      success: false,
+      code: VerifyErrorCode.TX_SUBMIT_FAILED,
+      error: VerifyErrorMessages[VerifyErrorCode.TX_SUBMIT_FAILED],
+    });
+  }
+});
 
 // Verify payment against Horizon (memo + amount + destination).
 // Per-invoice rate limit is on by default and short-circuits before Horizon.

@@ -571,6 +571,8 @@ export const en = {
   "settings.invalidAsset": "Enter a Stellar asset as XLM or CODE:ISSUER.",
   "settings.signInFirst": "Sign in with the seller wallet first.",
   "settings.error": "Seller settings could not be updated.",
+  "payment.tx.label": "SEP-0007 transaction request",
+  "payment.tx.hint": "Scan with a Stellar wallet to sign the payment transaction and return it to Quittance through the callback.",
 } as const;
 
 export type MessageKey = keyof typeof en;

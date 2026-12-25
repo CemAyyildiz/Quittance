@@ -10,7 +10,7 @@ import { getPublicConfig } from '@/lib/config';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
@@ -444,6 +444,17 @@ export default function PaymentPage() {
       invoice.memo,
       invoice.assetIssuer
     );
+  const stellarTxUri =
+    paymentInfo?.stellarTxUri ??
+    buildStellarTxUri({
+      invoiceId: invoice.id,
+      destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+      amount: payableAmount,
+      assetCode: invoice.assetCode,
+      assetIssuer: invoice.assetIssuer,
+      memo: invoice.memo,
+      expiresAt: invoice.expiresAt,
+    });
   const sellerWalletConnected = userWallet === invoice.sellerPublicKey;
 
   const horizonUrl =
@@ -957,6 +968,7 @@ export default function PaymentPage() {
                     <PaymentQrCodes
                       paymentUrl={paymentInfo.paymentUrl}
                       stellarPaymentUri={stellarPaymentUri}
+                      stellarTxUri={stellarTxUri}
                       size={220}
                     />
                   )}

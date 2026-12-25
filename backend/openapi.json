@@ -4609,6 +4609,170 @@
         }
       }
     },
+    "/api/sep7/callback/{invoiceId}": {
+      "post": {
+        "operationId": "sep7Callback",
+        "summary": "Accept a wallet-signed SEP-7 callback envelope and settle the invoice",
+        "description": "Receives the signed transaction envelope a SEP-7 wallet posts (form field or JSON `xdr`; `signed_envelope_xdr` is also accepted). The envelope must be exactly one payment of the invoice (memo, destination, asset, amount, time bounds, network) and is submitted through Horizon. Idempotent per transaction hash; rate-limited per invoice.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "invoiceId",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sep7CallbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment recorded (or the same hash replayed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "txHash": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "message",
+                    "txHash",
+                    "replayed"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "success": true,
+                  "data": {
+                    "id": "inv_V1StGXR8_Z5jdHi6B",
+                    "network": "TESTNET",
+                    "sellerPublicKey": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+                    "amount": 25,
+                    "lineItems": [
+                      {
+                        "label": "Logo design",
+                        "quantity": 1,
+                        "unitPrice": 25
+                      }
+                    ],
+                    "assetCode": "XLM",
+                    "memo": "QT-7F3K9P2M",
+                    "description": "Logo design",
+                    "customerName": "Ada",
+                    "status": "PAID",
+                    "createdAt": "2026-01-05T10:00:00.000Z",
+                    "expiresAt": "2026-01-12T10:00:00.000Z",
+                    "originalExpiresAt": "2026-01-12T10:00:00.000Z",
+                    "expiryExtended": false,
+                    "payments": [
+                      {
+                        "txHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                        "amount": "25.0000000",
+                        "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+                        "ledger": 512345,
+                        "paidAt": "2026-01-05T10:04:00.000Z"
+                      }
+                    ],
+                    "receivedAmount": "25.0000000",
+                    "remainingAmount": "0",
+                    "paymentTxHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                    "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+                    "ledger": 512345,
+                    "paidAt": "2026-01-05T10:04:00.000Z"
+                  },
+                  "message": "Payment settled on Stellar",
+                  "txHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                  "replayed": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stellar/account": {
       "get": {
         "operationId": "getStellarAccount",
@@ -4869,6 +5033,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           },
           "qrCode": {
@@ -4899,6 +5068,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           }
         },
@@ -5867,6 +6041,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           },
           "qrCode": {
@@ -6182,6 +6361,29 @@
           "assets"
         ],
         "additionalProperties": false
+      },
+      "Sep7CallbackRequest": {
+        "type": "object",
+        "properties": {
+          "xdr": {
+            "description": "Base64 transaction envelope XDR (SEP-7 callback form field).",
+            "type": "string",
+            "minLength": 1
+          },
+          "signed_envelope_xdr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signedXdr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signedEnvelopeXdr": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": {}
       },
       "StatusHistoryEntry": {
         "type": "object",
