@@ -269,6 +269,9 @@ test.describe('Scripted Freighter and in-memory Stellar network', () => {
   test('settles a payment entered through the manual transaction-hash form', async ({
     browser,
   }) => {
+    // The two local Stellar servers and wallet setup can take longer on the
+    // mobile browser worker even though no public chain request is involved.
+    test.setTimeout(180_000);
     const seller = Keypair.random();
     const payer = Keypair.random();
     const sellerPage = await browser.newPage();
