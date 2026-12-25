@@ -6,7 +6,10 @@
 
 export type AnchorDigest = {
   invoiceId: string;
+  scheme: "quittance-receipt-v1";
   digest: string;
+  receiptDigest?: ReceiptDigest;
+  receiptFields?: ReceiptFields;
   contractId: string | null;
 };
 
@@ -39,7 +42,10 @@ export type CreateInvoiceRequest = {
 export type CreateInvoiceResult = {
   invoice: Invoice;
   paymentUrl: string;
+  /** SEP-7 payment request URI; signed with origin_domain and signature when configured. */
   stellarPaymentUri: string;
+  /** SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL. */
+  stellarTxUri?: string;
   /** PNG data URL of the payment page link. */
   qrCode: string;
   /** PNG data URL of the SEP-7 payment URI. */
@@ -49,7 +55,10 @@ export type CreateInvoiceResult = {
 export type DuplicateInvoiceResult = {
   invoice: Invoice;
   paymentUrl: string;
+  /** SEP-7 payment request URI; signed with origin_domain and signature when configured. */
   stellarPaymentUri: string;
+  /** SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL. */
+  stellarTxUri?: string;
 };
 
 export type ErrorEnvelope = {
@@ -89,6 +98,11 @@ export type HealthDetail = {
     ready: string;
   };
   latestLedger?: number;
+  sorobanRpc: {
+    configured: boolean;
+    reachable: boolean;
+    latestLedger?: number;
+  };
   shuttingDown: boolean;
   storage: StorageCheck;
   jobs: JobStatus[];
@@ -132,6 +146,10 @@ export type Invoice = {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -149,10 +167,14 @@ export type Invoice = {
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
-  /** Hex SHA-256 of proofCanonical; only set when the invoice is paid. */
-  proofDigest?: string;
-  /** Canonical proof string; only set when the invoice is paid. */
-  proofCanonical?: string;
+  /** Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment. */
+  receiptDigest?: ReceiptDigest;
+  /** Inputs of receiptDigest, published so clients can recompute it. */
+  receiptFields?: ReceiptFields;
+  /** Deprecated legacy string digest, kept one release; not what anchoring writes. */
+  deprecatedLegacyProofDigest?: string;
+  /** Canonical string of deprecatedLegacyProofDigest. */
+  deprecatedLegacyProofCanonical?: string;
 };
 
 export type InvoiceBackupImportRow = {
@@ -172,8 +194,12 @@ export type InvoiceBackupImportRow = {
   description?: string;
   customerName?: string;
   customerEmail?: string;
-  status: "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+  status: "PENDING" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   refundTxHash?: string;
@@ -216,6 +242,10 @@ export type InvoiceBackupRecord = {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -253,7 +283,7 @@ export type InvoiceStats = {
   asset_code: string;
 };
 
-export type InvoiceStatus = "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+export type InvoiceStatus = "PENDING" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
 
 export type JobStatus = {
   name: string;
@@ -286,7 +316,10 @@ export type Pagination = {
 
 export type PaymentInfo = {
   paymentUrl: string;
+  /** SEP-7 payment request URI; signed with origin_domain and signature when configured. */
   stellarPaymentUri: string;
+  /** SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL. */
+  stellarTxUri?: string;
   qrCode: string;
   stellarQrCode: string;
   invoice: Invoice;
@@ -311,6 +344,25 @@ export type Readiness = {
     };
     horizonProbed: boolean;
   };
+};
+
+export type ReceiptDigest = {
+  scheme: "quittance-receipt-v1";
+  hex: string;
+};
+
+export type ReceiptFields = {
+  networkPassphrase: string;
+  paymentTxHash: string;
+  ledger: number;
+  sellerPublicKey: string;
+  sellerIsBaseAccountForMuxedAddress: boolean;
+  payerPublicKey: string;
+  amountStroops: string;
+  assetCode: string;
+  assetIssuer: string | null;
+  memo: string | null;
+  invoiceId: string | null;
 };
 
 export type RecurringCharge = {
@@ -359,8 +411,17 @@ export type SellerSettings = {
   }>;
 };
 
+export type Sep7CallbackRequest = {
+  /** Base64 transaction envelope XDR (SEP-7 callback form field). */
+  xdr?: string;
+  signed_envelope_xdr?: string;
+  signedXdr?: string;
+  signedEnvelopeXdr?: string;
+  [key: string]: unknown;
+};
+
 export type StatusHistoryEntry = {
-  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
+  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "CLAIMABLE" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
   txHash?: string;
 };
@@ -911,6 +972,8 @@ export type AnchorInvoiceParams = {
 export type AnchorInvoiceBody = {
   txHash: string;
   digest: string;
+  /** Receipt digest scheme; must be quittance-receipt-v1 when present. */
+  scheme?: string;
 };
 /** POST /api/invoices/{id}/anchor: Record a confirmed on-chain anchor transaction */
 export type AnchorInvoiceResponse = {
@@ -943,6 +1006,8 @@ export type PrepareAnchorParams = {
 export type PrepareAnchorBody = {
   /** Hex SHA-256 digest from proof-digest. */
   digest: string;
+  /** Receipt digest scheme; must be quittance-receipt-v1 when present. */
+  scheme?: string;
 };
 /** POST /api/invoices/{id}/anchor/prepare: Check a digest before the wallet signs the anchor transaction */
 export type PrepareAnchorResponse = {
@@ -990,6 +1055,42 @@ export interface CancelInvoiceOperation {
     401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type VerifyClaimableParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type VerifyClaimableBody = {
+  /** 64-character hex transaction hash. */
+  txHash: string;
+};
+/** POST /api/invoices/{id}/claimable/verify: Verify a claimable-balance payment, seller claim, or payer reclaim */
+export type VerifyClaimableResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+};
+export interface VerifyClaimableOperation {
+  method: "post";
+  path: "/api/invoices/{id}/claimable/verify";
+  params: VerifyClaimableParams;
+  body: VerifyClaimableBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1560,6 +1661,40 @@ export interface UpdateSellerProfileOperation {
   };
 }
 
+export type Sep7CallbackParams = {
+  /** Invoice id. */
+  invoiceId: string;
+};
+export type Sep7CallbackBody = Sep7CallbackRequest;
+/** POST /api/sep7/callback/{invoiceId}: Accept a wallet-signed SEP-7 callback envelope and settle the invoice */
+export type Sep7CallbackResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+  txHash: string;
+  replayed: boolean;
+};
+export interface Sep7CallbackOperation {
+  method: "post";
+  path: "/api/sep7/callback/{invoiceId}";
+  params: Sep7CallbackParams;
+  body: Sep7CallbackBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+      txHash: string;
+      replayed: boolean;
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
 export type GetStellarAccountQuery = {
   publicKey: string;
 };
@@ -1698,6 +1833,7 @@ export interface Operations {
   anchorInvoice: AnchorInvoiceOperation;
   prepareAnchor: PrepareAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;
+  verifyClaimable: VerifyClaimableOperation;
   duplicateInvoice: DuplicateInvoiceOperation;
   extendInvoiceExpiry: ExtendInvoiceExpiryOperation;
   getInvoiceHistory: GetInvoiceHistoryOperation;
@@ -1717,6 +1853,7 @@ export interface Operations {
   syncRecurringCharges: SyncRecurringChargesOperation;
   getSellerProfile: GetSellerProfileOperation;
   updateSellerProfile: UpdateSellerProfileOperation;
+  sep7Callback: Sep7CallbackOperation;
   getStellarAccount: GetStellarAccountOperation;
   getStellarPayments: GetStellarPaymentsOperation;
   getStellarTransaction: GetStellarTransactionOperation;

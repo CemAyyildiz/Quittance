@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadAssetIssuerDomain } from './stellarToml';
+import { buildStellarToml, loadAssetIssuerDomain } from './stellarToml';
 
 const issuer = 'GABC';
 
@@ -40,5 +40,20 @@ describe('loadAssetIssuerDomain', () => {
     await expect(loadAssetIssuerDomain('XLM', '')).resolves.toBeNull();
     await expect(loadAssetIssuerDomain('USDC', '')).resolves.toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('buildStellarToml', () => {
+  it('publishes the network passphrase and URI_REQUEST_SIGNING_KEY', () => {
+    const key = 'GD7ACHBPHSC5OJMJZZBXA7Z5IAUFTH6E6XVLNBPASDQYJ7LO5UIYBDQW';
+    const toml = buildStellarToml({ network: 'TESTNET', sep7SigningKey: key });
+    expect(toml).toContain('NETWORK_PASSPHRASE="Test SDF Network ; September 2015"');
+    expect(toml).toContain(`URI_REQUEST_SIGNING_KEY="${key}"`);
+  });
+
+  it('omits URI_REQUEST_SIGNING_KEY when configured without a key', () => {
+    const toml = buildStellarToml({ network: 'PUBLIC' });
+    expect(toml).toContain('NETWORK_PASSPHRASE="Public Global Stellar Network ; September 2015"');
+    expect(toml).not.toContain('URI_REQUEST_SIGNING_KEY');
   });
 });

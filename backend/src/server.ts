@@ -10,11 +10,13 @@ import { getSessionStore } from './storage/session-store';
 import { getEmailOutbox } from './email';
 import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
 import { startServer } from './lifecycle/server-lifecycle';
-import logger from './utils/log';
+import logger, { errorFields } from './utils/log';
+import sorobanRpcService from './services/soroban-rpc.service';
 
 const config = getConfig();
 
 if (!config.testMode && config.nodeEnv !== 'test') {
+  void sorobanRpcService.assertMatchesHorizonNetwork().then(() => {
   const stopFanout = config.databaseUrl
     ? startPgInvoiceEventFanout({
         bus: invoiceEvents,
@@ -42,5 +44,9 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     }),
     preDrainHooks: [() => invoiceEventHub.closeAll()],
     shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
+  });
+  }).catch((error: unknown) => {
+    logger.error('Soroban RPC startup network validation failed', errorFields(error));
+    process.exitCode = 1;
   });
 }

@@ -69,6 +69,7 @@ import {
   AnchorError,
   AnchorErrorCode,
   canonicalDigestMatches,
+  RECEIPT_DIGEST_SCHEME,
   computeCanonicalDigest,
   getAnchorContractId,
 } from './utils/canonical-proof';
@@ -94,6 +95,8 @@ import { pool } from './config/database';
 import { getSellerProfileHandler, putSellerProfileHandler } from './routes/seller-profile';
 import { readSellerProfile } from './storage/seller-profile-storage';
 import { applySellerProfile } from './utils/seller-profile';
+import { type ClaimableInvoice, verifyClaimableCreation } from './utils/claimable-settlement';
+import { processSep7Callback, Sep7CallbackError } from './services/sep7-callback.service';
 import {
   FeeSponsorError,
   feeSponsorService,
@@ -482,6 +485,8 @@ export function createApp(dependencies: AppDependencies = {}) {
         createdAt: new Date(row.createdAt),
         paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
         refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
+        claimableReclaimAt: row.claimableReclaimAt ? new Date(row.claimableReclaimAt) : undefined,
+        claimableReclaimedAt: row.claimableReclaimedAt ? new Date(row.claimableReclaimedAt) : undefined,
         expiresAt,
         originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
         expiryExtended: row.expiryExtended ?? false,
@@ -1006,11 +1011,23 @@ export function createApp(dependencies: AppDependencies = {}) {
         });
       }
 
+      const dto = toInvoiceDTO(invoice);
+      if (!dto.receiptDigest || !dto.receiptFields) {
+        return res.status(400).json({
+          success: false,
+          code: AnchorErrorCode.RECEIPT_DIGEST_UNAVAILABLE,
+          error: 'Receipt digest is unavailable for this invoice (missing ledger, payer, asset issuer, or valid payment hash)',
+        });
+      }
+
       return res.json({
         success: true,
         data: {
           invoiceId: invoice.id,
-          digest: computeCanonicalDigest(invoice),
+          scheme: dto.receiptDigest.scheme,
+          digest: dto.receiptDigest.hex,
+          receiptDigest: dto.receiptDigest,
+          receiptFields: dto.receiptFields,
           contractId: getAnchorContractId() ?? null,
         },
       });
@@ -1031,8 +1048,15 @@ export function createApp(dependencies: AppDependencies = {}) {
   // The frontend calls this with the digest it intends to submit on chain.
   registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
     try {
-      const { digest } = req.body ?? {};
+      const { digest, scheme } = req.body ?? {};
       const invoice = res.locals.invoice as Invoice;
+      if (scheme !== undefined && scheme !== RECEIPT_DIGEST_SCHEME) {
+        return res.status(400).json({
+          success: false,
+          code: AnchorErrorCode.DIGEST_SCHEME_MISMATCH,
+          error: `Unsupported receipt digest scheme: ${scheme}`,
+        });
+      }
       if (invoice.status !== 'PAID') {
         return res.status(400).json({
           success: false,
@@ -1060,6 +1084,7 @@ export function createApp(dependencies: AppDependencies = {}) {
         data: {
           invoiceId: invoice.id,
           digest,
+          scheme: RECEIPT_DIGEST_SCHEME,
           contractId: getAnchorContractId() ?? null,
         },
       });
@@ -1542,6 +1567,56 @@ export function createApp(dependencies: AppDependencies = {}) {
     });
   }
 
+// SEP-7 wallet callback (issue #1247): a wallet posts the signed `tx`
+// envelope here; the backend validates it like a sponsored payment, submits it
+// through Horizon and settles the invoice. Idempotent per transaction hash.
+registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
+  try {
+    await runExpirySweep(invoiceService);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const candidate = [
+      body.xdr,
+      body.signed_envelope_xdr,
+      body.signedXdr,
+      body.signedEnvelopeXdr,
+    ].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    if (!candidate) {
+      return res.status(400).json({
+        success: false,
+        code: VerifyErrorCode.INVALID_ENVELOPE,
+        error: VerifyErrorMessages[VerifyErrorCode.INVALID_ENVELOPE],
+      });
+    }
+    const result = await processSep7Callback(req.params.invoiceId, candidate.trim());
+    return res.json({
+      success: true,
+      data: toInvoiceDTO(result.invoice),
+      message: result.message,
+      txHash: result.txHash,
+      replayed: result.replayed,
+    });
+  } catch (error: any) {
+    if (error instanceof Sep7CallbackError) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+      });
+    }
+    logger.error('SEP-7 callback error', {
+      requestId: req.requestId,
+      invoiceId: req.params.invoiceId,
+      ...errorFields(error),
+    });
+    return res.status(500).json({
+      success: false,
+      code: VerifyErrorCode.TX_SUBMIT_FAILED,
+      error: VerifyErrorMessages[VerifyErrorCode.TX_SUBMIT_FAILED],
+    });
+  }
+});
+
+
   // Verify payment against Horizon (memo + amount + destination).
   // Per-invoice rate limit is on by default and short-circuits before Horizon.
   registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async (req: Request, res: Response) => {
@@ -1926,6 +2001,126 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
 
   // Simulate payment — only when ALLOW_SIMULATE=true (local testing)
+// Claimable-balance payments (issue #1244). One endpoint covers the three
+// on-chain steps: the payer creates the balance (public), the seller claims it
+// (seller session, since only the seller may move the invoice to PAID), and
+// the payer reclaims it after the grace period.
+registerRoute(app, defs.invoices.verifyClaimable, sellerIfPresent, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { txHash } = req.body ?? {};
+    const invoice = await invoiceService.getInvoiceById(id);
+    if (!invoice) {
+      return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+    }
+
+    // Retrying the same transaction returns the current state instead of a
+    // generic hash-reuse error.
+    const hashOwner = await invoiceService.getInvoiceByTxHash(txHash);
+    if (hashOwner && hashOwner.id !== invoice.id) {
+      return res.status(400).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Transaction hash has already been used' });
+    }
+    if (hashOwner && hashOwner.id === invoice.id && invoice.status !== 'PENDING') {
+      return res.json({ success: true, data: toInvoiceDTO(invoice), message: 'Claimable state already recorded' });
+    }
+
+    let txDetails: { transaction: any; operations: any[] };
+    try {
+      txDetails = await stellarService.getTransaction(txHash);
+    } catch (error: any) {
+      const status = error?.response?.status ?? error?.status;
+      if (status === 404 || error?.code === 'TX_NOT_FOUND') {
+        return res.status(404).json({ success: false, code: 'TX_NOT_FOUND', error: 'Transaction not found on Stellar' });
+      }
+      throw error;
+    }
+    const { transaction, operations } = txDetails;
+    if (transaction?.successful !== true) {
+      return res.status(400).json({ success: false, code: 'TX_FAILED', error: 'Transaction failed on Stellar' });
+    }
+
+    const creationOp = operations.find((op) => op.type === 'create_claimable_balance');
+    const claimOp = operations.find((op) => op.type === 'claim_claimable_balance');
+
+    if (creationOp) {
+      const result = verifyClaimableCreation(invoice as unknown as ClaimableInvoice, transaction, operations);
+      if (!result.ok) {
+        return res.status(400).json({ success: false, code: 'CLAIMABLE_MISMATCH', error: result.error });
+      }
+      const updated = await invoiceService.recordClaimable(
+        invoice.id,
+        txHash,
+        result.balanceId,
+        result.payerPublicKey,
+        result.ledger,
+        result.reclaimAt,
+        result.createdAt,
+      );
+      return res.json({
+        success: true,
+        data: toInvoiceDTO(updated),
+        message: 'Claimable balance recorded, funds are waiting for the seller',
+      });
+    }
+
+    if (!claimOp) {
+      return res.status(400).json({ success: false, code: 'NO_CLAIMABLE_OPERATION', error: 'Transaction has no claimable-balance operation' });
+    }
+
+    if (invoice.status !== 'CLAIMABLE' || !invoice.claimableBalanceId) {
+      return res.status(409).json({ success: false, code: 'CLAIMABLE_NOT_PENDING', error: 'Invoice has no claimable balance waiting' });
+    }
+    if (String(claimOp.balance_id ?? '').toLowerCase() !== invoice.claimableBalanceId.toLowerCase()) {
+      return res.status(400).json({ success: false, code: 'CLAIMABLE_MISMATCH', error: 'Claimed balance does not belong to this invoice' });
+    }
+
+    const claimant = claimOp.source_account ?? transaction.source_account;
+    const claimedAt = transaction.created_at ? new Date(transaction.created_at) : new Date();
+    const ledger = Number(transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger);
+    if (!Number.isSafeInteger(ledger) || ledger <= 0) {
+      return res.status(400).json({ success: false, code: 'MISSING_LEDGER_SEQUENCE', error: 'Transaction is missing a ledger sequence' });
+    }
+
+    if (claimant === invoice.sellerPublicKey) {
+      if (!req.sellerAccount) {
+        return res.status(401).json({ success: false, code: 'SELLER_SESSION_REQUIRED', error: 'Sign in as the seller to record this claim' });
+      }
+      if (req.sellerAccount !== invoice.sellerPublicKey) {
+        return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'Only the seller can claim this balance' });
+      }
+      const updated = await invoiceService.markClaimed(invoice.id, invoice.claimableBalanceId, txHash, ledger, claimedAt);
+      return res.json({ success: true, data: toInvoiceDTO(updated), message: 'Claimable balance claimed' });
+    }
+
+    if (invoice.payerPublicKey && claimant === invoice.payerPublicKey) {
+      if (!invoice.claimableReclaimAt || claimedAt < invoice.claimableReclaimAt) {
+        return res.status(400).json({ success: false, code: 'CLAIMABLE_NOT_RECLAIMABLE', error: 'The payer cannot reclaim the balance before the grace period ends' });
+      }
+      const updated = await invoiceService.markClaimableReclaimed(
+        invoice.id,
+        invoice.claimableBalanceId,
+        txHash,
+        claimedAt,
+      );
+      return res.json({ success: true, data: toInvoiceDTO(updated), message: 'Payer reclaimed the claimable balance' });
+    }
+
+    return res.status(400).json({ success: false, code: 'CLAIMABLE_SOURCE_MISMATCH', error: 'Claim must come from the seller or the payer' });
+  } catch (error: any) {
+    logger.error('Claimable verification error', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
+    return res.status(typeof error.status === 'number' ? error.status : 500).json({
+      success: false,
+      code: error.code ?? 'CLAIMABLE_VERIFY_FAILED',
+      error: error.message || 'Failed to verify the claimable balance',
+    });
+  }
+});
+
+
   registerRoute(app, defs.invoices.simulatePayment, async (req: Request, res: Response) => {
     try {
       if (!ALLOW_SIMULATE) {

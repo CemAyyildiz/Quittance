@@ -22,57 +22,25 @@ fn create_rejects_duplicates_and_invalid_arguments() {
         env.register_stellar_asset_contract_v2(admin).address()
     };
 
-    let _ = client.try_create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &100,
-        &2_000,
-        &0,
-        &None,
-    );
+    let _ = client.try_create(&seller, &invoice_key, &token_address, &100, &2_000, &0);
 
     assert_eq!(
         client
-            .try_create(
-                &seller,
-                &invoice_key,
-                &token_address,
-                &100,
-                &2_000,
-                &0,
-                &None
-            )
+            .try_create(&seller, &invoice_key, &token_address, &100, &2_000, &0)
             .unwrap_err()
             .unwrap(),
         EscrowError::AlreadyExists
     );
     assert_eq!(
         client
-            .try_create(
-                &seller,
-                &key(&env, 2),
-                &token_address,
-                &0,
-                &2_000,
-                &0,
-                &None
-            )
+            .try_create(&seller, &key(&env, 2), &token_address, &0, &2_000, &0)
             .unwrap_err()
             .unwrap(),
         EscrowError::InvalidAmount
     );
     assert_eq!(
         client
-            .try_create(
-                &seller,
-                &key(&env, 3),
-                &token_address,
-                &100,
-                &500,
-                &0,
-                &None
-            )
+            .try_create(&seller, &key(&env, 3), &token_address, &100, &500, &0)
             .unwrap_err()
             .unwrap(),
         EscrowError::InvalidExpiry
@@ -99,15 +67,7 @@ fn fund_rejects_invalid_state_and_overfunding() {
         address
     };
 
-    let _ = client.try_create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &2_000,
-        &0,
-        &None,
-    );
+    let _ = client.try_create(&seller, &invoice_key, &token_address, &amount, &2_000, &0);
 
     assert_eq!(
         client
@@ -126,15 +86,7 @@ fn fund_rejects_invalid_state_and_overfunding() {
 
     // Expired escrow cannot be funded.
     let expired_key = key(&env, 5);
-    let _ = client.try_create(
-        &seller,
-        &expired_key,
-        &token_address,
-        &amount,
-        &1_001,
-        &0,
-        &None,
-    );
+    let _ = client.try_create(&seller, &expired_key, &token_address, &amount, &1_001, &0);
     env.ledger().set_timestamp(1_001);
     assert_eq!(
         client
@@ -164,15 +116,7 @@ fn release_requires_funding_and_hold_period() {
         address
     };
 
-    let _ = client.try_create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &2_000,
-        &10,
-        &None,
-    );
+    let _ = client.try_create(&seller, &invoice_key, &token_address, &amount, &2_000, &10);
     let _ = client.try_fund(&payer, &invoice_key, &amount);
 
     // Hold period has not elapsed yet.
@@ -204,20 +148,28 @@ fn unauthorized_and_missing_escrow_calls_fail() {
         env.register_stellar_asset_contract_v2(admin).address()
     };
 
-    let _ = client.try_create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &2_000,
-        &0,
-        &None,
-    );
+    let _ = client.try_create(&seller, &invoice_key, &token_address, &amount, &2_000, &0);
+
+    // Fund a separate escrow completely so release can reach the auth check.
+    let funded_key = key(&env, 8);
+    let minted = StellarAssetClient::new(&env, &token_address);
+    minted.mint(&payer, &amount);
+    let _ = client.try_create(&seller, &funded_key, &token_address, &amount, &2_000, &0);
+    let _ = client.try_fund(&payer, &funded_key, &amount);
 
     env.set_auths(&[]);
+    assert!(client
+        .try_create(&seller, &key(&env, 9), &token_address, &amount, &2_000, &0)
+        .is_err());
+    assert!(client.try_fund(&payer, &invoice_key, &10).is_err());
+    assert!(client.try_release(&funded_key).is_err());
     assert!(client.try_cancel(&invoice_key).is_err());
     assert!(client.try_refund(&invoice_key).is_err());
+    assert!(client.try_claim_refund(&payer, &funded_key).is_err());
     assert!(client.try_reclaim(&payer, &invoice_key).is_err());
+    assert!(client
+        .try_set_quorum(&invoice_key, &Some(Address::generate(&env)))
+        .is_err());
     assert!(client.try_extend_ttl(&key(&env, 99)).is_err());
     assert!(client.invoice(&key(&env, 99)).is_none());
     let _ = TokenClient::new(&env, &token_address);
