@@ -290,7 +290,13 @@ describe('POST /api/invoices/batch', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.invoices[0].payees).toEqual(payees);
     expect(res.body.data.invoices[1].payees).toBeUndefined();
-    expect(memoryStorage.getAllInvoices()[0].payees).toEqual(payees);
+    // getAllInvoices sorts newest-first and both rows can share a
+    // createdAt millisecond, so look the stored invoice up by id rather
+    // than assuming index 0 is the first row.
+    const stored = memoryStorage
+      .getAllInvoices()
+      .find((invoice) => invoice.id === res.body.data.invoices[0].invoice.id);
+    expect(stored?.payees).toEqual(payees);
   });
 
   it('accepts a credit asset row with an issuer', async () => {
