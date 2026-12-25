@@ -333,7 +333,7 @@ await new Promise((resolve, reject) => {
 });
 
 // Runs the TypeScript source directly: `npm start` needs a compiled dist/.
-const backendProcess = spawn('npx', ['tsx', 'src/server-mvp.ts'], {
+const backendProcess = spawn('npx', ['tsx', 'src/server.ts'], {
   cwd: backend,
   stdio: 'inherit',
   env: {
@@ -342,6 +342,7 @@ const backendProcess = spawn('npx', ['tsx', 'src/server-mvp.ts'], {
     FRONTEND_URL: 'http://127.0.0.1:38082',
     STELLAR_NETWORK: 'TESTNET',
     STELLAR_HORIZON_URL: `https://127.0.0.1:${horizonPort}`,
+    SOROBAN_RPC_URL: 'https://soroban-testnet.stellar.org',
     NODE_TLS_REJECT_UNAUTHORIZED: '0',
     RATE_LIMIT_ENABLED: 'false',
     // Seller sign-in with throwaway per-process credentials. The backend
