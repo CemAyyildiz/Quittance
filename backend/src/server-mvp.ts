@@ -75,8 +75,8 @@ import {
   AnchorError,
   AnchorErrorCode,
   canonicalDigestMatches,
-  computeCanonicalDigest,
   getAnchorContractId,
+  RECEIPT_DIGEST_SCHEME,
 } from './utils/canonical-proof';
 import { verifyAnchorTransaction } from './utils/anchor-transaction';
 import { registerProofPdfRoutes } from './pdf/proof-routes';
@@ -1016,8 +1016,10 @@ registerRoute(app, defs.invoices.recordPartialPayment, sellerOnly, ownedInvoice,
   }
 });
 
-// Canonical digest the seller must write on chain. Offered only after payment
-// and only to the owning seller; the server never signs anything.
+// The unified receipt digest (scheme quittance-receipt-v1) the seller must
+// write on chain — the same value toInvoiceDTO publishes as receiptDigest.
+// Offered only after payment and only to the owning seller; the server
+// never signs anything.
 registerRoute(app, defs.invoices.getProofDigest, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const invoice = res.locals.invoice as Invoice;
@@ -1029,11 +1031,24 @@ registerRoute(app, defs.invoices.getProofDigest, sellerOnly, ownedInvoice, async
       });
     }
 
+    const dto = toInvoiceDTO(invoice);
+    if (!dto.receiptDigest || !dto.receiptFields) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.RECEIPT_DIGEST_UNAVAILABLE,
+        error:
+          'Receipt digest is unavailable for this invoice (missing ledger, payer, asset issuer, or valid payment hash)',
+      });
+    }
+
     return res.json({
       success: true,
       data: {
         invoiceId: invoice.id,
-        digest: computeCanonicalDigest(invoice),
+        scheme: dto.receiptDigest.scheme,
+        digest: dto.receiptDigest.hex,
+        receiptDigest: dto.receiptDigest,
+        receiptFields: dto.receiptFields,
         contractId: getAnchorContractId() ?? null,
       },
     });
@@ -1054,8 +1069,15 @@ registerProofPdfRoutes(app, {
 // The frontend calls this with the digest it intends to submit on chain.
 registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
-    const { digest } = req.body ?? {};
+    const { digest, scheme } = req.body ?? {};
     const invoice = res.locals.invoice as Invoice;
+    if (scheme !== undefined && scheme !== RECEIPT_DIGEST_SCHEME) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.DIGEST_SCHEME_MISMATCH,
+        error: `Unsupported receipt digest scheme: ${scheme}`,
+      });
+    }
     if (invoice.status !== 'PAID') {
       return res.status(400).json({
         success: false,
@@ -1078,11 +1100,15 @@ registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async 
       });
     }
 
+    const dto = toInvoiceDTO(invoice);
     return res.json({
       success: true,
       data: {
         invoiceId: invoice.id,
-        digest,
+        scheme: RECEIPT_DIGEST_SCHEME,
+        digest: dto.receiptDigest?.hex ?? digest,
+        receiptDigest: dto.receiptDigest,
+        receiptFields: dto.receiptFields,
         contractId: getAnchorContractId() ?? null,
       },
     });
@@ -1099,8 +1125,15 @@ registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async 
 registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { digest, txHash } = req.body ?? {};
+    const { digest, scheme, txHash } = req.body ?? {};
     const invoice = res.locals.invoice as Invoice;
+    if (scheme !== undefined && scheme !== RECEIPT_DIGEST_SCHEME) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.DIGEST_SCHEME_MISMATCH,
+        error: `Unsupported receipt digest scheme: ${scheme}`,
+      });
+    }
     if (!txHash || !/^[0-9a-fA-F]{64}$/.test(txHash)) {
       return res.status(400).json({
         success: false,
