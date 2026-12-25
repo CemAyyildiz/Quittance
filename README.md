@@ -43,14 +43,21 @@ Payments that reach a seller but cannot settle an invoice appear in the seller d
 
 ### Payment QR and copy behavior
 
-On the invoice detail and pay pages, Quittance shows two labeled QR codes:
+On the invoice detail and pay pages, Quittance shows labeled QR codes:
 
 | Label | Payload | Use |
 |-------|---------|-----|
 | **Payment link** | HTTPS URL to `/pay/:id` | Browser checkout; copy/share this URL |
 | **SEP-0007 wallet payment** | `web+stellar:pay?…` URI | Compatible Stellar wallets pre-fill pay fields |
+| **SEP-0007 transaction request** | `web+stellar:tx?…` URI with `replace`, `callback` | Wallets sign the invoice payment and post it to the callback |
 
-Copy actions always place the URL or URI on the clipboard — never a PNG `data:` URL. The API also returns legacy `qrCode` / `stellarQrCode` image fields for older clients; the UI generates QR SVGs from `paymentUrl` and `stellarPaymentUri` instead.
+Copy actions always place the URL or URI on the clipboard — never a PNG `data:` URL. The API also returns legacy `qrCode` / `stellarQrCode` image fields for older clients; the UI generates QR SVGs from `paymentUrl`, `stellarPaymentUri` and `stellarTxUri` instead.
+
+### Signed SEP-7 requests and callback
+
+When the backend has `SEP7_SIGNING_SECRET` and an origin domain (`SEP7_ORIGIN_DOMAIN`, or the host of `FRONTEND_URL`), `web+stellar:` URIs carry `origin_domain` and a SEP-7 `signature` over the encoded payload. Signing is skipped cleanly when either value is missing. The frontend serves `/.well-known/stellar.toml` with `NETWORK_PASSPHRASE` and `URI_REQUEST_SIGNING_KEY` from `NEXT_PUBLIC_SEP7_SIGNING_KEY` (CORS `*`).
+
+The `tx` request prebuilds the invoice payment with the memo and invoice expiry, leaves source account and sequence to the wallet via SEP-7 `replace`, and sets `callback=url:<API_PUBLIC_URL>/api/sep7/callback/:invoiceId`. `POST /api/sep7/callback/:invoiceId` accepts the wallet-signed envelope (form field or JSON `xdr`), rejects fee bumps and envelopes that are not exactly this invoice payment, submits through Horizon, and settles the invoice. It is idempotent per transaction hash and rate-limited per invoice.
 
 ---
 
@@ -157,6 +164,7 @@ Owner deploys the frontend (dashboard or CLI). Step-by-step: **[`deploy/vercel.m
 | `NEXT_PUBLIC_HORIZON_URL` | `https://horizon-testnet.stellar.org` |
 | `NEXT_PUBLIC_APP_URL` | `https://YOUR-APP.vercel.app` |
 | `NEXT_PUBLIC_USE_MOCK` | `false` |
+| `NEXT_PUBLIC_SEP7_SIGNING_KEY` | public key matching backend `SEP7_SIGNING_SECRET` (optional) |
 
 5. Deploy. Set VPS `FRONTEND_URL` to this Vercel origin (exact, no trailing slash), restart the API, confirm CORS.
 
@@ -179,6 +187,8 @@ Templates: [`deploy/vps/quittance-api.service`](./deploy/vps/quittance-api.servi
 | `STELLAR_NETWORK` | `TESTNET` |
 | `STELLAR_HORIZON_URL` | `https://horizon-testnet.stellar.org` |
 | `FRONTEND_URL` | `https://YOUR-APP.vercel.app` (exact frontend origin) |
+| `SEP7_SIGNING_SECRET` | Stellar secret seed for SEP-7 URI signing (optional) |
+| `SEP7_ORIGIN_DOMAIN` | `YOUR-APP.vercel.app` (optional; defaults to `FRONTEND_URL` host) |
 | `ALLOW_SIMULATE` | `false` |
 
 ### After API is live

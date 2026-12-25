@@ -20,11 +20,11 @@ export class PostgresStorage {
           IF EXISTS (
             SELECT 1 FROM pg_constraint
             WHERE conrelid = 'invoices'::regclass AND conname = 'invoices_status_check'
-              AND pg_get_constraintdef(oid) NOT LIKE '%REFUNDED%'
+              AND pg_get_constraintdef(oid) NOT LIKE '%CLAIMABLE%'
           ) THEN
             ALTER TABLE invoices DROP CONSTRAINT invoices_status_check;
             ALTER TABLE invoices ADD CONSTRAINT invoices_status_check
-              CHECK (status IN ('PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'));
+              CHECK (status IN ('PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'));
           END IF;
         END
         $$;
@@ -37,6 +37,10 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_ledger BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_balance_id TEXT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claim_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaim_at TIMESTAMPTZ;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaimed_at TIMESTAMPTZ;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
@@ -71,7 +75,9 @@ export class PostgresStorage {
               NEW.id,
               CASE NEW.status WHEN 'PENDING' THEN 'CREATED' WHEN 'CANCELLED' THEN 'VOIDED' ELSE NEW.status END,
               clock_timestamp(),
-              CASE WHEN NEW.status = 'PAID' THEN NEW.payment_tx_hash
+              CASE WHEN NEW.status = 'PAID' THEN COALESCE(NEW.claim_tx_hash, NEW.payment_tx_hash)
+                   WHEN NEW.status = 'CLAIMABLE' THEN NEW.payment_tx_hash
+                   WHEN NEW.status = 'EXPIRED' THEN NEW.claim_tx_hash
                    WHEN NEW.status = 'REFUNDED' THEN NEW.refund_tx_hash END
             );
           END IF;
@@ -91,6 +97,7 @@ export class PostgresStorage {
         $$;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_claim_tx_hash ON invoices(claim_tx_hash) WHERE claim_tx_hash IS NOT NULL;
       `).then(() => undefined).catch((error) => {
         // Do not cache a failed setup: the next call tries again.
         this.schemaReady = null;
@@ -319,7 +326,7 @@ export class PostgresStorage {
   async getInvoiceByTxHash(txHash: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
     const result = await this.db.query(
-      'SELECT * FROM invoices WHERE payment_tx_hash = $1 OR refund_tx_hash = $1',
+      'SELECT * FROM invoices WHERE payment_tx_hash = $1 OR refund_tx_hash = $1 OR claim_tx_hash = $1',
       [txHash]
     );
 
@@ -370,6 +377,22 @@ export class PostgresStorage {
     if (updates.refundLedger !== undefined) {
       fields.push(`refund_ledger = $${paramIndex++}`);
       values.push(updates.refundLedger);
+    }
+    if (updates.claimableBalanceId !== undefined) {
+      fields.push(`claimable_balance_id = $${paramIndex++}`);
+      values.push(updates.claimableBalanceId);
+    }
+    if (updates.claimTxHash !== undefined) {
+      fields.push(`claim_tx_hash = $${paramIndex++}`);
+      values.push(updates.claimTxHash);
+    }
+    if (updates.claimableReclaimAt !== undefined) {
+      fields.push(`claimable_reclaim_at = $${paramIndex++}`);
+      values.push(updates.claimableReclaimAt);
+    }
+    if (updates.claimableReclaimedAt !== undefined) {
+      fields.push(`claimable_reclaimed_at = $${paramIndex++}`);
+      values.push(updates.claimableReclaimedAt);
     }
     if (updates.expiresAt !== undefined) {
       fields.push(`expires_at = $${paramIndex++}`);
@@ -429,6 +452,75 @@ export class PostgresStorage {
       [id, txHash, payerPublicKey, meta?.paidAt ?? new Date(), meta?.ledger],
     );
     return result.rows[0] ? this.mapRow(result.rows[0]) : this.getInvoiceById(id);
+  }
+
+  async recordClaimable(
+    id: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const before = await this.getInvoiceById(id);
+    const result = await this.db.query(
+      `UPDATE invoices
+       SET status = 'CLAIMABLE', payment_tx_hash = $2, payer_public_key = $3,
+           ledger = $4, paid_at = $5, claimable_balance_id = $6, claimable_reclaim_at = $7
+       WHERE id = $1 AND status = 'PENDING'
+       RETURNING *`,
+      [id, paymentTxHash, payerPublicKey, ledger, createdAt, balanceId, reclaimAt],
+    );
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(before, updated);
+    return updated;
+  }
+
+  async markClaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const before = await this.getInvoiceById(id);
+    const result = await this.db.query(
+      `UPDATE invoices
+       SET status = 'PAID', claim_tx_hash = $3, ledger = $4, paid_at = $5
+       WHERE id = $1 AND status = 'CLAIMABLE' AND claimable_balance_id = $2
+       RETURNING *`,
+      [id, balanceId, txHash, ledger, claimedAt],
+    );
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(before, updated);
+    return updated;
+  }
+
+  async markClaimableReclaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    reclaimedAt: Date,
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const before = await this.getInvoiceById(id);
+    const result = await this.db.query(
+      `UPDATE invoices
+       SET status = 'EXPIRED', claim_tx_hash = $3, claimable_reclaimed_at = $4
+       WHERE id = $1 AND status = 'CLAIMABLE' AND claimable_balance_id = $2
+         AND claimable_reclaim_at <= $4
+       RETURNING *`,
+      [id, balanceId, txHash, reclaimedAt],
+    );
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(before, updated);
+    return updated;
   }
 
   async markAsRefunded(
@@ -587,6 +679,10 @@ export class PostgresStorage {
       customerEmail: row.customer_email || undefined,
       status: row.status,
       paymentTxHash: row.payment_tx_hash || undefined,
+      claimableBalanceId: row.claimable_balance_id || undefined,
+      claimTxHash: row.claim_tx_hash || undefined,
+      claimableReclaimAt: row.claimable_reclaim_at ? new Date(row.claimable_reclaim_at) : undefined,
+      claimableReclaimedAt: row.claimable_reclaimed_at ? new Date(row.claimable_reclaimed_at) : undefined,
       anchoringTxHash: row.anchoring_tx_hash || undefined,
       payerPublicKey: row.payer_public_key || undefined,
       ledger: row.ledger === null || row.ledger === undefined ? undefined : Number(row.ledger),

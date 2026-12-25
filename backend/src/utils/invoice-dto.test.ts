@@ -11,8 +11,8 @@ const baseInvoice = {
   expiresAt: new Date('2026-12-02T10:00:00.000Z'),
 };
 
-describe('toInvoiceDTO proof digest visibility', () => {
-  it('omits proofDigest and proofCanonical when the invoice is PENDING', () => {
+describe('toInvoiceDTO receipt digest visibility', () => {
+  it('omits receipt and legacy digests when the invoice is PENDING', () => {
     const dto = toInvoiceDTO({
       ...baseInvoice,
       status: 'PENDING',
@@ -20,11 +20,13 @@ describe('toInvoiceDTO proof digest visibility', () => {
       payerPublicKey: 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
     });
 
-    expect(dto.proofDigest).toBeUndefined();
-    expect(dto.proofCanonical).toBeUndefined();
+    expect(dto.receiptDigest).toBeUndefined();
+    expect(dto.receiptFields).toBeUndefined();
+    expect(dto.deprecatedLegacyProofDigest).toBeUndefined();
+    expect(dto.deprecatedLegacyProofCanonical).toBeUndefined();
   });
 
-  it('includes proofDigest matching computeProofDigest when the invoice is PAID', () => {
+  it('includes receiptDigest and deprecated legacy digest when the invoice is PAID', () => {
     const paidAt = new Date('2026-12-01T11:00:00.000Z');
     const paymentTxHash = 'b'.repeat(64);
     const payerPublicKey = 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
@@ -35,6 +37,7 @@ describe('toInvoiceDTO proof digest visibility', () => {
         status: 'PAID',
         paymentTxHash,
         payerPublicKey,
+        ledger: 777,
         paidAt,
       },
       { network: 'TESTNET' },
@@ -52,11 +55,22 @@ describe('toInvoiceDTO proof digest visibility', () => {
       paymentTxHash,
     });
 
-    expect(dto.proofDigest).toBe(expectedDigest);
-    expect(dto.proofCanonical).toBeDefined();
+    expect(dto.deprecatedLegacyProofDigest).toBe(expectedDigest);
+    expect(dto.deprecatedLegacyProofCanonical).toBeDefined();
+    expect(dto.receiptDigest?.scheme).toBe('quittance-receipt-v1');
+    expect(dto.receiptDigest?.hex).toMatch(/^[0-9a-f]{64}$/);
+    expect(dto.receiptDigest?.hex).not.toBe(expectedDigest);
+    expect(dto.receiptFields).toMatchObject({
+      paymentTxHash,
+      ledger: 777,
+      payerPublicKey,
+      amountStroops: '425000000',
+      assetCode: 'XLM',
+      assetIssuer: null,
+    });
   });
 
-  it('omits proofDigest and proofCanonical when the invoice is REFUNDED', () => {
+  it('omits receipt and legacy digests when the invoice is REFUNDED', () => {
     const dto = toInvoiceDTO({
       ...baseInvoice,
       status: 'REFUNDED',
@@ -67,7 +81,9 @@ describe('toInvoiceDTO proof digest visibility', () => {
       refundedAt: new Date('2026-12-01T12:00:00.000Z'),
     });
 
-    expect(dto.proofDigest).toBeUndefined();
-    expect(dto.proofCanonical).toBeUndefined();
+    expect(dto.receiptDigest).toBeUndefined();
+    expect(dto.receiptFields).toBeUndefined();
+    expect(dto.deprecatedLegacyProofDigest).toBeUndefined();
+    expect(dto.deprecatedLegacyProofCanonical).toBeUndefined();
   });
 });
