@@ -42,23 +42,23 @@ export type ListInvoicesParams = Partial<Omit<Api.ListInvoicesQuery, 'limit' | '
 export type WithSeller<T> = Omit<T, 'sellerPublicKey'> & { sellerPublicKey: string };
 
 export interface InvoiceApi {
-  create(data: CreateInvoiceInput, options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
+  create(_data: CreateInvoiceInput, _options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
   /**
    * Atomic batch create (#1266): every row or none, in input order.
    * `sellerPublicKey` scopes the mock API; the real API takes the seller
    * from the session and every row must belong to that account.
    */
   createBatch(
-    sellerPublicKey: string,
-    invoices: CreateInvoiceInput[],
-    options?: { idempotencyKey?: string },
+    _sellerPublicKey: string,
+    _invoices: CreateInvoiceInput[],
+    _options?: { idempotencyKey?: string },
   ): Promise<Api.CreateInvoiceBatchResponse>;
-  getById(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceResponse>;
+  getById(_id: string, _sellerPublicKey?: string): Promise<Api.GetInvoiceResponse>;
   getAll(params?: ListInvoicesParams): Promise<Api.ListInvoicesResponse>;
   getPaymentInfo(id: string): Promise<Api.GetPaymentInfoResponse>;
   getHistory(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceHistoryResponse>;
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
-  prepareAnchorProof(id: string, digest: string, sellerPublicKey: string): Promise<Api.PrepareAnchorResponse>;
+  prepareAnchorProof(id: string, digest: string, sellerPublicKey: string, scheme?: string): Promise<Api.PrepareAnchorResponse>;
   anchorProof(id: string, payload: WithSeller<Api.AnchorInvoiceBody>): Promise<Api.AnchorInvoiceResponse>;
   updateDescription(id: string, data: WithSeller<Api.UpdateInvoiceBody>): Promise<Api.UpdateInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;
@@ -78,6 +78,8 @@ export interface InvoiceApi {
     txHash: string,
     payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail'>,
   ): Promise<Api.VerifyPaymentResponse>;
+  /** Record a claimable-balance creation, seller claim or payer reclaim (#1244). */
+  verifyClaimable(id: string, txHash: string): Promise<Api.VerifyClaimableResponse>;
   lookupInvoices(sellerPublicKey: string, txHashes: string[]): Promise<Api.LookupInvoicesResponse>;
   getStats(sellerPublicKey?: string): Promise<Api.GetInvoiceStatsResponse>;
 }

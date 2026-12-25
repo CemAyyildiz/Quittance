@@ -331,7 +331,7 @@ export const mockInvoiceApi: MockInvoiceApi = {
 
   getProofDigest: async (_id: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true as const, data: { invoiceId: _id, digest: '', contractId: null } };
+    return { success: true as const, data: { invoiceId: _id, scheme: 'quittance-receipt-v1' as const, digest: '', contractId: null } };
   },
 
   // Proof PDFs are rendered by the API server; the mock cannot produce one.
@@ -353,7 +353,7 @@ export const mockInvoiceApi: MockInvoiceApi = {
 
   prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true as const, data: { invoiceId: id, digest, contractId: null } };
+    return { success: true as const, data: { invoiceId: id, scheme: 'quittance-receipt-v1' as const, digest, contractId: null } };
   },
 
   anchorProof: async (id, _payload) => {
@@ -522,6 +522,12 @@ export const mockInvoiceApi: MockInvoiceApi = {
     invoice.remainingAmount = '0';
 
     return { success: true as const, data: invoice, message: 'Payment verified on Stellar' };
+  },
+
+  verifyClaimable: async (id: string) => {
+    await delay(500);
+    const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
+    return { success: true as const, data: invoice, message: 'Claimable state recorded' };
   },
 
   getStats: async () => {
