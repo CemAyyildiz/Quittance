@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
 import { buildStellarPaymentUri } from './stellar-payment-uri';
-import { buildSignedSep7PayUri } from '../../backend/src/utils/sep7';
+import { buildSep7PayUri } from '../../backend/src/utils/sep7-params';
 import { parseSep7Uri } from './generated/sep7-params';
 
 const DESTINATION = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
@@ -12,7 +12,7 @@ const buildBackendStellarPaymentUri = (
   assetCode?: string,
   memo?: string,
   assetIssuer?: string,
-) => buildSignedSep7PayUri({ destination, amount, assetCode, memo, assetIssuer });
+) => buildSep7PayUri({ destination, amount, assetCode, memo, assetIssuer });
 
 describe('buildStellarPaymentUri', () => {
   // ── XLM (native asset) ─────────────────────────────────────
