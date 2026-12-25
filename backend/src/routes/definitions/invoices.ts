@@ -107,8 +107,12 @@ export const backupInvoice = z.object({
   description: z.string().optional(),
   customerName: z.string().optional(),
   customerEmail: z.string().optional(),
-  status: z.enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
+  status: z.enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
   paymentTxHash: z.string().min(1).optional(),
+  claimableBalanceId: z.string().optional(),
+  claimTxHash: z.string().optional(),
+  claimableReclaimAt: backupDate.optional(),
+  claimableReclaimedAt: backupDate.optional(),
   payerPublicKey: z.string().optional(),
   ledger: z.number().int().positive().optional(),
   refundTxHash: z.string().min(1).optional(),
@@ -760,6 +764,31 @@ export const confirmSponsoredTrustline = defineRoute({
       schema: success(z.object({ txHash: z.string(), ledger: z.number().int() })),
     },
     ...errors(400, 404, 409, 429, 503),
+  },
+});
+
+export const verifyClaimable = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/claimable/verify',
+  operationId: 'verifyClaimable',
+  summary: 'Verify a claimable-balance payment, seller claim, or payer reclaim',
+  description:
+    'Public creation and payer reclaim verification for a claimable-balance payment. Seller claims require the owning seller session. A payer reclaim is accepted only after the invoice expiry plus the 30-day grace period.',
+  tags: TAGS,
+  headers: {
+    Authorization: { description: 'Optional Bearer seller session token. Required when the seller claims the balance.', required: false },
+  },
+  params: invoiceIdParams,
+  body: z.object({
+    txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
+  }),
+  responses: {
+    200: {
+      description: 'Claimable state recorded.',
+      schema: success(Invoice, { message: z.string() }),
+    },
+    ...errors(400, 401, 403, 404, 409, 429, 500),
+    ...sessionErrors(),
   },
 });
 

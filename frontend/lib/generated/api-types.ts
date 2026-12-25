@@ -143,6 +143,10 @@ export type Invoice = {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -183,8 +187,12 @@ export type InvoiceBackupImportRow = {
   description?: string;
   customerName?: string;
   customerEmail?: string;
-  status: "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+  status: "PENDING" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   refundTxHash?: string;
@@ -227,6 +235,10 @@ export type InvoiceBackupRecord = {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
   payerPublicKey?: string;
   ledger?: number;
   createdAt: string;
@@ -264,7 +276,7 @@ export type InvoiceStats = {
   asset_code: string;
 };
 
-export type InvoiceStatus = "PENDING" | "PAID" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+export type InvoiceStatus = "PENDING" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
 
 export type JobStatus = {
   name: string;
@@ -383,7 +395,7 @@ export type Sep7CallbackRequest = {
 };
 
 export type StatusHistoryEntry = {
-  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
+  status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "CLAIMABLE" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
   txHash?: string;
 };
@@ -1013,6 +1025,42 @@ export interface CancelInvoiceOperation {
     401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type VerifyClaimableParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type VerifyClaimableBody = {
+  /** 64-character hex transaction hash. */
+  txHash: string;
+};
+/** POST /api/invoices/{id}/claimable/verify: Verify a claimable-balance payment, seller claim, or payer reclaim */
+export type VerifyClaimableResponse = {
+  success: true;
+  data: Invoice;
+  message: string;
+};
+export interface VerifyClaimableOperation {
+  method: "post";
+  path: "/api/invoices/{id}/claimable/verify";
+  params: VerifyClaimableParams;
+  body: VerifyClaimableBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+      message: string;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1678,6 +1726,7 @@ export interface Operations {
   anchorInvoice: AnchorInvoiceOperation;
   prepareAnchor: PrepareAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;
+  verifyClaimable: VerifyClaimableOperation;
   duplicateInvoice: DuplicateInvoiceOperation;
   extendInvoiceExpiry: ExtendInvoiceExpiryOperation;
   getInvoiceHistory: GetInvoiceHistoryOperation;
