@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Keypair, StrKey, Transaction, TransactionBuilder, WebAuth } from '@stellar/stellar-sdk';
 
-const CHALLENGE_SECONDS = 120;
+// Long enough for the signers of a multisig account to add their signatures.
+const CHALLENGE_SECONDS = 300;
 const CLOCK_SKEW_SECONDS = 5;
 const TOKEN_HEADER = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
 
@@ -11,6 +12,16 @@ export interface AuthConfig {
   domain: string;
   network: string;
   lifetime: number;
+  /** Refresh token lifetime in seconds (AUTH_REFRESH_LIFETIME_SECONDS). */
+  refreshLifetime: number;
+}
+
+export interface AccessTokenClaims {
+  account: string;
+  /** The `jti` claim; it names the stored session the token belongs to. */
+  tokenId: string;
+  issuedAt: number;
+  expiresAt: number;
 }
 
 // Test runs get a signer and token secret generated once per process, so no
@@ -24,7 +35,7 @@ function processTestCredentials() {
 export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthConfig | undefined {
   const {
     NODE_ENV, VITEST, AUTH_ALLOW_TEST_CONFIG, AUTH_SIGNING_SECRET, AUTH_TOKEN_SECRET, AUTH_HOME_DOMAIN,
-    AUTH_TOKEN_LIFETIME_SECONDS = '900',
+    AUTH_TOKEN_LIFETIME_SECONDS = '900', AUTH_REFRESH_LIFETIME_SECONDS = '604800',
   } = env;
 
   if (!AUTH_SIGNING_SECRET && !AUTH_TOKEN_SECRET && !AUTH_HOME_DOMAIN) {
@@ -32,7 +43,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthCon
     // NODE_ENV=test alone never does.
     if (NODE_ENV !== 'production' && (VITEST === 'true' || AUTH_ALLOW_TEST_CONFIG === '1')) {
       const { signer, secret } = processTestCredentials();
-      return { signer, secret, domain: 'quittance.test', network, lifetime: 900 };
+      return { signer, secret, domain: 'quittance.test', network, lifetime: 900, refreshLifetime: 604800 };
     }
     if (NODE_ENV !== 'production') return undefined;
   }
@@ -52,6 +63,10 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthCon
   if (!Number.isInteger(lifetime) || lifetime < 60 || lifetime > 3600) {
     throw new Error('AUTH_TOKEN_LIFETIME_SECONDS must be an integer from 60 to 3600');
   }
+  const refreshLifetime = Number(AUTH_REFRESH_LIFETIME_SECONDS);
+  if (!Number.isInteger(refreshLifetime) || refreshLifetime < lifetime || refreshLifetime > 2_592_000) {
+    throw new Error('AUTH_REFRESH_LIFETIME_SECONDS must be an integer from the access lifetime to 2592000');
+  }
 
   return {
     signer: Keypair.fromSecret(AUTH_SIGNING_SECRET),
@@ -59,6 +74,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv, network: string): AuthCon
     domain: AUTH_HOME_DOMAIN.toLowerCase(),
     network,
     lifetime,
+    refreshLifetime,
   };
 }
 
@@ -68,10 +84,34 @@ export function issueChallenge(config: AuthConfig, account: string) {
   );
 }
 
-export function verifyChallenge(config: AuthConfig, envelope: string, now = unixTime()) {
+/** On-ledger signers and medium threshold of a seller account (Horizon). */
+export interface AccountAuthState {
+  exists: boolean;
+  medThreshold: number;
+  signers: Array<{ key: string; weight: number; type: string }>;
+}
+
+/** An account that is not on the ledger: its master key alone, weight 1. */
+export const UNFUNDED_ACCOUNT: AccountAuthState = { exists: false, medThreshold: 0, signers: [] };
+
+/** The challenge is valid but its signatures do not reach the medium threshold. */
+export class ChallengeWeightError extends Error {
+  constructor(readonly requiredWeight: number, readonly providedWeight: number) {
+    super('Insufficient signer weight');
+  }
+}
+
+/**
+ * Structure, time bounds, operations and the server signature. Returns the
+ * account that must authenticate; client signatures are checked by
+ * verifyChallenge once its on-ledger signers are known.
+ */
+export function readChallenge(config: AuthConfig, envelope: string, now = unixTime()) {
   const transaction = TransactionBuilder.fromXDR(envelope, config.network);
+  // The server signature plus up to 19 client signatures (20 in all).
   if (!(transaction instanceof Transaction) || transaction.sequence !== '0' ||
-      transaction.operations.length !== 2 || transaction.signatures.length !== 2) {
+      transaction.operations.length !== 2 || transaction.signatures.length < 2 ||
+      transaction.signatures.length > 20) {
     throw new Error('Invalid challenge shape');
   }
 
@@ -92,12 +132,44 @@ export function verifyChallenge(config: AuthConfig, envelope: string, now = unix
       domain.source !== server || domain.value?.toString('utf8') !== config.domain) {
     throw new Error('Invalid challenge operations');
   }
-
-  const signers = WebAuth.verifyChallengeTxSigners(
-    envelope, server, config.network, [nonce.source], config.domain, config.domain,
-  );
-  if (!signers.includes(nonce.source)) throw new Error('Invalid client signature');
+  // Throws unless the server signed this challenge.
+  WebAuth.readChallengeTx(envelope, server, config.network, config.domain, config.domain);
   return { account: nonce.source, id: transaction.hash().toString('hex'), expiresAt: end };
+}
+
+/**
+ * Only ed25519 signers count: pre-authorized transaction and hash(x) signers
+ * cannot sign a challenge. An unfunded account has only its master key.
+ */
+export function accountSignerWeights(account: string, state: AccountAuthState): Map<string, number> {
+  const weights = new Map<string, number>();
+  if (!state.exists) return weights.set(account, 1);
+  for (const signer of state.signers) {
+    if (signer.type !== 'ed25519_public_key' || !StrKey.isValidEd25519PublicKey(signer.key)) continue;
+    if (!weights.has(signer.key)) weights.set(signer.key, Math.max(0, Number(signer.weight) || 0));
+  }
+  if (!weights.has(account)) weights.set(account, 0);
+  return weights;
+}
+
+/**
+ * A fully verified challenge: every client signature is from a current
+ * signer of the account, and together they reach its medium threshold
+ * (at least 1). `state` comes from Horizon at exchange time.
+ */
+export function verifyChallenge(
+  config: AuthConfig, envelope: string, state: AccountAuthState = UNFUNDED_ACCOUNT, now = unixTime(),
+) {
+  const challenge = readChallenge(config, envelope, now);
+  const weights = accountSignerWeights(challenge.account, state);
+  // Throws when a signature is missing, repeated or from any other key.
+  const signers = WebAuth.verifyChallengeTxSigners(
+    envelope, config.signer.publicKey(), config.network, [...weights.keys()], config.domain, config.domain,
+  );
+  const provided = signers.reduce((total, key) => total + (weights.get(key) ?? 0), 0);
+  const required = state.exists ? Math.max(Number(state.medThreshold) || 0, 1) : 1;
+  if (provided < required) throw new ChallengeWeightError(required, provided);
+  return { ...challenge, signers };
 }
 
 function unixTime() {
@@ -112,20 +184,37 @@ function sign(config: AuthConfig, data: string) {
   return createHmac('sha256', config.secret).update(data).digest();
 }
 
-export function issueSellerToken(config: AuthConfig, account: string, now = unixTime()) {
+export function issueSellerToken(
+  config: AuthConfig, account: string, now = unixTime(), tokenId: string = randomUUID(),
+) {
   const expiresAt = now + config.lifetime;
-  const claims = { iss: issuer(config), sub: account, iat: now, exp: expiresAt, jti: randomUUID() };
+  const claims = { iss: issuer(config), sub: account, iat: now, exp: expiresAt, jti: tokenId };
   const content = `${TOKEN_HEADER}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
-  return { token: `${content}.${sign(config, content).toString('base64url')}`, expiresAt };
+  return { token: `${content}.${sign(config, content).toString('base64url')}`, tokenId, expiresAt };
+}
+
+/** An opaque refresh token; only its hash is stored. */
+export function issueRefreshToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export function hashRefreshToken(config: AuthConfig, token: string): string {
+  return createHmac('sha256', config.secret).update(`refresh:${token}`).digest('hex');
 }
 
 export class SellerTokenError extends Error {
-  constructor(readonly code: 'INVALID_SESSION' | 'EXPIRED_SESSION') {
+  constructor(readonly code: 'INVALID_SESSION' | 'EXPIRED_SESSION' | 'SESSION_REVOKED') {
     super(code);
   }
 }
 
-export function verifySellerToken(config: AuthConfig, token: string, now = unixTime()) {
+/**
+ * Checks the signature and claims only. Seller routes also need the stored
+ * session to be live (see middleware/seller-session.ts).
+ */
+export function verifySellerTokenClaims(
+  config: AuthConfig, token: string, now = unixTime(),
+): AccessTokenClaims {
   if (token.length > 2048 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
     throw new SellerTokenError('INVALID_SESSION');
   }
@@ -146,5 +235,10 @@ export function verifySellerToken(config: AuthConfig, token: string, now = unixT
     throw new SellerTokenError('INVALID_SESSION');
   }
   if (claims.exp <= now) throw new SellerTokenError('EXPIRED_SESSION');
-  return claims.sub as string;
+  return { account: claims.sub, tokenId: claims.jti, issuedAt: claims.iat, expiresAt: claims.exp };
+}
+
+/** The account of a token with a valid signature and claims. */
+export function verifySellerToken(config: AuthConfig, token: string, now = unixTime()): string {
+  return verifySellerTokenClaims(config, token, now).account;
 }

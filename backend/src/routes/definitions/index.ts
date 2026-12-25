@@ -8,9 +8,10 @@ import * as assets from './assets';
 import * as auth from './auth';
 import * as invoices from './invoices';
 import * as recurring from './recurring';
+import * as seller from './seller';
 import * as system from './system';
 
-export { assets, auth, invoices, recurring, system };
+export { assets, auth, invoices, recurring, seller, system };
 
 function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
   return Object.values(module).filter(
@@ -25,4 +26,5 @@ export const allRouteDefinitions: readonly RouteDefinition[] = [
   ...definitionsOf(invoices),
   ...definitionsOf(assets),
   ...definitionsOf(recurring),
+  ...definitionsOf(seller),
 ];

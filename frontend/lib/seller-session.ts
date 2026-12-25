@@ -32,6 +32,7 @@ export const SELLER_SESSION_ERROR_CODES: ReadonlySet<string> = new Set([
   'SESSION_REQUIRED',
   'INVALID_SESSION',
   'EXPIRED_SESSION',
+  'SESSION_REVOKED',
 ]);
 
 const listeners = new Set<() => void>();

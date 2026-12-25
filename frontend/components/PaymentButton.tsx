@@ -5,6 +5,7 @@ import { t } from '@/lib/i18n/format';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import {
   sendPayment,
+  sendClaimableBalance,
   checkWalletConnection,
   checkAssetReadiness,
   getTrustlineReserveRisk,
@@ -24,7 +25,7 @@ import {
 } from '@/lib/stellar';
 import { toast } from 'sonner';
 import { Wallet, Loader2 } from 'lucide-react';
-import { invoiceApi, requestTrustlineSponsorship, confirmTrustlineSponsorship } from '@/lib/api';
+import { invoiceApi, requestFeeSponsorship, requestTrustlineSponsorship, confirmTrustlineSponsorship } from '@/lib/api';
 import { getAssetByCode } from '@/lib/assets';
 import { horizonStatus } from '@/lib/horizonStatus';
 import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
@@ -41,6 +42,8 @@ interface PaymentButtonProps {
   assetIssuer?: string;
   invoiceId?: string;
   sponsorshipEnabled?: boolean;
+  /** The server can sponsor this invoice payment's network fee (#1241). */
+  feeSponsorshipEnabled?: boolean;
   /** Invoice expiry; the payment transaction is bound to it. */
   expiresAt?: string | Date;
   walletAddress?: string | null;
@@ -70,6 +73,7 @@ export default function PaymentButton({
   assetIssuer,
   invoiceId,
   sponsorshipEnabled = false,
+  feeSponsorshipEnabled = false,
   expiresAt,
   walletAddress,
   payerName,
@@ -82,6 +86,9 @@ export default function PaymentButton({
   explorerBaseUrl = 'https://stellar.expert/explorer/public',
 }: PaymentButtonProps) {
   const [offerSponsorship, setOfferSponsorship] = useState(false);
+  // Offered when the seller cannot hold the asset yet (op_no_trust).
+  const [offerClaimable, setOfferClaimable] = useState(false);
+  const [creatingClaimable, setCreatingClaimable] = useState(false);
   const [sponsoring, setSponsoring] = useState(false);
   const [sponsoredTrustline, setSponsoredTrustline] = useState(false);
   // The pay flow is an explicit machine (#1271): once a hash is submitted,
@@ -283,7 +290,7 @@ export default function PaymentButton({
           return;
         }
       }
-      if (checkFeeBalance && !feeBumpEnabled && (await needsTestnetFunding())) {
+      if (checkFeeBalance && !feeBumpEnabled && !feeSponsorshipEnabled && (await needsTestnetFunding())) {
         dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
@@ -318,15 +325,21 @@ export default function PaymentButton({
       dispatch({ type: 'SIGNATURE_REQUESTED' });
       toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
       const maxTime = bounds?.ok ? bounds.maxTime : undefined;
+      // A manual fee source wins; otherwise an opted-in invoice asks the server.
+      const sponsorInvoiceId = feeSponsorshipEnabled && !feeBumpEnabled ? invoiceId : undefined;
+      const paymentOptions = feeBumpEnabled
+        ? { feeSource: feeSourceAccount }
+        : sponsorInvoiceId
+          ? { sponsorFee: (innerXdr: string, payer: string) => requestFeeSponsorship(sponsorInvoiceId, innerXdr, payer) }
+          : undefined;
       const txHash = quote
         ? await sendPayment(destination, amount, memo, assetCode, issuer, {
-            maxTime, feeSource: feeBumpEnabled ? feeSourceAccount : undefined,
+            maxTime, ...paymentOptions,
             pathPayment: { quote, slippageBps },
           })
-        : maxTime !== undefined && feeBumpEnabled
-          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, { feeSource: feeSourceAccount })
-          : await sendPayment(destination, amount, memo, assetCode, issuer,
-              feeBumpEnabled ? { feeSource: feeSourceAccount } : maxTime);
+        : maxTime !== undefined && paymentOptions
+          ? await sendPayment(destination, amount, memo, assetCode, issuer, maxTime, paymentOptions)
+          : await sendPayment(destination, amount, memo, assetCode, issuer, paymentOptions ?? maxTime);
       dispatch({ type: 'SUBMIT_STARTED' });
       dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
@@ -350,6 +363,13 @@ export default function PaymentButton({
         setQuoteStatus(error.message);
         setRefreshCount(count => count + 1);
         toast.warning(error.message, { id: PAY_TOAST_ID });
+        return;
+      }
+      // The seller cannot receive the asset yet: offer a claimable balance so
+      // the payer can still complete their side now (#1244).
+      if (error?.name === 'DestinationCannotReceiveError' && invoiceId) {
+        setOfferClaimable(true);
+        toast.info(error.message, { id: PAY_TOAST_ID });
         return;
       }
       if (onError) {
@@ -385,6 +405,63 @@ export default function PaymentButton({
       toast.error(error.response?.data?.error || error.message || t('sponsor.failed'));
     } finally {
       setSponsoring(false);
+    }
+  };
+
+  /**
+   * Fund a claimable balance instead of a direct payment. The invoice memo and
+   * expiry bound it, and the invoice moves to CLAIMABLE once the server checks
+   * the claimant structure.
+   */
+  const handleClaimablePayment = async () => {
+    if (!invoiceId || creatingClaimable) return;
+    const bounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
+    if (bounds && !bounds.ok) {
+      toast.error(bounds.message, { id: PAY_TOAST_ID });
+      return;
+    }
+    setCreatingClaimable(true);
+    dispatch({ type: 'BUILD_STARTED' });
+    try {
+      const liveWalletNetwork = await getWalletNetwork();
+      const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
+      setWalletNetwork(liveWalletNetwork);
+      setNetworkMismatch(mismatch);
+      if (mismatch) {
+        dispatch({ type: 'BUILD_FAILED', message: 'Network mismatch' });
+        return;
+      }
+      dispatch({ type: 'SIGNATURE_REQUESTED' });
+      const expiry = expiresAt
+        ? new Date(expiresAt).toISOString()
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const txHash = await sendClaimableBalance({
+        sellerPublicKey: destination,
+        amount,
+        memo,
+        assetCode,
+        assetIssuer,
+        expiresAt: expiry,
+        maxTime: bounds?.ok ? bounds.maxTime : undefined,
+      });
+      dispatch({ type: 'SUBMIT_STARTED' });
+      dispatch({ type: 'TX_SUBMITTED', txHash });
+      dispatch({ type: 'VERIFY_STARTED', txHash });
+      await invoiceApi.verifyClaimable(invoiceId, txHash);
+      dispatch({ type: 'VERIFY_SUCCEEDED', claimable: true });
+      setOfferClaimable(false);
+      toast.success(t('claimable.created'), {
+        id: PAY_TOAST_ID,
+        description: `TX: ${txHash.slice(0, 8)}...${txHash.slice(-8)}`,
+      });
+      onSuccess?.(txHash);
+    } catch (error: any) {
+      if (flowRef.current.context.submittedTxHash === null) {
+        dispatch({ type: 'BUILD_FAILED', message: error?.message ?? 'Claimable payment failed' });
+      }
+      toast.error(error?.message ?? 'Claimable payment failed', { id: PAY_TOAST_ID });
+    } finally {
+      setCreatingClaimable(false);
     }
   };
 
@@ -477,6 +554,19 @@ export default function PaymentButton({
           {quoteStatus && <p role="status" className="text-sm">{quoteStatus}</p>}
         </div>
       )}
+      {offerClaimable && (
+        <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 mb-4" role="status">
+          <p className="text-sm text-sky-900 mb-2">{t('claimable.offer')}</p>
+          <button
+            type="button"
+            className="btn btn-outline w-full"
+            onClick={handleClaimablePayment}
+            disabled={creatingClaimable || networkMismatch || disabled}
+          >
+            {creatingClaimable ? t('claimable.creating') : t('claimable.action')}
+          </button>
+        </div>
+      )}
       {timeBounds && !timeBounds.ok && (
         <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 mb-4">
           {timeBounds.message}
@@ -511,6 +601,9 @@ export default function PaymentButton({
         </div>
       )}
       <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+        {feeSponsorshipEnabled && (
+          <p className="mb-3 text-sm text-green-800">{t('sponsor.fee.notice')}</p>
+        )}
         <label className="flex items-start gap-3 text-sm font-medium text-gray-900">
           <input
             type="checkbox"

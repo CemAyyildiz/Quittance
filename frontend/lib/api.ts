@@ -167,10 +167,15 @@ const realInvoiceApi: InvoiceApi = {
   createProofLink: (id, body = {}) =>
     data(sellerApi.post(invoicePath(id, '/proof-link'), withoutSeller(body))),
 
-  prepareAnchorProof: (id, digest) =>
-    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest })),
+  // Unified receipt digest (scheme quittance-receipt-v1) the seller writes
+  // on chain — the same value the invoice DTO publishes as receiptDigest.
+  prepareAnchorProof: (id, digest, _sellerPublicKey, scheme) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest, scheme })),
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
+
+  // Edit the description of a pending invoice (owner only).
+  updateDescription: (id, body) => data(sellerApi.patch(invoicePath(id), withoutSeller(body))),
 
   cancel: (id) => data(sellerApi.post(invoicePath(id, '/cancel'))),
 
@@ -191,6 +196,11 @@ const realInvoiceApi: InvoiceApi = {
 
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
+
+  // Claimable-balance payments (#1244). Sent with the seller session when one
+  // exists, because a seller claim requires it.
+  verifyClaimable: (id, txHash) =>
+    data(sellerApi.post(invoicePath(id, '/claimable/verify'), { txHash })),
 
   // Map transaction hashes to this seller's invoices (#1270).
   lookupInvoices: (_sellerPublicKey, txHashes) =>
@@ -234,6 +244,30 @@ export async function requestTrustlineSponsorship(invoiceId: string, payerAddres
     api.post(invoicePath(invoiceId, '/sponsor-trustline'), { payerAddress } satisfies Api.SponsorTrustlineBody),
   );
   return response.data;
+}
+
+/**
+ * Ask the API to wrap the payer-signed invoice payment in a sponsor-paid fee
+ * bump (#1241). Resolves to undefined when sponsorship declines, so the caller
+ * submits the payment with payer-paid fees instead.
+ */
+export async function requestFeeSponsorship(
+  invoiceId: string,
+  innerTransactionXdr: string,
+  payerAddress: string,
+): Promise<string | undefined> {
+  if (USE_MOCK_API) return undefined;
+  try {
+    const response = await data<Api.SponsorInvoiceFeeResponse>(
+      api.post(
+        invoicePath(invoiceId, '/sponsor-fee'),
+        { innerTransactionXdr, payerAddress } satisfies Api.SponsorInvoiceFeeBody,
+      ),
+    );
+    return typeof response.data?.signedXdr === 'string' ? response.data.signedXdr : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Report the submitted sponsored trustline so the operator can track it. */

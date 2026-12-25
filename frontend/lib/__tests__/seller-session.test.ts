@@ -135,6 +135,7 @@ describe('stored session', () => {
   it('recognises the session errors of seller routes', () => {
     expect(isSellerSessionError({ response: { status: 401, data: { code: 'SESSION_REQUIRED' } } })).toBe(true);
     expect(isSellerSessionError({ response: { status: 401, data: { code: 'EXPIRED_SESSION' } } })).toBe(true);
+    expect(isSellerSessionError({ response: { status: 401, data: { code: 'SESSION_REVOKED' } } })).toBe(true);
     expect(isSellerSessionError({ response: { status: 401, data: { code: 'INVALID_CHALLENGE' } } })).toBe(false);
     expect(isSellerSessionError({ response: { status: 404, data: { code: 'INVOICE_NOT_FOUND' } } })).toBe(false);
     expect(isSellerSessionError(new Error('offline'))).toBe(false);

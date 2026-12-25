@@ -27,8 +27,12 @@ CREATE TABLE IF NOT EXISTS invoices (
   description TEXT,
   customer_name VARCHAR(255),
   customer_email VARCHAR(255),
-  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
+  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
   payment_tx_hash VARCHAR(64),
+  claimable_balance_id TEXT,
+  claim_tx_hash VARCHAR(64),
+  claimable_reclaim_at TIMESTAMPTZ,
+  claimable_reclaimed_at TIMESTAMPTZ,
   payer_public_key VARCHAR(56),
   payer_name VARCHAR(255),
   payer_email VARCHAR(255),
@@ -38,6 +42,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '7 days',
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
+  fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
   payees JSONB,
   metadata JSONB
@@ -45,6 +50,7 @@ CREATE TABLE IF NOT EXISTS invoices (
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (
@@ -93,6 +99,33 @@ $$ language 'plpgsql';
 DROP TRIGGER IF EXISTS update_users_updated_at ON users;
 CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Seller authentication sessions and one-time challenge nonces
+CREATE TABLE IF NOT EXISTS seller_auth_nonces (
+  nonce_id TEXT PRIMARY KEY,
+  client_key TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS seller_sessions (
+  token_id TEXT PRIMARY KEY,
+  family_id TEXT NOT NULL,
+  account VARCHAR(56) NOT NULL,
+  issued_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_seen TIMESTAMPTZ NOT NULL,
+  revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  refresh_token_hash TEXT NOT NULL UNIQUE,
+  previous_refresh_token_hash TEXT UNIQUE,
+  refresh_expires_at TIMESTAMPTZ NOT NULL,
+  rotated_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_seller_sessions_account ON seller_sessions(account);
+CREATE INDEX IF NOT EXISTS idx_seller_sessions_family ON seller_sessions(family_id);
+CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_expires ON seller_auth_nonces(expires_at);
+CREATE INDEX IF NOT EXISTS idx_seller_auth_nonces_client ON seller_auth_nonces(client_key);
 
 -- Sample view for invoice statistics
 CREATE OR REPLACE VIEW invoice_stats AS
@@ -154,4 +187,13 @@ CREATE TABLE IF NOT EXISTS email_preferences (
   receipt_on_paid BOOLEAN NOT NULL DEFAULT false,
   notify_seller_on_paid BOOLEAN NOT NULL DEFAULT true,
   updated_at TIMESTAMPTZ NOT NULL
+);
+
+-- Seller settings and invoice defaults (issue #1269), per network and account.
+CREATE TABLE IF NOT EXISTS seller_profiles (
+  network TEXT NOT NULL,
+  wallet VARCHAR(56) NOT NULL,
+  settings JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (network, wallet)
 );
