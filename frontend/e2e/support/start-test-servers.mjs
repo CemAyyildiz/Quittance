@@ -333,7 +333,7 @@ await new Promise((resolve, reject) => {
 });
 
 // Runs the TypeScript source directly: `npm start` needs a compiled dist/.
-const backendProcess = spawn('npx', ['tsx', 'src/server.ts'], {
+const backendProcess = spawn('npx', ['tsx', 'src/server-mvp.ts'], {
   cwd: backend,
   stdio: 'inherit',
   env: {
