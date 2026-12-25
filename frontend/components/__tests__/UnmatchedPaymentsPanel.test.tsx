@@ -17,7 +17,16 @@ const entry = {
 describe('UnmatchedPaymentsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getUnmatchedPayments.mockResolvedValue({ success: true, data: { items: [entry], total: 1, openCount: 1, limit: 50, offset: 0 } });
+    getUnmatchedPayments.mockImplementation((_limit: number, _offset: number, invoiceId?: string) => ({
+      success: true,
+      data: {
+        items: invoiceId && invoiceId !== entry.invoiceId ? [] : [entry],
+        total: invoiceId && invoiceId !== entry.invoiceId ? 0 : 1,
+        openCount: invoiceId && invoiceId !== entry.invoiceId ? 0 : 1,
+        limit: 50,
+        offset: 0,
+      },
+    }));
     resolveUnmatchedPayment.mockResolvedValue({ success: true, data: { ...entry, status: 'dismissed' } });
     applyUnmatchedPayment.mockResolvedValue({ success: true, data: {} });
   });
