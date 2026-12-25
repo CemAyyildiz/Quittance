@@ -97,6 +97,11 @@ export type HealthDetail = {
     latestLedgerAgeSeconds?: number;
     stale: boolean;
   };
+  sorobanRpc: {
+    configured: boolean;
+    reachable: boolean;
+    latestLedger?: number;
+  };
   shuttingDown: boolean;
   storage: StorageCheck;
   jobs: JobStatus[];

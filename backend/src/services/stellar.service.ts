@@ -4,6 +4,8 @@ import { VerifyErrorCode } from '../utils/verify-errors';
 import logger from '../utils/log';
 import { metrics, observeUpstream, secondsSince } from '../utils/metrics';
 import { getConfig } from '../config/env';
+import { BoundedMap } from '../utils/bounded-map';
+import type { AccountAuthState } from './auth.service';
 
 const log = logger.child({ component: 'stellar' });
 
@@ -102,9 +104,59 @@ export interface HorizonHealthResult {
 const HORIZON_HEALTH_TIMEOUT_MS = 3000;
 const HORIZON_HEALTH_CACHE_MS = 5000;
 
+/** Brief per-account cache so repeated sign-ins do not multiply Horizon traffic. */
+const ACCOUNT_AUTH_CACHE_TTL_MS = 15_000;
+const ACCOUNT_AUTH_CACHE_MAX = 10_000;
+
 class StellarService {
   private healthCache?: { checkedAt: number; result: HorizonHealthResult };
   private healthProbe?: Promise<HorizonHealthResult>;
+  private readonly accountAuthCache = new BoundedMap<string, AccountAuthState>(
+    ACCOUNT_AUTH_CACHE_MAX, ACCOUNT_AUTH_CACHE_TTL_MS,
+  );
+
+  /** Drop cached signer lookups. Used by tests and after a known ledger change. */
+  clearAccountAuthCache(): void {
+    this.accountAuthCache.clear();
+  }
+
+  /**
+   * Load the account's signers and medium threshold for seller authentication.
+   *
+   * A 404 means the account is not on the ledger yet (`exists: false`). Any
+   * other Horizon failure is `HorizonUnavailableError` so callers never treat
+   * an outage as an unfunded account.
+   */
+  async loadAccountAuthState(publicKey: string): Promise<AccountAuthState> {
+    const cached = this.accountAuthCache.get(publicKey);
+    if (cached) return cached;
+
+    let state: AccountAuthState;
+    try {
+      const account = await horizon('loadAccount', () => server.loadAccount(publicKey));
+      state = {
+        exists: true,
+        medThreshold: Number(account.thresholds?.med_threshold ?? 0),
+        signers: (account.signers ?? []).map((signer) => ({
+          key: signer.key,
+          weight: Number(signer.weight ?? 0),
+          type: String(signer.type ?? ''),
+        })),
+      };
+    } catch (error: any) {
+      // Only a real 404 means unfunded; anything else must not fall back to
+      // the master key.
+      const status = error?.response?.status ?? error?.status;
+      if (status === 404 || error?.name === 'NotFoundError') {
+        state = { exists: false, medThreshold: 0, signers: [] };
+      } else {
+        throw new HorizonUnavailableError(error);
+      }
+    }
+
+    this.accountAuthCache.set(publicKey, state);
+    return state;
+  }
 
   /**
    * Probe Horizon with a short timeout via the root endpoint.

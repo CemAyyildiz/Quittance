@@ -105,6 +105,11 @@ const HealthDetail = z
       latestLedgerAgeSeconds: z.number().int().optional(),
       stale: z.boolean(),
     }).optional(),
+    sorobanRpc: z.object({
+      configured: z.boolean(),
+      reachable: z.boolean(),
+      latestLedger: z.number().int().optional(),
+    }),
     // Added by the job runner (#1279).
     shuttingDown: z.boolean(),
     storage: StorageCheck,

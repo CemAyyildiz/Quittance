@@ -111,6 +111,15 @@ export enum VerifyErrorCode {
    */
   TX_TIME_BOUNDS_INVALID = 'TX_TIME_BOUNDS_INVALID',
   /**
+   * A SEP-7 callback envelope could not be decoded or is not a regular
+   * transaction carrying exactly one invoice payment.
+   */
+  INVALID_ENVELOPE = 'INVALID_ENVELOPE',
+  /** The callback envelope is not signed by the payer for this network. */
+  INVALID_SIGNATURE = 'INVALID_SIGNATURE',
+  /** Horizon rejected or could not receive the callback transaction. */
+  TX_SUBMIT_FAILED = 'TX_SUBMIT_FAILED',
+  /**
    * Catch-all for Horizon / network / unexpected-derive failures
    * that the MVP collapses into a single generic error. Replace
    * with finer-grained codes as the verify path matures.
@@ -153,6 +162,10 @@ export const VerifyErrorMessages: Readonly<Record<VerifyErrorCode, string>> = Ob
   [VerifyErrorCode.INVOICE_EXPIRED]: 'Invoice settlement window has expired.',
   [VerifyErrorCode.TX_TIME_BOUNDS_INVALID]:
     'Transaction must set a max time no later than the invoice expiry.',
+  [VerifyErrorCode.INVALID_ENVELOPE]: 'Invalid transaction envelope',
+  [VerifyErrorCode.INVALID_SIGNATURE]:
+    'The envelope is not signed by the payer for this network.',
+  [VerifyErrorCode.TX_SUBMIT_FAILED]: 'Failed to submit the transaction to Stellar',
   [VerifyErrorCode.VERIFY_FAILED]: 'Failed to verify payment',
 });
 

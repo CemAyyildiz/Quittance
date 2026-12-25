@@ -5125,6 +5125,27 @@
           "jobsStalled": {
             "type": "boolean",
             "description": "True when any job led by this instance is stalled."
+          },
+          "sorobanRpc": {
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "reachable": {
+                "type": "boolean"
+              },
+              "latestLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "configured",
+              "reachable"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
