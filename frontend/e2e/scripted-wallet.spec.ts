@@ -122,7 +122,15 @@ test.describe('Scripted Freighter and in-memory Stellar network', () => {
     });
     await mismatchPage.goto(invoice.paymentUrl);
     await mismatchPage.locator('header').getByRole('button', { name: /connect wallet/i }).click();
-    await expect(mismatchPage.getByText('Network mismatch: Freighter')).toBeVisible();
+    // Both the header wallet control and the pay panel surface the
+    // mismatch alert (the single wallet store feeds both), so assert on
+    // the first alert rather than a unique text match.
+    await expect(
+      mismatchPage
+        .getByRole('alert')
+        .filter({ hasText: 'Network mismatch: Freighter' })
+        .first(),
+    ).toBeVisible();
     await expect(
       mismatchPage.getByRole('button', { name: 'Pay with Freighter' }),
     ).toBeDisabled();
