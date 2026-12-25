@@ -24,7 +24,13 @@ import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
-import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
+import {
+  createExpirySweepJob,
+  createPaymentMonitorJob,
+  createSessionSweepJob,
+  createTtlKeeperJob,
+} from './jobs/mvp-jobs';
+import ttlKeeper, { TtlKeeperError } from './services/ttl-keeper.service';
 import { startServer } from './lifecycle/server-lifecycle';
 import { generatePaymentQR, generateStellarPaymentQR, configuredSep7Signing } from './utils/qrcode';
 import { buildSep7InvoiceRequests } from './utils/sep7';
@@ -36,6 +42,7 @@ import {
   rateLimitIfEnabled,
   sellerCreateRateLimit,
   invoiceVerifyRateLimit,
+  anchorRestoreRateLimit,
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
@@ -1200,6 +1207,37 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
   }
 });
 
+// On-demand restore of an archived receipt anchor for the public verify flow (#1238).
+// Rate-limited because restoring submits a fee-paying keeper transaction.
+registerRoute(app, defs.invoices.restoreAnchor, anchorRestoreRateLimit(), async (req: Request, res: Response) => {
+  try {
+    const invoice = await invoiceService.getInvoiceById(req.params.id);
+    if (!invoice) {
+      return res.status(404).json(INVOICE_NOT_FOUND_BODY);
+    }
+    const result = await ttlKeeper.restoreInvoiceAnchor(invoice);
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    if (error instanceof TtlKeeperError) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        error: error.message,
+      });
+    }
+    logger.error('Restore anchor error', {
+      requestId: req.requestId,
+      invoiceId: req.params.id,
+      ...errorFields(error),
+    });
+    return res.status(500).json({
+      success: false,
+      code: 'ANCHOR_RESTORE_FAILED',
+      error: 'Failed to restore archived anchor',
+    });
+  }
+});
+
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).
 // Seller settings and invoice defaults (issue #1269), for the session seller.
@@ -2358,6 +2396,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
         createExpirySweepJob(invoiceService),
         createPaymentMonitorJob(invoiceService, stellarService),
         createSessionSweepJob(getSessionStore),
+        createTtlKeeperJob(ttlKeeper, config.keeperIntervalMs),
       ],
       onListening: (port) => {
         logger.info('Quittance backend (MVP mode) listening', {
@@ -2368,6 +2407,9 @@ if (!config.testMode && config.nodeEnv !== 'test') {
           frontend: FRONTEND_URL,
         });
       },
+      // Event streams never end on their own, so the HTTP server would wait on
+      // them until the drain deadline: end them first (browsers reconnect, to
+      // another instance if there is one).
       preDrainHooks: [() => invoiceEventHub.closeAll()],
       shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
     });

@@ -35,6 +35,7 @@ import {
   type PayFlowEvent,
 } from '@/lib/payFlow';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
+import { clearPendingPayment, loadPendingPayment } from '@/lib/pendingPayment';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -83,6 +84,10 @@ export default function PaymentPage() {
   // reload restores as recoverable verification, never as payable.
   const [flow, dispatchFlow] = useReducer(payFlowReducer, initialPayFlow, (init) => {
     try {
+      const pending = loadPendingPayment(id);
+      if (pending) {
+        return { ...init, context: { ...init.context, submittedTxHash: pending.txHash } };
+      }
       const hash = window.sessionStorage.getItem(`payflow:${id}`);
       return hash && /^[0-9a-fA-F]{64}$/.test(hash)
         ? { ...init, context: { ...init.context, submittedTxHash: hash } }
@@ -103,7 +108,7 @@ export default function PaymentPage() {
       if (flow.context.submittedTxHash) {
         window.sessionStorage.setItem(`payflow:${id}`, flow.context.submittedTxHash);
       } else if (flow.state === 'settled' || flow.state === 'partially-paid') {
-        window.sessionStorage.removeItem(`payflow:${id}`);
+        clearPendingPayment(id);
       }
     } catch { /* sessionStorage unavailable: flow still works without resume */ }
   }, [flow.context.submittedTxHash, flow.state, id]);
@@ -283,6 +288,7 @@ export default function PaymentPage() {
   const handlePaymentSuccess = async (_txHash: string) => {
     // The machine already reached settled/partially-paid in PaymentButton;
     // refresh invoice data immediately instead of the old 2s reload timer.
+    clearPendingPayment(id);
     verifiedRef.current = true;
     await Promise.all([loadInvoice(), loadPaymentInfo()]);
   };

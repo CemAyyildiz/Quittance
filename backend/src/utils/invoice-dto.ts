@@ -99,6 +99,13 @@ export interface InvoiceDTO {
   deprecatedLegacyProofDigest?: string;
   /** @deprecated Canonical string of `deprecatedLegacyProofDigest`. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238); present once anchored. */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 }
 
 export interface ProofDigestFields {
@@ -213,6 +220,10 @@ export function toInvoiceDTO(
     expiryExtended?: boolean;
     payments?: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
     receivedAmount?: string;
+    anchoringTxHash?: string;
+    anchorLedgerKey?: string;
+    anchorLiveUntilLedger?: number;
+    anchorExpiresAt?: Date;
   },
   options?: ToInvoiceDTOOptions,
 ): InvoiceDTO {
@@ -314,6 +325,24 @@ export function toInvoiceDTO(
       // one over silently defaulted inputs. The deprecated legacy digest
       // above remains for one release.
     }
+  }
+
+  if (
+    invoice.anchoringTxHash ||
+    invoice.anchorLedgerKey ||
+    invoice.anchorLiveUntilLedger !== undefined ||
+    invoice.anchorExpiresAt
+  ) {
+    dto.anchor = {
+      ...(invoice.anchoringTxHash ? { txHash: invoice.anchoringTxHash } : {}),
+      ...(invoice.anchorLedgerKey ? { ledgerKey: invoice.anchorLedgerKey } : {}),
+      ...(invoice.anchorLiveUntilLedger !== undefined
+        ? { liveUntilLedger: invoice.anchorLiveUntilLedger }
+        : {}),
+      ...(invoice.anchorExpiresAt
+        ? { approximateExpiresAt: new Date(invoice.anchorExpiresAt).toISOString() }
+        : {}),
+    };
   }
 
   return dto;

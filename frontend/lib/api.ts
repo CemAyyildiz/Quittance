@@ -279,3 +279,19 @@ export async function confirmTrustlineSponsorship(invoiceId: string, txHash: str
     ),
   );
 }
+
+/** Request an on-demand restore of an archived receipt anchor (#1238). */
+export async function restoreArchivedAnchor(invoiceId: string): Promise<{
+  success: true;
+  data: {
+    status: 'restored' | 'already_live';
+    invoiceId: string;
+    ledgerKey: string;
+    liveUntilLedger: number;
+    approximateExpiresAt: string;
+    restoreTxHash?: string;
+    extendTxHash?: string;
+  };
+}> {
+  return data(api.post(`/anchors/${encodeURIComponent(invoiceId)}/restore`));
+}

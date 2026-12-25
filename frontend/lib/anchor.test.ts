@@ -28,6 +28,18 @@ describe('buildAnchorTransactionXdr', () => {
     expect(digestArg.bytes().toString('hex')).toBe(digest);
   });
 
+  it('uses the supplied dynamic per-operation fee when building an anchor transaction', () => {
+    const seller = Keypair.random().publicKey();
+    const account = new Account(seller, '1');
+    const id = StrKey.encodeContract(Buffer.alloc(32, 7));
+    const digest = '39'.repeat(32);
+    const tx = TransactionBuilder.fromXDR(
+      buildAnchorTransactionXdr(account, id, 'invoice-2', digest, 750),
+      NETWORK_PASSPHRASE,
+    ) as Transaction;
+    expect(tx.fee).toBe('750');
+  });
+
   it('rejects a digest that is not 32 bytes of hex', () => {
     expect(() => hexToBytes('ab')).toThrow();
     expect(() => hexToBytes('zz'.repeat(32))).toThrow();

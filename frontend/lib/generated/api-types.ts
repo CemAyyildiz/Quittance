@@ -108,6 +108,7 @@ export type HealthDetail = {
   jobs: JobStatus[];
   /** True when any job led by this instance is stalled. */
   jobsStalled: boolean;
+  keeper: KeeperHealth;
 };
 
 export type HealthStatus = {
@@ -175,6 +176,13 @@ export type Invoice = {
   deprecatedLegacyProofDigest?: string;
   /** Canonical string of deprecatedLegacyProofDigest. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 };
 
 export type InvoiceBackupImportRow = {
@@ -263,6 +271,13 @@ export type InvoiceBackupRecord = {
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 };
 
 export type InvoicePayment = {
@@ -301,6 +316,18 @@ export type JobStatus = {
   nextRunAt: string | null;
   /** Led here but no success within 3x the interval. */
   stalled: boolean;
+};
+
+export type KeeperHealth = {
+  enabled: boolean;
+  accountPublicKey: string | null;
+  balanceXlm: string | null;
+  nextExpiryLedger: number | null;
+  nextExpiryApproximateAt: string | null;
+  dailySpentStroops: string;
+  dailyBudgetStroops: string;
+  lastRunAt: string | null;
+  lastStopReason: string | null;
 };
 
 export type LineItem = {
@@ -467,6 +494,48 @@ export interface GetRootOperation {
       documentation: string;
       smtp: boolean;
     };
+  };
+}
+
+export type RestoreAnchorParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/anchors/{id}/restore: Restore an archived on-chain receipt anchor (public, rate-limited) */
+export type RestoreAnchorResponse = {
+  success: true;
+  data: {
+    status: "restored" | "already_live";
+    invoiceId: string;
+    ledgerKey: string;
+    liveUntilLedger: number;
+    approximateExpiresAt: string;
+    restoreTxHash?: string;
+    extendTxHash?: string;
+  };
+};
+export interface RestoreAnchorOperation {
+  method: "post";
+  path: "/api/anchors/{id}/restore";
+  params: RestoreAnchorParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        status: "restored" | "already_live";
+        invoiceId: string;
+        ledgerKey: string;
+        liveUntilLedger: number;
+        approximateExpiresAt: string;
+        restoreTxHash?: string;
+        extendTxHash?: string;
+      };
+    };
+    400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1731,6 +1800,7 @@ export interface GetMetricsOperation {
 /** Every operation by operationId. */
 export interface Operations {
   getRoot: GetRootOperation;
+  restoreAnchor: RestoreAnchorOperation;
   getIssuerDomain: GetIssuerDomainOperation;
   getAuthChallenge: GetAuthChallengeOperation;
   logoutAuthSession: LogoutAuthSessionOperation;
