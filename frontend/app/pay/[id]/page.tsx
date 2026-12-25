@@ -679,36 +679,23 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.status === 'PAID' && invoice.proofDigest && (
+              {invoice.status === 'PAID' && invoice.receiptDigest?.hex && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
                   <div>
-                    <p className="text-sm text-slate-600 font-semibold mb-1">{t('ui.proof.digest.ab6203')}</p>
+                    <p className="text-sm text-slate-600 font-semibold mb-1">
+                      {t('ui.proof.digest.ab6203')} ({invoice.receiptDigest.scheme})
+                    </p>
                     <code className="block text-xs font-mono text-slate-900 break-all bg-white border rounded p-2">
-                      {invoice.proofDigest}
+                      {invoice.receiptDigest?.hex}
                     </code>
                     <button
                       type="button"
-                      onClick={() => copyInfo(invoice.proofDigest!, 'Proof digest')}
+                      onClick={() => copyInfo(invoice.receiptDigest?.hex ?? '', 'Receipt digest')}
                       className="mt-2 text-xs text-cyan-700 hover:underline"
                     >
                       {t('ui.copy.digest.8ed2d0')}
                     </button>
                   </div>
-                  {invoice.proofCanonical && (
-                    <div>
-                      <p className="text-sm text-slate-600 font-semibold mb-1">{t('ui.canonical.string.4c0020')}</p>
-                      <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap break-all bg-white border rounded p-2">
-                        {invoice.proofCanonical}
-                      </pre>
-                      <button
-                        type="button"
-                        onClick={() => copyInfo(invoice.proofCanonical!, 'Canonical string')}
-                        className="mt-2 text-xs text-cyan-700 hover:underline"
-                      >
-                        {t('ui.copy.canonical.string.1757d2')}
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
             </div>

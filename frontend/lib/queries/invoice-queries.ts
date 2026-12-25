@@ -405,14 +405,15 @@ export function useRefundInvoice(): UseMutationResult<Invoice, RefundInvoiceVari
 
 export interface AnchorInvoiceVariables extends InvoiceMutationVariables {
   digest: string;
+  scheme?: string;
   txHash: string;
 }
 
 export function useAnchorInvoice(): UseMutationResult<Invoice, AnchorInvoiceVariables> {
   const client = useQueryClient();
   return useMutation<Invoice, AnchorInvoiceVariables>({
-    mutationFn: async ({ id, sellerPublicKey, digest, txHash }) =>
-      (await invoiceApi.anchorProof(id, { digest, txHash, sellerPublicKey })).data,
+    mutationFn: async ({ id, sellerPublicKey, digest, scheme, txHash }) =>
+      (await invoiceApi.anchorProof(id, { digest, scheme, txHash, sellerPublicKey })).data,
     // Anchoring changes only the detail (anchoringTxHash); status,
     // lists and stats are unaffected.
     onSuccess: async (invoice, { id, sellerPublicKey }) =>

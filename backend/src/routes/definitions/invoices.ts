@@ -468,6 +468,7 @@ export const prepareAnchor = defineRoute({
   params: invoiceIdParams,
   body: z.object({
     digest: z.string().meta({ description: 'Hex SHA-256 digest from proof-digest.' }),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [digestMismatch],
   responses: {
@@ -488,6 +489,7 @@ export const anchorInvoice = defineRoute({
   body: z.object({
     txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
     digest: z.string(),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [
     { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },

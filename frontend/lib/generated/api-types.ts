@@ -6,7 +6,10 @@
 
 export type AnchorDigest = {
   invoiceId: string;
+  scheme: "quittance-receipt-v1";
   digest: string;
+  receiptDigest?: ReceiptDigest;
+  receiptFields?: ReceiptFields;
   contractId: string | null;
 };
 
@@ -164,10 +167,14 @@ export type Invoice = {
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
-  /** Hex SHA-256 of proofCanonical; only set when the invoice is paid. */
-  proofDigest?: string;
-  /** Canonical proof string; only set when the invoice is paid. */
-  proofCanonical?: string;
+  /** Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment. */
+  receiptDigest?: ReceiptDigest;
+  /** Inputs of receiptDigest, published so clients can recompute it. */
+  receiptFields?: ReceiptFields;
+  /** Deprecated legacy string digest, kept one release; not what anchoring writes. */
+  deprecatedLegacyProofDigest?: string;
+  /** Canonical string of deprecatedLegacyProofDigest. */
+  deprecatedLegacyProofCanonical?: string;
 };
 
 export type InvoiceBackupImportRow = {
@@ -337,6 +344,25 @@ export type Readiness = {
     };
     horizonProbed: boolean;
   };
+};
+
+export type ReceiptDigest = {
+  scheme: "quittance-receipt-v1";
+  hex: string;
+};
+
+export type ReceiptFields = {
+  networkPassphrase: string;
+  paymentTxHash: string;
+  ledger: number;
+  sellerPublicKey: string;
+  sellerIsBaseAccountForMuxedAddress: boolean;
+  payerPublicKey: string;
+  amountStroops: string;
+  assetCode: string;
+  assetIssuer: string | null;
+  memo: string | null;
+  invoiceId: string | null;
 };
 
 export type RecurringCharge = {
@@ -946,6 +972,8 @@ export type AnchorInvoiceParams = {
 export type AnchorInvoiceBody = {
   txHash: string;
   digest: string;
+  /** Receipt digest scheme; must be quittance-receipt-v1 when present. */
+  scheme?: string;
 };
 /** POST /api/invoices/{id}/anchor: Record a confirmed on-chain anchor transaction */
 export type AnchorInvoiceResponse = {
@@ -978,6 +1006,8 @@ export type PrepareAnchorParams = {
 export type PrepareAnchorBody = {
   /** Hex SHA-256 digest from proof-digest. */
   digest: string;
+  /** Receipt digest scheme; must be quittance-receipt-v1 when present. */
+  scheme?: string;
 };
 /** POST /api/invoices/{id}/anchor/prepare: Check a digest before the wallet signs the anchor transaction */
 export type PrepareAnchorResponse = {

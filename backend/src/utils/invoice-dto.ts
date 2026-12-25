@@ -1,6 +1,14 @@
 import { createHash } from 'crypto';
+import {
+  buildReceiptDigest,
+  passphraseForNetwork,
+  type ReceiptDigest,
+  type ReceiptFields,
+} from './canonical-proof';
 import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
+
+export type { ReceiptDigest, ReceiptFields };
 
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 
@@ -66,10 +74,31 @@ export interface InvoiceDTO {
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: string }>;
   receivedAmount: string;
   remainingAmount: string;
-  /** Hex SHA-256 of the canonical proof string; only set when the invoice is paid. */
-  proofDigest?: string;
-  /** Documented canonical field string used to compute proofDigest; only set when paid. */
-  proofCanonical?: string;
+  /**
+   * The single receipt digest (scheme `quittance-receipt-v1`, issue #1263):
+   * the tagged binary encoding reproduced by
+   * contracts/quittance_receipt_hash and written on chain by anchoring.
+   * Only set for a paid invoice whose settling payment has a valid hash,
+   * ledger and payer (a simulated payment has no digest).
+   */
+  receiptDigest?: ReceiptDigest;
+  /**
+   * Exactly the inputs of `receiptDigest`, so a client can recompute it.
+   * For an invoice settled by several payments these describe the settling
+   * payment (the one that completed the total); `payments` lists them all.
+   * For a muxed seller, `sellerPublicKey` here is the base account and
+   * `sellerIsBaseAccountForMuxedAddress` says so.
+   */
+  receiptFields?: ReceiptFields;
+  /**
+   * @deprecated Legacy newline-joined string digest, kept for one release
+   * under this explicitly deprecated name. It is not the receipt digest,
+   * is not what anchoring writes on chain, and must not be labelled as
+   * the proof digest in any UI. Use `receiptDigest`.
+   */
+  deprecatedLegacyProofDigest?: string;
+  /** @deprecated Canonical string of `deprecatedLegacyProofDigest`. */
+  deprecatedLegacyProofCanonical?: string;
 }
 
 export interface ProofDigestFields {
@@ -93,6 +122,9 @@ export interface ToInvoiceDTOOptions {
 }
 
 /**
+ * @deprecated Legacy proof string (issue #1263). Kept only so
+ * `deprecatedLegacyProofDigest` stays reproducible for one release; the
+ * receipt digest is the tagged binary encoding in canonical-proof.ts.
  * Build the canonical proof string.
  *
  * Field order is fixed (one field per line, joined by `\n`):
@@ -121,6 +153,8 @@ export function buildProofCanonicalString(fields: ProofDigestFields): string {
 }
 
 /**
+ * @deprecated Legacy string digest (issue #1263); use the
+ * `quittance-receipt-v1` digest from canonical-proof.ts instead.
  * Hex SHA-256 over the documented canonical proof string.
  * Same inputs always produce the same digest; changing payer or hash differs.
  */
@@ -168,6 +202,7 @@ export function toInvoiceDTO(
     claimableReclaimedAt?: Date;
     payerPublicKey?: string;
     ledger?: number;
+    paymentLedger?: number;
     createdAt: Date;
     paidAt?: Date;
     refundTxHash?: string;
@@ -245,9 +280,12 @@ export function toInvoiceDTO(
     if (invoice.customerEmail) dto.customerEmail = invoice.customerEmail;
   }
 
+  // A simulated payment has no valid payment hash and therefore no digest
+  // of either kind.
   if (
     invoice.status === 'PAID' &&
     invoice.paymentTxHash &&
+    /^[0-9a-fA-F]{64}$/.test(invoice.paymentTxHash) &&
     invoice.payerPublicKey
   ) {
     const proofFields: ProofDigestFields = {
@@ -261,8 +299,21 @@ export function toInvoiceDTO(
       payerPublicKey: invoice.payerPublicKey,
       paymentTxHash: invoice.paymentTxHash,
     };
-    dto.proofCanonical = buildProofCanonicalString(proofFields);
-    dto.proofDigest = computeProofDigest(proofFields);
+    dto.deprecatedLegacyProofCanonical = buildProofCanonicalString(proofFields);
+    dto.deprecatedLegacyProofDigest = computeProofDigest(proofFields);
+
+    try {
+      const { digest, fields } = buildReceiptDigest(
+        invoice,
+        passphraseForNetwork(dto.network),
+      );
+      dto.receiptDigest = digest;
+      dto.receiptFields = fields;
+    } catch {
+      // Missing ledger/payer/issuer: publish no unified digest rather than
+      // one over silently defaulted inputs. The deprecated legacy digest
+      // above remains for one release.
+    }
   }
 
   return dto;

@@ -174,8 +174,10 @@ const realInvoiceApi: InvoiceApi = {
   createProofLink: (id, body = {}) =>
     data(sellerApi.post(invoicePath(id, '/proof-link'), withoutSeller(body))),
 
-  prepareAnchorProof: (id, digest) =>
-    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest })),
+  // Unified receipt digest (scheme quittance-receipt-v1) the seller writes
+  // on chain — the same value the invoice DTO publishes as receiptDigest.
+  prepareAnchorProof: (id, digest, _sellerPublicKey, scheme) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest, scheme })),
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
 
