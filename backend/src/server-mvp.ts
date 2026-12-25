@@ -1763,16 +1763,6 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
     }
 
     if (invoice.status === 'PAID') {
-      // The background monitor can settle the same transaction before the
-      // wallet's verification request arrives. Treat that retry as success
-      // only when it names the transaction already recorded on the invoice.
-      if (
-        typeof txHash === 'string' &&
-        verifyTxHashSchema.safeParse(txHash).success &&
-        invoice.paymentTxHash?.toLowerCase() === txHash.toLowerCase()
-      ) {
-        return res.json({ success: true, data: toInvoiceDTO(invoice) });
-      }
       return res.status(400).json({
         success: false,
         code: VerifyErrorCode.INVOICE_ALREADY_PAID,
