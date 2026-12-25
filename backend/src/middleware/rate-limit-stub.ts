@@ -215,7 +215,7 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
       return;
     }
 
-    const invoiceId = req.params.id ?? 'unknown';
+    const invoiceId = req.params.id ?? req.params.invoiceId ?? 'unknown';
     const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
     const clientKey = `invoice-verify|${invoiceId}`;
 

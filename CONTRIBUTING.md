@@ -78,6 +78,19 @@ npm run dev         # http://localhost:3000
 2. Run `npx tsc --noEmit` in the affected workspace if you changed TypeScript files
 3. Ensure your author identity matches your GitHub account
 
+### Frontend checks before opening a pull request
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run lint
+npm run build
+npm run test:e2e
+```
+
+These match the jobs in `.github/workflows/frontend-typecheck.yml`.
+
 ### Code style
 
 - TypeScript with strict mode

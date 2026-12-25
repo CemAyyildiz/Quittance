@@ -107,8 +107,12 @@ export const backupInvoice = z.object({
   description: z.string().optional(),
   customerName: z.string().optional(),
   customerEmail: z.string().optional(),
-  status: z.enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
+  status: z.enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
   paymentTxHash: z.string().min(1).optional(),
+  claimableBalanceId: z.string().optional(),
+  claimTxHash: z.string().optional(),
+  claimableReclaimAt: backupDate.optional(),
+  claimableReclaimedAt: backupDate.optional(),
   payerPublicKey: z.string().optional(),
   ledger: z.number().int().positive().optional(),
   refundTxHash: z.string().min(1).optional(),
@@ -464,6 +468,7 @@ export const prepareAnchor = defineRoute({
   params: invoiceIdParams,
   body: z.object({
     digest: z.string().meta({ description: 'Hex SHA-256 digest from proof-digest.' }),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [digestMismatch],
   responses: {
@@ -484,6 +489,7 @@ export const anchorInvoice = defineRoute({
   body: z.object({
     txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
     digest: z.string(),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [
     { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },
@@ -666,6 +672,44 @@ export const extendInvoiceExpiry = defineRoute({
   },
 });
 
+export const sep7Callback = defineRoute({
+  method: 'post',
+  path: '/api/sep7/callback/:invoiceId',
+  operationId: 'sep7Callback',
+  summary: 'Accept a wallet-signed SEP-7 callback envelope and settle the invoice',
+  description:
+    'Receives the signed transaction envelope a SEP-7 wallet posts (form field or JSON `xdr`; `signed_envelope_xdr` is also accepted). The envelope must be exactly one payment of the invoice (memo, destination, asset, amount, time bounds, network) and is submitted through Horizon. Idempotent per transaction hash; rate-limited per invoice.',
+  tags: TAGS,
+  params: z.object({ invoiceId: z.string().min(1).meta({ description: 'Invoice id.', example: EXAMPLE_INVOICE_ID }) }),
+  body: z
+    .object({
+      xdr: z.string().min(1).optional().meta({ description: 'Base64 transaction envelope XDR (SEP-7 callback form field).' }),
+      signed_envelope_xdr: z.string().min(1).optional(),
+      signedXdr: z.string().min(1).optional(),
+      signedEnvelopeXdr: z.string().min(1).optional(),
+    })
+    .passthrough()
+    .meta({ id: 'Sep7CallbackRequest' }),
+  responses: {
+    200: {
+      description: 'Payment recorded (or the same hash replayed).',
+      schema: success(Invoice, {
+        message: z.string(),
+        txHash: z.string(),
+        replayed: z.boolean(),
+      }),
+      example: {
+        success: true,
+        data: examplePaidInvoice,
+        message: 'Payment settled on Stellar',
+        txHash: EXAMPLE_TX_HASH,
+        replayed: false,
+      },
+    },
+    ...errors(400, 404, 429, 500, 502),
+  },
+});
+
 export const verifyPayment = defineRoute({
   method: 'post',
   path: '/api/invoices/:id/verify',
@@ -751,6 +795,31 @@ export const confirmSponsoredTrustline = defineRoute({
       schema: success(z.object({ txHash: z.string(), ledger: z.number().int() })),
     },
     ...errors(400, 404, 409, 429, 503),
+  },
+});
+
+export const verifyClaimable = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/claimable/verify',
+  operationId: 'verifyClaimable',
+  summary: 'Verify a claimable-balance payment, seller claim, or payer reclaim',
+  description:
+    'Public creation and payer reclaim verification for a claimable-balance payment. Seller claims require the owning seller session. A payer reclaim is accepted only after the invoice expiry plus the 30-day grace period.',
+  tags: TAGS,
+  headers: {
+    Authorization: { description: 'Optional Bearer seller session token. Required when the seller claims the balance.', required: false },
+  },
+  params: invoiceIdParams,
+  body: z.object({
+    txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
+  }),
+  responses: {
+    200: {
+      description: 'Claimable state recorded.',
+      schema: success(Invoice, { message: z.string() }),
+    },
+    ...errors(400, 401, 403, 404, 409, 429, 500),
+    ...sessionErrors(),
   },
 });
 

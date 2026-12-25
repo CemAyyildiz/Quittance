@@ -17,6 +17,10 @@ import {
 } from './account-stream-manager';
 import { amountToStroops } from './formatStroops';
 import {
+  buildClaimTransaction,
+  buildClaimableBalanceTransaction,
+} from './claimable';
+import {
   findPathQuotes,
   isPathQuoteFailure,
   isQuoteStale,
@@ -70,6 +74,15 @@ const FRIENDBOT_URL =
   STELLAR_NETWORK === 'LOCAL'
     ? new URL('/friendbot', HORIZON_URL).href
     : 'https://friendbot.stellar.org';
+
+/**
+ * The destination cannot hold the asset yet (op_no_trust). The pay flow offers
+ * a claimable balance instead of a direct payment.
+ */
+export class DestinationCannotReceiveError extends Error {
+  // A stable name, so a dependency-injected or mocked module still matches.
+  readonly name = 'DestinationCannotReceiveError';
+}
 
 /** XLM a single-operation payment needs to cover the base network fee. */
 export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
@@ -1419,6 +1432,19 @@ export const sendPayment = async (
       throw new PaymentPipelineError(confirmed.error);
     }
 
+    if (assetCode !== 'XLM') {
+      const opCodes: string[] =
+        (err.cause as any)?.response?.data?.extras?.result_codes?.operations || [];
+      // Payer-side no_trust is caught above, so this one is the destination's.
+      // The pay flow turns this into an offer to use a claimable balance.
+      if (err.horizonCode === 'op_no_trust' || opCodes.includes('op_no_trust')) {
+        if (invoiceId) clearPendingPayment(invoiceId);
+        throw new DestinationCannotReceiveError(
+          `The destination account has no ${assetCode} trustline, so it cannot receive ${assetCode} yet.`,
+        );
+      }
+    }
+
     // tx_bad_seq: first verify the hash didn't already land; otherwise rebuild
     // once with a freshly loaded account and explain the second wallet prompt.
     if (err.kind === 'BadSequence') {
@@ -1451,6 +1477,89 @@ export const sendPayment = async (
 
   return runOnce(true);
 };
+
+/**
+ * Fund a claimable balance for an invoice whose seller cannot receive the
+ * asset yet (#1244). The payer signs and submits; the memo and the invoice
+ * expiry bound the transaction, exactly like a direct payment.
+ */
+export async function sendClaimableBalance(params: {
+  sellerPublicKey: string;
+  amount: string;
+  memo: string;
+  assetCode: string;
+  assetIssuer?: string;
+  expiresAt: string;
+  maxTime?: number;
+}): Promise<string> {
+  const connected = await checkWalletConnection();
+  if (!connected) throw new Error('Wallet not connected');
+  const payer = await getUserPublicKey();
+  if (!payer) throw new Error('Could not get user public key');
+
+  const account = await loadAccount(payer);
+  const transaction = buildClaimableBalanceTransaction(
+    {
+      sourceAccount: account,
+      payerPublicKey: payer,
+      sellerPublicKey: params.sellerPublicKey,
+      amount: params.amount,
+      assetCode: params.assetCode,
+      assetIssuer: params.assetIssuer,
+      memo: params.memo,
+      expiresAt: params.expiresAt,
+      maxTime: params.maxTime,
+    },
+    NETWORK_PASSPHRASE,
+  );
+
+  const signed = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    accountToSign: payer,
+  });
+  const result = await server.submitTransaction(
+    StellarSdk.TransactionBuilder.fromXDR(signed, NETWORK_PASSPHRASE) as StellarSdk.Transaction,
+  );
+  return result.hash;
+}
+
+/**
+ * Claim a waiting balance (seller) or reclaim it (payer). `needsTrustline` adds
+ * the `change_trust` operation the seller account may still be missing.
+ */
+export async function claimClaimableBalance(params: {
+  balanceId: string;
+  assetCode: string;
+  assetIssuer?: string;
+  amount: string;
+  needsTrustline?: boolean;
+}): Promise<string> {
+  const connected = await checkWalletConnection();
+  if (!connected) throw new Error('Wallet not connected');
+  const claimant = await getUserPublicKey();
+  if (!claimant) throw new Error('Could not get user public key');
+
+  const account = await loadAccount(claimant);
+  const transaction = buildClaimTransaction(
+    {
+      sourceAccount: account,
+      balanceId: params.balanceId,
+      assetCode: params.assetCode,
+      assetIssuer: params.assetIssuer,
+      amount: params.amount,
+      needsTrustline: params.needsTrustline,
+    },
+    NETWORK_PASSPHRASE,
+  );
+  const signed = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    accountToSign: claimant,
+  });
+  const result = await server.submitTransaction(
+    StellarSdk.TransactionBuilder.fromXDR(signed, NETWORK_PASSPHRASE) as StellarSdk.Transaction,
+  );
+  return result.hash;
+}
 
 /**
  * Get transaction details
@@ -1686,6 +1795,8 @@ const stellarClient = {
   confirmPayment,
   speedUpPendingPayment,
   sendPayment,
+  sendClaimableBalance,
+  claimClaimableBalance,
   getTransaction,
   checkTransactionStatus,
   streamPayments,

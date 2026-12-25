@@ -35,12 +35,16 @@ export const CONFIG_KEYS = [
   'FEE_SPONSOR_DAILY_BUDGET_STROOPS',
   'FEE_SPONSOR_MAX_INVOICE_ATTEMPTS',
   'FEE_SPONSOR_MAX_PAYER_DAILY',
+  'SEP7_SIGNING_SECRET',
+  'URI_REQUEST_SIGNING_SECRET',
+  'SEP7_ORIGIN_DOMAIN',
   'RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
   'SELLER_RATE_LIMIT_MAX',
   'RATE_LIMIT_MAX_KEYS',
   'SOROBAN_RPC_URL',
+  'SOROBAN_RPC_URLS',
   'RECURRING_CONTRACT_ID',
   'RECURRING_SYNC_TOKEN',
   'AUTH_SIGNING_SECRET',
@@ -166,6 +170,10 @@ export interface AppConfig {
   readonly feeSponsorMaxInvoiceAttempts: number;
   /** Sponsored envelopes per payer account per UTC day. */
   readonly feeSponsorMaxPayerDaily: number;
+  /** SEP-7 URI request signing seed; unset disables URI signing. */
+  readonly sep7SigningSecret: string | undefined;
+  /** origin_domain advertised in signed SEP-7 URIs; defaults to FRONTEND_URL host. */
+  readonly sep7OriginDomain: string | undefined;
   readonly rateLimitEnabled: boolean;
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
@@ -181,6 +189,7 @@ export interface AppConfig {
   readonly webhookUrl: string | undefined;
   /** Soroban RPC endpoint for contract event indexing (recurring charges). */
   readonly sorobanRpcUrl: string | undefined;
+  readonly sorobanRpcUrls: readonly string[];
   readonly webhookSecret: string | undefined;
   readonly anchorContractId: string | undefined;
   /** Dedicated low-privilege keeper seed for anchor TTL extensions/restores (#1238). */
@@ -284,12 +293,16 @@ const rawSchema = z.object({
   FEE_SPONSOR_DAILY_BUDGET_STROOPS: integerValue(5_000_000),
   FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(3, 1, 100),
   FEE_SPONSOR_MAX_PAYER_DAILY: integerValue(5, 1, 1_000),
+  SEP7_SIGNING_SECRET: optionalString,
+  URI_REQUEST_SIGNING_SECRET: optionalString,
+  SEP7_ORIGIN_DOMAIN: optionalString,
   RATE_LIMIT_ENABLED: booleanFlag(false),
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
   SELLER_RATE_LIMIT_MAX: integerValue(60),
   RATE_LIMIT_MAX_KEYS: integerValue(50_000, 1),
   SOROBAN_RPC_URL: optionalUrl,
+  SOROBAN_RPC_URLS: optionalString,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
   // Seller sign-in; validated by services/auth.service.ts (required in production).
@@ -436,6 +449,14 @@ export function loadConfig(
     issues.push({ variable: 'FEE_SPONSOR_SELLER_ALLOWLIST', message: 'must list Stellar public keys' });
   }
 
+  // The SEP-7 URI request signing seed must decode; errors name the variable only.
+  for (const key of ['SEP7_SIGNING_SECRET', 'URI_REQUEST_SIGNING_SECRET'] as const) {
+    const value = data[key];
+    if (value !== undefined && !StrKey.isValidEd25519SecretSeed(value)) {
+      issues.push({ variable: key, message: 'must be a valid Stellar secret seed' });
+    }
+  }
+
   const origins = data.FRONTEND_URL.split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
@@ -514,6 +535,18 @@ export function loadConfig(
       : stellarNetwork === 'LOCAL'
         ? 'http://localhost:8000'
         : 'https://horizon-testnet.stellar.org');
+  const rpcDefault = stellarNetwork === 'PUBLIC'
+    ? 'https://soroban-mainnet.stellar.org'
+    : stellarNetwork === 'TESTNET'
+      ? 'https://soroban-testnet.stellar.org'
+      : undefined;
+  const configuredRpcUrls = (data.SOROBAN_RPC_URLS ?? '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
+  const sorobanRpcUrls = configuredRpcUrls.length > 0
+    ? configuredRpcUrls
+    : [data.SOROBAN_RPC_URL ?? rpcDefault].filter((url): url is string => Boolean(url));
 
   const smtp: SmtpConfig | null =
     smtpPresent.length === REQUIRED_SMTP_KEYS.length
@@ -570,6 +603,8 @@ export function loadConfig(
     feeSponsorDailyBudgetStroops: data.FEE_SPONSOR_DAILY_BUDGET_STROOPS,
     feeSponsorMaxInvoiceAttempts: data.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS,
     feeSponsorMaxPayerDaily: data.FEE_SPONSOR_MAX_PAYER_DAILY,
+    sep7SigningSecret: data.SEP7_SIGNING_SECRET ?? data.URI_REQUEST_SIGNING_SECRET,
+    sep7OriginDomain: data.SEP7_ORIGIN_DOMAIN,
     rateLimitEnabled: data.RATE_LIMIT_ENABLED,
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,
@@ -581,7 +616,8 @@ export function loadConfig(
     apiPublicUrl: data.API_PUBLIC_URL ?? `http://localhost:${data.PORT}`,
     email: Object.freeze(email),
     webhookUrl: data.WEBHOOK_URL,
-    sorobanRpcUrl: data.SOROBAN_RPC_URL,
+    sorobanRpcUrl: sorobanRpcUrls[0],
+    sorobanRpcUrls: Object.freeze(sorobanRpcUrls),
     webhookSecret: data.WEBHOOK_SECRET,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
     keeperSecretKey: data.KEEPER_SECRET_KEY,

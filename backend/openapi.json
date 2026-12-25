@@ -769,7 +769,7 @@
       "post": {
         "operationId": "exchangeAuthToken",
         "summary": "Exchange a signed challenge for a seller session token",
-        "description": "Each challenge can be exchanged once. The session can be refreshed and revoked.",
+        "description": "Each challenge can be exchanged once. The signatures must come from current signers of the account and reach its medium threshold; below it the answer is 401 INSUFFICIENT_SIGNER_WEIGHT with requiredWeight and providedWeight, and more signatures can be added to the same challenge. The session can be refreshed and revoked.",
         "tags": [
           "Auth"
         ],
@@ -2198,6 +2198,10 @@
                   },
                   "digest": {
                     "type": "string"
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -2335,6 +2339,10 @@
                   "digest": {
                     "type": "string",
                     "description": "Hex SHA-256 digest from proof-digest."
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -2518,6 +2526,168 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/invoices/{id}/claimable/verify": {
+      "post": {
+        "operationId": "verifyClaimable",
+        "summary": "Verify a claimable-balance payment, seller claim, or payer reclaim",
+        "description": "Public creation and payer reclaim verification for a claimable-balance payment. Seller claims require the owning seller session. A payer reclaim is accepted only after the invoice expiry plus the 30-day grace period.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "description": "Optional Bearer seller session token. Required when the seller claims the balance.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "txHash": {
+                    "type": "string",
+                    "description": "64-character hex transaction hash.",
+                    "example": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889"
+                  }
+                },
+                "required": [
+                  "txHash"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claimable state recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not the owning seller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4746,6 +4916,170 @@
         }
       }
     },
+    "/api/sep7/callback/{invoiceId}": {
+      "post": {
+        "operationId": "sep7Callback",
+        "summary": "Accept a wallet-signed SEP-7 callback envelope and settle the invoice",
+        "description": "Receives the signed transaction envelope a SEP-7 wallet posts (form field or JSON `xdr`; `signed_envelope_xdr` is also accepted). The envelope must be exactly one payment of the invoice (memo, destination, asset, amount, time bounds, network) and is submitted through Horizon. Idempotent per transaction hash; rate-limited per invoice.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "invoiceId",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sep7CallbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment recorded (or the same hash replayed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "txHash": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "message",
+                    "txHash",
+                    "replayed"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "success": true,
+                  "data": {
+                    "id": "inv_V1StGXR8_Z5jdHi6B",
+                    "network": "TESTNET",
+                    "sellerPublicKey": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+                    "amount": 25,
+                    "lineItems": [
+                      {
+                        "label": "Logo design",
+                        "quantity": 1,
+                        "unitPrice": 25
+                      }
+                    ],
+                    "assetCode": "XLM",
+                    "memo": "QT-7F3K9P2M",
+                    "description": "Logo design",
+                    "customerName": "Ada",
+                    "status": "PAID",
+                    "createdAt": "2026-01-05T10:00:00.000Z",
+                    "expiresAt": "2026-01-12T10:00:00.000Z",
+                    "originalExpiresAt": "2026-01-12T10:00:00.000Z",
+                    "expiryExtended": false,
+                    "payments": [
+                      {
+                        "txHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                        "amount": "25.0000000",
+                        "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+                        "ledger": 512345,
+                        "paidAt": "2026-01-05T10:04:00.000Z"
+                      }
+                    ],
+                    "receivedAmount": "25.0000000",
+                    "remainingAmount": "0",
+                    "paymentTxHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                    "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+                    "ledger": 512345,
+                    "paidAt": "2026-01-05T10:04:00.000Z"
+                  },
+                  "message": "Payment settled on Stellar",
+                  "txHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                  "replayed": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stellar/account": {
       "get": {
         "operationId": "getStellarAccount",
@@ -4851,8 +5185,18 @@
           "invoiceId": {
             "type": "string"
           },
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
           "digest": {
             "type": "string"
+          },
+          "receiptDigest": {
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "$ref": "#/components/schemas/ReceiptFields"
           },
           "contractId": {
             "anyOf": [
@@ -4867,6 +5211,7 @@
         },
         "required": [
           "invoiceId",
+          "scheme",
           "digest",
           "contractId"
         ],
@@ -5006,6 +5351,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           },
           "qrCode": {
@@ -5036,6 +5386,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           }
         },
@@ -5176,6 +5531,27 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "sorobanRpc": {
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "reachable": {
+                "type": "boolean"
+              },
+              "latestLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "configured",
+              "reachable"
+            ],
+            "additionalProperties": false
+          },
           "shuttingDown": {
             "type": "boolean"
           },
@@ -5207,6 +5583,7 @@
           "uptime",
           "timestamp",
           "endpoints",
+          "sorobanRpc",
           "shuttingDown",
           "storage",
           "jobs",
@@ -5336,6 +5713,20 @@
           "paymentTxHash": {
             "type": "string"
           },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "payerPublicKey": {
             "type": "string"
           },
@@ -5395,12 +5786,20 @@
           "remainingAmount": {
             "type": "string"
           },
-          "proofDigest": {
-            "description": "Hex SHA-256 of proofCanonical; only set when the invoice is paid.",
+          "receiptDigest": {
+            "description": "Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment.",
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "description": "Inputs of receiptDigest, published so clients can recompute it.",
+            "$ref": "#/components/schemas/ReceiptFields"
+          },
+          "deprecatedLegacyProofDigest": {
+            "description": "Deprecated legacy string digest, kept one release; not what anchoring writes.",
             "type": "string"
           },
-          "proofCanonical": {
-            "description": "Canonical proof string; only set when the invoice is paid.",
+          "deprecatedLegacyProofCanonical": {
+            "description": "Canonical string of deprecatedLegacyProofDigest.",
             "type": "string"
           },
           "anchor": {
@@ -5515,6 +5914,7 @@
             "enum": [
               "PENDING",
               "PAID",
+              "CLAIMABLE",
               "REFUNDED",
               "EXPIRED",
               "CANCELLED",
@@ -5524,6 +5924,18 @@
           "paymentTxHash": {
             "type": "string",
             "minLength": 1
+          },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string"
+          },
+          "claimableReclaimedAt": {
+            "type": "string"
           },
           "payerPublicKey": {
             "type": "string"
@@ -5674,6 +6086,20 @@
           },
           "paymentTxHash": {
             "type": "string"
+          },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "payerPublicKey": {
             "type": "string"
@@ -5858,6 +6284,7 @@
         "enum": [
           "PENDING",
           "PAID",
+          "CLAIMABLE",
           "REFUNDED",
           "EXPIRED",
           "CANCELLED",
@@ -6120,6 +6547,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           },
           "qrCode": {
@@ -6235,6 +6667,98 @@
           "status",
           "timestamp",
           "checks"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptDigest": {
+        "type": "object",
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
+          "hex": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme",
+          "hex"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptFields": {
+        "type": "object",
+        "properties": {
+          "networkPassphrase": {
+            "type": "string"
+          },
+          "paymentTxHash": {
+            "type": "string"
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sellerPublicKey": {
+            "type": "string"
+          },
+          "sellerIsBaseAccountForMuxedAddress": {
+            "type": "boolean"
+          },
+          "payerPublicKey": {
+            "type": "string"
+          },
+          "amountStroops": {
+            "type": "string"
+          },
+          "assetCode": {
+            "type": "string"
+          },
+          "assetIssuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoiceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "networkPassphrase",
+          "paymentTxHash",
+          "ledger",
+          "sellerPublicKey",
+          "sellerIsBaseAccountForMuxedAddress",
+          "payerPublicKey",
+          "amountStroops",
+          "assetCode",
+          "assetIssuer",
+          "memo",
+          "invoiceId"
         ],
         "additionalProperties": false
       },
@@ -6436,6 +6960,29 @@
         ],
         "additionalProperties": false
       },
+      "Sep7CallbackRequest": {
+        "type": "object",
+        "properties": {
+          "xdr": {
+            "description": "Base64 transaction envelope XDR (SEP-7 callback form field).",
+            "type": "string",
+            "minLength": 1
+          },
+          "signed_envelope_xdr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signedXdr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signedEnvelopeXdr": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": {}
+      },
       "StatusHistoryEntry": {
         "type": "object",
         "properties": {
@@ -6445,6 +6992,7 @@
               "CREATED",
               "PARTIALLY_PAID",
               "PAID",
+              "CLAIMABLE",
               "EXTENDED",
               "VOIDED",
               "REFUNDED",
