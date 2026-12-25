@@ -2383,6 +2383,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     // another instance if there is one).
     preDrainHooks: [() => invoiceEventHub.closeAll()],
     shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout()],
+  });
   }).catch((error: unknown) => {
     logger.error('Soroban RPC startup network validation failed', errorFields(error));
     process.exitCode = 1;
