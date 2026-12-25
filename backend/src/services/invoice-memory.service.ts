@@ -16,6 +16,8 @@ import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { STELLAR_NETWORK } from '../config/stellar';
+import { readSellerProfile } from '../storage/seller-profile-storage';
 import { queueInvoicePaidWebhook } from './webhook.service';
 import logger, { errorFields } from '../utils/log';
 import { recordSettlement } from '../utils/metrics';
@@ -119,6 +121,7 @@ class InvoiceMemoryService {
       // Native XLM has no issuer; never persist one even if a caller sends it.
       assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer,
       sponsorshipEnabled: assetCode !== NATIVE_ASSET_CODE && input.sponsorshipEnabled === true,
+      ...(input.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo,
       description: input.description,
       customerName: input.customerName,
@@ -167,6 +170,7 @@ class InvoiceMemoryService {
       throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
     }
 
+    const profile = await readSellerProfile(STELLAR_NETWORK, sellerPublicKey);
     return this.createInvoice({
       sellerPublicKey,
       sellerName: source.sellerName,
@@ -177,7 +181,7 @@ class InvoiceMemoryService {
       lineItems: source.lineItems,
       customerName: source.customerName,
       customerEmail: copyCustomerEmail ? source.customerEmail : undefined,
-      expiresInDays: 7,
+      expiresInDays: profile?.defaultExpiryDays ?? 7,
     });
   }
 
@@ -240,6 +244,83 @@ class InvoiceMemoryService {
       queueInvoicePaidWebhook(invoice);
       emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
     }
+    return invoice;
+  }
+
+  async recordClaimable(
+    invoiceId: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.recordClaimable(
+      invoiceId,
+      paymentTxHash,
+      balanceId,
+      payerPublicKey,
+      ledger,
+      reclaimAt,
+      createdAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Invoice is not waiting for a claimable payment'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
+  async markClaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimed(
+      invoiceId,
+      balanceId,
+      claimTxHash,
+      ledger,
+      claimedAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
+  async markClaimableReclaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    reclaimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimableReclaimed(
+      invoiceId,
+      balanceId,
+      claimTxHash,
+      reclaimedAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
     return invoice;
   }
 

@@ -8,7 +8,11 @@
  */
 import { createHash } from 'crypto';
 
-import { computeCanonicalDigest, RECEIPT_DOMAIN } from '../utils/canonical-proof';
+import {
+  buildReceiptDigest,
+  passphraseForNetwork,
+  ReceiptDigestError,
+} from '../utils/canonical-proof';
 import { amountToStroops } from '../utils/amount-compare';
 import type { Invoice } from '../storage/memory-storage';
 
@@ -59,12 +63,19 @@ export interface ProofModelOptions {
   includeCustomerEmail?: boolean;
 }
 
-export type ProofUnavailableReason = 'NOT_PAID' | 'NO_ONCHAIN_PAYMENT' | 'MISSING_ASSET_ISSUER';
+export type ProofUnavailableReason =
+  | 'NOT_PAID'
+  | 'NO_ONCHAIN_PAYMENT'
+  | 'MISSING_ASSET_ISSUER'
+  | 'MISSING_RECEIPT_FIELDS';
 
 export const PROOF_UNAVAILABLE_MESSAGES: Record<ProofUnavailableReason, string> = {
   NOT_PAID: 'A proof exists only for a paid or refunded invoice',
   NO_ONCHAIN_PAYMENT: 'This invoice has no on-chain payment to prove',
   MISSING_ASSET_ISSUER: 'A credit asset payment proof needs the asset issuer',
+  // The unified receipt digest (#1263) is never computed from invented
+  // inputs (ledger 0, an empty payer), so such an invoice has no proof.
+  MISSING_RECEIPT_FIELDS: 'This payment is missing fields the receipt digest needs',
 };
 
 export class ProofUnavailableError extends Error {
@@ -148,7 +159,23 @@ export function buildProofModel(invoice: Invoice, options: ProofModelOptions): P
 
   const network = options.network;
   const paymentTxHash = invoice.paymentTxHash!.toLowerCase();
-  const digestHex = computeCanonicalDigest({ ...invoice, paymentTxHash });
+  // The one receipt digest (#1263), for this proof's network: the same
+  // scheme and value the DTO, proof-digest route and anchor publish.
+  let digest: { scheme: string; hex: string };
+  try {
+    digest = buildReceiptDigest(
+      { ...invoice, paymentTxHash },
+      passphraseForNetwork(network),
+    ).digest;
+  } catch (error) {
+    if (error instanceof ReceiptDigestError) {
+      throw new ProofUnavailableError(
+        'MISSING_RECEIPT_FIELDS',
+        PROOF_UNAVAILABLE_MESSAGES.MISSING_RECEIPT_FIELDS,
+      );
+    }
+    throw error;
+  }
   const paidAt = iso(invoice.paidAt) ?? iso(invoice.payments?.at(-1)?.paidAt) ?? iso(invoice.createdAt)!;
   const refundList = (invoice.refunds ?? []).length > 0
     ? invoice.refunds!
@@ -196,7 +223,7 @@ export function buildProofModel(invoice: Invoice, options: ProofModelOptions): P
       ledger: payment.ledger,
       paidAt: iso(payment.paidAt) ?? '',
     })),
-    digest: { scheme: RECEIPT_DOMAIN, hex: digestHex },
+    digest,
     verifyUrl: `${base}/verify/${encodeURIComponent(invoice.id)}`,
     explorerUrl: explorerTxUrl(network, paymentTxHash)!,
     createdAt: paidAt,

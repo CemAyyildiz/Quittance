@@ -25,6 +25,7 @@ export type InvoiceEventType =
   | 'created'
   | 'payment_recorded'
   | 'paid'
+  | 'claimable'
   | 'refunded'
   | 'partially_refunded'
   | 'expired'
@@ -37,6 +38,7 @@ export const INVOICE_EVENT_TYPES: readonly InvoiceEventType[] = [
   'created',
   'payment_recorded',
   'paid',
+  'claimable',
   'refunded',
   'partially_refunded',
   'expired',
@@ -122,6 +124,7 @@ function snapshotInvoice<T extends InvoiceLike>(invoice: T): T {
 
 const STATUS_EVENT: Record<string, InvoiceEventType | undefined> = {
   PAID: 'paid',
+  CLAIMABLE: 'claimable',
   REFUNDED: 'refunded',
   PARTIALLY_REFUNDED: 'partially_refunded',
   EXPIRED: 'expired',

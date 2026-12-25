@@ -89,6 +89,27 @@ describe("shared Rust/TypeScript vectors", () => {
 
   it("matches Rust receipt hashes for valid field sets and optional values", () => {
     for (const vector of vectors.receipts) {
+      // The Rust encoding accepts ledger 0 as a u32 boundary, but the
+      // published quittance-receipt-v1 digest (#1263) rejects it: 0 is
+      // the missing-ledger sentinel, not a settling payment's ledger.
+      if (vector.ledger < 1) {
+        expect(
+          () =>
+            computeCanonicalDigest({
+              id: vector.invoiceId ?? undefined,
+              paymentTxHash: vector.txHash,
+              paymentLedger: vector.ledger,
+              sellerPublicKey: vector.seller,
+              payerPublicKey: vector.payer,
+              amount: vector.amount,
+              assetCode: vector.assetCode,
+              assetIssuer: vector.assetIssuer ?? undefined,
+              memo: vector.memo ?? undefined,
+            }),
+          vector.name,
+        ).toThrow("ledger sequence");
+        continue;
+      }
       expect(
         computeCanonicalDigest({
           id: vector.invoiceId ?? undefined,

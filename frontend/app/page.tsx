@@ -98,6 +98,11 @@ export default function HomePage() {
             >
               {t('ui.dashboard.d87f47')}
             </Link>
+            {connected && (
+              <Link href="/settings" className="text-sm text-[var(--muted)] hover:text-[var(--ink)]">
+                {t('settings.nav')}
+              </Link>
+            )}
             {!connected ? (
               <WalletConnect
                 onConnect={handleWalletConnected}

@@ -16,6 +16,10 @@ import {
   type AccountStreamManager,
 } from './account-stream-manager';
 import { amountToStroops } from './formatStroops';
+import {
+  buildClaimTransaction,
+  buildClaimableBalanceTransaction,
+} from './claimable';
 import { findPathQuotes, isPathQuoteFailure, isQuoteStale, pathSendMax, RequotePathPayment, type PathQuote } from './pathPayment';
 
 // Network configuration
@@ -39,6 +43,15 @@ export const getAccountStreams = (): AccountStreamManager =>
 const FRIENDBOT_URL =
   STELLAR_NETWORK === 'LOCAL' ? new URL('/friendbot', HORIZON_URL).href : 'https://friendbot.stellar.org';
 
+
+/**
+ * The destination cannot hold the asset yet (op_no_trust). The pay flow offers
+ * a claimable balance instead of a direct payment.
+ */
+export class DestinationCannotReceiveError extends Error {
+  // A stable name, so a dependency-injected or mocked module still matches.
+  readonly name = 'DestinationCannotReceiveError';
+}
 
 /** XLM a single-operation payment needs to cover the base network fee. */
 export const MIN_XLM_FOR_FEE = Number(StellarSdk.BASE_FEE) / 10_000_000;
@@ -282,10 +295,18 @@ export function buildPathPaymentTransaction(
     .build();
 }
 
+/** Validity of a payment offered for fee sponsorship; the server accepts at most 300 s. */
+export const FEE_SPONSOR_WINDOW_SECONDS = 120;
+
 export interface SendPaymentOptions {
   pathPayment?: { quote: PathQuote; slippageBps: number };
   /** Account that pays the network fee by wrapping the payment in a fee bump. */
   feeSource?: string;
+  /**
+   * Asks the server to wrap the signed payment in a sponsor-paid fee bump.
+   * Resolving to undefined submits the payment with payer-paid fees.
+   */
+  sponsorFee?: (innerTransactionXdr: string, payer: string) => Promise<string | undefined>;
   /** Invoice expiry in unix seconds; bounds the payment transaction. */
   maxTime?: number;
 }
@@ -308,8 +329,8 @@ export const buildFeeBumpPaymentTransaction = (
 };
 
 /**
- * Send payment with memo. When `options.feeSource` is set, the payer signs the
- * inner payment and the fee source signs the wrapping fee bump.
+ * Send payment with memo. A manual fee source signs a fee-bump envelope; an
+ * opted-in invoice can instead request a server-sponsored fee bump.
  *
  * The sixth argument accepts either the invoice expiry in unix seconds (the
  * original calling convention) or an options object carrying both the expiry
@@ -329,7 +350,12 @@ export const sendPayment = async (
     typeof maxTimeOrOptions === 'number'
       ? { ...extraOptions, maxTime: maxTimeOrOptions }
       : { ...extraOptions, ...maxTimeOrOptions };
-  const maxTime = options.maxTime;
+  // A sponsored payment is only signed for a short window (#1241).
+  const sponsored = Boolean(options.sponsorFee) && !options.feeSource?.trim();
+  const sponsorDeadline = Math.floor(Date.now() / 1000) + FEE_SPONSOR_WINDOW_SECONDS;
+  const maxTime = sponsored
+    ? Math.min(options.maxTime ?? sponsorDeadline, sponsorDeadline)
+    : options.maxTime;
   try {
     const feeSourceOption = options;
 
@@ -390,11 +416,23 @@ export const sendPayment = async (
     const feeSource = feeSourceOption?.feeSource?.trim();
     const signedTxXdr = await signWalletTransaction(transaction.toXDR(), {
       networkPassphrase: NETWORK_PASSPHRASE,
-      ...(feeSource ? { accountToSign: userPublicKey } : {}),
+      ...(feeSource || sponsored ? { accountToSign: userPublicKey } : {}),
     });
 
     let submitTx: StellarSdk.Transaction | StellarSdk.FeeBumpTransaction =
       StellarSdk.TransactionBuilder.fromXDR(signedTxXdr, NETWORK_PASSPHRASE);
+
+    if (sponsored && options.sponsorFee && submitTx instanceof StellarSdk.Transaction) {
+      const inner: StellarSdk.Transaction = submitTx;
+      const sponsoredXdr = await options.sponsorFee(inner.toXDR(), userPublicKey).catch(() => undefined);
+      if (sponsoredXdr) {
+        const bump = StellarSdk.TransactionBuilder.fromXDR(sponsoredXdr, NETWORK_PASSPHRASE);
+        // Only submit the sponsor's envelope when it wraps the payment the payer signed.
+        if (bump instanceof StellarSdk.FeeBumpTransaction && bump.innerTransaction.hash().equals(inner.hash())) {
+          submitTx = bump;
+        }
+      }
+    }
 
     if (feeSource) {
       if (!(submitTx instanceof StellarSdk.Transaction)) {
@@ -424,21 +462,21 @@ export const sendPayment = async (
     }
     if (error instanceof RequotePathPayment) throw error;
     console.error('Payment error:', error);
-    const opCodes: string[] =
-      error?.response?.data?.extras?.result_codes?.operations || [];
-    if (
-      opCodes.includes('op_no_destination') ||
-      (assetCode !== 'XLM' && opCodes.includes('op_no_trust'))
-    ) {
-      throw Object.assign(
-        new Error(`The destination account cannot receive ${assetCode} yet. A claimable balance may be used instead.`),
-        { code: 'DESTINATION_CANNOT_RECEIVE' },
-      );
-    }
-    if (assetCode !== 'XLM' && opCodes.includes('op_underfunded')) {
-      throw new Error(
-        `Insufficient ${assetCode} balance to send ${amount} ${assetCode}.`
-      );
+    if (assetCode !== 'XLM') {
+      const opCodes: string[] =
+        error?.response?.data?.extras?.result_codes?.operations || [];
+      // Payer-side no_trust is caught above, so this one is the destination's.
+      // The pay flow turns this into an offer to use a claimable balance.
+      if (opCodes.includes('op_no_trust')) {
+        throw new DestinationCannotReceiveError(
+          `The destination account has no ${assetCode} trustline, so it cannot receive ${assetCode} yet.`
+        );
+      }
+      if (opCodes.includes('op_underfunded')) {
+        throw new Error(
+          `Insufficient ${assetCode} balance to send ${amount} ${assetCode}.`
+        );
+      }
     }
     throw new Error(error.message || 'Payment failed');
   }
@@ -479,6 +517,89 @@ export async function sendRefundClaimableBalance(
   });
   const signed = StellarSdk.TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
   const result = await server.submitTransaction(signed as StellarSdk.Transaction);
+  return result.hash;
+}
+
+/**
+ * Fund a claimable balance for an invoice whose seller cannot receive the
+ * asset yet (#1244). The payer signs and submits; the memo and the invoice
+ * expiry bound the transaction, exactly like a direct payment.
+ */
+export async function sendClaimableBalance(params: {
+  sellerPublicKey: string;
+  amount: string;
+  memo: string;
+  assetCode: string;
+  assetIssuer?: string;
+  expiresAt: string;
+  maxTime?: number;
+}): Promise<string> {
+  const connected = await checkWalletConnection();
+  if (!connected) throw new Error('Wallet not connected');
+  const payer = await getUserPublicKey();
+  if (!payer) throw new Error('Could not get user public key');
+
+  const account = await loadAccount(payer);
+  const transaction = buildClaimableBalanceTransaction(
+    {
+      sourceAccount: account,
+      payerPublicKey: payer,
+      sellerPublicKey: params.sellerPublicKey,
+      amount: params.amount,
+      assetCode: params.assetCode,
+      assetIssuer: params.assetIssuer,
+      memo: params.memo,
+      expiresAt: params.expiresAt,
+      maxTime: params.maxTime,
+    },
+    NETWORK_PASSPHRASE,
+  );
+
+  const signed = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    accountToSign: payer,
+  });
+  const result = await server.submitTransaction(
+    StellarSdk.TransactionBuilder.fromXDR(signed, NETWORK_PASSPHRASE) as StellarSdk.Transaction,
+  );
+  return result.hash;
+}
+
+/**
+ * Claim a waiting balance (seller) or reclaim it (payer). `needsTrustline` adds
+ * the `change_trust` operation the seller account may still be missing.
+ */
+export async function claimClaimableBalance(params: {
+  balanceId: string;
+  assetCode: string;
+  assetIssuer?: string;
+  amount: string;
+  needsTrustline?: boolean;
+}): Promise<string> {
+  const connected = await checkWalletConnection();
+  if (!connected) throw new Error('Wallet not connected');
+  const claimant = await getUserPublicKey();
+  if (!claimant) throw new Error('Could not get user public key');
+
+  const account = await loadAccount(claimant);
+  const transaction = buildClaimTransaction(
+    {
+      sourceAccount: account,
+      balanceId: params.balanceId,
+      assetCode: params.assetCode,
+      assetIssuer: params.assetIssuer,
+      amount: params.amount,
+      needsTrustline: params.needsTrustline,
+    },
+    NETWORK_PASSPHRASE,
+  );
+  const signed = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    accountToSign: claimant,
+  });
+  const result = await server.submitTransaction(
+    StellarSdk.TransactionBuilder.fromXDR(signed, NETWORK_PASSPHRASE) as StellarSdk.Transaction,
+  );
   return result.hash;
 }
 
@@ -571,7 +692,8 @@ export default {
   buildPaymentTransaction,
   buildFeeBumpPaymentTransaction,
   sendPayment,
-  sendRefundClaimableBalance,
+  sendClaimableBalance,
+  claimClaimableBalance,
   getTransaction,
   checkTransactionStatus,
   streamPayments,

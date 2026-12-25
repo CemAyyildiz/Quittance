@@ -251,6 +251,225 @@
         }
       }
     },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "logoutAuthSession",
+        "summary": "Revoke the bearer session",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <session token>.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session is revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout-all": {
+      "post": {
+        "operationId": "logoutAllAuthSessions",
+        "summary": "Revoke every session of the signed-in seller",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <session token>.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All sessions of the account are revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "revoked": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "revoked"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "operationId": "refreshAuthSession",
+        "summary": "Exchange a refresh token for a new access and refresh token",
+        "description": "The previous access and refresh tokens stop working. Reusing an old refresh token revokes the session.",
+        "tags": [
+          "Auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": {
+                    "description": "The refresh token from the last token or refresh response."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New session tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "Access token for `Authorization: Bearer`."
+                    },
+                    "refreshToken": {
+                      "type": "string",
+                      "description": "Single-use refresh token; each refresh returns a new one."
+                    },
+                    "expiresAt": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Access token expiry as Unix seconds."
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "refreshToken",
+                    "expiresAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/session": {
       "get": {
         "operationId": "getAuthSession",
@@ -312,11 +531,108 @@
         }
       }
     },
+    "/api/auth/sessions": {
+      "get": {
+        "operationId": "listAuthSessions",
+        "summary": "List the active sessions of the signed-in seller",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <session token>.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active sessions, newest first. No token material is returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Session id (stable across refreshes)."
+                          },
+                          "issuedAt": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "expiresAt": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "Refresh token expiry as Unix seconds."
+                          },
+                          "lastSeen": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "current": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "issuedAt",
+                          "expiresAt",
+                          "lastSeen",
+                          "current"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "sessions"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/token": {
       "post": {
         "operationId": "exchangeAuthToken",
         "summary": "Exchange a signed challenge for a seller session token",
-        "description": "Each challenge can be exchanged once.",
+        "description": "Each challenge can be exchanged once. The signatures must come from current signers of the account and reach its medium threshold; below it the answer is 401 INSUFFICIENT_SIGNER_WEIGHT with requiredWeight and providedWeight, and more signatures can be added to the same challenge. The session can be refreshed and revoked.",
         "tags": [
           "Auth"
         ],
@@ -344,17 +660,23 @@
                   "type": "object",
                   "properties": {
                     "token": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Access token for `Authorization: Bearer`."
+                    },
+                    "refreshToken": {
+                      "type": "string",
+                      "description": "Single-use refresh token; each refresh returns a new one."
                     },
                     "expiresAt": {
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991,
-                      "description": "Expiry as Unix seconds."
+                      "description": "Access token expiry as Unix seconds."
                     }
                   },
                   "required": [
                     "token",
+                    "refreshToken",
                     "expiresAt"
                   ],
                   "additionalProperties": false
@@ -1739,6 +2061,10 @@
                   },
                   "digest": {
                     "type": "string"
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -1876,6 +2202,10 @@
                   "digest": {
                     "type": "string",
                     "description": "Hex SHA-256 digest from proof-digest."
+                  },
+                  "scheme": {
+                    "description": "Receipt digest scheme; must be quittance-receipt-v1 when present.",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -2059,6 +2389,168 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/invoices/{id}/claimable/verify": {
+      "post": {
+        "operationId": "verifyClaimable",
+        "summary": "Verify a claimable-balance payment, seller claim, or payer reclaim",
+        "description": "Public creation and payer reclaim verification for a claimable-balance payment. Seller claims require the owning seller session. A payer reclaim is accepted only after the invoice expiry plus the 30-day grace period.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "description": "Optional Bearer seller session token. Required when the seller claims the balance.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "txHash": {
+                    "type": "string",
+                    "description": "64-character hex transaction hash.",
+                    "example": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889"
+                  }
+                },
+                "required": [
+                  "txHash"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claimable state recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not the owning seller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3133,6 +3625,146 @@
         }
       }
     },
+    "/api/invoices/{id}/sponsor-fee": {
+      "post": {
+        "operationId": "sponsorInvoiceFee",
+        "summary": "Wrap the payer-signed invoice payment in a sponsor-paid fee bump",
+        "description": "Available only when the deployment configures a fee sponsor; otherwise 404. The inner transaction must be exactly one payment of the remaining invoice amount to the invoice destination, with the invoice memo, signed by the payer and valid for at most five minutes. The response is not submitted; the payer submits it.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "innerTransactionXdr": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000
+                  },
+                  "payerAddress": {
+                    "type": "string",
+                    "minLength": 56,
+                    "maxLength": 56,
+                    "pattern": "^G[A-Z2-7]{55}$"
+                  }
+                },
+                "required": [
+                  "innerTransactionXdr",
+                  "payerAddress"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed fee-bump envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "signedXdr": {
+                          "type": "string"
+                        },
+                        "hash": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "signedXdr",
+                        "hash"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invoices/{id}/sponsor-trustline": {
       "post": {
         "operationId": "sponsorTrustline",
@@ -3945,6 +4577,401 @@
         }
       }
     },
+    "/api/seller/profile": {
+      "get": {
+        "operationId": "getSellerProfile",
+        "summary": "The session seller's settings and invoice defaults",
+        "tags": [
+          "Seller"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <seller session token> from POST /api/auth/token.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Settings (defaults when none are saved).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerSettings"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSellerProfile",
+        "summary": "Save the session seller's settings and invoice defaults",
+        "description": "Credit asset issuers are checked on the configured Stellar network. New invoices use the saved defaults.",
+        "tags": [
+          "Seller"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <seller session token> from POST /api/auth/token.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "contactEmail": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 254,
+                        "format": "email",
+                        "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaultAsset": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]{1,12}$"
+                      },
+                      "issuer": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ]
+                  },
+                  "defaultExpiryDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "acceptedAssets": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9]{1,12}$"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  },
+                  "receiptEmail": {
+                    "type": "boolean"
+                  },
+                  "preferredMuxedAddress": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "contactEmail",
+                  "defaultAsset",
+                  "defaultExpiryDays",
+                  "acceptedAssets",
+                  "receiptEmail",
+                  "preferredMuxedAddress"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerSettings"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sep7/callback/{invoiceId}": {
+      "post": {
+        "operationId": "sep7Callback",
+        "summary": "Accept a wallet-signed SEP-7 callback envelope and settle the invoice",
+        "description": "Receives the signed transaction envelope a SEP-7 wallet posts (form field or JSON `xdr`; `signed_envelope_xdr` is also accepted). The envelope must be exactly one payment of the invoice (memo, destination, asset, amount, time bounds, network) and is submitted through Horizon. Idempotent per transaction hash; rate-limited per invoice.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "invoiceId",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sep7CallbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment recorded (or the same hash replayed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "txHash": {
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "message",
+                    "txHash",
+                    "replayed"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "success": true,
+                  "data": {
+                    "id": "inv_V1StGXR8_Z5jdHi6B",
+                    "network": "TESTNET",
+                    "sellerPublicKey": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+                    "amount": 25,
+                    "lineItems": [
+                      {
+                        "label": "Logo design",
+                        "quantity": 1,
+                        "unitPrice": 25
+                      }
+                    ],
+                    "assetCode": "XLM",
+                    "memo": "QT-7F3K9P2M",
+                    "description": "Logo design",
+                    "customerName": "Ada",
+                    "status": "PAID",
+                    "createdAt": "2026-01-05T10:00:00.000Z",
+                    "expiresAt": "2026-01-12T10:00:00.000Z",
+                    "originalExpiresAt": "2026-01-12T10:00:00.000Z",
+                    "expiryExtended": false,
+                    "payments": [
+                      {
+                        "txHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                        "amount": "25.0000000",
+                        "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+                        "ledger": 512345,
+                        "paidAt": "2026-01-05T10:04:00.000Z"
+                      }
+                    ],
+                    "receivedAmount": "25.0000000",
+                    "remainingAmount": "0",
+                    "paymentTxHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                    "payerPublicKey": "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ",
+                    "ledger": 512345,
+                    "paidAt": "2026-01-05T10:04:00.000Z"
+                  },
+                  "message": "Payment settled on Stellar",
+                  "txHash": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889",
+                  "replayed": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stellar/account": {
       "get": {
         "operationId": "getStellarAccount",
@@ -4050,8 +5077,18 @@
           "invoiceId": {
             "type": "string"
           },
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
           "digest": {
             "type": "string"
+          },
+          "receiptDigest": {
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "$ref": "#/components/schemas/ReceiptFields"
           },
           "contractId": {
             "anyOf": [
@@ -4066,6 +5103,7 @@
         },
         "required": [
           "invoiceId",
+          "scheme",
           "digest",
           "contractId"
         ],
@@ -4162,6 +5200,9 @@
           "memo": {
             "type": "string"
           },
+          "feeSponsorshipEnabled": {
+            "type": "boolean"
+          },
           "payees": {
             "maxItems": 8,
             "type": "array",
@@ -4202,6 +5243,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           },
           "qrCode": {
@@ -4232,6 +5278,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           }
         },
@@ -4372,6 +5423,27 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "sorobanRpc": {
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "reachable": {
+                "type": "boolean"
+              },
+              "latestLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "configured",
+              "reachable"
+            ],
+            "additionalProperties": false
+          },
           "shuttingDown": {
             "type": "boolean"
           },
@@ -4400,6 +5472,7 @@
           "uptime",
           "timestamp",
           "endpoints",
+          "sorobanRpc",
           "shuttingDown",
           "storage",
           "jobs",
@@ -4528,6 +5601,20 @@
           "paymentTxHash": {
             "type": "string"
           },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "payerPublicKey": {
             "type": "string"
           },
@@ -4611,6 +5698,10 @@
             "description": "Present when this deployment can sponsor the payer's trustline reserve for this invoice.",
             "type": "boolean"
           },
+          "feeSponsorshipEnabled": {
+            "description": "Present when this deployment can sponsor the network fee of this invoice's payment.",
+            "type": "boolean"
+          },
           "payments": {
             "type": "array",
             "items": {
@@ -4623,12 +5714,20 @@
           "remainingAmount": {
             "type": "string"
           },
-          "proofDigest": {
-            "description": "Hex SHA-256 of proofCanonical; only set when the invoice is paid.",
+          "receiptDigest": {
+            "description": "Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment.",
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "description": "Inputs of receiptDigest, published so clients can recompute it.",
+            "$ref": "#/components/schemas/ReceiptFields"
+          },
+          "deprecatedLegacyProofDigest": {
+            "description": "Deprecated legacy string digest, kept one release; not what anchoring writes.",
             "type": "string"
           },
-          "proofCanonical": {
-            "description": "Canonical proof string; only set when the invoice is paid.",
+          "deprecatedLegacyProofCanonical": {
+            "description": "Canonical string of deprecatedLegacyProofDigest.",
             "type": "string"
           }
         },
@@ -4724,6 +5823,7 @@
             "enum": [
               "PENDING",
               "PAID",
+              "CLAIMABLE",
               "REFUNDED",
               "PARTIALLY_REFUNDED",
               "EXPIRED",
@@ -4734,6 +5834,18 @@
           "paymentTxHash": {
             "type": "string",
             "minLength": 1
+          },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string"
+          },
+          "claimableReclaimedAt": {
+            "type": "string"
           },
           "payerPublicKey": {
             "type": "string"
@@ -4922,6 +6034,20 @@
           "paymentTxHash": {
             "type": "string"
           },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "payerPublicKey": {
             "type": "string"
           },
@@ -5003,6 +6129,10 @@
           },
           "sponsorshipEnabled": {
             "description": "Present when this deployment can sponsor the payer's trustline reserve for this invoice.",
+            "type": "boolean"
+          },
+          "feeSponsorshipEnabled": {
+            "description": "Present when this deployment can sponsor the network fee of this invoice's payment.",
             "type": "boolean"
           },
           "payments": {
@@ -5122,6 +6252,7 @@
         "enum": [
           "PENDING",
           "PAID",
+          "CLAIMABLE",
           "REFUNDED",
           "PARTIALLY_REFUNDED",
           "EXPIRED",
@@ -5295,6 +6426,11 @@
             "type": "string"
           },
           "stellarPaymentUri": {
+            "type": "string",
+            "description": "SEP-7 payment request URI; signed with origin_domain and signature when configured."
+          },
+          "stellarTxUri": {
+            "description": "SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.",
             "type": "string"
           },
           "qrCode": {
@@ -5413,6 +6549,98 @@
         ],
         "additionalProperties": false
       },
+      "ReceiptDigest": {
+        "type": "object",
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "const": "quittance-receipt-v1"
+          },
+          "hex": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme",
+          "hex"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptFields": {
+        "type": "object",
+        "properties": {
+          "networkPassphrase": {
+            "type": "string"
+          },
+          "paymentTxHash": {
+            "type": "string"
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sellerPublicKey": {
+            "type": "string"
+          },
+          "sellerIsBaseAccountForMuxedAddress": {
+            "type": "boolean"
+          },
+          "payerPublicKey": {
+            "type": "string"
+          },
+          "amountStroops": {
+            "type": "string"
+          },
+          "assetCode": {
+            "type": "string"
+          },
+          "assetIssuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoiceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "networkPassphrase",
+          "paymentTxHash",
+          "ledger",
+          "sellerPublicKey",
+          "sellerIsBaseAccountForMuxedAddress",
+          "payerPublicKey",
+          "amountStroops",
+          "assetCode",
+          "assetIssuer",
+          "memo",
+          "invoiceId"
+        ],
+        "additionalProperties": false
+      },
       "RecurringCharge": {
         "type": "object",
         "properties": {
@@ -5493,6 +6721,147 @@
         ],
         "additionalProperties": false
       },
+      "SellerProfile": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "contactEmail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaultAsset": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false
+          },
+          "defaultExpiryDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "acceptedAssets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "receiptEmail": {
+            "type": "boolean"
+          },
+          "preferredMuxedAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "displayName",
+          "contactEmail",
+          "defaultAsset",
+          "defaultExpiryDays",
+          "acceptedAssets",
+          "receiptEmail",
+          "preferredMuxedAddress"
+        ],
+        "additionalProperties": false
+      },
+      "SellerSettings": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/SellerProfile"
+          },
+          "hasProfile": {
+            "type": "boolean"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "hasTrustline": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "code",
+                "hasTrustline"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "profile",
+          "hasProfile",
+          "assets"
+        ],
+        "additionalProperties": false
+      },
+      "Sep7CallbackRequest": {
+        "type": "object",
+        "properties": {
+          "xdr": {
+            "description": "Base64 transaction envelope XDR (SEP-7 callback form field).",
+            "type": "string",
+            "minLength": 1
+          },
+          "signed_envelope_xdr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signedXdr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signedEnvelopeXdr": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": {}
+      },
       "StatusHistoryEntry": {
         "type": "object",
         "properties": {
@@ -5502,6 +6871,7 @@
               "CREATED",
               "PARTIALLY_PAID",
               "PAID",
+              "CLAIMABLE",
               "EXTENDED",
               "VOIDED",
               "REFUNDED",
