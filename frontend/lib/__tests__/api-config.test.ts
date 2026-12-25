@@ -1,14 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { isMockEnabled } from '../api-config';
 
+const ORIGINAL_MOCK = process.env.NEXT_PUBLIC_USE_MOCK;
+const ORIGINAL_NODE_ENV = process.env.NODE_ENV;
+
 describe('isMockEnabled', () => {
   beforeEach(() => {
-    vi.stubEnv('NODE_ENV', 'test');
-    vi.stubEnv('NEXT_PUBLIC_USE_MOCK', undefined);
+    delete process.env.NEXT_PUBLIC_USE_MOCK;
+    // Keep non-production for most tests
+    process.env.NODE_ENV = 'test';
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
+    if (ORIGINAL_MOCK === undefined) {
+      delete process.env.NEXT_PUBLIC_USE_MOCK;
+    } else {
+      process.env.NEXT_PUBLIC_USE_MOCK = ORIGINAL_MOCK;
+    }
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV ?? 'test';
   });
 
   it('returns true when NEXT_PUBLIC_USE_MOCK is exactly "true" in non-production', () => {
@@ -50,8 +59,8 @@ describe('isMockEnabled', () => {
   });
 
   it('hard-blocks mock when NODE_ENV is production even if USE_MOCK=true', () => {
-    vi.stubEnv('NEXT_PUBLIC_USE_MOCK', 'true');
-    vi.stubEnv('NODE_ENV', 'production');
+    process.env.NEXT_PUBLIC_USE_MOCK = 'true';
+    process.env.NODE_ENV = 'production';
     expect(isMockEnabled()).toBe(false);
   });
 });

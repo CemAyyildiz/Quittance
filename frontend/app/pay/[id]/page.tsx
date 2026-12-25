@@ -426,7 +426,7 @@ export default function PaymentPage() {
         <div className="orb orb-2"></div>
         <div className="orb orb-3"></div>
         <div className="card text-center max-w-md relative z-10">
-          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('ui.invoice.not.found.337b2d')}</h2>
+          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('pay.invoiceNotFound')}</h2>
           <p className="text-gray-700">{t('ui.the.invoice.you.re.looking.for.doesn.t.exist.8f7e08')}</p>
         </div>
       </div>
