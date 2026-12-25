@@ -1,3 +1,4 @@
+/* eslint-disable no-unused-vars -- public interface parameter names document the request contract. */
 /**
  * The client surface shared by lib/api.ts (real backend) and lib/mock-api.ts
  * (local demo). Every request and response type comes from
