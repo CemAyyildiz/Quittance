@@ -1302,6 +1302,50 @@ registerProofPdfRoutes(app, {
   sellerIfPresent,
 });
 
+async function checkAnchorOnChain(input: {
+  txHash: string;
+  sellerPublicKey: string;
+  contractId: string;
+  invoiceId: string;
+  digest: string;
+}): Promise<{ ok: true } | { ok: false; reason: string; pending?: boolean }> {
+  const rpc = new SorobanRpcClient();
+  const transaction = await rpc.getTransaction(input.txHash);
+  if (transaction.status === 'FAILED') return { ok: false, reason: 'TX_FAILED' };
+
+  if (transaction.status === 'SUCCESS') {
+    const check = verifyAnchorTransaction({
+      ...input,
+      status: transaction.status,
+      envelopeXdr: transaction.envelopeXdr,
+    });
+    if (!check.ok) return check;
+  }
+
+  const storedAnchor = await rpc.getAnchor(
+    input.contractId,
+    input.sellerPublicKey,
+    input.invoiceId,
+  );
+  if (
+    storedAnchor?.invoiceId === input.invoiceId &&
+    storedAnchor.digest.toLowerCase() === input.digest.toLowerCase()
+  ) {
+    return { ok: true };
+  }
+  if (transaction.status === 'NOT_FOUND') {
+    return { ok: false, reason: 'TX_NOT_FINAL', pending: true };
+  }
+  return {
+    ok: false,
+    reason: storedAnchor === null
+      ? 'ANCHOR_STATE_MISSING'
+      : storedAnchor.invoiceId !== input.invoiceId
+        ? 'WRONG_INVOICE'
+        : 'WRONG_DIGEST',
+  };
+}
+
 // Validate a proposed digest BEFORE the wallet is asked to sign anything.
 // The frontend calls this with the digest it intends to submit on chain.
 registerRoute(app, defs.invoices.prepareAnchor, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
@@ -1378,6 +1422,13 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
         error: 'Invalid anchoring transaction hash',
       });
     }
+    if (!canonicalDigestMatches(invoice, digest)) {
+      return res.status(400).json({
+        success: false,
+        code: AnchorErrorCode.DIGEST_MISMATCH,
+        error: 'Digest does not match the invoice',
+      });
+    }
 
     const contractId = getAnchorContractId();
     if (!contractId) {
@@ -1388,30 +1439,38 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
       });
     }
 
-    let txDetails: any;
+    let check: Awaited<ReturnType<typeof checkAnchorOnChain>>;
     try {
-      txDetails = await stellarService.getTransaction(txHash);
-    } catch {
-      return res.status(400).json({
+      check = await checkAnchorOnChain({
+        txHash,
+        sellerPublicKey: invoice.sellerPublicKey,
+        contractId,
+        invoiceId: invoice.id,
+        digest,
+      });
+    } catch (error) {
+      logger.error('Anchor RPC verification failed', { err: error, invoiceId: invoice.id });
+      return res.status(503).json({
         success: false,
-        code: 'ANCHOR_TX_NOT_FOUND',
-        error: 'Anchoring transaction was not found on chain',
+        code: 'ANCHOR_RPC_UNAVAILABLE',
+        error: 'Could not verify the anchor with Soroban RPC',
       });
     }
 
-    const check = verifyAnchorTransaction({
-      transaction: txDetails.transaction,
-      operations: txDetails.operations,
-      sellerPublicKey: invoice.sellerPublicKey,
-      contractId,
-      invoiceId: invoice.id,
-      digest,
-    });
     if (!check.ok) {
+      if (check.pending) {
+        res.setHeader('Retry-After', '5');
+        return res.status(202).json({
+          success: false,
+          code: 'ANCHOR_TX_NOT_FINAL',
+          error: 'Anchoring transaction is not final yet; retry verification shortly',
+          retryAfterSeconds: 5,
+        });
+      }
       return res.status(400).json({
         success: false,
-        code: 'ANCHOR_TX_MISMATCH',
-        error: 'Transaction does not contain the expected anchor call for this invoice',
+        code: check.reason,
+        error: `Anchor verification failed: ${check.reason}`,
         reason: check.reason,
       });
     }
@@ -1436,6 +1495,63 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
     return res.status(500).json({ success: false, error: error.message || 'Failed to anchor proof' });
   }
 });
+
+registerRoute(
+  app,
+  defs.invoices.verifyAnchor,
+  sellerOnly,
+  ownedInvoice,
+  async (req: Request, res: Response) => {
+    const invoice = res.locals.invoice as Invoice;
+    const txHash = invoice.anchoringTxHash;
+    if (!txHash) {
+      return res.status(404).json({
+        success: false,
+        code: 'ANCHOR_NOT_RECORDED',
+        error: 'Invoice has no recorded anchor',
+      });
+    }
+
+    const contractId = getAnchorContractId();
+    if (!contractId) {
+      return res.status(409).json({
+        success: false,
+        code: 'ANCHOR_CONTRACT_NOT_CONFIGURED',
+        error: 'Receipt anchoring contract is not configured',
+      });
+    }
+
+    try {
+      const check = await checkAnchorOnChain({
+        txHash,
+        sellerPublicKey: invoice.sellerPublicKey,
+        contractId,
+        invoiceId: invoice.id,
+        digest: computeCanonicalDigest(invoice),
+      });
+      if (!check.ok && check.pending) {
+        res.setHeader('Retry-After', '5');
+        return res.status(202).json({
+          success: false,
+          code: 'ANCHOR_TX_NOT_FINAL',
+          error: 'Anchoring transaction is not final yet; retry verification shortly',
+          retryAfterSeconds: 5,
+        });
+      }
+      return res.json({
+        success: true,
+        data: { verified: check.ok, txHash, ...(check.ok ? {} : { reason: check.reason }) },
+      });
+    } catch (error) {
+      logger.error('Recorded anchor verification failed', { err: error, invoiceId: invoice.id });
+      return res.status(503).json({
+        success: false,
+        code: 'ANCHOR_RPC_UNAVAILABLE',
+        error: 'Could not verify the anchor with Soroban RPC',
+      });
+    }
+  },
+);
 
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).

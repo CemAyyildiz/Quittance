@@ -1039,6 +1039,11 @@ export type AnchorInvoiceBody = {
 export type AnchorInvoiceResponse = {
   success: true;
   data: Invoice;
+} | {
+  success: false;
+  code: string;
+  error: string;
+  retryAfterSeconds: number;
 };
 export interface AnchorInvoiceOperation {
   method: "post";
@@ -1049,6 +1054,12 @@ export interface AnchorInvoiceOperation {
     200: {
       success: true;
       data: Invoice;
+    };
+    202: {
+      success: false;
+      code: string;
+      error: string;
+      retryAfterSeconds: number;
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
@@ -1089,6 +1100,50 @@ export interface PrepareAnchorOperation {
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type VerifyAnchorParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/invoices/{id}/anchor/verify: Recheck a recorded receipt anchor against Soroban RPC */
+export type VerifyAnchorResponse = {
+  success: true;
+  data: {
+    verified: boolean;
+    txHash: string;
+    reason?: string;
+  };
+} | {
+  success: false;
+  code: string;
+  error: string;
+  retryAfterSeconds: number;
+};
+export interface VerifyAnchorOperation {
+  method: "post";
+  path: "/api/invoices/{id}/anchor/verify";
+  params: VerifyAnchorParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        verified: boolean;
+        txHash: string;
+        reason?: string;
+      };
+    };
+    202: {
+      success: false;
+      code: string;
+      error: string;
+      retryAfterSeconds: number;
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1827,6 +1882,7 @@ export interface Operations {
   updateInvoice: UpdateInvoiceOperation;
   anchorInvoice: AnchorInvoiceOperation;
   prepareAnchor: PrepareAnchorOperation;
+  verifyAnchor: VerifyAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;
   verifyClaimable: VerifyClaimableOperation;
   duplicateInvoice: DuplicateInvoiceOperation;
