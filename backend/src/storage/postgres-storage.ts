@@ -1034,13 +1034,14 @@ export class PostgresStorage {
   }
 
   // Mark expired invoices
-  async markExpiredInvoices(): Promise<number> {
+  async markExpiredInvoices(expiredBefore = new Date()): Promise<number> {
     await this.ensureSchema();
     const result = await this.db.query(
       `UPDATE invoices 
        SET status = 'EXPIRED' 
-       WHERE status = 'PENDING' AND expires_at < NOW()
-       RETURNING *`
+       WHERE status = 'PENDING' AND expires_at < $1
+       RETURNING *`,
+      [expiredBefore],
     );
 
     for (const row of result.rows) {

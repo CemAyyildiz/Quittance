@@ -770,18 +770,20 @@ class InvoiceMemoryService {
   /**
    * Mark expired invoices
    */
-  async markExpiredInvoices(): Promise<number> {
+  async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const storage = await getStorage();
-    const now = Date.now();
+    const cutoff = (expiredBefore ?? new Date()).getTime();
     const expiringBefore = (await storage.getAllInvoices({ status: 'PENDING' })).filter(
-      (invoice: any) => new Date(invoice.expiresAt).getTime() <= now,
+      (invoice: any) => {
+        const expiresAt = new Date(invoice.expiresAt).getTime();
+        return Number.isFinite(expiresAt) && expiresAt <= cutoff;
+      },
     );
-    const count = await storage.markExpiredInvoices();
+    const count = await storage.markExpiredInvoices(expiredBefore);
     if (count > 0 && expiringBefore.length > 0) {
+      const candidateIds = new Set(expiringBefore.map((invoice: any) => invoice.id));
       const newlyExpired = (await storage.getAllInvoices({ status: 'EXPIRED' })).filter(
-        (invoice: any) =>
-          expiringBefore.some((pending: any) => pending.id === invoice.id) &&
-          new Date(invoice.expiresAt).getTime() <= now,
+        (invoice: any) => candidateIds.has(invoice.id),
       );
       for (const invoice of newlyExpired) {
         await enqueueWebhookEvent('invoice.expired', invoice);
