@@ -80,6 +80,7 @@ import {
   AnchorError,
   AnchorErrorCode,
   canonicalDigestMatches,
+  computeCanonicalDigest,
   getAnchorContractId,
   RECEIPT_DIGEST_SCHEME,
 } from './utils/canonical-proof';
