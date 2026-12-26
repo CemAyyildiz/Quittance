@@ -381,6 +381,100 @@
         }
       }
     },
+    "/api/auth/payer-token": {
+      "post": {
+        "operationId": "exchangePayerToken",
+        "summary": "Exchange a signed challenge for a payer token",
+        "description": "The same challenge as seller sign-in, exchanged once. The token reads /api/payer/receipts for its account only; seller routes reject it, and this route never returns a seller token.",
+        "tags": [
+          "Auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "transaction": {
+                    "description": "The challenge transaction signed by the paying account (base64 XDR)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "description": "Token for `Authorization: Bearer` on /api/payer/receipts."
+                    },
+                    "expiresAt": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Expiry as Unix seconds."
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expiresAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/refresh": {
       "post": {
         "operationId": "refreshAuthSession",
@@ -5072,6 +5166,205 @@
         }
       }
     },
+    "/api/payer/receipts": {
+      "get": {
+        "operationId": "listPayerReceipts",
+        "summary": "List the invoices the session account paid, newest first",
+        "tags": [
+          "Payer receipts"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 50, at most 100).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <payer token> from POST /api/auth/payer-token.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of receipts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PayerReceipt"
+                      }
+                    },
+                    "pagination": {
+                      "$ref": "#/components/schemas/OffsetPagination"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "pagination"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payer/receipts/{id}": {
+      "get": {
+        "operationId": "getPayerReceipt",
+        "summary": "Get one receipt of the session account",
+        "description": "Returns 404 unless the session account paid part of the invoice.",
+        "tags": [
+          "Payer receipts"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <payer token> from POST /api/auth/payer-token.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PayerReceipt"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/recurring/subscriptions": {
       "get": {
         "operationId": "listRecurringSubscriptions",
@@ -9447,6 +9740,32 @@
         ],
         "additionalProperties": false
       },
+      "OffsetPagination": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "limit",
+          "offset",
+          "total"
+        ],
+        "additionalProperties": false
+      },
       "Pagination": {
         "type": "object",
         "properties": {
@@ -9463,6 +9782,188 @@
           "limit"
         ],
         "additionalProperties": false
+      },
+      "PayerReceipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "TESTNET",
+              "PUBLIC"
+            ]
+          },
+          "invoiceKey": {
+            "type": "string",
+            "description": "Fixed-width 32-byte invoice key (hex) shared with the contracts."
+          },
+          "invoiceNumber": {
+            "type": "string"
+          },
+          "sellerPublicKey": {
+            "type": "string"
+          },
+          "sellerMuxedAddress": {
+            "type": "string"
+          },
+          "sellerName": {
+            "type": "string"
+          },
+          "sellerEmail": {
+            "description": "Owner-only: present only when the request establishes the caller as the owning seller.",
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "lineItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineItem"
+            }
+          },
+          "assetCode": {
+            "type": "string"
+          },
+          "assetIssuer": {
+            "type": "string"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "customerEmail": {
+            "description": "Owner-only: present only when the request establishes the caller as the owning seller.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatus"
+          },
+          "paymentTxHash": {
+            "type": "string"
+          },
+          "claimableBalanceId": {
+            "type": "string"
+          },
+          "claimTxHash": {
+            "type": "string"
+          },
+          "claimableReclaimAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimableReclaimedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payerPublicKey": {
+            "type": "string"
+          },
+          "ledger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "paidAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "refundTxHash": {
+            "type": "string"
+          },
+          "refundedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "refundLedger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "originalExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiryExtended": {
+            "type": "boolean"
+          },
+          "sponsorshipEnabled": {
+            "description": "Present when this deployment can sponsor the payer's trustline reserve for this invoice.",
+            "type": "boolean"
+          },
+          "feeSponsorshipEnabled": {
+            "description": "Present when this deployment can sponsor the network fee of this invoice's payment.",
+            "type": "boolean"
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoicePayment"
+            }
+          },
+          "receivedAmount": {
+            "type": "string"
+          },
+          "remainingAmount": {
+            "type": "string"
+          },
+          "receiptDigest": {
+            "description": "Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment.",
+            "$ref": "#/components/schemas/ReceiptDigest"
+          },
+          "receiptFields": {
+            "description": "Inputs of receiptDigest, published so clients can recompute it.",
+            "$ref": "#/components/schemas/ReceiptFields"
+          },
+          "deprecatedLegacyProofDigest": {
+            "description": "Deprecated legacy string digest, kept one release; not what anchoring writes.",
+            "type": "string"
+          },
+          "deprecatedLegacyProofCanonical": {
+            "description": "Canonical string of deprecatedLegacyProofDigest.",
+            "type": "string"
+          },
+          "payerContribution": {
+            "type": "string",
+            "description": "Sum this account paid towards the invoice, as a decimal string."
+          }
+        },
+        "required": [
+          "id",
+          "network",
+          "invoiceKey",
+          "sellerPublicKey",
+          "amount",
+          "assetCode",
+          "memo",
+          "status",
+          "createdAt",
+          "expiresAt",
+          "originalExpiresAt",
+          "expiryExtended",
+          "payments",
+          "receivedAmount",
+          "remainingAmount",
+          "payerContribution"
+        ],
+        "additionalProperties": false,
+        "description": "Public invoice fields with only the payments made by the session account."
       },
       "PaymentInfo": {
         "type": "object",

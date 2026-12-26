@@ -1,6 +1,7 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { invoicePaidBy, receiptSortTime } from '../utils/payer-lookup';
 import { addDecimalAmounts, compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
@@ -860,6 +861,20 @@ export class MemoryStorage {
     }
 
     return invoices.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  /** Invoices this account paid, newest payment first, one page of them. */
+  getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ): { invoices: Invoice[]; total: number } {
+    const matched = Array.from(this.invoices.values())
+      .filter((invoice) => invoicePaidBy(invoice, payerPublicKey))
+      .sort((a, b) => receiptSortTime(b) - receiptSortTime(a) || (a.id < b.id ? 1 : -1));
+    return {
+      invoices: matched.slice(pagination.offset, pagination.offset + pagination.limit),
+      total: matched.length,
+    };
   }
 
   // Get stats

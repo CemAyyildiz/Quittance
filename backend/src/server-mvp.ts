@@ -99,6 +99,8 @@ import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { getConfig } from './config/env';
 import { createSellerAuthRouter } from './routes/seller-auth';
+import { createPayerReceiptsRouter } from './routes/payer-receipts';
+import { SIMULATED_PAYER_PUBLIC_KEY } from './utils/payer-lookup';
 import { loadAuthConfig } from './services/auth.service';
 import {
   authenticateSellerToken, optionalSellerSession, requireSellerSession,
@@ -285,6 +287,8 @@ app.use(requestLogging);
 registerRoute(app, defs.system.getMetrics, metricsHandler);
 
 app.use('/api/auth', createSellerAuthRouter(authConfig));
+// Receipts of the paying wallet; payer tokens only (see middleware/payer-session.ts).
+app.use('/api/payer/receipts', createPayerReceiptsRouter(authConfig));
 
 // Seller delegation (issue #1209): memberships of the session account, and
 // the owner's delegate list. Delegates cannot manage delegates.
@@ -2715,7 +2719,7 @@ registerRoute(app, defs.invoices.simulatePayment, async (req: Request, res: Resp
     }
 
     const mockTxHash = `MOCK_TX_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).substr(2, 8).toUpperCase()}`;
-    const mockPayerKey = 'GXXXSIMULATEDPAYERXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
+    const mockPayerKey = SIMULATED_PAYER_PUBLIC_KEY;
 
     const updatedInvoice = await invoiceService.markAsPaid(id, mockTxHash, mockPayerKey, 1);
 
