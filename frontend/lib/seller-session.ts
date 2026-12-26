@@ -101,11 +101,43 @@ export function saveSellerSession(session: SellerSession): void {
 }
 
 export function clearSellerSession(): void {
-  if (readRaw() === null) return;
+  if (readRaw() === null && readActingFor() === null) return;
   try {
     storage()?.removeItem(STORAGE_KEY);
+    storage()?.removeItem(ACTING_FOR_KEY);
   } catch {
     // Nothing stored.
+  }
+  notify();
+}
+
+/**
+ * The seller a delegate is acting for (issue #1209), sent as X-Acting-For on
+ * seller calls. It belongs to the current session and is cleared with it.
+ */
+const ACTING_FOR_KEY = 'quittance:acting-for';
+
+export function readActingFor(): string | null {
+  try {
+    return storage()?.getItem(ACTING_FOR_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The seller to act for, or null for the signed-in account itself. */
+export function getActingFor(): string | null {
+  const session = readSellerSession();
+  const actingFor = readActingFor();
+  return session && actingFor && actingFor !== session.account ? actingFor : null;
+}
+
+export function setActingFor(account: string | null): void {
+  try {
+    if (account) storage()?.setItem(ACTING_FOR_KEY, account);
+    else storage()?.removeItem(ACTING_FOR_KEY);
+  } catch {
+    // Without storage the choice lasts until the next render.
   }
   notify();
 }
@@ -151,10 +183,10 @@ function assertChallenge(xdr: string, passphrase: string, account: string) {
 }
 
 /**
- * Sign in `account`: fetch a challenge, have the wallet sign it, and keep
- * the session token the backend returns.
+ * Fetch a challenge for `account` and have the wallet sign it. The signed
+ * envelope is exchanged once, for a seller session or a payer token.
  */
-export async function signInSeller(account: string): Promise<SellerSession> {
+export async function signAuthChallenge(account: string): Promise<string> {
   const client = axios.create({ baseURL: getPublicConfig().apiUrl });
   const passphrase = configuredPassphrase();
   const challenge = await client.get<{ transaction: string; network_passphrase: string }>(
@@ -178,6 +210,16 @@ export async function signInSeller(account: string): Promise<SellerSession> {
   } else {
     signed = await signTransaction(transaction, { networkPassphrase: passphrase, accountToSign: account });
   }
+  return signed;
+}
+
+/**
+ * Sign in `account`: fetch a challenge, have the wallet sign it, and keep
+ * the session token the backend returns.
+ */
+export async function signInSeller(account: string): Promise<SellerSession> {
+  const signed = await signAuthChallenge(account);
+  const client = axios.create({ baseURL: getPublicConfig().apiUrl });
   const exchanged = await client.post<{ token: string; expiresAt: number }>('/auth/token', {
     transaction: signed,
   });
