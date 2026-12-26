@@ -116,6 +116,12 @@ const mockBatchIdempotency = new Map<
 >();
 
 export const mockInvoiceApi: MockInvoiceApi = {
+  getUnmatchedPayments: async (limit = 50, offset = 0) => ({
+    success: true,
+    data: { items: [], total: 0, openCount: 0, limit, offset },
+  }),
+  resolveUnmatchedPayment: async () => ({ success: true, data: {} } as never),
+  applyUnmatchedPayment: async () => ({ success: true, data: {} } as never),
   lookupInvoices: async (_sellerPublicKey, _txHashes) => ({ success: true as const, data: {} }),
   create: async (data, _options) => {
     await delay(1000); // Simulate network delay

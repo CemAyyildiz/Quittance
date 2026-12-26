@@ -9,6 +9,7 @@ import {
 import { CreateInvoiceInput } from '../utils/validation';
 import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
+import type { UnmatchedPayment } from '../storage/memory-storage';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 import memoryStorage from '../storage/memory-storage';
@@ -551,8 +552,14 @@ class InvoiceMemoryService {
     return { invoices: page, nextCursor, limit: pageLimit };
   }
 
-  getPendingInvoices(): any[] {
-    return memoryStorage.getAllInvoices({ status: 'PENDING' });
+  async getPendingInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.getAllInvoices({ status: 'PENDING' });
+  }
+
+  async getAllInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.getAllInvoices();
   }
 
   /**
@@ -835,6 +842,43 @@ class InvoiceMemoryService {
   async getInvoiceStats(sellerPublicKey: string): Promise<any> {
     const storage = await getStorage();
     return [await storage.getStats(sellerPublicKey)];
+  }
+
+  async recordUnmatchedPayment(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> {
+    const storage = await getStorage();
+    if (!storage.recordUnmatchedPayment) throw new Error('Unmatched payment storage is unavailable');
+    return storage.recordUnmatchedPayment(data);
+  }
+
+  async listUnmatchedPayments(sellerPublicKey: string, limit = 50, offset = 0, invoiceId?: string): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.listUnmatchedPayments?.(sellerPublicKey, limit, offset, invoiceId) ?? [];
+  }
+
+  async countUnmatchedPayments(sellerPublicKey: string, invoiceId?: string): Promise<{ total: number; open: number }> {
+    const storage = await getStorage();
+    return (await storage.countUnmatchedPayments?.(sellerPublicKey, invoiceId)) ?? { total: 0, open: 0 };
+  }
+
+  async getUnmatchedPayment(id: string, sellerPublicKey: string): Promise<any | undefined> {
+    const storage = await getStorage();
+    return storage.getUnmatchedPayment?.(id, sellerPublicKey);
+  }
+
+  async resolveUnmatchedPayment(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<any | undefined> {
+    const storage = await getStorage();
+    return storage.resolveUnmatchedPayment?.(id, sellerPublicKey, resolution);
+  }
+
+  async applyUnmatchedPayment(id: string, sellerPublicKey: string): Promise<any | undefined> {
+    const storage = await getStorage();
+    const result = await storage.applyUnmatchedPayment?.(id, sellerPublicKey);
+    if (result) {
+      recordSettlement();
+      queueInvoicePaidWebhook(result.invoice);
+      emailHook('paid', () => getEmailOutbox().onInvoicePaid(result.invoice));
+    }
+    return result;
   }
 }
 

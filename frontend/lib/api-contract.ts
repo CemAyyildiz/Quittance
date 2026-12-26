@@ -43,6 +43,9 @@ export type ListInvoicesParams = Partial<Omit<Api.ListInvoicesQuery, 'limit' | '
 export type WithSeller<T> = Omit<T, 'sellerPublicKey'> & { sellerPublicKey: string };
 
 export interface InvoiceApi {
+  getUnmatchedPayments(_limit?: number, _offset?: number, _invoiceId?: string): Promise<Api.ListUnmatchedPaymentsResponse>;
+  resolveUnmatchedPayment(_id: string, _body: Api.ResolveUnmatchedPaymentBody): Promise<Api.ResolveUnmatchedPaymentResponse>;
+  applyUnmatchedPayment(_id: string): Promise<Api.ApplyUnmatchedPaymentResponse>;
   create(_data: CreateInvoiceInput, _options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
   /**
    * Atomic batch create (#1266): every row or none, in input order.
