@@ -6,13 +6,22 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
+import {
+  useAnchorInvoice,
+  useDuplicateInvoice,
+  useInvoice,
+  useMarkUncollectible,
+  usePaymentInfo,
+  useRefundInvoice,
+  useUpdateInvoiceDescription,
+  useVoidInvoice,
+} from '@/lib/queries/invoice-queries';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
-import StatusHistory, { type StatusHistoryRow } from '@/components/StatusHistory';
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
@@ -33,26 +42,41 @@ export default function InvoiceDetailPage() {
   const router = useRouter();
   const id = params.id as string;
 
-  const [invoice, setInvoice] = useState<any>(null);
-  const [paymentInfo, setPaymentInfo] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [voiding, setVoiding] = useState(false);
-  const [uncollecting, setUncollecting] = useState(false);
   const [uncollectibleOpen, setUncollectibleOpen] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState('');
-  const [savingDescription, setSavingDescription] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [refundError, setRefundError] = useState<string | null>(null);
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
-  const [duplicating, setDuplicating] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
   const [unrecordedAnchorTxHash, setUnrecordedAnchorTxHash] = useState<string | null>(null);
   // The connected wallet comes from the single wallet store (#1264), not
   // local page state, so an extension account switch is seen here too.
   const userWallet = useWalletAddress();
   const [refundTxHash, setRefundTxHash] = useState('');
-  const [refunding, setRefunding] = useState(false);
+
+  // Server data comes from the typed query cache (#1265), keyed by the
+  // viewer address: private contact fields fetched as the owning seller
+  // live under that seller's scope and are cleared on account change,
+  // so they cannot be shown after switching to a non-owner wallet.
+  const invoiceQuery = useInvoice(id, userWallet, { sellerPublicKey: userWallet });
+  const paymentInfoQuery = usePaymentInfo(id, userWallet);
+  const invoice = invoiceQuery.data ?? null;
+  const paymentInfo = paymentInfoQuery.data ?? null;
+  const loading = invoiceQuery.isLoading;
+
+  const voidInvoice = useVoidInvoice();
+  const markUncollectible = useMarkUncollectible();
+  const duplicateInvoice = useDuplicateInvoice();
+  const refundInvoice = useRefundInvoice();
+  const updateDescription = useUpdateInvoiceDescription();
+  const anchorInvoice = useAnchorInvoice();
+  const voiding = voidInvoice.isPending;
+  const uncollecting = markUncollectible.isPending;
+  const duplicating = duplicateInvoice.isPending;
+  const refunding = refundInvoice.isPending;
+  const savingDescription = updateDescription.isPending;
+
   // Seller actions call seller routes, which need the wallet's session.
   const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
   const isOwnerWallet =
@@ -62,10 +86,13 @@ export default function InvoiceDetailPage() {
   const isSeller = isOwnerWallet && signedIn;
   const sessionToken = session?.token;
 
-  // Reloaded after sign-in so the owner also receives the private fields.
+  // Refetch after sign-in so the owner also receives the private fields
+  // (the pre-sign-in copy was fetched without a session).
+  const refetchInvoice = useRef(invoiceQuery.refetch);
+  refetchInvoice.current = invoiceQuery.refetch;
   useEffect(() => {
-    void loadInvoice(userWallet ?? undefined);
-  }, [id, userWallet, sessionToken]);
+    if (sessionToken) void refetchInvoice.current();
+  }, [sessionToken]);
 
   useEffect(() => {
     setDescriptionDraft(invoice?.description ?? '');
@@ -92,42 +119,37 @@ export default function InvoiceDetailPage() {
   }, [userWallet]);
 
   // Live updates while pending. The stream carries only public fields, and
-  // the seller's copy has private ones, so a change triggers one refetch
-  // rather than replacing the invoice with the pushed copy.
+  // the seller's copy has private ones, so a change refetches the cached
+  // queries rather than replacing the invoice with the pushed copy.
   useInvoiceEvents({
     url: invoiceEventsUrl(id),
     enabled: invoice?.status === 'PENDING',
     onSnapshot: (snapshot) => {
       if (snapshot?.invoice?.status && snapshot.invoice.status !== invoice?.status) {
-        void loadInvoice(userWallet ?? undefined);
+        void invoiceQuery.refetch();
+        void paymentInfoQuery.refetch();
       }
     },
     onEvent: () => {
-      void loadInvoice(userWallet ?? undefined);
+      void invoiceQuery.refetch();
+      void paymentInfoQuery.refetch();
     },
-    poll: () => loadInvoice(userWallet ?? undefined),
+    poll: async () => {
+      await Promise.all([invoiceQuery.refetch(), paymentInfoQuery.refetch()]);
+    },
   });
 
-  const loadInvoice = async (sellerPublicKey?: string) => {
-    try {
-      const [invoiceResult, paymentResult] = await Promise.all([
-        invoiceApi.getById(id, sellerPublicKey),
-        invoiceApi.getPaymentInfo(id),
-      ]);
-
-      setInvoice(invoiceResult.data);
-      setPaymentInfo(paymentResult.data);
-    } catch (error) {
+  useEffect(() => {
+    if (invoiceQuery.error && !invoiceQuery.data) {
       toast.error(t('ui.failed.to.load.invoice.eaf5d8'));
-      console.error(error);
-    } finally {
-      setLoading(false);
+      console.error(invoiceQuery.error);
     }
-  };
+  }, [invoiceQuery.error, invoiceQuery.data]);
 
-  const getPaymentShareUrl = () => `${window.location.origin}/pay/${invoice.id}`;
+  const getPaymentShareUrl = () => `${window.location.origin}/pay/${invoice!.id}`;
 
   const handleShare = async () => {
+    if (!invoice) return;
     const url = getPaymentShareUrl();
 
     if (navigator.share) {
@@ -149,7 +171,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleDownloadProof = async () => {
-    if (!isSeller) return;
+    if (!isSeller || !invoice) return;
     try {
       await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
       toast.success(t('ui.payment.proof.downloaded'));
@@ -159,7 +181,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleCopyProofLink = async () => {
-    if (!isSeller) return;
+    if (!isSeller || !invoice) return;
     try {
       const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
       if (await copyToClipboard(url)) {
@@ -171,14 +193,13 @@ export default function InvoiceDetailPage() {
   };
 
   const handleRefund = async () => {
-    if (!userWallet || userWallet !== invoice.sellerPublicKey || !refundTxHash.trim()) return;
-    setRefunding(true);
+    if (!userWallet || !invoice || userWallet !== invoice.sellerPublicKey || !refundTxHash.trim()) return;
     try {
-      const result = await invoiceApi.refund(id, {
+      await refundInvoice.mutateAsync({
+        id,
         sellerPublicKey: userWallet,
         refundTxHash: refundTxHash.trim(),
       });
-      setInvoice(result.data);
       setRefundTxHash('');
       setRefundError(null);
       toast.success(t('ui.refund.verified.on.stellar.2e5283'));
@@ -186,67 +207,58 @@ export default function InvoiceDetailPage() {
       const message = error.response?.data?.error ?? 'Refund could not be verified';
       setRefundError(message);
       toast.error(message);
-    } finally {
-      setRefunding(false);
     }
   };
 
   const handleSaveDescription = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
-    setSavingDescription(true);
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
     try {
-      const result = await invoiceApi.updateDescription(id, {
+      await updateDescription.mutateAsync({
+        id,
         sellerPublicKey: userWallet,
         description: descriptionDraft,
       });
-      setInvoice(result.data);
       toast.success(t('ui.invoice.description.updated'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? t('ui.could.not.update.invoice'));
-    } finally {
-      setSavingDescription(false);
     }
   };
 
   const handleMarkUncollectible = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
-    setUncollecting(true);
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
     try {
-      const result = await invoiceApi.markUncollectible(id, userWallet);
-      setInvoice(result.data);
+      // Optimistic: cached detail/list show UNCOLLECTIBLE immediately,
+      // rolled back (and resynced) if the server rejects it.
+      await markUncollectible.mutateAsync({ id, sellerPublicKey: userWallet });
       setUncollectibleOpen(false);
       toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? t('ui.could.not.mark.invoice.uncollectible.188deb'));
-    } finally {
-      setUncollecting(false);
     }
   };
 
   const handleVoidInvoice = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || voiding) return;
-    setVoiding(true);
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PENDING' || voiding) return;
     try {
-      const result = await invoiceApi.cancel(id, userWallet);
-      setInvoice(result.data);
+      // Optimistic, like mark-uncollectible; a void rejected because the
+      // invoice was just paid rolls back and resyncs to the server truth.
+      await voidInvoice.mutateAsync({ id, sellerPublicKey: userWallet });
       setVoidOpen(false);
       toast.success(t('ui.invoice.voided.641a97'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? 'Could not void invoice');
-    } finally {
-      setVoiding(false);
     }
   };
 
   const handleDuplicate = async () => {
     if (!userWallet || !isSeller || duplicating) return;
-    setDuplicating(true);
     try {
-      const result = await invoiceApi.duplicate(id, {
+      const result = await duplicateInvoice.mutateAsync({
+        id,
         sellerPublicKey: userWallet,
         copyCustomerEmail,
       });
-      const duplicatedInvoice = result.data?.invoice;
+      const duplicatedInvoice = result?.invoice;
       if (!duplicatedInvoice?.id) {
         throw new Error('The duplicated invoice response is invalid');
       }
@@ -255,13 +267,11 @@ export default function InvoiceDetailPage() {
       router.push(`/invoice/${duplicatedInvoice.id}`);
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? error.message ?? 'Could not duplicate invoice');
-    } finally {
-      setDuplicating(false);
     }
   };
 
   const handleAnchorProof = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PAID' || anchoring) return;
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PAID' || anchoring) return;
     setAnchoring(true);
     try {
       const digestResult = await invoiceApi.getProofDigest(id, userWallet);
@@ -281,16 +291,7 @@ export default function InvoiceDetailPage() {
         unrecordedAnchorTxHash ??
         (await submitAnchorTransaction(contractId, id, digest));
       if (!unrecordedAnchorTxHash) setUnrecordedAnchorTxHash(txHash);
-      const result = await invoiceApi.anchorProof(id, {
-        digest,
-        scheme,
-        txHash,
-        sellerPublicKey: userWallet,
-      });
-      if (!result.success) {
-        throw new Error(`${result.error} (retry in ${result.retryAfterSeconds}s)`);
-      }
-      setInvoice(result.data);
+      await anchorInvoice.mutateAsync({ id, sellerPublicKey: userWallet, digest, scheme, txHash });
       setUnrecordedAnchorTxHash(null);
       toast.success(t('ui.proof.anchored.on.chain.8bd05c'));
     } catch (error: any) {
@@ -490,11 +491,11 @@ export default function InvoiceDetailPage() {
                   </div>
                 </div>
 
-                {invoice.lineItems?.length > 0 && (
+                {(invoice.lineItems?.length ?? 0) > 0 && (
                   <div className="bg-white border border-gray-200 rounded-2xl p-5">
                     <p className="text-xs text-gray-600 mb-3 font-semibold uppercase tracking-wide">{t('ui.line.items.7cea20')}</p>
                     <div className="space-y-3">
-                      {invoice.lineItems.map((line: any, index: number) => (
+                      {invoice.lineItems!.map((line, index: number) => (
                         <div key={`${line.label}-${index}`} className="grid grid-cols-[1fr_auto] gap-3 border-b last:border-b-0 pb-3 last:pb-0">
                           <div>
                             <p className="font-medium text-gray-900">{line.label}</p>

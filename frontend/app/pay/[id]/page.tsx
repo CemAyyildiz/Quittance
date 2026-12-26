@@ -5,7 +5,15 @@ import { t } from '@/lib/i18n/format';
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
+import { invoiceEventsUrl } from '@/lib/api';
+import { useQueryClient } from '@/lib/queries/client';
+import {
+  applyInvoiceRealtimeEvent,
+  useInvoice,
+  usePaymentInfo,
+  useVerifyInvoicePayment,
+} from '@/lib/queries/invoice-queries';
+import { isNotFoundError, type Invoice } from '@/lib/queries/types';
 import { getPublicConfig } from '@/lib/config';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
@@ -71,14 +79,8 @@ export default function PaymentPage() {
   const id = params.id as string;
 
   const [copyFailedFor, setCopyFailedFor] = useState<string | null>(null);
-  const [invoice, setInvoice] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<'not_found' | 'network' | null>(null);
-  const loadSeq = useRef(0);
-  const [paymentInfo, setPaymentInfo] = useState<any>(null);
-  const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
-  const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   // Explicit pay-flow machine (#1271). A submitted hash persisted before a
   // reload restores as recoverable verification, never as payable.
   const [flow, dispatchFlow] = useReducer(payFlowReducer, initialPayFlow, (init) => {
@@ -111,6 +113,69 @@ export default function PaymentPage() {
   const [txHash, setTxHash] = useState('');
   const verifying = flow.state === 'verifying' && flow.context.manualVerification;
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  // Server data comes from the typed query cache (#1265), scoped by the
+  // viewer address. A pending invoice is kept live by the server event
+  // stream below, folding events into the cache (with its slow-poll
+  // fallback); an unknown id's 404 is cached briefly but Retry refetches.
+  const invoiceQuery = useInvoice(id, userWallet);
+  const paymentInfoQuery = usePaymentInfo(id, userWallet);
+  const verifyPayment = useVerifyInvoicePayment(userWallet);
+  const verifyPaymentAsync = verifyPayment.mutateAsync;
+
+  const invoice = invoiceQuery.data ?? null;
+  const paymentInfo = paymentInfoQuery.data ?? null;
+  const loading = invoiceQuery.isLoading;
+  const loadError: 'not_found' | 'network' | null =
+    invoiceQuery.error && !invoice
+      ? isNotFoundError(invoiceQuery.error)
+        ? 'not_found'
+        : 'network'
+      : null;
+  const paymentInfoLoading = paymentInfoQuery.isLoading;
+  const paymentInfoError = paymentInfoQuery.isError
+    ? 'Payment QR is unavailable right now.'
+    : null;
+
+  // Feed the pay-flow machine from the query cache instead of a manual
+  // load: loading -> payable/partially-paid/settled, and a persisted
+  // submitted hash resumes as recoverable verification.
+  useEffect(() => {
+    if (!invoice) return;
+    dispatch({
+      type: 'INVOICE_LOADED',
+      status: invoice.status,
+      partiallyPaid:
+        invoice.status === 'PENDING' && Number(invoice.receivedAmount ?? 0) > 0,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoice?.id, invoice?.status, invoice?.receivedAmount]);
+
+  useEffect(() => {
+    if (loadError === 'not_found') {
+      dispatch({ type: 'INVOICE_NOT_FOUND' });
+    } else if (loadError === 'network') {
+      dispatch({ type: 'LOAD_FAILED', recoverable: true, message: 'Failed to load invoice' });
+      toast.error(t('ui.failed.to.load.invoice.eaf5d8'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadError, invoiceQuery.error]);
+
+  // A payment spotted by background revalidation (not by our own verify
+  // or the stream) still gets its confirmation toast, exactly once.
+  const previousStatusRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const status = invoice?.status;
+    if (
+      previousStatusRef.current === 'PENDING' &&
+      status === 'PAID' &&
+      !verifiedRef.current
+    ) {
+      toast.success(t('ui.payment.confirmed.729dc8'));
+    }
+    previousStatusRef.current = status;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoice?.status]);
 
   const previousWalletRef = useRef<string | null>(null);
   useEffect(() => {
@@ -145,7 +210,7 @@ export default function PaymentPage() {
   }, [timeRemaining]);
   // Only payments that matched this invoice are recorded on it, and each one
   // is identified by its full 64-character Stellar transaction hash.
-  const matchedPayments: any[] = invoice?.payments ?? [];
+  const matchedPayments = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
   const remainingAmount = invoice?.remainingAmount ?? (typeof invoice?.amount === 'number'
     ? invoice.amount.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 7 })
@@ -154,19 +219,11 @@ export default function PaymentPage() {
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
   const payableAmount =
-    invoice?.status === 'PENDING' && Number(remainingAmount) < 0
+    invoice?.status === 'PENDING' &&
+    remainingAmount !== undefined &&
+    Number(remainingAmount) < 0
       ? '0'
-      : remainingAmount;
-
-  useEffect(() => {
-    loadSeq.current += 1;
-    setInvoice(null);
-    setPaymentInfo(null);
-    setLoadError(null);
-    setLoading(true);
-    void loadInvoice();
-    void loadPaymentInfo();
-  }, [id]);
+      : (remainingAmount ?? '0');
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -182,18 +239,13 @@ export default function PaymentPage() {
     invoiceStatusRef.current = invoice?.status ?? null;
   }, [invoice?.status]);
 
-  // A pushed or polled copy of this invoice. The server settles payments
-  // itself (its Horizon monitor or a verify), so the page only listens;
-  // the pay-flow machine still tracks the outcome for its stage UI.
-  const applyLiveInvoice = (next: any) => {
+  // A pushed copy of this invoice. The server settles payments itself
+  // (its Horizon monitor or a verify), so the page only listens, folds
+  // the event into the query cache, and lets the pay-flow machine track
+  // the outcome for its stage UI. The PENDING -> PAID toast is handled
+  // by the status effect above, exactly once.
+  const applyLiveInvoice = (next: Invoice | undefined) => {
     if (!next || next.id !== id) return;
-    if (
-      invoiceStatusRef.current === 'PENDING' &&
-      next.status === 'PAID' &&
-      !verifiedRef.current
-    ) {
-      toast.success(t('ui.payment.confirmed.729dc8'));
-    }
     if (next.status === 'PAID') {
       dispatch({ type: 'INVOICE_SETTLED_EXTERNALLY' });
     } else if (next.status === 'CANCELLED') {
@@ -207,7 +259,10 @@ export default function PaymentPage() {
       dispatch({ type: 'INVOICE_PARTIALLY_PAID_EXTERNALLY' });
     }
     invoiceStatusRef.current = next.status;
-    setInvoice(next);
+    applyInvoiceRealtimeEvent(queryClient, {
+      type: 'invoice.updated',
+      invoice: next,
+    });
   };
 
   // Live updates while the invoice can still change for the payer. Falls
@@ -218,8 +273,7 @@ export default function PaymentPage() {
     onSnapshot: (snapshot) => applyLiveInvoice(snapshot?.invoice),
     onEvent: (event) => applyLiveInvoice(event.invoice),
     poll: async () => {
-      const result = await invoiceApi.getById(id);
-      applyLiveInvoice(result.data);
+      await invoiceQuery.refetch();
     },
   });
 
@@ -251,61 +305,14 @@ export default function PaymentPage() {
   }, [invoice?.assetCode, invoice?.assetIssuer]);
 
 
-  const loadInvoice = async () => {
-    const seq = loadSeq.current;
-    try {
-      const invoiceResult = await invoiceApi.getById(id);
-      if (seq !== loadSeq.current) return;
-      setInvoice(invoiceResult.data);
-      setLoadError(null);
-      dispatchFlow({ type: 'INVOICE_LOADED', status: invoiceResult.data.status, partiallyPaid: invoiceResult.data.status === 'PENDING' && Number(invoiceResult.data.receivedAmount ?? 0) > 0 });
-      dispatch({
-        type: 'INVOICE_LOADED',
-        status: invoiceResult.data.status,
-        partiallyPaid: Number(invoiceResult.data.receivedAmount ?? 0) > 0,
-      });
-    } catch (error: any) {
-      if (seq !== loadSeq.current) return;
-      setInvoice(null);
-      // Only a missing invoice is "not found". A dropped request stays a
-      // network failure so the payer is not told the link is invalid.
-      if (error?.response?.status === 404) {
-        setLoadError('not_found');
-        dispatch({ type: 'INVOICE_NOT_FOUND' });
-      } else {
-        setLoadError('network');
-        dispatch({ type: 'LOAD_FAILED', recoverable: true, message: 'Failed to load invoice' });
-        toast.error(t('ui.failed.to.load.invoice.eaf5d8'));
-      }
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  };
-
-  const loadPaymentInfo = async () => {
-    const seq = loadSeq.current;
-    setPaymentInfoLoading(true);
-    setPaymentInfoError(null);
-    try {
-      const paymentResult = await invoiceApi.getPaymentInfo(id);
-      if (seq !== loadSeq.current) return;
-      setPaymentInfo(paymentResult.data);
-    } catch (error: any) {
-      if (seq !== loadSeq.current) return;
-      setPaymentInfo(null);
-      setPaymentInfoError('Payment QR is unavailable right now.');
-    } finally {
-      if (seq === loadSeq.current) setPaymentInfoLoading(false);
-    }
-  };
-
   const handlePaymentSuccess = async (_txHash: string) => {
     // The machine already reached settled/partially-paid in PaymentButton;
-    // refresh invoice data immediately instead of the old 2s reload timer.
+    // revalidate the cached invoice/payment info now instead of the old
+    // reload timer, and the event stream keeps checking while PENDING.
     verifiedRef.current = true;
     // Payment event: refresh the payer balance (deduplicated in the store).
     void useWalletStore.getState().refreshBalances({ force: true });
-    await Promise.all([loadInvoice(), loadPaymentInfo()]);
+    await Promise.all([invoiceQuery.refetch(), paymentInfoQuery.refetch()]);
   };
 
   const effectiveFlow = flow;
@@ -332,17 +339,17 @@ export default function PaymentPage() {
 
     dispatch({ type: 'MANUAL_VERIFY_STARTED', txHash: candidate });
     try {
-      const result = await invoiceApi.verify(id, candidate);
-      if (result.success === false) throw new Error(result.error);
+      // The mutation folds the settled invoice into the cache and
+      // invalidates payment info/lists/stats; no manual reloads.
+      const result = await verifyPaymentAsync({ id, txHash: candidate });
       verifiedRef.current = true;
       dispatch({
         type: 'VERIFY_SUCCEEDED',
-        partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,
+        partiallyPaid: result?.status === 'PENDING' && Number(result?.receivedAmount ?? 0) > 0,
       });
       setTxHash('');
       toast.success(t('ui.payment.verified.911fd0'));
       void useWalletStore.getState().refreshBalances({ force: true });
-      await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
       const message = describeVerifyFailure(error);
       dispatch({ type: 'VERIFY_FAILED', message });
@@ -356,16 +363,14 @@ export default function PaymentPage() {
     if (!hash) return;
     dispatch({ type: 'RETRY_VERIFY' });
     try {
-      const result = await invoiceApi.verify(id, hash);
-      if (result.success === false) throw new Error(result.error);
+      const result = await verifyPaymentAsync({ id, txHash: hash });
       dispatch({
         type: 'VERIFY_SUCCEEDED',
-        partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,
+        partiallyPaid: result?.status === 'PENDING' && Number(result?.receivedAmount ?? 0) > 0,
       });
       setVerifyError(null);
       toast.success(t('ui.payment.verified.911fd0'));
       void useWalletStore.getState().refreshBalances({ force: true });
-      await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
       const message = describeVerifyFailure(error);
       dispatch({ type: 'VERIFY_FAILED', message });
@@ -430,10 +435,8 @@ export default function PaymentPage() {
           <button
             type="button"
             onClick={() => {
-              setLoading(true);
-              setLoadError(null);
-              void loadInvoice();
-              void loadPaymentInfo();
+              void invoiceQuery.refetch();
+              void paymentInfoQuery.refetch();
             }}
             className="btn btn-primary mt-4"
           >
@@ -687,7 +690,7 @@ export default function PaymentPage() {
                 <div className="bg-green-50 border border-green-200 rounded-lg p-4">
                   <p className="text-sm text-green-800 font-semibold mb-1">{t('ui.payment.completed.4abf18')}</p>
                   <p className="text-green-700 font-semibold">
-                    {formatDate(invoice.paidAt)}
+                    {invoice.paidAt ? formatDate(invoice.paidAt) : ''}
                   </p>
                 </div>
               )}
@@ -790,26 +793,6 @@ export default function PaymentPage() {
                   </div>
                 </div>
 
-                {invoice.status === 'PAID' && (
-                  <div className="border-t pt-4 mt-4">
-                    <p className="text-xs text-gray-600 mb-1">{t('ui.payment.details.b8579d')}</p>
-                    <div className="grid grid-cols-3 gap-2 text-sm">
-                      <div>
-                        <p className="text-gray-500">{t('ui.payer.9b33e0')}</p>
-                        <p className="font-medium">{invoice.payerPublicKey || 'N/A'}</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500">{t('ui.ledger.1aa2f3')}</p>
-                        <p className="font-medium">{invoice.ledger || 'N/A'}</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500">{t('ui.paid.at.55c62e')}</p>
-                        <p className="font-medium">{invoice.paidAt ? formatDate(invoice.paidAt) : 'N/A'}</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
                 <div>
                   <p className="text-xs text-gray-600 mb-1">{t('ui.asset.code.1a5357')}</p>
                   <div className="flex items-center gap-2">
@@ -837,7 +820,7 @@ export default function PaymentPage() {
                         {invoice.assetIssuer}
                       </code>
                       <button
-                        onClick={() => copyInfo(invoice.assetIssuer, 'Asset issuer')}
+                        onClick={() => copyInfo(invoice.assetIssuer!, 'Asset issuer')}
                         className="p-2 hover:bg-gray-200 rounded transition"
                         aria-label={t('ui.copy.asset.issuer.642c6f')}
                       >
@@ -935,7 +918,7 @@ export default function PaymentPage() {
                       </div>
                       <div>
                         <dt className="text-gray-500">{t('ui.remaining.cc632b')}</dt>
-                        <dd className="font-semibold">{formatAmount(remainingAmount)} {invoice.assetCode}</dd>
+                        <dd className="font-semibold">{formatAmount(remainingAmount ?? '0')} {invoice.assetCode}</dd>
                       </div>
                     </dl>
                   </div>
@@ -953,7 +936,7 @@ export default function PaymentPage() {
                         className="space-y-2"
                         aria-label={t('ui.matched.payment.transaction.hashes.8a894f')}
                       >
-                        {matchedPayments.map((payment: any) => (
+                        {matchedPayments.map((payment) => (
                           <li key={payment.txHash}>
                             <code className="block text-xs font-mono bg-gray-50 border border-gray-200 rounded p-2 break-all">
                               {payment.txHash}
@@ -985,7 +968,7 @@ export default function PaymentPage() {
                       </p>
                       <button
                         type="button"
-                        onClick={() => void loadPaymentInfo()}
+                        onClick={() => void paymentInfoQuery.refetch()}
                         className="btn btn-outline inline-flex items-center gap-2"
                       >
                         <RefreshCw className="w-4 h-4" aria-hidden="true" />
@@ -1039,7 +1022,6 @@ export default function PaymentPage() {
                 </>
                 )}
 
-                {invoice.status !== 'CLAIMABLE' && (
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">{t('ui.pay.with.wallet.389531')}</h3>
 
@@ -1079,7 +1061,6 @@ export default function PaymentPage() {
                     <p className="text-xs text-gray-500">{t('ui.secure.payment.on.stellar.blockchain.79f9ea')}</p>
                   </div>
                 </div>
-                )}
               </>
             )}
           </div>

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { screen, fireEvent, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv_1' }),
@@ -87,7 +88,7 @@ describe('PaymentPage wallet control during manual verification', () => {
         }) as never,
     );
 
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const payControl = await screen.findByTestId('wallet-pay');
     expect(payControl).toBeEnabled();

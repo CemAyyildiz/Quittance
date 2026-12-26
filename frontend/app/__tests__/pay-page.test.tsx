@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
 import { resetWalletStoreForTests } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv_1' }),
@@ -141,7 +142,7 @@ describe('PaymentPage SEP-7 handoff', () => {
       sellerEmail: 'seller@example.com',
       customerEmail: 'client@example.com',
     });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
     expect(screen.queryByRole('button', { name: /email payment proof/i })).toBeNull();
     expect(screen.queryByText('seller@example.com')).toBeNull();
     expect(screen.queryByText('client@example.com')).toBeNull();
@@ -156,7 +157,7 @@ describe('PaymentPage SEP-7 handoff', () => {
       paidAt: '2026-11-23T12:00:00Z',
       customerEmail: 'client@example.com',
     });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
     expect(screen.queryByRole('button', { name: /email payment proof/i })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'connect-wallet' }));
     expect(
@@ -166,7 +167,7 @@ describe('PaymentPage SEP-7 handoff', () => {
 
   it('shows paid status and removes the payment action for a paid invoice', async () => {
     mockInvoice({ status: 'PAID', paidAt: '2026-11-23T12:00:00Z' });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(await screen.findByText('Payment Completed')).toBeInTheDocument();
     expect(screen.queryByTestId('freighter-pay')).not.toBeInTheDocument();
@@ -175,7 +176,7 @@ describe('PaymentPage SEP-7 handoff', () => {
 
   it('shows an XLM SEP-7 URI with destination, amount, memo and memo type only', async () => {
     mockInvoice({});
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const openControl = await screen.findByRole('link', {
       name: /open in stellar wallet/i,
@@ -191,7 +192,7 @@ describe('PaymentPage SEP-7 handoff', () => {
 
   it('shows the SEP-7 URI text for this invoice', async () => {
     mockInvoice({});
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(
       await screen.findByText(
@@ -203,7 +204,7 @@ describe('PaymentPage SEP-7 handoff', () => {
   it('uses the M address in the URI and manual payment instructions', async () => {
     const muxed = 'MSELLERADDRESS';
     mockInvoice({ sellerMuxedAddress: muxed });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const openControl = await screen.findByRole('link', {
       name: /open in stellar wallet/i,
@@ -214,7 +215,7 @@ describe('PaymentPage SEP-7 handoff', () => {
 
   it('includes asset code and issuer for a credit asset such as USDC', async () => {
     mockInvoice({ assetCode: 'USDC', assetIssuer: USDC_ISSUER, memo: 'INV 42' });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const openControl = await screen.findByRole('link', {
       name: /open in stellar wallet/i,
@@ -231,7 +232,7 @@ describe('PaymentPage SEP-7 handoff', () => {
       customerEmail: 'client@example.com',
       description: 'Please contact client@example.com',
     });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const webLink = await screen.findByRole('link', {
       name: /use the web payment link/i,
@@ -247,12 +248,12 @@ describe('PaymentPage SEP-7 handoff', () => {
 
   it('shows the invoice number and falls back to the invoice id', async () => {
     mockInvoice({ invoiceNumber: 'INV-2026-0842' });
-    const { unmount } = render(<PaymentPage />);
+    const { unmount } = renderWithTestCache(<PaymentPage />);
     expect(await screen.findByText('INV-2026-0842')).toBeInTheDocument();
     unmount();
 
     mockInvoice({});
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
     expect(await screen.findByText('inv_1')).toBeInTheDocument();
   });
 
@@ -261,7 +262,7 @@ describe('PaymentPage SEP-7 handoff', () => {
       status: 'EXPIRED',
       expiresAt: new Date(Date.now() - 86_400_000).toISOString(),
     });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(await screen.findByText('Payment Expired')).toBeInTheDocument();
     expect(screen.queryByText(/expires in/i)).not.toBeInTheDocument();
@@ -283,7 +284,7 @@ describe('PaymentPage manual payment', () => {
 
   it('shows and copies destination, memo, amount, asset code, and issuer', async () => {
     mockInvoice({ assetCode: 'USDC', assetIssuer: USDC_ISSUER, memo: 'INV 42' });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const fields: Array<[string, string]> = [
       ['Copy destination', DESTINATION],
@@ -305,7 +306,7 @@ describe('PaymentPage manual payment', () => {
 
   it('hides the issuer row for a native XLM invoice', async () => {
     mockInvoice({});
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     await screen.findByRole('button', { name: 'Copy asset code' });
     expect(screen.queryByRole('button', { name: 'Copy asset issuer' })).not.toBeInTheDocument();
@@ -314,7 +315,7 @@ describe('PaymentPage manual payment', () => {
   it('displays and copies a stored issuer unchanged, even when it is not a G address', async () => {
     const storedIssuer = 'legacy-issuer-value';
     mockInvoice({ assetCode: 'USDC', assetIssuer: storedIssuer });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     await screen.findByRole('button', { name: 'Copy asset issuer' });
     expect(screen.getByText(storedIssuer)).toHaveAttribute('title', storedIssuer);
@@ -332,7 +333,7 @@ describe('PaymentPage manual payment', () => {
     vi.mocked(invoiceApi.verify).mockRejectedValue({
       response: { data: { code, error: 'mismatch' } },
     });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     fireEvent.change(await screen.findByLabelText('Transaction hash'), {
       target: { value: TX_HASH },
@@ -346,7 +347,7 @@ describe('PaymentPage manual payment', () => {
   it('submits a pasted hash to the existing verify endpoint', async () => {
     mockInvoice({});
     vi.mocked(invoiceApi.verify).mockResolvedValue({ data: { status: 'PAID' } } as never);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     fireEvent.change(await screen.findByLabelText('Transaction hash'), {
       target: { value: TX_HASH },
@@ -358,7 +359,7 @@ describe('PaymentPage manual payment', () => {
 
   it('rejects a short hash without calling the API', async () => {
     mockInvoice({});
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     fireEvent.change(await screen.findByLabelText('Transaction hash'), {
       target: { value: 'abc123' },
@@ -371,7 +372,7 @@ describe('PaymentPage manual payment', () => {
 
   it('keeps the Freighter pay control on the page', async () => {
     mockInvoice({});
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(await screen.findByTestId('freighter-pay')).toBeInTheDocument();
   });
@@ -379,7 +380,7 @@ describe('PaymentPage manual payment', () => {
   it('keeps the Freighter pay control available when verification fails', async () => {
     mockInvoice({});
     vi.mocked(invoiceApi.verify).mockRejectedValue(new Error('Verification unavailable'));
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     fireEvent.change(await screen.findByLabelText('Transaction hash'), {
       target: { value: TX_HASH },
