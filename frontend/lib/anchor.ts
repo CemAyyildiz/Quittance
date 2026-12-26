@@ -27,10 +27,20 @@ import {
 import { signTransaction } from '@stellar/freighter-api';
 
 import { getPublicConfig } from './config';
-import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE, server } from './stellar';
+import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE } from './stellar';
 
-const HORIZON_POLL_ATTEMPTS = 20;
-const HORIZON_POLL_INTERVAL_MS = 1_000;
+const SEND_RETRY_ATTEMPTS = 3;
+const TX_POLL_ATTEMPTS = 30;
+const TX_POLL_INTERVAL_MS = 1_000;
+
+function wait(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function formatStroops(stroops: bigint): string {
+  const scale = 10_000_000n;
+  return `${stroops / scale}.${(stroops % scale).toString().padStart(7, '0')} XLM`;
+}
 
 export function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
@@ -90,7 +100,7 @@ function sorobanServer(): rpc.Server {
 /**
  * Simulate the anchor call through Soroban RPC (footprint, resource fee and
  * the seller's authorization entry), ask Freighter to sign it, submit it, and
- * wait until Horizon has indexed it so the API can verify the receipt.
+ * wait until Soroban RPC reports finality so the API can verify the envelope.
  * Returns the transaction hash.
  */
 export async function submitAnchorTransaction(
@@ -109,6 +119,21 @@ export async function submitAnchorTransaction(
   const prepared = await rpcServer.prepareTransaction(
     buildAnchorTransaction(account, contractId, invoiceId, digestHex),
   );
+  const totalFee = BigInt(prepared.fee);
+  const inclusionFee = BigInt(BASE_FEE);
+  if (totalFee < inclusionFee) {
+    throw new Error('Soroban RPC returned an invalid anchor fee estimate');
+  }
+  const resourceFee = totalFee - inclusionFee;
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(
+      `Estimated anchor fees — Soroban resources: ${formatStroops(resourceFee)}; ` +
+        `transaction inclusion: ${formatStroops(inclusionFee)}. Continue to Freighter?`,
+    )
+  ) {
+    throw new Error('Anchor signing was cancelled');
+  }
 
   const signedXdr = await signTransaction(prepared.toXDR(), {
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -118,23 +143,33 @@ export async function submitAnchorTransaction(
     throw new Error('Unexpected signed transaction format');
   }
 
-  const result = await rpcServer.sendTransaction(signed);
+  let result: Awaited<ReturnType<typeof rpcServer.sendTransaction>>;
+  for (let attempt = 0; ; attempt += 1) {
+    result = await rpcServer.sendTransaction(signed);
+    if (result.status !== 'TRY_AGAIN_LATER') break;
+    if (attempt + 1 >= SEND_RETRY_ATTEMPTS) {
+      throw new Error('Stellar RPC is busy; retry anchoring in a moment');
+    }
+    await wait((attempt + 1) * 500);
+  }
+  if (result.status === 'ERROR') {
+    throw new Error(
+      result.errorResult?.toString() || 'Stellar RPC rejected the anchor transaction',
+    );
+  }
   if (result.status !== 'PENDING' && result.status !== 'DUPLICATE') {
-    throw new Error('Stellar RPC did not accept the anchor transaction');
+    throw new Error(`Unexpected Stellar RPC submission status: ${result.status}`);
   }
 
-  // The API verifies the receipt through Horizon, so wait until it is indexed.
-  for (let attempt = 0; attempt < HORIZON_POLL_ATTEMPTS; attempt += 1) {
-    try {
-      const indexed = await server.transactions().transaction(result.hash).call();
-      if (!indexed.successful) throw new Error('Stellar rejected the anchor transaction');
-      return result.hash;
-    } catch (error) {
-      if ((error as { response?: { status?: number } }).response?.status !== 404) throw error;
+  for (let attempt = 0; attempt < TX_POLL_ATTEMPTS; attempt += 1) {
+    const transaction = await rpcServer.getTransaction(result.hash);
+    if (transaction.status === 'SUCCESS') return result.hash;
+    if (transaction.status === 'FAILED') {
+      throw new Error('Stellar rejected the anchor transaction');
     }
-    await new Promise((resolve) => setTimeout(resolve, HORIZON_POLL_INTERVAL_MS));
+    await wait(TX_POLL_INTERVAL_MS);
   }
-  throw new Error(`Anchor transaction ${result.hash} is awaiting Horizon confirmation`);
+  throw new Error(`Anchor transaction ${result.hash} is awaiting Soroban RPC finality`);
 }
 
 // ---------------------------------------------------------------------------

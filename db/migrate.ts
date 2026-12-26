@@ -205,6 +205,38 @@ export async function runMigrations(
     }
     if (applied.length === 0) log('Database schema is up to date.');
     return { applied, skipped, pending: [] };
+    // Read schema file
+    const schemaPath = path.join(__dirname, 'schema.sql');
+    const schema = fs.readFileSync(schemaPath, 'utf-8');
+
+    // Execute schema
+    await pool.query(schema);
+
+    // Apply incremental migrations in filename order (idempotent SQL).
+    const migrationsDir = path.join(__dirname, 'migrations');
+    if (fs.existsSync(migrationsDir)) {
+      const files = fs.readdirSync(migrationsDir).filter((file) => file.endsWith('.sql')).sort();
+      for (const file of files) {
+        await pool.query(fs.readFileSync(path.join(migrationsDir, file), 'utf-8'));
+        console.log(`  - migration ${file}`);
+      }
+    }
+
+    console.log('✅ Database migration completed successfully!\n');
+    console.log('📋 Created tables:');
+    console.log('  - users');
+    console.log('  - invoices');
+    console.log('  - transactions');
+    console.log('  - payment_events');
+    console.log('  - webhook_outbox');
+    console.log('  - webhook_attempts');
+    console.log('  - webhook_destinations');
+    console.log('\n📊 Created views:');
+    console.log('  - invoice_stats\n');
+
+  } catch (error) {
+    console.error('❌ Migration failed:', error);
+    throw error;
   } finally {
     await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]).catch(() => undefined);
   }

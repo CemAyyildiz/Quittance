@@ -6,6 +6,17 @@ version = 4
 name = "address-denylist"
 version = "0.1.0"
 dependencies = [
+ "admin-control",
+ "quittance-storage-ttl",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "admin-control"
+version = "0.1.0"
+dependencies = [
+ "quittance-data-key-prefix",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -839,6 +850,8 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 name = "fee-tier-lookup"
 version = "0.1.0"
 dependencies = [
+ "admin-control",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -1180,7 +1193,9 @@ version = "0.1.0"
 name = "invoice-status-history"
 version = "0.1.0"
 dependencies = [
+ "admin-control",
  "quittance-invoice-key",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -1195,6 +1210,8 @@ dependencies = [
 name = "invoice-total-cap"
 version = "0.1.0"
 dependencies = [
+ "admin-control",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -1316,6 +1333,7 @@ version = "0.1.0"
 name = "memo-commit-reveal"
 version = "0.1.0"
 dependencies = [
+ "quittance-storage-ttl",
  "sha2",
  "soroban-sdk",
 ]
@@ -1474,6 +1492,7 @@ dependencies = [
 name = "payment-reference-uniqueness"
 version = "0.1.0"
 dependencies = [
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -1766,6 +1785,7 @@ dependencies = [
 name = "receipt-counter-per-seller"
 version = "0.1.0"
 dependencies = [
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -1937,6 +1957,8 @@ dependencies = [
 name = "seller-kyc-flag"
 version = "0.1.0"
 dependencies = [
+ "admin-control",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -1962,6 +1984,8 @@ version = "0.1.0"
 name = "seller-suspension-flag"
 version = "0.1.0"
 dependencies = [
+ "admin-control",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -2052,6 +2076,7 @@ name = "settlement-batch-id"
 version = "0.1.0"
 dependencies = [
  "quittance-invoice-key",
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 
@@ -2102,6 +2127,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 name = "sliding-window-counter"
 version = "0.1.0"
 dependencies = [
+ "quittance-storage-ttl",
  "soroban-sdk",
 ]
 

@@ -6,6 +6,14 @@
 
 use alloc::vec::Vec;
 
+/// Explicit scheme identifier for the single Quittance receipt digest
+/// (issue #1263), published wherever the digest appears: the invoice DTO's
+/// `receiptDigest.scheme`, the proof-digest/anchor API responses, the proof
+/// document and the frontend. The byte layout it names is the one
+/// [`DomainSeparator::quittance_v1`] hashes; changing that layout requires
+/// a new scheme identifier.
+pub const RECEIPT_DIGEST_SCHEME: &str = "quittance-receipt-v1";
+
 /// Domain separator used to namespace Quittance receipt hashes.
 ///
 /// The default separator is `Quittance/ReceiptHash/v1/STELLAR`. Callers that

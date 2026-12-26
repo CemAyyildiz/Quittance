@@ -3,10 +3,17 @@ import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 import { normalizeStroops } from '../utils/amount-compare';
+import { isSimulatedPayer } from '../utils/payer-lookup';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
+import type {
+  WebhookAttemptLog,
+  WebhookDestination,
+  WebhookOutboxInsert,
+  WebhookOutboxRow,
+} from '../services/webhook-types';
 
-import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
+import type { Invoice, StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
 
 /** Last migration this build expects to be applied. */
 export const EXPECTED_SCHEMA_VERSION = '0005_invoice_timestamps_utc';
@@ -57,9 +64,284 @@ function dateParam(value: Date | string): string {
 
 export class PostgresStorage {
   constructor(private readonly db: Pick<typeof pool, 'query'> = pool) {}
+  constructor(private readonly db: Pick<typeof pool, 'query' | 'connect'> = pool) {}
+  private schemaReady: Promise<void> | null = null;
+
+  private ensureSchema(): Promise<void> {
+    if (!this.schemaReady) {
+      this.schemaReady = this.db.query(`
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'invoices'::regclass AND conname = 'invoices_status_check'
+              AND pg_get_constraintdef(oid) NOT LIKE '%CLAIMABLE%'
+          ) THEN
+            ALTER TABLE invoices DROP CONSTRAINT invoices_status_check;
+            ALTER TABLE invoices ADD CONSTRAINT invoices_status_check
+              CHECK (status IN ('PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'));
+          END IF;
+        END
+        $$;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_pending_memo ON invoices(memo) WHERE status = 'PENDING';
+        ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_memo_key;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS ledger BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS original_expires_at TIMESTAMP;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS expiry_extended BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_ledger BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_balance_id TEXT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claim_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaim_at TIMESTAMPTZ;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaimed_at TIMESTAMPTZ;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
+        CREATE TABLE IF NOT EXISTS invoice_status_history (
+          event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+          status TEXT NOT NULL,
+          occurred_at TIMESTAMPTZ NOT NULL,
+          tx_hash TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_invoice_status_history_invoice
+          ON invoice_status_history(invoice_id, occurred_at, event_id);
+        CREATE TABLE IF NOT EXISTS unmatched_payments (
+          id UUID PRIMARY KEY, seller_public_key TEXT NOT NULL, tx_hash VARCHAR(64) NOT NULL UNIQUE,
+          ledger BIGINT NOT NULL, payer_public_key TEXT NOT NULL, asset_code TEXT NOT NULL, asset_issuer TEXT,
+          amount NUMERIC NOT NULL, memo TEXT, invoice_id UUID REFERENCES invoices(id) ON DELETE SET NULL,
+          reason TEXT NOT NULL CHECK (reason IN ('overpaid', 'wrong-asset', 'late', 'invoice-closed', 'unknown-memo')),
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'refunded', 'dismissed', 'applied')),
+          resolution_note TEXT, refund_tx_hash VARCHAR(64), created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), resolved_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS idx_unmatched_payments_seller_created
+          ON unmatched_payments(seller_public_key, created_at DESC, id DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_unmatched_payments_refund_hash
+          ON unmatched_payments(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+        CREATE OR REPLACE FUNCTION record_invoice_status() RETURNS TRIGGER AS $$
+        BEGIN
+          IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+            INSERT INTO invoice_status_history (invoice_id, status, occurred_at, tx_hash)
+            VALUES (
+              NEW.id,
+              CASE NEW.status WHEN 'PENDING' THEN 'CREATED' WHEN 'CANCELLED' THEN 'VOIDED' ELSE NEW.status END,
+              clock_timestamp(),
+              CASE WHEN NEW.status = 'PAID' THEN COALESCE(NEW.claim_tx_hash, NEW.payment_tx_hash)
+                   WHEN NEW.status = 'CLAIMABLE' THEN NEW.payment_tx_hash
+                   WHEN NEW.status = 'EXPIRED' THEN NEW.claim_tx_hash
+                   WHEN NEW.status = 'REFUNDED' THEN NEW.refund_tx_hash END
+            );
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_trigger WHERE tgrelid = 'invoices'::regclass
+              AND tgname = 'invoice_status_history_write'
+          ) THEN
+            CREATE TRIGGER invoice_status_history_write AFTER INSERT OR UPDATE OF status ON invoices
+              FOR EACH ROW EXECUTE FUNCTION record_invoice_status();
+          END IF;
+        END
+        $$;
+        CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
+        CREATE INDEX IF NOT EXISTS idx_invoices_payer_public_key ON invoices(payer_public_key);
+        CREATE INDEX IF NOT EXISTS idx_invoices_payments_gin ON invoices USING GIN (payments jsonb_path_ops);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_claim_tx_hash ON invoices(claim_tx_hash) WHERE claim_tx_hash IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS webhook_outbox (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          event_id UUID NOT NULL,
+          type VARCHAR(64) NOT NULL,
+          payload TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          seller_public_key VARCHAR(69) NOT NULL,
+          invoice_id TEXT,
+          destination_id UUID,
+          status VARCHAR(20) NOT NULL DEFAULT 'pending',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          lease_owner TEXT,
+          lease_expires_at TIMESTAMPTZ,
+          last_error TEXT,
+          delivered_at TIMESTAMPTZ,
+          dead_lettered_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_outbox_due ON webhook_outbox(status, next_attempt_at);
+        CREATE INDEX IF NOT EXISTS idx_webhook_outbox_seller ON webhook_outbox(seller_public_key, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_webhook_outbox_invoice_order ON webhook_outbox(invoice_id, destination_id, created_at);
+        CREATE TABLE IF NOT EXISTS webhook_attempts (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          delivery_id UUID NOT NULL REFERENCES webhook_outbox(id) ON DELETE CASCADE,
+          attempt_number INTEGER NOT NULL,
+          attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          outcome VARCHAR(20) NOT NULL,
+          status_code INTEGER,
+          error TEXT,
+          duration_ms INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_attempts_delivery ON webhook_attempts(delivery_id, attempt_number);
+        CREATE TABLE IF NOT EXISTS webhook_destinations (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          seller_public_key VARCHAR(69) NOT NULL,
+          url TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          enabled BOOLEAN NOT NULL DEFAULT true,
+          event_types JSONB NOT NULL DEFAULT '[]'::jsonb,
+          secret TEXT NOT NULL,
+          previous_secret TEXT,
+          previous_secret_expires_at TIMESTAMPTZ,
+          pinned_ip VARCHAR(64),
+          auto_disabled_at TIMESTAMPTZ,
+          consecutive_failures INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_destinations_seller ON webhook_destinations(seller_public_key);
+      `).then(() => undefined).catch((error) => {
+        // Do not cache a failed setup: the next call tries again.
+        this.schemaReady = null;
+        throw error;
+      });
+    }
+    return this.schemaReady;
+  }
+
+  async recordUnmatchedPayment(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `INSERT INTO unmatched_payments (id, seller_public_key, tx_hash, ledger, payer_public_key, asset_code, asset_issuer, amount, memo, invoice_id, reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (tx_hash) DO UPDATE SET tx_hash = EXCLUDED.tx_hash RETURNING *`,
+      [uuidv4(), data.sellerPublicKey, data.txHash, data.ledger, data.payerPublicKey, data.assetCode, data.assetIssuer ?? null, data.amount, data.memo ?? null, data.invoiceId ?? null, data.reason],
+    );
+    return this.mapUnmatchedPayment(result.rows[0]);
+  }
+
+  async listUnmatchedPayments(sellerPublicKey: string, limit = 50, offset = 0, invoiceId?: string): Promise<UnmatchedPayment[]> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      'SELECT * FROM unmatched_payments WHERE seller_public_key = $1 AND ($2::uuid IS NULL OR invoice_id = $2) ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4',
+      [sellerPublicKey, invoiceId ?? null, Math.min(101, Math.max(1, Math.floor(limit))), Math.max(0, Math.floor(offset))],
+    );
+    return result.rows.map((row) => this.mapUnmatchedPayment(row));
+  }
+
+  async countUnmatchedPayments(sellerPublicKey: string, invoiceId?: string): Promise<{ total: number; open: number }> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = 'open')::int AS open
+       FROM unmatched_payments WHERE seller_public_key = $1 AND ($2::uuid IS NULL OR invoice_id = $2)`,
+      [sellerPublicKey, invoiceId ?? null],
+    );
+    return { total: Number(result.rows[0]?.total ?? 0), open: Number(result.rows[0]?.open ?? 0) };
+  }
+
+  async getUnmatchedPayment(id: string, sellerPublicKey: string): Promise<UnmatchedPayment | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query('SELECT * FROM unmatched_payments WHERE id = $1 AND seller_public_key = $2', [id, sellerPublicKey]);
+    return result.rows[0] ? this.mapUnmatchedPayment(result.rows[0]) : undefined;
+  }
+
+  async resolveUnmatchedPayment(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<UnmatchedPayment | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `UPDATE unmatched_payments SET status = $3, resolution_note = $4, refund_tx_hash = $5, resolved_at = clock_timestamp()
+       WHERE id = $1 AND seller_public_key = $2 AND status = 'open' RETURNING *`,
+      [id, sellerPublicKey, resolution.status, resolution.note ?? null, resolution.refundTxHash ?? null],
+    );
+    return result.rows[0] ? this.mapUnmatchedPayment(result.rows[0]) : undefined;
+  }
+
+  async applyUnmatchedPayment(id: string, sellerPublicKey: string): Promise<{ invoice: Invoice; unmatchedPayment: UnmatchedPayment } | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `WITH candidate AS (
+         SELECT u.id AS unmatched_id, i.id AS invoice_id, u.tx_hash, u.payer_public_key, u.ledger, u.amount, u.created_at
+         FROM unmatched_payments u JOIN invoices i ON i.id = u.invoice_id
+         WHERE u.id = $1 AND u.seller_public_key = $2 AND u.status = 'open' AND u.reason = 'late'
+           AND i.seller_public_key = $2 AND i.status IN ('PENDING', 'EXPIRED')
+           AND i.amount - i.received_amount = u.amount
+           AND i.asset_code = u.asset_code AND COALESCE(i.asset_issuer, '') = COALESCE(u.asset_issuer, '')
+           AND NOT EXISTS (SELECT 1 FROM invoices used WHERE used.payment_tx_hash = u.tx_hash OR used.refund_tx_hash = u.tx_hash)
+         FOR UPDATE OF u, i
+       ), updated_invoice AS (
+         UPDATE invoices i SET payments = COALESCE(i.payments, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+             'txHash', c.tx_hash, 'amount', c.amount::text, 'payerPublicKey', c.payer_public_key, 'ledger', c.ledger, 'paidAt', c.created_at)),
+           received_amount = i.received_amount + c.amount, status = 'PAID', payment_tx_hash = c.tx_hash,
+           payer_public_key = c.payer_public_key, ledger = c.ledger, paid_at = c.created_at
+         FROM candidate c WHERE i.id = c.invoice_id RETURNING i.*
+       ), updated_entry AS (
+         UPDATE unmatched_payments u SET status = 'applied', resolved_at = clock_timestamp()
+         FROM candidate c, updated_invoice i WHERE u.id = c.unmatched_id RETURNING u.*
+       )
+       SELECT row_to_json(i) AS invoice, row_to_json(u) AS unmatched_payment
+       FROM updated_invoice i CROSS JOIN updated_entry u`,
+      [id, sellerPublicKey],
+    );
+    const row = result.rows[0];
+    if (!row) return undefined;
+    const invoice = this.mapRow(row.invoice);
+    invoiceEvents.publish('paid', invoice);
+    return { invoice, unmatchedPayment: this.mapUnmatchedPayment(row.unmatched_payment) };
+  }
+
+  private mapUnmatchedPayment(row: any): UnmatchedPayment {
+    return {
+      id: row.id, sellerPublicKey: row.seller_public_key, txHash: row.tx_hash, ledger: Number(row.ledger),
+      payerPublicKey: row.payer_public_key, assetCode: row.asset_code, ...(row.asset_issuer ? { assetIssuer: row.asset_issuer } : {}),
+      amount: String(row.amount), ...(row.memo ? { memo: row.memo } : {}), ...(row.invoice_id ? { invoiceId: row.invoice_id } : {}),
+      reason: row.reason, status: row.status, ...(row.resolution_note ? { resolutionNote: row.resolution_note } : {}),
+      ...(row.refund_tx_hash ? { refundTxHash: row.refund_tx_hash } : {}), createdAt: new Date(row.created_at), ...(row.resolved_at ? { resolvedAt: new Date(row.resolved_at) } : {}),
+    };
+  }
 
   // Create invoice
   async createInvoice(data: Partial<Invoice>): Promise<Invoice> {
+    await this.ensureSchema();
+    return this.insertInvoice(this.db, data);
+  }
+
+  /**
+   * Insert a whole batch in one transaction (#1266): every row lands or
+   * the transaction rolls back and none does. Rows return in input order.
+   * Created events publish only after COMMIT, never for a rolled-back row.
+   */
+  async createInvoicesBatch(data: Partial<Invoice>[]): Promise<Invoice[]> {
+    await this.ensureSchema();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const created: Invoice[] = [];
+      for (const row of data) {
+        created.push(await this.insertInvoice(client, row, false));
+      }
+      await client.query('COMMIT');
+      for (const invoice of created) {
+        invoiceEvents.publish('created', invoice);
+      }
+      return created;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async insertInvoice(
+    executor: { query: (text: string, values?: any[]) => Promise<any> },
+    data: Partial<Invoice>,
+    publish = true,
+  ): Promise<Invoice> {
     const id = data.id || uuidv4();
     const createdAt = data.createdAt ? new Date(data.createdAt) : new Date();
     const expiresAt = data.expiresAt ? new Date(data.expiresAt) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -70,7 +352,7 @@ export class PostgresStorage {
       unitPrice: serializeStroops(line.unitPrice),
     }));
 
-    const result = await this.db.query(
+    const result = await executor.query(
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_name, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email,
@@ -105,7 +387,9 @@ export class PostgresStorage {
 
     logger.info('Invoice created in Postgres', { invoiceId: id });
     const created = this.mapRow(result.rows[0]);
-    invoiceEvents.publish('created', created);
+    if (publish) {
+      invoiceEvents.publish('created', created);
+    }
     return created;
   }
 
@@ -262,6 +546,7 @@ export class PostgresStorage {
           )
           OR EXISTS (SELECT 1 FROM invoice_payments WHERE tx_hash = $1)
        LIMIT 1`,
+      'SELECT * FROM invoices WHERE payment_tx_hash = $1 OR refund_tx_hash = $1 OR claim_tx_hash = $1',
       [txHash]
     );
     return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;
@@ -269,8 +554,11 @@ export class PostgresStorage {
 
   // Update invoice
   async updateInvoice(id: string, updates: Partial<Invoice>): Promise<Invoice | undefined> {
+  async updateInvoice(id: string, updates: Partial<Invoice>, client?: any): Promise<Invoice | undefined> {
+    await this.ensureSchema();
     const invoice = await this.getInvoiceById(id);
     if (!invoice) return undefined;
+    const db = client ?? pool;
 
     const fields: string[] = [];
     const values: any[] = [];
@@ -310,6 +598,22 @@ export class PostgresStorage {
     if (updates.refundLedger !== undefined) {
       fields.push(`refund_ledger = $${paramIndex++}`);
       values.push(updates.refundLedger);
+    }
+    if (updates.claimableBalanceId !== undefined) {
+      fields.push(`claimable_balance_id = $${paramIndex++}`);
+      values.push(updates.claimableBalanceId);
+    }
+    if (updates.claimTxHash !== undefined) {
+      fields.push(`claim_tx_hash = $${paramIndex++}`);
+      values.push(updates.claimTxHash);
+    }
+    if (updates.claimableReclaimAt !== undefined) {
+      fields.push(`claimable_reclaim_at = $${paramIndex++}`);
+      values.push(updates.claimableReclaimAt);
+    }
+    if (updates.claimableReclaimedAt !== undefined) {
+      fields.push(`claimable_reclaimed_at = $${paramIndex++}`);
+      values.push(updates.claimableReclaimedAt);
     }
     if (updates.expiresAt !== undefined) {
       fields.push(`expires_at = $${paramIndex++}`);
@@ -365,12 +669,13 @@ export class PostgresStorage {
     return updated;
   }
 
-  // Mark as paid
+  // Mark as paid; optional outbox rows are inserted in the same transaction.
   async markAsPaid(
     id: string,
     txHash: string,
     payerPublicKey: string,
-    meta?: { ledger?: number; paidAt?: Date }
+    meta?: { ledger?: number; paidAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<Invoice | undefined> {
     const existing = await this.getInvoiceById(id);
     if (!existing) return undefined;
@@ -378,6 +683,92 @@ export class PostgresStorage {
     if (!Number.isFinite(meta?.ledger)) {
       throw new Error('Ledger sequence is required to mark invoice as paid');
     }
+    const client = await this.db.connect();
+    let updated: Invoice | undefined;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `UPDATE invoices
+         SET status = 'PAID', payment_tx_hash = $2, payer_public_key = $3,
+             paid_at = $4, ledger = $5
+         WHERE id = $1 AND status <> 'PAID'
+         RETURNING *`,
+        [id, txHash, payerPublicKey, meta?.paidAt ?? new Date(), meta?.ledger],
+      );
+      if (!result.rows[0]) {
+        await client.query('ROLLBACK');
+        return this.getInvoiceById(id);
+      }
+      if (outboxEvents?.length) {
+        await this.insertOutboxRowsWithClient(client, outboxEvents);
+      }
+      await client.query('COMMIT');
+      updated = this.mapRow(result.rows[0]);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (updated) invoiceEvents.publishChange(existing, updated);
+    return updated;
+  }
+
+  async recordClaimable(
+    id: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const before = await this.getInvoiceById(id);
+    const result = await this.db.query(
+      `UPDATE invoices
+       SET status = 'CLAIMABLE', payment_tx_hash = $2, payer_public_key = $3,
+           ledger = $4, paid_at = $5, claimable_balance_id = $6, claimable_reclaim_at = $7
+       WHERE id = $1 AND status = 'PENDING'
+       RETURNING *`,
+      [id, paymentTxHash, payerPublicKey, ledger, createdAt, balanceId, reclaimAt],
+    );
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(before, updated);
+    return updated;
+  }
+
+  async markClaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const before = await this.getInvoiceById(id);
+    const result = await this.db.query(
+      `UPDATE invoices
+       SET status = 'PAID', claim_tx_hash = $3, ledger = $4, paid_at = $5
+       WHERE id = $1 AND status = 'CLAIMABLE' AND claimable_balance_id = $2
+       RETURNING *`,
+      [id, balanceId, txHash, ledger, claimedAt],
+    );
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(before, updated);
+    return updated;
+  }
+
+  async markClaimableReclaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    reclaimedAt: Date,
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const before = await this.getInvoiceById(id);
     const result = await this.db.query(
       `UPDATE invoices
        SET status = 'PAID', payment_tx_hash = $2, payer_public_key = $3, paid_at = $4, ledger = $5
@@ -388,13 +779,23 @@ export class PostgresStorage {
     if (!result.rows[0]) return this.getInvoiceById(id);
     const updated = this.mapRow(result.rows[0]);
     invoiceEvents.publishChange(existing, updated);
+       SET status = 'EXPIRED', claim_tx_hash = $3, claimable_reclaimed_at = $4
+       WHERE id = $1 AND status = 'CLAIMABLE' AND claimable_balance_id = $2
+         AND claimable_reclaim_at <= $4
+       RETURNING *`,
+      [id, balanceId, txHash, reclaimedAt],
+    );
+    if (!result.rows[0]) return undefined;
+    const updated = this.mapRow(result.rows[0]);
+    invoiceEvents.publishChange(before, updated);
     return updated;
   }
 
   async markAsRefunded(
     id: string,
     refundTxHash: string,
-    meta?: { ledger?: number; refundedAt?: Date }
+    meta?: { ledger?: number; refundedAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<Invoice | undefined> {
     const existing = await this.getInvoiceById(id);
     if (!existing) return undefined;
@@ -412,6 +813,37 @@ export class PostgresStorage {
       return updated;
     }
     return this.getInvoiceById(id);
+    await this.ensureSchema();
+    const existing = await this.getInvoiceById(id);
+    if (!existing || existing.status !== 'PAID') return undefined;
+    const client = await this.db.connect();
+    let updated: Invoice | undefined;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `UPDATE invoices
+         SET status = 'REFUNDED', refund_tx_hash = $2, refunded_at = $3, refund_ledger = $4
+         WHERE id = $1 AND status = 'PAID'
+         RETURNING *`,
+        [id, refundTxHash, meta?.refundedAt ?? new Date(), meta?.ledger ?? null],
+      );
+      if (!result.rows[0]) {
+        await client.query('ROLLBACK');
+        return undefined;
+      }
+      if (outboxEvents?.length) {
+        await this.insertOutboxRowsWithClient(client, outboxEvents);
+      }
+      await client.query('COMMIT');
+      updated = this.mapRow(result.rows[0]);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (updated) invoiceEvents.publishChange(existing, updated);
+    return updated;
   }
 
   async recordPayment(
@@ -419,6 +851,7 @@ export class PostgresStorage {
     payment: Invoice['payments'][number],
     receivedAmount: bigint | string | number,
     paid: boolean,
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<Invoice | undefined> {
     const existing = await this.getInvoiceById(id);
     if (!existing) return undefined;
@@ -469,13 +902,431 @@ export class PostgresStorage {
     const updated = this.mapRow(result.rows[0]);
     invoiceEvents.publish(paid ? 'paid' : 'payment_recorded', updated);
     return updated;
+    await this.ensureSchema();
+    const client = await this.db.connect();
+    let updated: Invoice | undefined;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `UPDATE invoices
+         SET payments = COALESCE(payments, '[]'::jsonb) || $2::jsonb,
+             received_amount = $3,
+             status = CASE WHEN $4 THEN 'PAID' ELSE status END,
+             payment_tx_hash = CASE WHEN $4 THEN $5 ELSE payment_tx_hash END,
+             payer_public_key = CASE WHEN $4 THEN $6 ELSE payer_public_key END,
+             ledger = CASE WHEN $4 THEN $7 ELSE ledger END,
+             paid_at = CASE WHEN $4 THEN $8 ELSE paid_at END
+         WHERE id = $1
+         RETURNING *`,
+        [
+          id,
+          JSON.stringify([payment]),
+          receivedAmount,
+          paid,
+          payment.txHash,
+          payment.payerPublicKey,
+          payment.ledger,
+          payment.paidAt,
+        ],
+      );
+      if (!result.rows[0]) {
+        await client.query('ROLLBACK');
+        return undefined;
+      }
+      if (outboxEvents?.length) {
+        await this.insertOutboxRowsWithClient(client, outboxEvents);
+      }
+      await client.query('COMMIT');
+      updated = this.mapRow(result.rows[0]);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (updated) invoiceEvents.publish(paid ? 'paid' : 'payment_recorded', updated);
+    return updated;
+  }
+
+  // ── Webhook outbox and destinations ───────────────────────────────
+
+  private mapOutboxRow(row: any): WebhookOutboxRow {
+    return {
+      id: row.id,
+      eventId: row.event_id,
+      type: row.type,
+      payload: row.payload,
+      version: Number(row.version ?? 1),
+      sellerPublicKey: row.seller_public_key,
+      invoiceId: row.invoice_id || undefined,
+      destinationId: row.destination_id || null,
+      status: row.status,
+      attempts: Number(row.attempts ?? 0),
+      createdAt: new Date(row.created_at),
+      nextAttemptAt: new Date(row.next_attempt_at),
+      leaseOwner: row.lease_owner || undefined,
+      leaseExpiresAt: row.lease_expires_at ? new Date(row.lease_expires_at) : undefined,
+      lastError: row.last_error || undefined,
+      deliveredAt: row.delivered_at ? new Date(row.delivered_at) : undefined,
+      deadLetteredAt: row.dead_lettered_at ? new Date(row.dead_lettered_at) : undefined,
+    };
+  }
+
+  private mapDestinationRow(row: any): WebhookDestination {
+    return {
+      id: row.id,
+      sellerPublicKey: row.seller_public_key,
+      url: row.url,
+      description: row.description ?? '',
+      enabled: Boolean(row.enabled),
+      eventTypes: Array.isArray(row.event_types) ? row.event_types : [],
+      secret: row.secret,
+      previousSecret: row.previous_secret || undefined,
+      previousSecretExpiresAt: row.previous_secret_expires_at
+        ? new Date(row.previous_secret_expires_at)
+        : undefined,
+      pinnedIp: row.pinned_ip || undefined,
+      autoDisabledAt: row.auto_disabled_at ? new Date(row.auto_disabled_at) : undefined,
+      consecutiveFailures: Number(row.consecutive_failures ?? 0),
+      createdAt: new Date(row.created_at),
+      updatedAt: new Date(row.updated_at),
+    };
+  }
+
+  private async insertOutboxRowsWithClient(
+    client: any,
+    rows: WebhookOutboxInsert[],
+  ): Promise<WebhookOutboxRow[]> {
+    const inserted: WebhookOutboxRow[] = [];
+    for (const row of rows) {
+      const createdAt = row.createdAt ?? new Date();
+      const result = await client.query(
+        `INSERT INTO webhook_outbox
+          (id, event_id, type, payload, version, seller_public_key, invoice_id,
+           destination_id, status, attempts, created_at, next_attempt_at,
+           lease_owner, lease_expires_at, last_error, delivered_at, dead_lettered_at)
+         VALUES (COALESCE($1::uuid, gen_random_uuid()), $2::uuid, $3, $4, $5, $6, $7,
+                 $8::uuid, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+         RETURNING *`,
+        [
+          row.id ?? null,
+          row.eventId,
+          row.type,
+          row.payload,
+          row.version ?? 1,
+          row.sellerPublicKey,
+          row.invoiceId ?? null,
+          row.destinationId ?? null,
+          row.status ?? 'pending',
+          row.attempts ?? 0,
+          createdAt,
+          row.nextAttemptAt ?? createdAt,
+          row.leaseOwner ?? null,
+          row.leaseExpiresAt ?? null,
+          row.lastError ?? null,
+          row.deliveredAt ?? null,
+          row.deadLetteredAt ?? null,
+        ],
+      );
+      inserted.push(this.mapOutboxRow(result.rows[0]));
+    }
+    return inserted;
+  }
+
+  async enqueueWebhookDeliveries(rows: WebhookOutboxInsert[]): Promise<WebhookOutboxRow[]> {
+    await this.ensureSchema();
+    const client = await this.db.connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await this.insertOutboxRowsWithClient(client, rows);
+      await client.query('COMMIT');
+      return inserted;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listWebhookDeliveries(
+    sellerPublicKey: string,
+    filter: { status?: string; invoiceId?: string; destinationId?: string; limit?: number } = {},
+  ): Promise<WebhookOutboxRow[]> {
+    await this.ensureSchema();
+    const clauses = ['seller_public_key = $1'];
+    const values: any[] = [sellerPublicKey];
+    if (filter.status) {
+      values.push(filter.status);
+      clauses.push(`status = $${values.length}`);
+    }
+    if (filter.invoiceId) {
+      values.push(filter.invoiceId);
+      clauses.push(`invoice_id = $${values.length}`);
+    }
+    if (filter.destinationId) {
+      values.push(filter.destinationId);
+      clauses.push(`destination_id = $${values.length}::uuid`);
+    }
+    let query = `SELECT * FROM webhook_outbox WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, id DESC`;
+    if (filter.limit && filter.limit > 0) {
+      values.push(filter.limit);
+      query += ` LIMIT $${values.length}`;
+    }
+    const result = await this.db.query(query, values);
+    return result.rows.map((row) => this.mapOutboxRow(row));
+  }
+
+  async getWebhookDeliveryById(id: string): Promise<WebhookOutboxRow | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query('SELECT * FROM webhook_outbox WHERE id = $1', [id]);
+    return result.rows[0] ? this.mapOutboxRow(result.rows[0]) : undefined;
+  }
+
+  async claimDueWebhookDeliveries(
+    owner: string,
+    limit: number,
+    leaseMs: number,
+  ): Promise<WebhookOutboxRow[]> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `WITH candidates AS (
+         SELECT o.id
+         FROM webhook_outbox o
+         WHERE (
+           (o.status = 'pending' AND o.next_attempt_at <= NOW())
+           OR (o.status = 'leased' AND o.lease_expires_at IS NOT NULL AND o.lease_expires_at <= NOW())
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM webhook_outbox earlier
+           WHERE earlier.status IN ('pending', 'leased')
+             AND earlier.id <> o.id
+             AND o.invoice_id IS NOT NULL
+             AND earlier.invoice_id = o.invoice_id
+             AND COALESCE(earlier.destination_id::text, '') = COALESCE(o.destination_id::text, '')
+             AND (earlier.created_at < o.created_at
+                  OR (earlier.created_at = o.created_at AND earlier.id < o.id))
+         )
+         ORDER BY o.created_at ASC, o.id ASC
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE webhook_outbox o
+       SET status = 'leased',
+           lease_owner = $1,
+           lease_expires_at = NOW() + ($3 * INTERVAL '1 millisecond'),
+           attempts = o.attempts + 1
+       FROM candidates c
+       WHERE o.id = c.id
+       RETURNING o.*`,
+      [owner, limit, leaseMs],
+    );
+    return result.rows.map((row) => this.mapOutboxRow(row));
+  }
+
+  async completeWebhookDelivery(
+    id: string,
+    owner: string,
+    result: {
+      status: 'pending' | 'delivered' | 'dead_letter';
+      nextAttemptAt?: Date;
+      lastError?: string;
+      deliveredAt?: Date;
+      deadLetteredAt?: Date;
+    },
+  ): Promise<WebhookOutboxRow | undefined> {
+    await this.ensureSchema();
+    const updated = await this.db.query(
+      `UPDATE webhook_outbox
+       SET status = $3,
+           next_attempt_at = COALESCE($4, next_attempt_at),
+           last_error = $5,
+           delivered_at = COALESCE($6, delivered_at),
+           dead_lettered_at = COALESCE($7, dead_lettered_at),
+           lease_owner = NULL,
+           lease_expires_at = NULL
+       WHERE id = $1 AND (lease_owner IS NULL OR lease_owner = $2)
+       RETURNING *`,
+      [
+        id,
+        owner,
+        result.status,
+        result.nextAttemptAt ?? null,
+        result.lastError ?? null,
+        result.deliveredAt ?? null,
+        result.deadLetteredAt ?? null,
+      ],
+    );
+    return updated.rows[0] ? this.mapOutboxRow(updated.rows[0]) : undefined;
+  }
+
+  async recordWebhookAttempt(log: WebhookAttemptLog): Promise<WebhookAttemptLog> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `INSERT INTO webhook_attempts
+        (id, delivery_id, attempt_number, attempted_at, outcome, status_code, error, duration_ms)
+       VALUES (COALESCE($1::uuid, gen_random_uuid()), $2::uuid, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [
+        log.id ?? null,
+        log.deliveryId,
+        log.attemptNumber,
+        log.attemptedAt,
+        log.outcome,
+        log.statusCode ?? null,
+        log.error ?? null,
+        log.durationMs ?? null,
+      ],
+    );
+    const row = result.rows[0];
+    return {
+      id: row.id,
+      deliveryId: row.delivery_id,
+      attemptNumber: Number(row.attempt_number),
+      attemptedAt: new Date(row.attempted_at),
+      outcome: row.outcome,
+      statusCode: row.status_code ?? undefined,
+      error: row.error || undefined,
+      durationMs: row.duration_ms ?? undefined,
+    };
+  }
+
+  async listWebhookAttempts(deliveryId: string): Promise<WebhookAttemptLog[]> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      'SELECT * FROM webhook_attempts WHERE delivery_id = $1 ORDER BY attempt_number ASC',
+      [deliveryId],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      deliveryId: row.delivery_id,
+      attemptNumber: Number(row.attempt_number),
+      attemptedAt: new Date(row.attempted_at),
+      outcome: row.outcome,
+      statusCode: row.status_code ?? undefined,
+      error: row.error || undefined,
+      durationMs: row.duration_ms ?? undefined,
+    }));
+  }
+
+  async replayWebhookDelivery(
+    id: string,
+    sellerPublicKey: string,
+  ): Promise<WebhookOutboxRow | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `UPDATE webhook_outbox
+       SET status = 'pending', attempts = 0, next_attempt_at = NOW(),
+           lease_owner = NULL, lease_expires_at = NULL, last_error = NULL,
+           delivered_at = NULL, dead_lettered_at = NULL
+       WHERE id = $1 AND seller_public_key = $2 AND status IN ('dead_letter', 'delivered')
+       RETURNING *`,
+      [id, sellerPublicKey],
+    );
+    return result.rows[0] ? this.mapOutboxRow(result.rows[0]) : undefined;
+  }
+
+  async createWebhookDestination(destination: WebhookDestination): Promise<WebhookDestination> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `INSERT INTO webhook_destinations
+        (id, seller_public_key, url, description, enabled, event_types, secret,
+         previous_secret, previous_secret_expires_at, pinned_ip, auto_disabled_at,
+         consecutive_failures, created_at, updated_at)
+       VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6::jsonb, $7,
+               $8, $9, $10, $11, $12, $13, $14)
+       RETURNING *`,
+      [
+        destination.id ?? null,
+        destination.sellerPublicKey,
+        destination.url,
+        destination.description,
+        destination.enabled,
+        JSON.stringify(destination.eventTypes),
+        destination.secret,
+        destination.previousSecret ?? null,
+        destination.previousSecretExpiresAt ?? null,
+        destination.pinnedIp ?? null,
+        destination.autoDisabledAt ?? null,
+        destination.consecutiveFailures ?? 0,
+        destination.createdAt ?? new Date(),
+        destination.updatedAt ?? new Date(),
+      ],
+    );
+    return this.mapDestinationRow(result.rows[0]);
+  }
+
+  async getWebhookDestinationById(id: string): Promise<WebhookDestination | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query('SELECT * FROM webhook_destinations WHERE id = $1', [id]);
+    return result.rows[0] ? this.mapDestinationRow(result.rows[0]) : undefined;
+  }
+
+  async listWebhookDestinations(sellerPublicKey: string): Promise<WebhookDestination[]> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      'SELECT * FROM webhook_destinations WHERE seller_public_key = $1 ORDER BY created_at ASC',
+      [sellerPublicKey],
+    );
+    return result.rows.map((row) => this.mapDestinationRow(row));
+  }
+
+  async updateWebhookDestination(
+    id: string,
+    sellerPublicKey: string,
+    updates: Partial<WebhookDestination>,
+  ): Promise<WebhookDestination | undefined> {
+    await this.ensureSchema();
+    const existing = await this.getWebhookDestinationById(id);
+    if (!existing || existing.sellerPublicKey !== sellerPublicKey) return undefined;
+    const merged: WebhookDestination = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      sellerPublicKey: existing.sellerPublicKey,
+      updatedAt: new Date(),
+    };
+    const result = await this.db.query(
+      `UPDATE webhook_destinations
+       SET url = $2, description = $3, enabled = $4, event_types = $5::jsonb,
+           secret = $6, previous_secret = $7, previous_secret_expires_at = $8,
+           pinned_ip = $9, auto_disabled_at = $10, consecutive_failures = $11,
+           updated_at = $12
+       WHERE id = $1 AND seller_public_key = $13
+       RETURNING *`,
+      [
+        id,
+        merged.url,
+        merged.description,
+        merged.enabled,
+        JSON.stringify(merged.eventTypes),
+        merged.secret,
+        merged.previousSecret ?? null,
+        merged.previousSecretExpiresAt ?? null,
+        merged.pinnedIp ?? null,
+        merged.autoDisabledAt ?? null,
+        merged.consecutiveFailures ?? 0,
+        merged.updatedAt,
+        sellerPublicKey,
+      ],
+    );
+    return result.rows[0] ? this.mapDestinationRow(result.rows[0]) : undefined;
+  }
+
+  async deleteWebhookDestination(id: string, sellerPublicKey: string): Promise<boolean> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      'DELETE FROM webhook_destinations WHERE id = $1 AND seller_public_key = $2',
+      [id, sellerPublicKey],
+    );
+    return (result.rowCount || 0) > 0;
   }
 
   /**
-   * Expire one invoice if it is still pending and past due. The condition is
-   * in the UPDATE itself, so a settlement that commits first wins.
+   * Expire one invoice only if it remains pending and is past due.
    */
   async expireInvoice(id: string): Promise<Invoice | undefined> {
+    await this.ensureSchema();
     const result = await this.db.query(
       `UPDATE invoices
        SET status = 'EXPIRED'
@@ -510,6 +1361,31 @@ export class PostgresStorage {
 
     const result = await this.db.query(query, values);
     return result.rows.map(row => this.mapRow(row));
+  }
+
+  /** Invoices this account paid, newest payment first, one page of them. */
+  async getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ): Promise<{ invoices: Invoice[]; total: number }> {
+    await this.ensureSchema();
+    if (!payerPublicKey.trim() || isSimulatedPayer(payerPublicKey)) return { invoices: [], total: 0 };
+
+    const where = 'payer_public_key = $1 OR payments @> $2::jsonb';
+    const params = [payerPublicKey, JSON.stringify([{ payerPublicKey }])];
+    const [count, page] = await Promise.all([
+      this.db.query(`SELECT COUNT(*)::int AS total FROM invoices WHERE ${where}`, params),
+      this.db.query(
+        `SELECT * FROM invoices WHERE ${where}
+         ORDER BY COALESCE(paid_at, created_at) DESC, id DESC
+         LIMIT $3 OFFSET $4`,
+        [...params, pagination.limit, pagination.offset],
+      ),
+    ]);
+    return {
+      invoices: page.rows.map((row) => this.mapRow(row)),
+      total: count.rows[0]?.total ?? 0,
+    };
   }
 
   // Get stats
@@ -547,6 +1423,14 @@ export class PostgresStorage {
        SET status = 'EXPIRED'
        WHERE status = 'PENDING' AND expires_at < NOW()
        RETURNING *`
+  async markExpiredInvoices(expiredBefore = new Date()): Promise<number> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `UPDATE invoices 
+       SET status = 'EXPIRED' 
+       WHERE status = 'PENDING' AND expires_at < $1
+       RETURNING *`,
+      [expiredBefore],
     );
 
     for (const row of result.rows) {
@@ -595,6 +1479,10 @@ export class PostgresStorage {
       customerEmail: row.customer_email || undefined,
       status: row.status,
       paymentTxHash: row.payment_tx_hash || undefined,
+      claimableBalanceId: row.claimable_balance_id || undefined,
+      claimTxHash: row.claim_tx_hash || undefined,
+      claimableReclaimAt: row.claimable_reclaim_at ? new Date(row.claimable_reclaim_at) : undefined,
+      claimableReclaimedAt: row.claimable_reclaimed_at ? new Date(row.claimable_reclaimed_at) : undefined,
       anchoringTxHash: row.anchoring_tx_hash || undefined,
       payerPublicKey: row.payer_public_key || undefined,
       ledger: row.ledger === null || row.ledger === undefined ? undefined : Number(row.ledger),

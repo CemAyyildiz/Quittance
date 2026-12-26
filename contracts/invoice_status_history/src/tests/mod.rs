@@ -7,6 +7,7 @@ pub fn invoice_key(env: &Env, id: &str) -> BytesN<32> {
     BytesN::from_array(env, key.as_bytes())
 }
 
+mod admin_transfer;
 mod audit_trail;
 mod boundaries;
 mod errors;

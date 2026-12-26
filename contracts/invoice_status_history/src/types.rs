@@ -23,6 +23,9 @@ pub struct Transition {
 #[contracttype]
 #[derive(Clone)]
 pub(crate) enum DataKey {
+    /// Legacy administrator slot; retained after moving admin state to the
+    /// namespaced shared admin control.
+    #[allow(dead_code)]
     Admin,
     /// Legacy v1 key: Symbol invoice id. Retained so v2 keys cannot collide
     /// with the old layout.
@@ -41,4 +44,6 @@ pub enum Error {
     UnchangedStatus = 1,
     /// The next entry must start at the previous entry's destination.
     DisconnectedTransition = 2,
+    /// The admin renounced; appending is permanently disabled.
+    AdminRenounced = 3,
 }

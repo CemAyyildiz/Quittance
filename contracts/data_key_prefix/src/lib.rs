@@ -17,40 +17,24 @@
 //! structurally unreachable by new code unless the migration explicitly
 //! reads and re-writes it under the new prefix.
 //!
-//! # Usage
-//!
-//! ```ignore
-//! use quittance_data_key_prefix::prefixed;
-//!
-//! // Instance-level key for the admin address in v1 of the contract.
-//! let admin_key: Vec<u8> = prefixed("v1:admin");
-//! env.storage().instance().set(&admin_key, &admin_addr);
-//!
-//! // Persistent key for user balances.
-//! let balance_key: Vec<u8> = prefixed("v1:balance");
-//! env.storage().persistent().set(&balance_key, &balance);
-//! ```
-//!
-//! # Collision model
-//!
-//! A prefix **collision** happens when two logically distinct contract
-//! concepts produce the same hashed or raw key bytes. Since this crate
-//! uses the raw namespace string itself as the key (no hashing), collisions
-//! can only occur if two namespaces are byte-for-byte identical — which is
-//! a naming bug, not a systematic risk.
-//!
-//! The tests below verify that semantically distinct prefixes differ in at
-//! least one byte, and that the helper rejects empty namespaces.
+//! The crate is `no_std` (with `alloc`) so it can be linked into Soroban
+//! contracts built for `wasm32v1-none` as well as host tests.
 
+#![no_std]
 #![deny(unsafe_code)]
 #![deny(unused_must_use)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
 
 /// Build a storage key by prefixing `namespace` with a fixed marker byte
 /// (`0x00`) reserved for future upgrade signalling.
 ///
 /// The returned `Vec<u8>` is suitable as a key in both
 /// `env.storage().instance().set(...)` and
-/// `env.storage().persistent().set(...)`.
+/// `env.storage().persistent().set(...)` after conversion to the host
+/// `Bytes` type.
 ///
 /// # Empty namespace
 ///
@@ -108,6 +92,8 @@ pub fn raw_prefixed(namespace: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
+    use alloc::vec;
 
     // ----- prefixed -------------------------------------------------------
 
@@ -195,7 +181,7 @@ mod tests {
         // Verify the full key content, not just length or first byte.
         let ns = "v1:invoice_paid";
         let key = prefixed(ns).expect("non-empty");
-        let expected: Vec<u8> = std::iter::once(0x00)
+        let expected: Vec<u8> = core::iter::once(0x00)
             .chain(ns.as_bytes().iter().copied())
             .collect();
         assert_eq!(key, expected);

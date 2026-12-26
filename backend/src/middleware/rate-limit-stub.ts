@@ -17,6 +17,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
+import { batchConfigFromEnv } from '../utils/batch-create-guard';
 import { getConfig } from '../config/env';
 import { BoundedMap } from '../utils/bounded-map';
 import logger from '../utils/log';
@@ -204,6 +205,25 @@ export function getRateLimitStore(): RateLimitStore {
       return store;
     }
     return redisStoreCache.store;
+/**
+ * Charges `cost` units (default 1) against the counter for `clientKey`.
+ * Returns true when allowed, false when rejected with 429. A rejected
+ * request consumes nothing, so a weighted batch that does not fit leaves
+ * the remaining quota usable by a smaller request (#1266).
+ */
+function consumeRateLimit(
+  clientKey: string,
+  windowMs: number,
+  maxRequests: number,
+  res: Response,
+  cost = 1,
+): boolean {
+  const now = Date.now();
+  let entry = store.get(clientKey);
+
+  if (!entry || now > entry.resetAt) {
+    entry = { count: 0, resetAt: now + windowMs };
+    store.set(clientKey, entry, entry.resetAt);
   }
   if (!memoryStore) memoryStore = new InMemoryRateLimitStore(config.rateLimitMaxKeys);
   return memoryStore;
@@ -243,6 +263,12 @@ function isPlatformProbePath(path: string): boolean {
 }
 
 // ── Headers and responses ───────────────────────────────────────────────────
+  if (entry.count + cost > maxRequests) {
+    const retryAfter = Math.ceil((entry.resetAt - now) / 1000);
+    logger.warn('Rate limit exceeded', { client: clientKey, count: entry.count, cost, limit: maxRequests });
+
+    res.set('Retry-After', String(retryAfter));
+    setHeaders(res, maxRequests, Math.max(0, maxRequests - entry.count), entry.resetAt);
 
 function setHeaders(res: Response, limit: number, remaining: number, resetAt?: number): void {
   const remainingText = String(Math.max(0, remaining));
@@ -308,6 +334,8 @@ function evaluateBucket(
     return rejectTooMany(res, bucket, result, now);
   }
   setHeaders(res, bucket.limit, remaining, result.resetAt);
+  entry.count += cost;
+  setHeaders(res, maxRequests, maxRequests - entry.count, entry.resetAt);
   return true;
 }
 
@@ -483,6 +511,43 @@ export function sellerCreateRateLimit(options: RateLimitOptions = {}) {
  * bucket or INVOICE_VERIFY_RATE_LIMIT_MAX) so one client exhausting its own
  * quota cannot lock an invoice for other payers. The two limits reject with
  * different `code` values.
+ * Rate-limits batch invoice create per seller, weighted by row count
+ * (#1266): a batch of N invoices costs N units of the same seller-create
+ * quota a single create costs 1 of, under the same counter. The seller is
+ * the session account (`req.sellerAccount`, set by the seller-session
+ * middleware that runs before this one), never a key from the body.
+ * Malformed bodies (no invoice array, empty, or over the batch maximum)
+ * pass through unconsumed so the route can reject them with 400; the
+ * oversize case in particular must not burn quota.
+ */
+export function sellerBatchCreateRateLimit(options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!sellerLimitsEnabled() || !req.sellerAccount) {
+      next();
+      return;
+    }
+
+    const rows = req.body?.invoices;
+    if (!Array.isArray(rows) || rows.length === 0 || rows.length > batchConfigFromEnv().maxCount) {
+      next();
+      return;
+    }
+
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    const clientKey = `seller-create|${req.sellerAccount}`;
+
+    if (!consumeRateLimit(clientKey, windowMs, maxRequests, res, rows.length)) {
+      return;
+    }
+    next();
+  };
+}
+
+/**
+ * Rate-limits payment verify per invoice id.
+ *
+ * On by default for the MVP server. A limited call returns 429 with
+ * Retry-After and never reaches Horizon.
  */
 export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -514,6 +579,9 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
     );
   };
 }
+    const invoiceId = req.params.id ?? req.params.invoiceId ?? 'unknown';
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    const clientKey = `invoice-verify|${invoiceId}`;
 
 /** Limits outbound invoice email sends per seller account and per client. */
 export function emailSendRateLimit(options: RateLimitOptions = {}) {
@@ -563,4 +631,37 @@ export function anonymousReadRateLimit(options: RateLimitOptions = {}) {
       options.failurePolicy ?? config.rateLimitRedisFailurePolicy,
     );
   };
+/**
+ * Rate-limits authenticated seller administration by account, regardless of
+ * which endpoint or client IP is used.
+ */
+export function sellerSessionRateLimit(scope: string, options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const sellerAccount = req.sellerAccount;
+    if (!sellerAccount) {
+      next();
+      return;
+    }
+
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    if (!consumeRateLimit(`seller-session|${scope}|${sellerAccount}`, windowMs, maxRequests, res)) {
+      return;
+    }
+    next();
+  };
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+function setHeaders(
+  res: Response,
+  limit: number,
+  remaining: number,
+  resetAt?: number,
+): void {
+  res.set('X-RateLimit-Limit', String(limit));
+  res.set('X-RateLimit-Remaining', String(Math.max(0, remaining)));
+  if (resetAt) {
+    res.set('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)));
+  }
 }

@@ -8,7 +8,7 @@
  * /api/health/detail instead of silently returning 0.
  */
 import type { JobDefinition } from './job-runner';
-import { EXPIRY_SWEEP_INTERVAL_MS, type ExpirySweeper } from '../utils/invoice-expiry';
+import { EXPIRY_LEDGER_SAFETY_MARGIN_MS, EXPIRY_SWEEP_INTERVAL_MS, type ExpirySweeper } from '../utils/invoice-expiry';
 import {
   MVP_PAYMENT_POLL_INTERVAL_MS,
   runMvpPaymentMonitorPass,
@@ -28,13 +28,21 @@ export const SESSION_SWEEP_JOB = 'seller-session-sweep';
 export function createExpirySweepJob(
   sweeper: ExpirySweeper,
   intervalMs: number = EXPIRY_SWEEP_INTERVAL_MS,
+  checkHorizon?: () => Promise<{ reachable: boolean; stale?: boolean; latestLedgerClosedAt?: string }>,
 ): JobDefinition {
   return {
     name: EXPIRY_SWEEP_JOB,
     intervalMs,
     timeoutMs: Math.min(intervalMs, 30_000),
     run: async () => {
-      await sweeper.markExpiredInvoices();
+      if (!checkHorizon) {
+        await sweeper.markExpiredInvoices();
+        return;
+      }
+      const horizon = await checkHorizon();
+      const closedAt = horizon.latestLedgerClosedAt ? Date.parse(horizon.latestLedgerClosedAt) : NaN;
+      if (!horizon.reachable || horizon.stale || !Number.isFinite(closedAt)) return;
+      await sweeper.markExpiredInvoices(new Date(closedAt - EXPIRY_LEDGER_SAFETY_MARGIN_MS));
     },
   };
 }

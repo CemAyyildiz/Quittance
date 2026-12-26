@@ -159,3 +159,25 @@ cargo build \
 ## License
 
 MIT.
+
+## Authorization and Storage
+
+- Claims are keyed per claimant: `DataKey::Claim(claimant, reference)` in
+  persistent storage. `claim_reference`, `claim_reference_checked` and
+  `release` require `claimant.require_auth()`; one claimant cannot claim or
+  release another claimant's reference.
+- `release(claimant, reference)` removes the claimant's claim and emits
+  `ReferenceReleasedEvent`; releasing an unheld reference returns `false`.
+- Persistent claims and the instance `Count` extend TTL through
+  `contracts/storage_ttl::bump_persistent` / `bump_instance` with
+  `TTL_THRESHOLD = 30 * 17_280` (30 days) and `TTL_LEDGERS = 90 * 17_280`
+  (90 days). `is_claimed` also bumps the
+  claim TTL while held.
+- Events: `ReferenceClaimedEvent` and `ReferenceReleasedEvent` name the
+  claimant. Existing `AlreadyClaimed = 1` is unchanged; `NotClaimed = 2` is
+  appended.
+- Migration note: old global reference claims must be assigned to their
+  claimant and copied into `DataKey::Claim(claimant, reference)` persistent
+  entries.
+- Negative tests in `tests/auth_ttl.rs` use explicit `MockAuth` entries and
+  assert claim/release TTL behavior.

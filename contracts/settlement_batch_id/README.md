@@ -109,3 +109,27 @@ workspace checks.
 ## License
 
 MIT — see `LICENSE` at the repository root.
+
+## Authorization and Storage
+
+- `start_batch(seller, invoice_ids, max_size)` takes `seller: Address` and
+  requires `seller.require_auth()`. Batches are scoped to the seller:
+  `batch_invoices(seller, batch_id)`, `batch_size(seller, batch_id)`,
+  `is_in_batch(seller, batch_id, invoice_id)` and
+  `batch_seller(seller, batch_id)` all take the seller.
+- The batch id derivation includes the seller address, so identical invoice
+  key sets started by two different sellers produce different batch ids and do
+  not collide.
+- Each batch is stored in its own **persistent** entry
+  `DataKey::Batch(seller, batch_id)` holding `Batch { seller, invoices,
+  max_size }`, not in instance storage. `DataKey::BatchCount` remains in
+  instance storage.
+- Batch entries and the count extend TTL through
+  `contracts/storage_ttl::bump_persistent` / `bump_instance` with
+  `TTL_THRESHOLD = 30 * 17_280` (30 days) and `TTL_LEDGERS = 90 * 17_280`
+  (90 days).
+- Existing error discriminants (`EmptyBatch = 1` … `DuplicateInvoice = 5`) are
+  unchanged. Negative tests in `tests/auth_ttl.rs` use explicit `MockAuth`
+  entries and assert persistent TTL extension.
+- Migration note: old batches stored globally under an instance key must be
+  re-keyed per seller and batch id (the seller is part of the new key and id).

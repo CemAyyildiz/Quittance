@@ -53,12 +53,12 @@ function smtpMissing() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useWalletStore.setState({ publicKey: SELLER, connected: true, balance: '0' });
+  useWalletStore.setState({ status: 'connected', address: SELLER, publicKey: SELLER, connected: true, balances: [], balance: '0' });
 });
 
 afterEach(() => {
   cleanup();
-  useWalletStore.setState({ publicKey: null, connected: false, balance: '0' });
+  useWalletStore.setState({ status: 'disconnected', address: null, publicKey: null, connected: false, balances: [], balance: '0' });
 });
 
 describe('InvoiceCard email', () => {
@@ -112,7 +112,7 @@ describe('InvoiceCard email', () => {
   });
 
   it('keeps mailto for anyone but the owning seller', () => {
-    useWalletStore.setState({ publicKey: 'GSOMEONEELSE', connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: 'GSOMEONEELSE', publicKey: 'GSOMEONEELSE', connected: true, balances: [], balance: '0' });
     render(<InvoiceCard invoice={paid} />);
     fireEvent.click(screen.getByRole('button', { name: 'Email payment proof' }));
     expect(shareInvoiceByEmail).toHaveBeenCalledTimes(1);
@@ -138,7 +138,7 @@ describe('InvoiceCard email', () => {
     render(<InvoiceCard invoice={{ ...pending, customerEmail: undefined }} />);
     expect(screen.queryByRole('button', { name: 'Email invoice to customer' })).not.toBeInTheDocument();
     cleanup();
-    useWalletStore.setState({ publicKey: 'GSOMEONEELSE', connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: 'GSOMEONEELSE', publicKey: 'GSOMEONEELSE', connected: true, balances: [], balance: '0' });
     render(<InvoiceCard invoice={pending} />);
     expect(screen.queryByRole('button', { name: 'Email invoice to customer' })).not.toBeInTheDocument();
   });
@@ -151,7 +151,7 @@ describe('InvoiceCard email', () => {
     render(<InvoiceCard invoice={invoice} />);
     expect(screen.getByTestId('email-delivery')).toHaveTextContent('Receipt email failed');
     cleanup();
-    useWalletStore.setState({ publicKey: 'GSOMEONEELSE', connected: true, balance: '0' });
+    useWalletStore.setState({ status: 'connected', address: 'GSOMEONEELSE', publicKey: 'GSOMEONEELSE', connected: true, balances: [], balance: '0' });
     render(<InvoiceCard invoice={invoice} />);
     expect(screen.queryByTestId('email-delivery')).not.toBeInTheDocument();
   });

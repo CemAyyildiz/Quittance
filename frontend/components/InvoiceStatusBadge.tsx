@@ -1,6 +1,6 @@
 'use client';
 
-export type InvoiceStatusBadgeStatus = 'PENDING' | 'PAID' | 'EXPIRED';
+export type InvoiceStatusBadgeStatus = 'PENDING' | 'PAID' | 'CLAIMABLE' | 'EXPIRED';
 export type InvoiceStatusBadgeSize = 'sm' | 'md' | 'lg';
 
 interface InvoiceStatusBadgeProps {
@@ -17,6 +17,7 @@ interface InvoiceStatusBadgeProps {
 const labels: Record<InvoiceStatusBadgeStatus, string> = {
   PENDING: 'Pending',
   PAID: 'Paid',
+  CLAIMABLE: 'Claimable',
   EXPIRED: 'Expired',
 };
 
@@ -33,6 +34,11 @@ const styles: Record<
     container:
       'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/40 dark:bg-emerald-950/30 dark:text-emerald-200',
     dot: 'bg-emerald-500',
+  },
+  CLAIMABLE: {
+    container:
+      'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800/40 dark:bg-sky-950/30 dark:text-sky-200',
+    dot: 'bg-sky-500',
   },
   EXPIRED: {
     container:
