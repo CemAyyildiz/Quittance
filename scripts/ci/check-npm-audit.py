@@ -27,7 +27,16 @@ for directory in ("backend", "frontend"):
         text=True,
         stdout=subprocess.PIPE,
     )
-    audit = json.loads(proc.stdout or "{}")
+    # An empty or unparseable report is a failed audit, never a clean one.
+    try:
+        audit = json.loads(proc.stdout)
+    except (TypeError, ValueError):
+        audit = None
+    if not isinstance(audit, dict) or not isinstance(audit.get("vulnerabilities"), dict):
+        detail = audit.get("error") if isinstance(audit, dict) else None
+        print(f"{directory}: npm audit produced no usable report (exit {proc.returncode}): {detail or 'empty or invalid output'}")
+        failed = True
+        continue
     for name, finding in audit.get("vulnerabilities", {}).items():
         if finding.get("severity") not in ("high", "critical"):
             continue

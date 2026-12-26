@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 failed = False
 for lock in (Path("backend/package-lock.json"), Path("frontend/package-lock.json")):
@@ -9,7 +10,8 @@ for lock in (Path("backend/package-lock.json"), Path("frontend/package-lock.json
         resolved = details.get("resolved")
         if not resolved:
             continue
-        if "registry.npmjs.org" not in resolved:
+        parsed = urlsplit(resolved)
+        if parsed.scheme != "https" or parsed.hostname != "registry.npmjs.org":
             print(f"{lock}: non-public registry for {package or '<root>'}: {resolved}")
             failed = True
         if not details.get("integrity"):

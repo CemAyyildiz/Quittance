@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-        persist-credentials: false
+          persist-credentials: false
       - name: Start the local stack
         run: make dev
       - name: Verify the frontend

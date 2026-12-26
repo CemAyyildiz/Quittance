@@ -23,7 +23,7 @@
     "openapi:check": "tsx scripts/generate-openapi.ts --check"
   },
   "engines": {
-    "node": ">=20 <21"
+    "node": ">=20"
   },
   "keywords": [
     "stellar",
