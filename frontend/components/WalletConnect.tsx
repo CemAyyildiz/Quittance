@@ -245,7 +245,13 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
       onClick={handleConnect}
       disabled={checking}
       aria-busy={checking}
-      aria-label={checking ? undefined : t('ui.connect.wallet.234d7c')}
+      aria-label={
+        checking
+          ? status === 'connecting'
+            ? t('ui.connecting.b98e3f')
+            : 'Checking wallet...'
+          : t('ui.connect.wallet.234d7c')
+      }
       className="btn btn-primary flex items-center gap-2"
     >
       {checking ? (

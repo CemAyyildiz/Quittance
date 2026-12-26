@@ -114,6 +114,9 @@ describe('WalletConnect', () => {
     vi.mocked(useWalletStatus).mockReturnValue('unknown');
     render(<WalletConnect />);
     const button = screen.getByRole('button', { name: /checking wallet/i });
+    // The visible label is hidden below the sm breakpoint, so the accessible
+    // name must come from aria-label (axe button-name on mobile).
+    expect(button).toHaveAttribute('aria-label', 'Checking wallet...');
     expect(button).toBeDisabled();
     expect(
       screen.queryByRole('button', { name: /connect wallet/i }),
