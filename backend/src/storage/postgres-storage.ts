@@ -11,7 +11,7 @@ import type {
   WebhookOutboxRow,
 } from '../services/webhook-types';
 
-import type { Invoice, StatusEvent, StatusEventStatus } from './memory-storage';
+import type { Invoice, StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
 
 export class PostgresStorage {
   constructor(private readonly db: Pick<typeof pool, 'query' | 'connect'> = pool) {}
@@ -61,6 +61,18 @@ export class PostgresStorage {
         );
         CREATE INDEX IF NOT EXISTS idx_invoice_status_history_invoice
           ON invoice_status_history(invoice_id, occurred_at, event_id);
+        CREATE TABLE IF NOT EXISTS unmatched_payments (
+          id UUID PRIMARY KEY, seller_public_key TEXT NOT NULL, tx_hash VARCHAR(64) NOT NULL UNIQUE,
+          ledger BIGINT NOT NULL, payer_public_key TEXT NOT NULL, asset_code TEXT NOT NULL, asset_issuer TEXT,
+          amount NUMERIC NOT NULL, memo TEXT, invoice_id UUID REFERENCES invoices(id) ON DELETE SET NULL,
+          reason TEXT NOT NULL CHECK (reason IN ('overpaid', 'wrong-asset', 'late', 'invoice-closed', 'unknown-memo')),
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'refunded', 'dismissed', 'applied')),
+          resolution_note TEXT, refund_tx_hash VARCHAR(64), created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), resolved_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS idx_unmatched_payments_seller_created
+          ON unmatched_payments(seller_public_key, created_at DESC, id DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_unmatched_payments_refund_hash
+          ON unmatched_payments(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
         CREATE OR REPLACE FUNCTION record_invoice_status() RETURNS TRIGGER AS $$
         BEGIN
           IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
@@ -149,6 +161,95 @@ export class PostgresStorage {
       });
     }
     return this.schemaReady;
+  }
+
+  async recordUnmatchedPayment(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `INSERT INTO unmatched_payments (id, seller_public_key, tx_hash, ledger, payer_public_key, asset_code, asset_issuer, amount, memo, invoice_id, reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (tx_hash) DO UPDATE SET tx_hash = EXCLUDED.tx_hash RETURNING *`,
+      [uuidv4(), data.sellerPublicKey, data.txHash, data.ledger, data.payerPublicKey, data.assetCode, data.assetIssuer ?? null, data.amount, data.memo ?? null, data.invoiceId ?? null, data.reason],
+    );
+    return this.mapUnmatchedPayment(result.rows[0]);
+  }
+
+  async listUnmatchedPayments(sellerPublicKey: string, limit = 50, offset = 0, invoiceId?: string): Promise<UnmatchedPayment[]> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      'SELECT * FROM unmatched_payments WHERE seller_public_key = $1 AND ($2::uuid IS NULL OR invoice_id = $2) ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4',
+      [sellerPublicKey, invoiceId ?? null, Math.min(101, Math.max(1, Math.floor(limit))), Math.max(0, Math.floor(offset))],
+    );
+    return result.rows.map((row) => this.mapUnmatchedPayment(row));
+  }
+
+  async countUnmatchedPayments(sellerPublicKey: string, invoiceId?: string): Promise<{ total: number; open: number }> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = 'open')::int AS open
+       FROM unmatched_payments WHERE seller_public_key = $1 AND ($2::uuid IS NULL OR invoice_id = $2)`,
+      [sellerPublicKey, invoiceId ?? null],
+    );
+    return { total: Number(result.rows[0]?.total ?? 0), open: Number(result.rows[0]?.open ?? 0) };
+  }
+
+  async getUnmatchedPayment(id: string, sellerPublicKey: string): Promise<UnmatchedPayment | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query('SELECT * FROM unmatched_payments WHERE id = $1 AND seller_public_key = $2', [id, sellerPublicKey]);
+    return result.rows[0] ? this.mapUnmatchedPayment(result.rows[0]) : undefined;
+  }
+
+  async resolveUnmatchedPayment(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<UnmatchedPayment | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `UPDATE unmatched_payments SET status = $3, resolution_note = $4, refund_tx_hash = $5, resolved_at = clock_timestamp()
+       WHERE id = $1 AND seller_public_key = $2 AND status = 'open' RETURNING *`,
+      [id, sellerPublicKey, resolution.status, resolution.note ?? null, resolution.refundTxHash ?? null],
+    );
+    return result.rows[0] ? this.mapUnmatchedPayment(result.rows[0]) : undefined;
+  }
+
+  async applyUnmatchedPayment(id: string, sellerPublicKey: string): Promise<{ invoice: Invoice; unmatchedPayment: UnmatchedPayment } | undefined> {
+    await this.ensureSchema();
+    const result = await this.db.query(
+      `WITH candidate AS (
+         SELECT u.id AS unmatched_id, i.id AS invoice_id, u.tx_hash, u.payer_public_key, u.ledger, u.amount, u.created_at
+         FROM unmatched_payments u JOIN invoices i ON i.id = u.invoice_id
+         WHERE u.id = $1 AND u.seller_public_key = $2 AND u.status = 'open' AND u.reason = 'late'
+           AND i.seller_public_key = $2 AND i.status IN ('PENDING', 'EXPIRED')
+           AND i.amount - i.received_amount = u.amount
+           AND i.asset_code = u.asset_code AND COALESCE(i.asset_issuer, '') = COALESCE(u.asset_issuer, '')
+           AND NOT EXISTS (SELECT 1 FROM invoices used WHERE used.payment_tx_hash = u.tx_hash OR used.refund_tx_hash = u.tx_hash)
+         FOR UPDATE OF u, i
+       ), updated_invoice AS (
+         UPDATE invoices i SET payments = COALESCE(i.payments, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+             'txHash', c.tx_hash, 'amount', c.amount::text, 'payerPublicKey', c.payer_public_key, 'ledger', c.ledger, 'paidAt', c.created_at)),
+           received_amount = i.received_amount + c.amount, status = 'PAID', payment_tx_hash = c.tx_hash,
+           payer_public_key = c.payer_public_key, ledger = c.ledger, paid_at = c.created_at
+         FROM candidate c WHERE i.id = c.invoice_id RETURNING i.*
+       ), updated_entry AS (
+         UPDATE unmatched_payments u SET status = 'applied', resolved_at = clock_timestamp()
+         FROM candidate c, updated_invoice i WHERE u.id = c.unmatched_id RETURNING u.*
+       )
+       SELECT row_to_json(i) AS invoice, row_to_json(u) AS unmatched_payment
+       FROM updated_invoice i CROSS JOIN updated_entry u`,
+      [id, sellerPublicKey],
+    );
+    const row = result.rows[0];
+    if (!row) return undefined;
+    const invoice = this.mapRow(row.invoice);
+    invoiceEvents.publish('paid', invoice);
+    return { invoice, unmatchedPayment: this.mapUnmatchedPayment(row.unmatched_payment) };
+  }
+
+  private mapUnmatchedPayment(row: any): UnmatchedPayment {
+    return {
+      id: row.id, sellerPublicKey: row.seller_public_key, txHash: row.tx_hash, ledger: Number(row.ledger),
+      payerPublicKey: row.payer_public_key, assetCode: row.asset_code, ...(row.asset_issuer ? { assetIssuer: row.asset_issuer } : {}),
+      amount: String(row.amount), ...(row.memo ? { memo: row.memo } : {}), ...(row.invoice_id ? { invoiceId: row.invoice_id } : {}),
+      reason: row.reason, status: row.status, ...(row.resolution_note ? { resolutionNote: row.resolution_note } : {}),
+      ...(row.refund_tx_hash ? { refundTxHash: row.refund_tx_hash } : {}), createdAt: new Date(row.created_at), ...(row.resolved_at ? { resolvedAt: new Date(row.resolved_at) } : {}),
+    };
   }
 
   // Create invoice

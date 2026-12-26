@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { getSellerMemberships, invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const DELEGATE = 'GDELEGATEWALLETACCOUNT0000000000000000000000000000000001';
 const SELLER = 'GSELLERACCOUNTFORDELEGATION00000000000000000000000000002';
@@ -13,10 +14,14 @@ vi.mock('@/lib/api', () => ({
   sellerEventsUrl: () => null,
   getSellerMemberships: vi.fn(),
   importInvoiceBackup: vi.fn(),
-  invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
+  invoiceApi: {
+    getAll: vi.fn(),
+    getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
+  },
 }));
 
-vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
+vi.mock('@/lib/store', () => ({ useWalletAddress: vi.fn(), useWalletStatus: vi.fn(), useWalletStore: vi.fn() }));
 
 // The acting-for choice lives with the session; a small store stands in for it.
 const acting = vi.hoisted(() => {
@@ -71,7 +76,8 @@ afterEach(() => {
 describe('dashboard acting for a seller', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({ connected: true, publicKey: DELEGATE } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(DELEGATE);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(getSellerMemberships).mockResolvedValue([
       { sellerAccount: DELEGATE, role: 'owner' },
       { sellerAccount: SELLER, role: 'viewer' },
@@ -85,7 +91,7 @@ describe('dashboard acting for a seller', () => {
   });
 
   it('switches to the delegating seller and hides actions the role does not allow', async () => {
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     expect(await screen.findByText(`inv-${DELEGATE}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Import JSON' })).toBeInTheDocument();
 
@@ -93,7 +99,7 @@ describe('dashboard acting for a seller', () => {
     fireEvent.change(switcher, { target: { value: SELLER } });
 
     expect(await screen.findByText(`inv-${SELLER}`)).toBeInTheDocument();
-    expect(vi.mocked(invoiceApi.getAll)).toHaveBeenLastCalledWith(expect.objectContaining({ sellerPublicKey: SELLER }));
+    expect(vi.mocked(invoiceApi.getAll)).toHaveBeenLastCalledWith(expect.objectContaining({ sellerPublicKey: SELLER }), expect.anything());
     expect(screen.queryByRole('button', { name: 'Import JSON' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'New Invoice' })).not.toBeInTheDocument();
 
@@ -103,7 +109,7 @@ describe('dashboard acting for a seller', () => {
 
   it('shows no switcher without delegations', async () => {
     vi.mocked(getSellerMemberships).mockResolvedValue([{ sellerAccount: DELEGATE, role: 'owner' }]);
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     expect(await screen.findByText(`inv-${DELEGATE}`)).toBeInTheDocument();
     expect(screen.queryByLabelText('Acting for')).not.toBeInTheDocument();
   });

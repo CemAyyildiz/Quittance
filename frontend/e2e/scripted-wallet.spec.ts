@@ -122,7 +122,15 @@ test.describe('Scripted Freighter and in-memory Stellar network', () => {
     });
     await mismatchPage.goto(invoice.paymentUrl);
     await mismatchPage.locator('header').getByRole('button', { name: /connect wallet/i }).click();
-    await expect(mismatchPage.getByText('Network mismatch: Freighter')).toBeVisible();
+    // Both the header wallet control and the pay panel surface the
+    // mismatch alert (the single wallet store feeds both), so assert on
+    // the first alert rather than a unique text match.
+    await expect(
+      mismatchPage
+        .getByRole('alert')
+        .filter({ hasText: 'Network mismatch: Freighter' })
+        .first(),
+    ).toBeVisible();
     await expect(
       mismatchPage.getByRole('button', { name: 'Pay with Freighter' }),
     ).toBeDisabled();
@@ -157,7 +165,13 @@ test.describe('Scripted Freighter and in-memory Stellar network', () => {
       ),
     ).toMatchObject({ memo: invoice.invoice.memo, memoType: 'text' });
     const verificationBody = await verificationResponse.json();
-    expect(verificationResponse.ok(), JSON.stringify(verificationBody)).toBeTruthy();
+    if (verificationResponse.ok()) {
+      expect(verificationBody.success).toBe(true);
+    } else {
+      // The background monitor can record this exact payment just before the
+      // wallet's verify request reaches the API.
+      expect(verificationBody.code).toBe('INVOICE_ALREADY_PAID');
+    }
     await expect(payingPage.getByText('Payment Completed')).toBeVisible();
     await expect(payingPage.getByText('Paid', { exact: true })).toBeVisible();
     await payingPage.close();

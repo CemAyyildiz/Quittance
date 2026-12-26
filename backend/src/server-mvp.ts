@@ -876,6 +876,76 @@ registerRoute(app, defs.invoices.getInvoiceStats, sellerOnly, async (req: Reques
   }
 });
 
+registerRoute(app, defs.unmatchedPayments.listUnmatchedPayments, sellerOnly, async (req: Request, res: Response) => {
+  try {
+    const limit = Number(req.query.limit) || 50;
+    const offset = Number(req.query.offset) || 0;
+    const invoiceId = typeof req.query.invoiceId === 'string' ? req.query.invoiceId : undefined;
+    const [page, counts] = await Promise.all([
+      invoiceService.listUnmatchedPayments(req.sellerAccount!, limit + 1, offset, invoiceId),
+      invoiceService.countUnmatchedPayments(req.sellerAccount!, invoiceId),
+    ]);
+    const entries = page.slice(0, limit);
+    res.json({ success: true, data: { items: entries.map((entry) => ({
+      ...entry, createdAt: new Date(entry.createdAt).toISOString(), ...(entry.resolvedAt ? { resolvedAt: new Date(entry.resolvedAt).toISOString() } : {}),
+    })), total: counts.total, openCount: counts.open, limit, offset, ...(page.length > limit ? { nextOffset: offset + limit } : {}) } });
+  } catch (error) {
+    logger.error('List unmatched payments failed', { err: error });
+    res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENTS_UNAVAILABLE', error: 'Could not load unmatched payments' });
+  }
+});
+
+registerRoute(app, defs.unmatchedPayments.resolveUnmatchedPayment, sellerOnly, async (req: Request, res: Response) => {
+  try {
+  const seller = req.sellerAccount!;
+  const entry = await invoiceService.getUnmatchedPayment(req.params.id, seller);
+  if (!entry) return res.status(404).json({ success: false, code: 'UNMATCHED_PAYMENT_NOT_FOUND', error: 'Unmatched payment not found' });
+  if (entry.status !== 'open') return res.status(409).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLVED', error: 'Unmatched payment is already resolved' });
+  const { action, refundTxHash, note } = req.body;
+  if (action === 'dismiss') {
+    if (!note?.trim()) return res.status(400).json({ success: false, code: 'RESOLUTION_NOTE_REQUIRED', error: 'A note is required to dismiss this payment' });
+    const resolved = await invoiceService.resolveUnmatchedPayment(entry.id, seller, { status: 'dismissed', note: note.trim() });
+    return resolved ? res.json({ success: true, data: { ...resolved, createdAt: new Date(resolved.createdAt).toISOString(), resolvedAt: new Date(resolved.resolvedAt!).toISOString() } }) : res.status(409).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLVED', error: 'Unmatched payment is already resolved' });
+  }
+  if (!refundTxHash) return res.status(400).json({ success: false, code: 'REFUND_HASH_REQUIRED', error: 'refundTxHash is required to resolve as refunded' });
+  if (await invoiceService.getInvoiceByTxHash(refundTxHash)) return res.status(409).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Refund transaction hash has already been used' });
+  try {
+    const { transaction, operations } = await stellarService.getTransaction(refundTxHash);
+    if (!transaction.successful) throw new Error('Refund transaction failed');
+    const payment = invoicePaymentOperation(operations) as any;
+    if (!payment || (payment.source_account ?? payment.from) !== seller || payment.to !== entry.payerPublicKey ||
+      !paymentAssetMatchesInvoice({ paymentAsset: payment.asset_type === 'native' ? 'XLM' : payment.asset_code, invoiceAssetCode: entry.assetCode, paymentAssetIssuer: payment.asset_issuer, invoiceAssetIssuer: entry.assetIssuer, paymentIsNative: payment.asset_type === 'native' }) ||
+      compareDecimals(payment.amount, entry.amount) < 0) throw new Error('Refund transaction does not return the recorded amount and asset to the payer');
+    const resolved = await invoiceService.resolveUnmatchedPayment(entry.id, seller, { status: 'refunded', refundTxHash, note: note?.trim() });
+    if (!resolved) return res.status(409).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLVED', error: 'Unmatched payment is already resolved' });
+    return res.json({ success: true, data: { ...resolved, createdAt: new Date(resolved.createdAt).toISOString(), resolvedAt: new Date(resolved.resolvedAt!).toISOString() } });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, code: 'INVALID_REFUND', error: error.message || 'Refund transaction could not be verified' });
+  }
+  } catch (error) {
+    logger.error('Resolve unmatched payment failed', { err: error });
+    return res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLUTION_FAILED', error: 'Could not resolve unmatched payment' });
+  }
+});
+
+registerRoute(app, defs.unmatchedPayments.applyUnmatchedPayment, sellerOnly, async (req: Request, res: Response) => {
+  try {
+  const seller = req.sellerAccount!;
+  const entry = await invoiceService.getUnmatchedPayment(req.params.id, seller);
+  if (!entry || !entry.invoiceId) return res.status(404).json({ success: false, code: 'UNMATCHED_PAYMENT_NOT_FOUND', error: 'Unmatched payment is not linked to an invoice' });
+  if (entry.status !== 'open' || entry.reason !== 'late') return res.status(409).json({ success: false, code: 'UNMATCHED_PAYMENT_NOT_APPLICABLE', error: 'Only an open late payment can be applied' });
+  const invoice = await invoiceService.getInvoiceById(entry.invoiceId);
+  if (!invoice || invoice.sellerPublicKey !== seller) return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+  if (invoice.status !== 'EXPIRED' && invoice.status !== 'PENDING') return res.status(409).json({ success: false, code: 'INVOICE_NOT_APPLICABLE', error: 'Invoice is no longer available for this payment' });
+  const applied = await invoiceService.applyUnmatchedPayment(entry.id, seller);
+  if (!applied) return res.status(409).json({ success: false, code: 'PAYMENT_APPLY_RACE', error: 'Payment or invoice changed before apply completed' });
+  res.json({ success: true, data: { unmatchedPayment: applied.unmatchedPayment, invoice: mapInvoiceDTO(applied.invoice) } });
+  } catch (error) {
+    logger.error('Apply unmatched payment failed', { err: error });
+    return res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENT_APPLY_FAILED', error: 'Could not apply unmatched payment' });
+  }
+});
+
 // Register static export routes before `/api/invoices/:id` so their paths are
 // not treated as invoice IDs.
 registerRoute(app, defs.invoices.exportInvoices, sellerOnly, async (req: Request, res: Response) => {
@@ -2336,9 +2406,9 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
 
     const receivedAmount = String(invoice.receivedAmount ?? '0');
     const remainingAmount = remainingInvoiceAmount(invoice.amount, receivedAmount);
+    const isOverpayment = compareDecimals(paymentOp.amount, remainingAmount) > 0;
     if (
       compareDecimals(paymentOp.amount, '0') <= 0 ||
-      compareDecimals(paymentOp.amount, remainingAmount) > 0 ||
       (paymentOp.type === 'path_payment_strict_receive' && !isDecimalEqual(paymentOp.amount, remainingAmount))
     ) {
       return res.status(400).json({
@@ -2376,7 +2446,7 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
     const payerPublicKey = paymentOp.source_account ?? paymentOp.from;
 
     const nextReceivedAmount = addDecimalAmounts(receivedAmount, paymentOp.amount);
-    const isPaid = compareDecimals(nextReceivedAmount, String(invoice.amount)) === 0;
+    const isPaid = compareDecimals(nextReceivedAmount, String(invoice.amount)) >= 0;
     const updatedInvoice = await invoiceService.recordPayment(
       id,
       {
@@ -2389,6 +2459,20 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
       nextReceivedAmount,
       isPaid,
     );
+    if (isOverpayment) {
+      await invoiceService.recordUnmatchedPayment({
+        sellerPublicKey: invoice.sellerPublicKey,
+        txHash,
+        ledger: ledgerSequence,
+        payerPublicKey,
+        assetCode: opAsset,
+        ...(paymentOp.asset_issuer ? { assetIssuer: paymentOp.asset_issuer } : {}),
+        amount: subtractDecimalAmounts(paymentOp.amount, remainingAmount),
+        ...(transactionMemo ? { memo: String(transactionMemo) } : {}),
+        invoiceId: invoice.id,
+        reason: 'overpaid',
+      });
+    }
 
     res.json({
       success: true,

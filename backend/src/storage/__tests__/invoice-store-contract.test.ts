@@ -106,6 +106,21 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       expect(history[0]).toMatchObject({ status: 'REFUNDED', txHash: 'imported-refund' });
     });
 
+    it('applies one exact late payment atomically to an expired invoice', async () => {
+      const { store } = fixture;
+      if (!store.recordUnmatchedPayment || !store.applyUnmatchedPayment) return;
+      const invoice = await store.createInvoice({ ...input, memo: 'late-apply', expiresAt: new Date('2000-01-01') });
+      await store.markExpiredInvoices();
+      const unmatched = await store.recordUnmatchedPayment({
+        sellerPublicKey: seller, txHash: 'c'.repeat(64), ledger: 456, payerPublicKey: payer,
+        assetCode: 'XLM', amount: '1.2345678', memo: 'late-apply', invoiceId: invoice.id, reason: 'late',
+      });
+      const applied = await store.applyUnmatchedPayment(unmatched.id, seller);
+      expect(applied?.invoice).toMatchObject({ id: invoice.id, status: 'PAID', paymentTxHash: 'c'.repeat(64), receivedAmount: '1.2345678' });
+      expect(applied?.unmatchedPayment).toMatchObject({ id: unmatched.id, status: 'applied' });
+      expect(await store.applyUnmatchedPayment(unmatched.id, seller)).toBeUndefined();
+    });
+
     it('keeps an extended unpaid invoice pending when expiry runs', async () => {
       const { store } = fixture;
       const invoice = await store.createInvoice({ ...input, expiresAt: new Date('2000-01-01') });

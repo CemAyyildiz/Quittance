@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { recurringApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import WalletConnect from '@/components/WalletConnect';
 import SellerSignIn from '@/components/SellerSignIn';
 import { useSellerSession } from '@/lib/seller-session';
@@ -30,7 +30,9 @@ interface RecurringSubscription {
 }
 
 export default function RecurringPage() {
-  const { publicKey, connected } = useWalletStore();
+  const publicKey = useWalletAddress();
+  const walletStatus = useWalletStatus();
+  const connected = walletStatus === 'connected' && publicKey !== null;
   const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
     connected ? publicKey : null,
   );
