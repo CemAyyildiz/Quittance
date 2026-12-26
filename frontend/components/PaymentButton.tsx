@@ -35,6 +35,7 @@ import { getInvoiceTimeBounds } from '@/lib/invoiceTimeBounds';
 import { amountToStroops } from '@/lib/formatStroops';
 import { canBuildPayment, initialPayFlow, isBusy, payFlowReducer, type PayFlowEvent, type PayFlowMachine } from '@/lib/payFlow';
 import { assetId, DEFAULT_SLIPPAGE_BPS, isQuoteStale, MAX_SLIPPAGE_BPS, pathSendMax, RequotePathPayment, type PathQuote } from '@/lib/pathPayment';
+import { confirmEscrowCall, decodeEscrowError, simulateEscrowTransaction, type EscrowInvoice } from '@/lib/escrow';
 
 interface PaymentButtonProps {
   destination: string;
@@ -51,16 +52,17 @@ interface PaymentButtonProps {
   walletAddress?: string | null;
   payerName?: string;
   payerEmail?: string;
+  escrow?: EscrowInvoice;
   /**
    * Parent-owned busy state (for example an in-flight manual verification).
    * While true the pay control is not clickable.
    */
   disabled?: boolean;
-  onSuccess?: (txHash: string) => void;
-  onError?: (error: unknown) => void;
+  onSuccess?: (_txHash: string) => void;
+  onError?: (_error: unknown) => void;
   /** Controlled pay-flow machine owned by the page (#1271). */
   flow?: PayFlowMachine;
-  dispatchFlow?: (event: PayFlowEvent) => void;
+  dispatchFlow?: (_event: PayFlowEvent) => void;
   /** Explorer base URL for the recoverable-verification retry link. */
   explorerBaseUrl?: string;
 }
@@ -80,6 +82,7 @@ export default function PaymentButton({
   walletAddress,
   payerName,
   payerEmail,
+  escrow,
   disabled = false,
   onSuccess,
   onError,
@@ -130,6 +133,13 @@ export default function PaymentButton({
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [quoteStatus, setQuoteStatus] = useState('');
   const [refreshCount, setRefreshCount] = useState(0);
+  const [escrowFees, setEscrowFees] = useState<{
+    resourceFee: string;
+    inclusionFee: string;
+    totalFee: string;
+    tokenAmount?: string;
+  } | null>(null);
+  const escrowSetupPending = Boolean(escrow && !escrow.escrowCreateTxHash);
   const quoteRequest = useRef<AbortController | undefined>();
   const activeQuote = quotes.find(quote => assetId(quote.source) === selectedAsset);
 
@@ -310,6 +320,64 @@ export default function PaymentButton({
         dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
+      if (escrow) {
+        if (!escrow.escrowCreateTxHash) {
+          const message = t('ui.escrow.setup.blockedMessage');
+          dispatch({ type: 'BUILD_FAILED', message });
+          toast.error(message, { id: PAY_TOAST_ID });
+          return;
+        }
+        toast.loading('Simulating escrow funding...', { id: PAY_TOAST_ID });
+        const simulated = await simulateEscrowTransaction(escrow, 'fund');
+        setEscrowFees({
+          resourceFee: simulated.resourceFee,
+          inclusionFee: simulated.inclusionFee,
+          totalFee: simulated.totalFee,
+          tokenAmount: simulated.tokenAmount,
+        });
+        if (!feeBumpEnabled && !feeSponsorshipEnabled) {
+          const feePayer = await getUserPublicKey();
+          if (feePayer) {
+            const balances = await getAccountBalance(feePayer);
+            const xlm = Number(balances.find((entry) => entry.assetCode === 'XLM')?.balance ?? 0);
+            const requiredXlm = Number(simulated.totalFee) / 10_000_000;
+            if (!Number.isFinite(xlm) || xlm < requiredXlm) {
+              const message = 'Not enough XLM to pay the escrow network fee.';
+              dispatch({ type: 'BUILD_FAILED', message });
+              toast.error(message, { id: PAY_TOAST_ID });
+              return;
+            }
+          }
+        }
+        dispatch({ type: 'SIGNATURE_REQUESTED' });
+        toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
+        // Simulate -> assemble -> sign -> submit through Soroban RPC and poll
+        // for confirmation. A stale footprint is re-simulated once.
+        const submitted = await confirmEscrowCall(simulated, escrow, 'fund', walletAddress ?? undefined);
+        setEscrowFees({
+          resourceFee: submitted.resourceFee,
+          inclusionFee: submitted.inclusionFee,
+          totalFee: submitted.totalFee,
+          tokenAmount: submitted.tokenAmount,
+        });
+        dispatch({ type: 'SUBMIT_STARTED' });
+        dispatch({ type: 'TX_SUBMITTED', txHash: submitted.hash });
+        if (invoiceId) {
+          // The same verify endpoint checks the Soroban funding event for the
+          // invoice key, token and amount, and moves the invoice to ESCROWED.
+          await verifySubmitted(submitted.hash);
+        } else {
+          dispatch({ type: 'VERIFY_STARTED', txHash: submitted.hash });
+          dispatch({ type: 'VERIFY_SUCCEEDED', partiallyPaid: false });
+          toast.success('Escrow funded', {
+            id: PAY_TOAST_ID,
+            description: `TX: ${submitted.hash.slice(0, 8)}...${submitted.hash.slice(-8)}`,
+          });
+          onSuccess?.(submitted.hash);
+        }
+        return;
+      }
+
       // Without a trustline the payer cannot receive the invoice asset path; when
       // this deployment sponsors reserves, offer that instead of failing on-chain.
       if (sponsorshipEnabled && !selectedAsset && invoiceId && issuer && assetCode !== 'XLM') {
@@ -401,7 +469,7 @@ export default function PaymentButton({
       } else {
         toast.error(t('ui.payment.failed.b1e8e7'), {
           id: PAY_TOAST_ID,
-          description: horizonStatus(error) || error.message || 'Try again',
+          description: escrow ? decodeEscrowError(error) : horizonStatus(error) || error.message || 'Try again',
         });
       }
     }
@@ -590,6 +658,19 @@ export default function PaymentButton({
           {timeBounds.message}
         </p>
       )}
+      {escrowSetupPending && (
+        <p role="status" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+          {t('ui.escrow.setup.pendingButton')}
+        </p>
+      )}
+      {escrow && escrowFees && (
+        <div className="mb-4 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm">
+          <p><b>Escrow token amount:</b> {amount} {assetCode}{escrowFees.tokenAmount ? ` (${escrowFees.tokenAmount} token stroops)` : ''}</p>
+          <p><b>Resource fee:</b> {escrowFees.resourceFee} stroops</p>
+          <p><b>Inclusion fee:</b> {escrowFees.inclusionFee} stroops</p>
+          <p><b>Total network fee:</b> {escrowFees.totalFee} stroops</p>
+        </div>
+      )}
       {isTestnetNetwork() && offerFunding && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4" role="status">
           <p className="text-sm text-amber-800 mb-3">
@@ -680,6 +761,7 @@ export default function PaymentButton({
           !canBuildPayment(flow) ||
           sponsoring ||
           disabled ||
+          escrowSetupPending ||
           networkMismatch ||
           (timeBounds !== undefined && !timeBounds.ok)
         }

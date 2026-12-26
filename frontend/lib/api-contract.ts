@@ -73,6 +73,7 @@ export interface InvoiceApi {
   markUncollectible(id: string, sellerPublicKey: string): Promise<Api.MarkUncollectibleResponse>;
   extendExpiry(id: string, data: WithSeller<Api.ExtendInvoiceExpiryBody>): Promise<Api.ExtendInvoiceExpiryResponse>;
   refund(id: string, data: WithSeller<Api.RefundInvoiceBody>): Promise<Api.RefundInvoiceResponse>;
+  confirmEscrow(id: string, data: WithSeller<Api.ConfirmEscrowInvoiceBody>): Promise<Api.ConfirmEscrowInvoiceResponse>;
   /** Server-rendered proof PDF: the owning seller (with their session), or a signed payer token. */
   downloadProofPdf(
     id: string,

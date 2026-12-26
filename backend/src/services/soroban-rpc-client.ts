@@ -17,11 +17,14 @@ export interface SorobanEventRecord {
   topics: string[];
   value: string;
   closedAt?: string;
+  pagingToken?: string;
 }
 
 export interface GetEventsResponse {
   events: SorobanEventRecord[];
   latestLedger?: number;
+  /** Pagination cursor for the next call (last event paging token). */
+  cursor?: string;
 }
 
 /**
@@ -60,6 +63,12 @@ export class SorobanRpcClient {
       throw new Error(`Soroban RPC ${method} returned an invalid response`);
     }
     return payload.result as Record<string, unknown>;
+  }
+
+  async getLatestLedger(): Promise<number> {
+    const result = await this.request('getLatestLedger', {});
+    const ledger = Number(result.sequence ?? result.latestLedger ?? 0);
+    return Number.isFinite(ledger) ? ledger : 0;
   }
 
   /** Fetch a transaction result and its original signed envelope from Soroban RPC. */
@@ -138,7 +147,8 @@ export class SorobanRpcClient {
   }
 
   async getEvents(params: {
-    startLedger: number;
+    startLedger?: number;
+    cursor?: string;
     contractIds?: string[];
     topics?: string[][];
     limit?: number;
@@ -147,11 +157,18 @@ export class SorobanRpcClient {
     if (params.contractIds?.length) filters.contractIds = params.contractIds;
     if (params.topics?.length) filters.topics = params.topics;
 
-    const result = await this.request('getEvents', {
-      startLedger: params.startLedger,
+    const pagination: Record<string, unknown> = { limit: params.limit ?? 100 };
+    if (params.cursor) pagination.cursor = params.cursor;
+
+    const requestParams: Record<string, unknown> = {
       filters: Object.keys(filters).length ? [filters] : [],
-      pagination: { limit: params.limit ?? 100 },
-    });
+      pagination,
+    };
+    if (!params.cursor && params.startLedger !== undefined) {
+      requestParams.startLedger = params.startLedger;
+    }
+
+    const result = await this.request('getEvents', requestParams);
     const rpcEvents = Array.isArray(result.events) ? result.events : [];
     const events: SorobanEventRecord[] = rpcEvents
       .filter((event): event is Record<string, unknown> => (
@@ -171,13 +188,27 @@ export class SorobanRpcClient {
             ? event.topics.filter((topic): topic is string => typeof topic === 'string')
             : [],
         value: typeof event.value === 'string' ? event.value : '',
-        closedAt: typeof event.closedAt === 'string' ? event.closedAt : undefined,
+        closedAt:
+          typeof event.closedAt === 'string'
+            ? event.closedAt
+            : typeof event.ledgerClosedAt === 'string'
+              ? event.ledgerClosedAt
+              : undefined,
+        pagingToken:
+          typeof event.pagingToken === 'string'
+            ? event.pagingToken
+            : typeof event.paging_token === 'string'
+              ? event.paging_token
+              : undefined,
       }));
 
+    const lastCursor = events[events.length - 1]?.pagingToken;
+    const nextCursor = typeof result.cursor === 'string' && result.cursor ? result.cursor : lastCursor;
     return {
       events,
       latestLedger:
         typeof result.latestLedger === 'number' ? result.latestLedger : undefined,
+      ...(nextCursor ? { cursor: nextCursor } : {}),
     };
   }
 }

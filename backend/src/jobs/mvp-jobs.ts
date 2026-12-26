@@ -20,10 +20,15 @@ import {
   SESSION_SWEEP_INTERVAL_MS,
   type SessionStore,
 } from '../storage/session-store';
+import {
+  ESCROW_POLL_INTERVAL_MS,
+  EscrowIndexingService,
+} from '../services/escrow-indexing.service';
 
 export const EXPIRY_SWEEP_JOB = 'invoice-expiry-sweep';
 export const PAYMENT_MONITOR_JOB = 'mvp-payment-monitor';
 export const SESSION_SWEEP_JOB = 'seller-session-sweep';
+export const ESCROW_INDEXER_JOB = 'escrow-event-indexer';
 
 export function createExpirySweepJob(
   sweeper: ExpirySweeper,
@@ -61,6 +66,21 @@ export function createPaymentMonitorJob(
     // The old monitor ran a pass immediately at startup; keep that.
     initialDelayMs: 0,
     run: () => runMvpPaymentMonitorPass(store, feed),
+  };
+}
+
+/** Polls Soroban RPC for escrow contract events and settles invoices. */
+export function createEscrowIndexerJob(
+  service: EscrowIndexingService,
+  contractId: string,
+  intervalMs: number = ESCROW_POLL_INTERVAL_MS,
+): JobDefinition {
+  return {
+    name: ESCROW_INDEXER_JOB,
+    intervalMs,
+    timeoutMs: Math.max(intervalMs * 4, 20_000),
+    initialDelayMs: 0,
+    run: () => service.pollOnce(contractId),
   };
 }
 

@@ -49,6 +49,15 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaim_at TIMESTAMPTZ;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaimed_at TIMESTAMPTZ;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS anchoring_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS settlement VARCHAR(16) NOT NULL DEFAULT 'classic';
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS escrow_contract_id TEXT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS token_contract_address TEXT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS escrow_invoice_key VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS hold_secs BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS release_after BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS escrow_create_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS funding_tx_hash VARCHAR(64);
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS release_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payments JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
@@ -303,8 +312,10 @@ export class PostgresStorage {
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
         status, created_at, expires_at, original_expires_at, expiry_extended, payees,
-        sponsorship_enabled, fee_sponsorship_enabled
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+        settlement, escrow_contract_id, token_contract_address, escrow_invoice_key,
+        hold_secs, escrow_create_tx_hash, sponsorship_enabled, fee_sponsorship_enabled
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+        $17, $18, $19, $20, $21, $22, $23, $24, $25)
       RETURNING *`,
       [
         id,
@@ -324,6 +335,12 @@ export class PostgresStorage {
         originalExpiresAt,
         data.expiryExtended ?? false,
         data.payees && data.payees.length > 0 ? JSON.stringify(data.payees) : null,
+        data.settlement ?? 'classic',
+        data.escrowContractId || null,
+        data.tokenContractAddress || null,
+        data.escrowInvoiceKey || null,
+        data.holdSecs ?? null,
+        data.escrowCreateTxHash || null,
         data.sponsorshipEnabled === true,
         data.feeSponsorshipEnabled === true,
       ]
@@ -349,11 +366,17 @@ export class PostgresStorage {
       refund_tx_hash: 'refundTxHash', refunded_at: 'refundedAt', refund_ledger: 'refundLedger',
       expires_at: 'expiresAt', original_expires_at: 'originalExpiresAt', expiry_extended: 'expiryExtended',
       anchoring_tx_hash: 'anchoringTxHash', payments: 'payments', received_amount: 'receivedAmount',
+      settlement: 'settlement', escrow_contract_id: 'escrowContractId', token_contract_address: 'tokenContractAddress',
+      escrow_invoice_key: 'escrowInvoiceKey', hold_secs: 'holdSecs', release_after: 'releaseAfter',
+      escrow_create_tx_hash: 'escrowCreateTxHash', funding_tx_hash: 'fundingTxHash', release_tx_hash: 'releaseTxHash',
     } as const;
     const columns = [...Object.keys(fields), 'metadata'];
     const rows = invoices.map(invoice => ({
       ...Object.fromEntries(Object.entries(fields).map(([column, field]) => {
         const value = invoice[field];
+        if (column === 'settlement' && (value === undefined || value === null)) {
+          return [column, 'classic'];
+        }
         // Match pg's Date parameter serialization for the legacy TIMESTAMP columns.
         const localTimestamp = value instanceof Date
           ? new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
@@ -494,6 +517,23 @@ export class PostgresStorage {
     if (updates.expiresAt !== undefined) {
       fields.push(`expires_at = $${paramIndex++}`);
       values.push(updates.expiresAt);
+    }
+    const escrowFields: Array<[keyof Invoice, string]> = [
+      ['settlement', 'settlement'],
+      ['escrowContractId', 'escrow_contract_id'],
+      ['tokenContractAddress', 'token_contract_address'],
+      ['escrowInvoiceKey', 'escrow_invoice_key'],
+      ['holdSecs', 'hold_secs'],
+      ['releaseAfter', 'release_after'],
+      ['escrowCreateTxHash', 'escrow_create_tx_hash'],
+      ['fundingTxHash', 'funding_tx_hash'],
+      ['releaseTxHash', 'release_tx_hash'],
+    ];
+    for (const [key, column] of escrowFields) {
+      if ((updates as any)[key] !== undefined) {
+        fields.push(`${column} = $${paramIndex++}`);
+        values.push((updates as any)[key]);
+      }
     }
     if (updates.originalExpiresAt !== undefined) {
       fields.push(`original_expires_at = $${paramIndex++}`);
@@ -1239,6 +1279,15 @@ export class PostgresStorage {
       customerName: row.customer_name || undefined,
       customerEmail: row.customer_email || undefined,
       status: row.status,
+      ...(row.settlement === 'escrow' ? { settlement: 'escrow' as const } : {}),
+      ...(row.escrow_contract_id ? { escrowContractId: row.escrow_contract_id } : {}),
+      ...(row.token_contract_address ? { tokenContractAddress: row.token_contract_address } : {}),
+      ...(row.escrow_invoice_key ? { escrowInvoiceKey: row.escrow_invoice_key } : {}),
+      ...(row.hold_secs !== null && row.hold_secs !== undefined ? { holdSecs: Number(row.hold_secs) } : {}),
+      ...(row.release_after !== null && row.release_after !== undefined ? { releaseAfter: Number(row.release_after) } : {}),
+      ...(row.escrow_create_tx_hash ? { escrowCreateTxHash: row.escrow_create_tx_hash } : {}),
+      ...(row.funding_tx_hash ? { fundingTxHash: row.funding_tx_hash } : {}),
+      ...(row.release_tx_hash ? { releaseTxHash: row.release_tx_hash } : {}),
       paymentTxHash: row.payment_tx_hash || undefined,
       claimableBalanceId: row.claimable_balance_id || undefined,
       claimTxHash: row.claim_tx_hash || undefined,

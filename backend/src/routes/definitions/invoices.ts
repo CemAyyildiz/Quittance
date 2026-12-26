@@ -764,7 +764,7 @@ export const verifyPayment = defineRoute({
   operationId: 'verifyPayment',
   summary: 'Verify a Stellar payment for an invoice',
   description:
-    'Checks the transaction on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) and records it. A payment below the remaining amount is recorded as partial.',
+    'Checks a classic payment on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) or an escrow contract transaction on Soroban RPC (funded, released or refunded event matching the invoice key, token and amount), then records the resulting status.',
   tags: TAGS,
   params: invoiceIdParams,
   body: z.object({
@@ -892,6 +892,54 @@ export const refundInvoice = defineRoute({
     200: { description: 'Refunded invoice.', schema: success(Invoice, { message: z.string() }) },
     ...errors(400, 404, 500),
     ...sessionErrors(),
+  },
+});
+
+
+export const confirmEscrowInvoice = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/escrow/confirm',
+  operationId: 'confirmEscrowInvoice',
+  summary: 'Record a verified escrow contract create call (owner only)',
+  description:
+    'Takes the seller from the session, the escrow contract and token contract from server configuration and the invoice key from the invoice id. Reads the create transaction over Soroban RPC and records its hash only after the create event matches the seller, key, contract, token and amount.',
+  tags: TAGS,
+  headers: sellerSession,
+  params: invoiceIdParams,
+  body: z.object({
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/).meta({ description: 'Escrow create transaction hash.', example: EXAMPLE_TX_HASH }),
+  }),
+  inputErrors: [
+    { in: 'body', field: 'txHash', code: 'INVALID_TX_HASH', error: 'Invalid escrow create transaction hash' },
+  ],
+  responses: {
+    200: { description: 'Escrow create call recorded.', schema: success(Invoice) },
+    ...errors(400, 404, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const syncEscrowEvents = defineRoute({
+  method: 'post',
+  path: '/api/escrow/sync',
+  operationId: 'syncEscrowEvents',
+  summary: 'Index escrow contract events from Soroban RPC (operator only)',
+  description:
+    'Requires `Authorization: Bearer <ESCROW_SYNC_TOKEN>`. Events are read only from the configured ESCROW_CONTRACT_ID and settle invoices by invoice key.',
+  tags: TAGS,
+  headers: {
+    Authorization: { description: 'Bearer ESCROW_SYNC_TOKEN.', required: true },
+  },
+  body: z.object({
+    startLedger: z.unknown().optional().meta({ description: 'First ledger to read (positive integer).', example: 1000 }),
+    limit: z.unknown().optional().meta({ description: 'Events per page, 1 to 200 (default 100).', example: 100 }),
+  }),
+  responses: {
+    200: {
+      description: 'Counts of fetched, changed and skipped events.',
+      schema: success(z.object({ fetched: z.number().int(), changed: z.number().int(), skipped: z.number().int() })),
+    },
+    ...errors(400, 401, 500, 503),
   },
 });
 

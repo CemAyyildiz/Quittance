@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
@@ -70,6 +70,15 @@ export const ReceiptFields = z
 export const Invoice = z
   .object({
     id: z.string(),
+    settlement: z.enum(['classic', 'escrow']).optional(),
+    escrowContractId: z.string().optional(),
+    tokenContractAddress: z.string().optional(),
+    escrowInvoiceKey: z.string().optional(),
+    holdSecs: z.number().int().optional(),
+    releaseAfter: z.number().int().optional(),
+    escrowCreateTxHash: z.string().optional(),
+    fundingTxHash: z.string().optional(),
+    releaseTxHash: z.string().optional(),
     network: z.enum(['TESTNET', 'PUBLIC']),
     invoiceKey: z.string().meta({ description: 'Fixed-width 32-byte invoice key (hex) shared with the contracts.' }),
     invoiceNumber: z.string().optional(),

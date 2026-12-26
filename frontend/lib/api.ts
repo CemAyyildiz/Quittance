@@ -266,6 +266,9 @@ const realInvoiceApi: InvoiceApi = {
 
   refund: (id, body) => data(sellerApi.post(invoicePath(id, '/refund'), withoutSeller(body))),
 
+  confirmEscrow: (id, body) =>
+    data(sellerApi.post(invoicePath(id, '/escrow/confirm'), withoutSeller(body))),
+
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
 

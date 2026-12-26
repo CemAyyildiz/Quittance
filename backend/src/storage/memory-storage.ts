@@ -19,6 +19,7 @@ const MAX_WEBHOOK_ATTEMPTS_PER_DELIVERY = 100;
 
 export type InvoiceStatus =
   | 'PENDING'
+  | 'ESCROWED'
   | 'PAID'
   | 'CLAIMABLE'
   | 'REFUNDED'
@@ -28,6 +29,15 @@ export type InvoiceStatus =
 
 export interface Invoice {
   id: string;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   sellerName?: string;
@@ -75,6 +85,7 @@ export interface Invoice {
 
 export type StatusEventStatus =
   | 'CREATED'
+  | 'ESCROWED'
   | 'PARTIALLY_PAID'
   | 'PAID'
   | 'CLAIMABLE'
@@ -122,6 +133,8 @@ function statusEventFor(
   switch (status) {
     case 'PENDING':
       return 'CREATED';
+    case 'ESCROWED':
+      return 'ESCROWED';
     case 'PAID':
       return 'PAID';
     case 'CLAIMABLE':
@@ -287,6 +300,15 @@ export class MemoryStorage {
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invoice: Invoice = {
       id: data.id || uuidv4(),
+      ...(data.settlement ? { settlement: data.settlement } : {}),
+      ...(data.escrowContractId ? { escrowContractId: data.escrowContractId } : {}),
+      ...(data.tokenContractAddress ? { tokenContractAddress: data.tokenContractAddress } : {}),
+      ...(data.escrowInvoiceKey ? { escrowInvoiceKey: data.escrowInvoiceKey } : {}),
+      ...(data.holdSecs !== undefined ? { holdSecs: data.holdSecs } : {}),
+      ...(data.releaseAfter !== undefined ? { releaseAfter: data.releaseAfter } : {}),
+      ...(data.escrowCreateTxHash ? { escrowCreateTxHash: data.escrowCreateTxHash } : {}),
+      ...(data.fundingTxHash ? { fundingTxHash: data.fundingTxHash } : {}),
+      ...(data.releaseTxHash ? { releaseTxHash: data.releaseTxHash } : {}),
       sellerPublicKey: data.sellerPublicKey!,
       sellerMuxedAddress: data.sellerMuxedAddress,
       sellerName: data.sellerName,

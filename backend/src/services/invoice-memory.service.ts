@@ -18,6 +18,7 @@ import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { STELLAR_NETWORK } from '../config/stellar';
+import { configuredInvoiceKey } from '../utils/invoice-key';
 import { readSellerProfile } from '../storage/seller-profile-storage';
 import { enqueueWebhookEvent, prepareWebhookDeliveries, queueInvoicePaidWebhook } from './webhook.service';
 import logger, { errorFields } from '../utils/log';
@@ -117,7 +118,14 @@ class InvoiceMemoryService {
     }
 
     const storage = await getStorage();
-    const invoice = await storage.createInvoice(this.buildInvoiceRecord(input, memo));
+    let invoice = await storage.createInvoice(this.buildInvoiceRecord(input, memo));
+
+    if (input.settlement === 'escrow') {
+      // The escrow key is derived from the invoice id, never taken from the request.
+      invoice = (await storage.updateInvoice(invoice.id, {
+        escrowInvoiceKey: configuredInvoiceKey(invoice.id),
+      })) ?? invoice;
+    }
 
     logger.info('Invoice created', { invoiceId: invoice.id });
     await enqueueWebhookEvent('invoice.created', invoice);
@@ -138,6 +146,12 @@ class InvoiceMemoryService {
       sellerPublicKey: sellerMuxedAddress
         ? extractBaseAddress(sellerMuxedAddress)
         : input.sellerPublicKey,
+      settlement: input.settlement,
+      escrowContractId: input.escrowContractId,
+      tokenContractAddress: input.tokenContractAddress,
+      escrowInvoiceKey: input.settlement === 'escrow' ? undefined : input.escrowInvoiceKey,
+      holdSecs: input.holdSecs,
+      escrowCreateTxHash: undefined,
       sellerMuxedAddress,
       sellerName: input.sellerName,
       sellerEmail: input.sellerEmail,
@@ -297,6 +311,7 @@ class InvoiceMemoryService {
       sellerPublicKey,
       sellerName: source.sellerName,
       amount: source.amount,
+      settlement: 'classic',
       assetCode: source.assetCode,
       assetIssuer: source.assetIssuer,
       description: source.description,
@@ -485,8 +500,14 @@ class InvoiceMemoryService {
   async markAsRefunded(invoiceId: string, refundTxHash: string, ledger?: number, refundedAt?: Date): Promise<any> {
     const storage = await getStorage();
     const invoice = await storage.getInvoiceById(invoiceId);
-    if (!invoice || invoice.status !== 'PAID') {
-      throw Object.assign(new Error('Only a paid invoice can be refunded'), { code: 'INVOICE_NOT_PAID', status: 400 });
+    const allowed =
+      invoice &&
+      (invoice.status === 'PAID' || (invoice.settlement === 'escrow' && invoice.status === 'ESCROWED'));
+    if (!allowed) {
+      throw Object.assign(new Error('Only a paid or escrowed invoice can be refunded'), {
+        code: 'INVOICE_NOT_PAID',
+        status: 400,
+      });
     }
     const refundedAtDate = refundedAt ?? new Date();
     const projected = {

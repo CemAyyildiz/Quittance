@@ -821,6 +821,136 @@
         }
       }
     },
+    "/api/escrow/sync": {
+      "post": {
+        "operationId": "syncEscrowEvents",
+        "summary": "Index escrow contract events from Soroban RPC (operator only)",
+        "description": "Requires `Authorization: Bearer <ESCROW_SYNC_TOKEN>`. Events are read only from the configured ESCROW_CONTRACT_ID and settle invoices by invoice key.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer ESCROW_SYNC_TOKEN.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "startLedger": {
+                    "description": "First ledger to read (positive integer).",
+                    "example": 1000
+                  },
+                  "limit": {
+                    "description": "Events per page, 1 to 200 (default 100).",
+                    "example": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Counts of fetched, changed and skipped events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "fetched": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "changed": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "skipped": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "fetched",
+                        "changed",
+                        "skipped"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "getHealth",
@@ -3373,6 +3503,154 @@
         }
       }
     },
+    "/api/invoices/{id}/escrow/confirm": {
+      "post": {
+        "operationId": "confirmEscrowInvoice",
+        "summary": "Record a verified escrow contract create call (owner only)",
+        "description": "Takes the seller from the session, the escrow contract and token contract from server configuration and the invoice key from the invoice id. Reads the create transaction over Soroban RPC and records its hash only after the create event matches the seller, key, contract, token and amount.",
+        "tags": [
+          "Invoices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invoice id.",
+            "example": "inv_V1StGXR8_Z5jdHi6B",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <seller session token> from POST /api/auth/token.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Acting-For",
+            "in": "header",
+            "required": false,
+            "description": "Optional seller account (G...) that delegated a role to the session account; the call then acts for that seller.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "txHash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{64}$",
+                    "description": "Escrow create transaction hash.",
+                    "example": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889"
+                  }
+                },
+                "required": [
+                  "txHash"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Escrow create call recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Invoice"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not the owning seller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invoices/{id}/extend-expiry": {
       "post": {
         "operationId": "extendInvoiceExpiry",
@@ -4916,7 +5194,7 @@
       "post": {
         "operationId": "verifyPayment",
         "summary": "Verify a Stellar payment for an invoice",
-        "description": "Checks the transaction on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) and records it. A payment below the remaining amount is recorded as partial.",
+        "description": "Checks a classic payment on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) or an escrow contract transaction on Soroban RPC (funded, released or refunded event matching the invoice key, token and amount), then records the resulting status.",
         "tags": [
           "Invoices"
         ],
@@ -8517,6 +8795,31 @@
               }
             ]
           },
+          "settlement": {
+            "default": "classic",
+            "type": "string",
+            "enum": [
+              "classic",
+              "escrow"
+            ]
+          },
+          "escrowInvoiceKey": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "holdSecs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "escrowCreateTxHash": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
           "lineItems": {
             "maxItems": 20,
             "type": "array",
@@ -9003,6 +9306,41 @@
           "id": {
             "type": "string"
           },
+          "settlement": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "escrow"
+            ]
+          },
+          "escrowContractId": {
+            "type": "string"
+          },
+          "tokenContractAddress": {
+            "type": "string"
+          },
+          "escrowInvoiceKey": {
+            "type": "string"
+          },
+          "holdSecs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "releaseAfter": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "escrowCreateTxHash": {
+            "type": "string"
+          },
+          "fundingTxHash": {
+            "type": "string"
+          },
+          "releaseTxHash": {
+            "type": "string"
+          },
           "network": {
             "type": "string",
             "enum": [
@@ -9359,6 +9697,41 @@
           "id": {
             "type": "string"
           },
+          "settlement": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "escrow"
+            ]
+          },
+          "escrowContractId": {
+            "type": "string"
+          },
+          "tokenContractAddress": {
+            "type": "string"
+          },
+          "escrowInvoiceKey": {
+            "type": "string"
+          },
+          "holdSecs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "releaseAfter": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "escrowCreateTxHash": {
+            "type": "string"
+          },
+          "fundingTxHash": {
+            "type": "string"
+          },
+          "releaseTxHash": {
+            "type": "string"
+          },
           "network": {
             "type": "string",
             "enum": [
@@ -9590,6 +9963,7 @@
         "type": "string",
         "enum": [
           "PENDING",
+          "ESCROWED",
           "PAID",
           "CLAIMABLE",
           "REFUNDED",
@@ -9787,6 +10161,41 @@
         "type": "object",
         "properties": {
           "id": {
+            "type": "string"
+          },
+          "settlement": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "escrow"
+            ]
+          },
+          "escrowContractId": {
+            "type": "string"
+          },
+          "tokenContractAddress": {
+            "type": "string"
+          },
+          "escrowInvoiceKey": {
+            "type": "string"
+          },
+          "holdSecs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "releaseAfter": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "escrowCreateTxHash": {
+            "type": "string"
+          },
+          "fundingTxHash": {
+            "type": "string"
+          },
+          "releaseTxHash": {
             "type": "string"
           },
           "network": {
