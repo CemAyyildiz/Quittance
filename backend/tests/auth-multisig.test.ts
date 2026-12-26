@@ -27,6 +27,9 @@ async function challenge(account: string): Promise<Transaction> {
 const exchange = (tx: Transaction | string) =>
   request(app).post('/api/auth/token').send({ transaction: typeof tx === 'string' ? tx : tx.toXDR() });
 
+const exchangePayer = (tx: Transaction) =>
+  request(app).post('/api/auth/payer-token').send({ transaction: tx.toXDR() });
+
 async function sessionAccount(token: string) {
   return (await request(app).get('/api/auth/session').set('Authorization', `Bearer ${token}`).expect(200))
     .body.account;
@@ -141,6 +144,44 @@ describe('multisig seller sign-in', () => {
     tx.sign(b);
     state = { exists: true, medThreshold: 1, signers: [ed25519(master.publicKey(), 1)] };
     expect((await exchange(tx).expect(401)).body.code).toBe('INVALID_CHALLENGE');
+  });
+});
+
+// The payer token comes from the same challenge, so it has to pass the same
+// on-ledger signer check as a seller session.
+describe('multisig payer token', () => {
+  it('refuses the master key alone when the medium threshold needs two signers', async () => {
+    const [master, b] = [Keypair.random(), Keypair.random()];
+    const lookup = onLedger({ exists: true, medThreshold: 2, signers: [ed25519(master.publicKey(), 1), ed25519(b.publicKey(), 1)] });
+    const tx = await challenge(master.publicKey());
+    tx.sign(master);
+    const first = await exchangePayer(tx).expect(401);
+    expect(first.body).toMatchObject({ code: 'INSUFFICIENT_SIGNER_WEIGHT', requiredWeight: 2, providedWeight: 1 });
+    expect(first.body.token).toBeUndefined();
+    expect(lookup).toHaveBeenCalledWith(master.publicKey());
+    tx.sign(b);
+    const second = await exchangePayer(tx).expect(200);
+    await request(app).get('/api/payer/receipts').set('Authorization', `Bearer ${second.body.token}`).expect(200);
+  });
+
+  it('refuses a master key of weight 0 on its own', async () => {
+    const [master, b] = [Keypair.random(), Keypair.random()];
+    onLedger({ exists: true, medThreshold: 1, signers: [ed25519(master.publicKey(), 0), ed25519(b.publicKey(), 1)] });
+    const tx = await challenge(master.publicKey());
+    tx.sign(master);
+    const response = await exchangePayer(tx).expect(401);
+    expect(response.body).toMatchObject({ code: 'INSUFFICIENT_SIGNER_WEIGHT', requiredWeight: 1, providedWeight: 0 });
+  });
+
+  it('answers 503 when Horizon is unavailable instead of falling back to the master key', async () => {
+    const master = Keypair.random();
+    vi.spyOn(stellarService, 'loadAccountAuthState')
+      .mockRejectedValue(new HorizonUnavailableError(new Error('timeout')));
+    const tx = await challenge(master.publicKey());
+    tx.sign(master);
+    const response = await exchangePayer(tx).expect(503);
+    expect(response.body.code).toBe('HORIZON_UNAVAILABLE');
+    expect(response.body.token).toBeUndefined();
   });
 });
 

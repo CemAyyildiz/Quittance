@@ -1,19 +1,10 @@
 #![no_std]
 
-//! `invoice-total-cap` — a standalone Soroban primitive for capping the
-//! total value invoiced by a seller.
-//!
-//! The contract keeps one running total per seller and one global,
-//! admin-configured cap. [`InvoiceTotalCap::record_invoice`] adds an invoice
-//! to the seller's total only when the new total stays at or below the cap.
-//!
-//! The arithmetic is also exposed as a pure function,
-//! [`would_exceed_cap`], for off-chain pre-checks and simulation.
-//!
-//! This crate is intentionally standalone: it is not a member of the root
-//! workspace, performs no cross-contract calls, and is not wired into the
-//! Quittance frontend or backend.
+//! `invoice-total-cap` — per-seller invoice total cap adopting the shared
+//! `admin_control` rlib (issue #1256).
 
+use admin_control::AdminError;
+use quittance_storage_ttl::{bump_instance, bump_persistent};
 use soroban_sdk::{contract, contractimpl, Address, Env};
 
 mod cap;
@@ -24,15 +15,28 @@ pub use crate::types::{
     CapError, CapUpdatedEvent, DataKey, InitializedEvent, InvoiceRecordedEvent,
 };
 
-/// Read the configured admin address.
-fn load_admin(env: &Env) -> Result<Address, CapError> {
-    env.storage()
-        .instance()
-        .get(&DataKey::Admin)
-        .ok_or(CapError::NotInitialized)
+// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+// (1,555,200 ledgers), inside the network's 6,312,000-ledger max_entry_ttl.
+const TTL_THRESHOLD: u32 = 30 * 17_280;
+const TTL_LEDGERS: u32 = 90 * 17_280;
+
+fn map_admin_error(error: AdminError) -> CapError {
+    match error {
+        AdminError::NotInitialized => CapError::NotInitialized,
+        AdminError::AdminRenounced => CapError::AdminRenounced,
+        _ => CapError::Unauthorized,
+    }
 }
 
-/// Read the configured per-seller cap.
+fn load_admin(env: &Env) -> Result<Address, CapError> {
+    admin_control::admin(env).map_err(map_admin_error)
+}
+
+fn require_admin(env: &Env) -> Result<Address, CapError> {
+    admin_control::require_admin(env).map_err(map_admin_error)
+}
+
 fn load_cap(env: &Env) -> Result<i128, CapError> {
     env.storage()
         .instance()
@@ -40,7 +44,6 @@ fn load_cap(env: &Env) -> Result<i128, CapError> {
         .ok_or(CapError::NotInitialized)
 }
 
-/// Read a seller's running total, defaulting to zero for a new seller.
 fn load_total(env: &Env, seller: &Address) -> i128 {
     env.storage()
         .persistent()
@@ -48,11 +51,13 @@ fn load_total(env: &Env, seller: &Address) -> i128 {
         .unwrap_or(0)
 }
 
+fn store_total(env: &Env, seller: &Address, total: i128) {
+    let key = DataKey::SellerTotal(seller.clone());
+    env.storage().persistent().set(&key, &total);
+    bump_persistent(env, &key, TTL_THRESHOLD, TTL_LEDGERS);
+}
+
 /// Per-seller invoice total cap.
-///
-/// The contract has a single admin and a single cap. Each seller has an
-/// independent running total, so one seller exhausting the cap does not
-/// consume another seller's capacity.
 #[contract]
 pub struct InvoiceTotalCap;
 
@@ -60,11 +65,9 @@ pub struct InvoiceTotalCap;
 impl InvoiceTotalCap {
     /// Configure the contract with an admin and an initial cap.
     ///
-    /// The admin must authorize the call. The cap must be non-negative.
-    /// Initialization may happen exactly once; use
-    /// [`InvoiceTotalCap::set_cap`] afterwards.
+    /// The admin must authorize. Initialization may happen once.
     pub fn initialize(env: Env, admin: Address, cap: i128) -> Result<(), CapError> {
-        if env.storage().instance().has(&DataKey::Admin) {
+        if admin_control::admin(&env).is_ok() {
             return Err(CapError::AlreadyInitialized);
         }
         if cap < 0 {
@@ -72,9 +75,10 @@ impl InvoiceTotalCap {
         }
 
         admin.require_auth();
+        admin_control::init(&env, &admin).map_err(map_admin_error)?;
 
-        env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Cap, &cap);
+        bump_instance(&env, TTL_THRESHOLD, TTL_LEDGERS);
         env.events().publish_event(&InitializedEvent {
             admin: admin.clone(),
             cap,
@@ -83,29 +87,51 @@ impl InvoiceTotalCap {
         Ok(())
     }
 
-    /// Change the cap. Only the configured admin may call this.
-    ///
-    /// Lowering the cap does not retroactively change stored running totals;
-    /// it only affects future calls to [`InvoiceTotalCap::record_invoice`]
-    /// and [`InvoiceTotalCap::would_exceed_cap_for`].
-    pub fn set_cap(env: Env, admin: Address, cap: i128) -> Result<(), CapError> {
-        let configured_admin = load_admin(&env)?;
-        if admin != configured_admin {
-            return Err(CapError::Unauthorized);
-        }
+    /// Change the cap. Only the current admin may call this.
+    pub fn set_cap(env: Env, cap: i128) -> Result<(), CapError> {
+        let admin = require_admin(&env)?;
         if cap < 0 {
             return Err(CapError::InvalidCap);
         }
 
-        admin.require_auth();
-
         env.storage().instance().set(&DataKey::Cap, &cap);
+        bump_instance(&env, TTL_THRESHOLD, TTL_LEDGERS);
         env.events().publish_event(&CapUpdatedEvent {
             admin: admin.clone(),
             cap,
         });
 
         Ok(())
+    }
+
+    /// Current administrator, or a dedicated error after renunciation.
+    pub fn admin(env: Env) -> Result<Address, AdminError> {
+        admin_control::admin(&env)
+    }
+
+    /// Pending admin proposal, if any.
+    pub fn pending_admin(env: Env) -> Option<Address> {
+        admin_control::pending_admin(&env)
+    }
+
+    /// Propose a new administrator; the current admin must authorize.
+    pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), AdminError> {
+        admin_control::propose(&env, &new_admin)
+    }
+
+    /// Accept the pending administrator; the pending admin must authorize.
+    pub fn accept_admin(env: Env) -> Result<(), AdminError> {
+        admin_control::accept(&env)
+    }
+
+    /// Cancel a pending proposal; the current admin must authorize.
+    pub fn cancel_admin_proposal(env: Env) -> Result<(), AdminError> {
+        admin_control::cancel_proposal(&env)
+    }
+
+    /// Permanently renounce the admin role with explicit confirmation.
+    pub fn renounce_admin(env: Env, confirm: bool) -> Result<(), AdminError> {
+        admin_control::renounce(&env, confirm)
     }
 
     /// Return the currently configured cap.
@@ -140,9 +166,8 @@ impl InvoiceTotalCap {
             return Err(CapError::CapExceeded);
         }
 
-        env.storage()
-            .persistent()
-            .set(&DataKey::SellerTotal(seller.clone()), &new_total);
+        store_total(&env, &seller, new_total);
+        bump_instance(&env, TTL_THRESHOLD, TTL_LEDGERS);
         env.events().publish_event(&InvoiceRecordedEvent {
             seller: seller.clone(),
             amount,
@@ -154,10 +179,6 @@ impl InvoiceTotalCap {
 
     /// Pure cap predicate with the same argument shape as the documented
     /// off-chain API.
-    ///
-    /// `seller` is part of the query shape so that off-chain callers can
-    /// batch simulations per seller without changing the numeric contract.
-    /// The result depends only on `running_total`, `new_amount`, and `cap`.
     #[must_use]
     pub fn would_exceed_cap(
         _seller: Address,
@@ -168,11 +189,7 @@ impl InvoiceTotalCap {
         cap::would_exceed_cap(running_total, new_amount, cap)
     }
 
-    /// State-aware variant of [`InvoiceTotalCap::would_exceed_cap`]: checks
-    /// `new_amount` against the seller's stored total and the configured cap.
-    ///
-    /// Returns [`CapError::NotInitialized`] before initialization and
-    /// [`CapError::InvalidAmount`] for a non-positive amount.
+    /// State-aware variant of [`InvoiceTotalCap::would_exceed_cap`].
     pub fn would_exceed_cap_for(
         env: Env,
         seller: Address,
@@ -188,9 +205,8 @@ impl InvoiceTotalCap {
     }
 
     /// Remaining capacity for `seller` under the current cap.
-    ///
-    /// Returns zero when the seller is already at or above the cap.
     pub fn remaining_for(env: Env, seller: Address) -> Result<i128, CapError> {
+        let _admin = load_admin(&env)?;
         let cap = load_cap(&env)?;
         let current = load_total(&env, &seller);
         Ok(remaining_capacity(current, cap))
@@ -199,3 +215,18 @@ impl InvoiceTotalCap {
 
 #[cfg(test)]
 mod test;
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::{TTL_LEDGERS, TTL_THRESHOLD};
+
+    #[test]
+    fn ttl_constants_use_production_retention() {
+        assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+        assert_eq!(TTL_LEDGERS, 90 * 17_280);
+        const {
+            assert!(TTL_LEDGERS <= 6_312_000);
+            assert!(TTL_LEDGERS > TTL_THRESHOLD);
+        }
+    }
+}

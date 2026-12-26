@@ -12,6 +12,7 @@ const TAGS = ['Seller'];
 
 const sellerSession = {
   Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
+  'X-Acting-For': { description: 'Optional seller account (G...) to act for as its delegate. Reading needs any role; saving is owner only.' },
 };
 
 const SellerAsset = z.object({ code: z.string(), issuer: z.string().optional() });
@@ -45,7 +46,7 @@ export const getSellerProfile = defineRoute({
   headers: sellerSession,
   responses: {
     200: { description: 'Settings (defaults when none are saved).', schema: success(SellerSettings) },
-    ...errors(401, 503),
+    ...errors(401, 403, 503),
   },
 });
 
@@ -60,6 +61,6 @@ export const updateSellerProfile = defineRoute({
   body: sellerProfileSchema,
   responses: {
     200: { description: 'Saved settings.', schema: success(SellerSettings) },
-    ...errors(400, 401, 503),
+    ...errors(400, 401, 403, 503),
   },
 });

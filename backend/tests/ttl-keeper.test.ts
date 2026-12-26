@@ -8,6 +8,7 @@ import invoiceService from '../src/services/invoice-memory.service';
 import { setConfigForTests, resetConfigForTests } from '../src/config/env';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import { toInvoiceDTO } from '../src/utils/invoice-dto';
+import { sellerAuthorization } from './seller-session-fixture';
 import ttlKeeper, {
   TtlKeeper,
   buildAnchorLedgerKeyXdr,
@@ -72,7 +73,13 @@ class FakeSorobanRpc implements TtlKeeperRpcClient {
     this.entries.set(key, { key, xdr: 'AAAA', liveUntilLedgerSeq });
   }
 
+  /** Archived: the RPC still returns the entry, with a TTL that has passed. */
   setArchived(key: string): void {
+    this.entries.set(key, { key, xdr: 'AAAA', liveUntilLedgerSeq: this.latestLedger - 1 });
+  }
+
+  /** Missing: the RPC returns nothing for the key. */
+  setMissing(key: string): void {
     this.entries.delete(key);
   }
 
@@ -477,18 +484,86 @@ describe('TtlKeeper service (#1238)', () => {
       extendTxHash: '2'.repeat(64),
     });
 
+    const auth = sellerAuthorization(SELLER_KEYPAIR.publicKey());
     // Default limit is 5 requests per window per invoice + IP
     for (let i = 0; i < 5; i++) {
-      const ok = await request(app).post(`/api/anchors/${inv.id}/restore`);
+      const ok = await request(app).post(`/api/anchors/${inv.id}/restore`).set('Authorization', auth);
       expect(ok.status).toBe(200);
       expect(ok.body.data.status).toBe('restored');
       expect(ok.body.data.liveUntilLedger).toBe(1_655_200);
     }
 
-    const limited = await request(app).post(`/api/anchors/${inv.id}/restore`);
+    const limited = await request(app).post(`/api/anchors/${inv.id}/restore`).set('Authorization', auth);
     expect(limited.status).toBe(429);
     expect(limited.headers['retry-after']).toBeDefined();
     expect(restoreSpy).toHaveBeenCalledTimes(5);
+  });
+
+  it('requires the seller session that owns the invoice for POST /api/anchors/:id/restore', async () => {
+    const inv = createAnchoredInvoice(98);
+    const restoreSpy = vi.spyOn(ttlKeeper, 'restoreInvoiceAnchor');
+
+    const anonymous = await request(app).post(`/api/anchors/${inv.id}/restore`);
+    expect(anonymous.status).toBe(401);
+
+    const otherSeller = await request(app)
+      .post(`/api/anchors/${inv.id}/restore`)
+      .set('Authorization', sellerAuthorization(StellarSdk.Keypair.random().publicKey()));
+    expect(otherSeller.status).toBe(404);
+
+    expect(restoreSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not submit a restore for an anchor entry the RPC does not return', async () => {
+    const rpc = new FakeSorobanRpc();
+    rpc.setLive(INSTANCE_KEY_XDR, rpc.latestLedger + 1_000_000);
+    const inv = createAnchoredInvoice(7);
+    rpc.setMissing(buildAnchorLedgerKeyXdr(CONTRACT_ID, inv.sellerPublicKey, inv.id));
+
+    const keeper = new TtlKeeper({
+      rpc,
+      store: invoiceService,
+      contractId: CONTRACT_ID,
+      keeperSecretKey: KEEPER_KEYPAIR.secret(),
+      sleep: async () => {},
+    });
+
+    await expect(keeper.restoreInvoiceAnchor(inv)).rejects.toMatchObject({
+      status: 404,
+      code: 'ANCHOR_ENTRY_NOT_FOUND',
+    });
+    const pass = await keeper.runPass();
+    expect(pass.restored).toBe(0);
+    expect(rpc.sentTransactions).toHaveLength(0);
+  });
+
+  it('counts submitted transactions that fail on chain against the daily budget', async () => {
+    const rpc = new FakeSorobanRpc();
+    rpc.setLive(INSTANCE_KEY_XDR, rpc.latestLedger + 1_000_000);
+    const inv = createAnchoredInvoice(8);
+    rpc.setArchived(buildAnchorLedgerKeyXdr(CONTRACT_ID, inv.sellerPublicKey, inv.id));
+    rpc.minResourceFee = 50_000n; // total tx fee = 50,100 stroops
+    rpc.getTxStatusOverride = 'FAILED';
+
+    const keeper = new TtlKeeper({
+      rpc,
+      store: invoiceService,
+      contractId: CONTRACT_ID,
+      keeperSecretKey: KEEPER_KEYPAIR.secret(),
+      maxRetries: 3,
+      runBudgetStroops: 1_000_000n,
+      dailyBudgetStroops: 80_000n,
+      sleep: async () => {},
+    });
+
+    // The first submission fails on chain but still counts, so the retry is
+    // refused by the daily cap instead of being submitted again.
+    await expect(keeper.restoreInvoiceAnchor(inv)).rejects.toMatchObject({
+      status: 429,
+      code: 'DAILY_BUDGET_REACHED',
+    });
+    expect(rpc.sentTransactions).toHaveLength(1);
+    expect((await keeper.getHealthSnapshot()).dailySpentStroops).toBe('50100');
   });
 
   it('reports keeper balance and next-expiry ledger in health snapshot without leaking the secret key', async () => {

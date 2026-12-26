@@ -147,3 +147,29 @@ cargo build \
 ## License
 
 MIT.
+
+## Authorization and Storage
+
+- `commit(committer, hash)` requires `committer.require_auth()` and stores a
+  `Commitment { committer, expires_at }` in the **persistent** entry
+  `DataKey::Commitment(hash)`. `expires_at` is
+  `ledger().sequence() + COMMITMENT_TTL_LEDGERS` where
+  `COMMITMENT_TTL_LEDGERS = 120_960`.
+- `reveal(memo)` and `cancel(hash)` load the stored committer and require that
+  committer's authorization; callers cannot reveal or cancel someone else's
+  commitment.
+- After `expires_at`, `reveal` returns `Error::Expired` (code `2`) and leaves
+  the commitment intact. Anyone may call `clear_expired(hash)` without auth to
+  remove an expired commitment; before expiry it returns `false`.
+- Persistent commitment and expiry entries extend TTL via
+  `contracts/storage_ttl::bump_persistent` (`TTL_THRESHOLD = 30 * 17_280` = 30 days,
+  `TTL_LEDGERS = 90 * 17_280` = 90 days). Persistent retention outlives the
+  logical 7-day commitment expiry. Logical expiry is fixed at commit time and is not
+  extended by TTL bumps.
+- Events: `CommittedEvent`, `RevealedEvent`, `CancelledEvent` and
+  `ExpiredClearedEvent` include the committer. Existing error discriminant
+  `MemoTooLong = 1` is unchanged; `Expired = 2` is appended.
+- Migration note: old commitments without a stored committer and expiry cannot
+  be safely revealed; cancel/clear them before upgrading.
+- Negative tests in `tests/auth_expiry.rs` use explicit `MockAuth` entries and
+  assert expiry and TTL behavior.

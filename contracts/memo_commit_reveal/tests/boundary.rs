@@ -5,6 +5,7 @@ use soroban_sdk::{BytesN, Env, String};
 
 fn setup() -> (Env, MemoCommitRevealClient<'static>) {
     let env = Env::default();
+    env.mock_all_auths();
     let contract_id = env.register(MemoCommitReveal, ());
     let client = MemoCommitRevealClient::new(&env, &contract_id);
     (env, client)
@@ -17,9 +18,11 @@ fn hash_of(env: &Env, memo: &str) -> BytesN<32> {
 #[test]
 fn an_empty_memo_can_be_committed_and_revealed() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let hash = hash_of(&env, "");
 
-    assert!(client.commit(&hash));
+    assert!(client.commit(&committer, &hash));
     let revealed = client
         .try_reveal(&String::from_str(&env, ""))
         .expect("invocation should succeed")
@@ -30,10 +33,12 @@ fn an_empty_memo_can_be_committed_and_revealed() {
 #[test]
 fn a_memo_of_exactly_the_maximum_length_is_accepted() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let memo = "a".repeat(MAX_MEMO_BYTES as usize);
     let hash = hash_of(&env, &memo);
 
-    assert!(client.commit(&hash));
+    assert!(client.commit(&committer, &hash));
     let revealed = client
         .try_reveal(&String::from_str(&env, &memo))
         .expect("invocation should succeed")
@@ -44,6 +49,8 @@ fn a_memo_of_exactly_the_maximum_length_is_accepted() {
 #[test]
 fn a_memo_one_byte_over_the_maximum_is_rejected() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let memo = "a".repeat(MAX_MEMO_BYTES as usize + 1);
 
     let outer = client
@@ -55,9 +62,11 @@ fn a_memo_one_byte_over_the_maximum_is_rejected() {
 #[test]
 fn an_all_zero_hash_can_be_committed_but_never_revealed() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let zero = BytesN::from_array(&env, &[0u8; 32]);
 
-    assert!(client.commit(&zero));
+    assert!(client.commit(&committer, &zero));
     assert!(client.is_committed(&zero));
 
     let revealed = client
@@ -73,15 +82,17 @@ fn an_all_zero_hash_can_be_committed_but_never_revealed() {
 #[test]
 fn the_pending_count_tracks_every_state_change() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let first = hash_of(&env, "INV-1");
     let second = hash_of(&env, "INV-2");
 
     assert_eq!(client.pending_count(), 0);
 
-    client.commit(&first);
+    client.commit(&committer, &first);
     assert_eq!(client.pending_count(), 1);
 
-    client.commit(&second);
+    client.commit(&committer, &second);
     assert_eq!(client.pending_count(), 2);
 
     client.cancel(&first);

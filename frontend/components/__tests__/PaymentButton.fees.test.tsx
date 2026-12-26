@@ -37,6 +37,7 @@ vi.mock('@/lib/stellar', async () => {
     speedUpPendingPayment: mockSpeedUpPendingPayment,
     checkAssetReadiness: vi.fn().mockResolvedValue('ok'),
     checkWalletConnection: vi.fn().mockResolvedValue(true),
+    isWalletAllowed: vi.fn().mockResolvedValue(true),
     requestWalletAccess: vi.fn().mockResolvedValue(true),
     getUserPublicKey: vi.fn().mockResolvedValue('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V'),
     getAccountBalance: vi.fn().mockResolvedValue([{ assetCode: 'XLM', balance: '10' }]),
@@ -81,7 +82,7 @@ describe('PaymentButton dynamic fees and recovery (#1240)', () => {
     window.sessionStorage.clear();
     window.localStorage.clear();
     mockGetWalletNetwork.mockResolvedValue('TESTNET');
-    mockVerify.mockResolvedValue({ data: { status: 'PAID' } });
+    mockVerify.mockResolvedValue({ success: true, data: { status: 'PAID' } });
     mockGetFeeStats.mockResolvedValue({
       bids: { low: 100, typical: 500, high: 2000 },
       isFallback: false,

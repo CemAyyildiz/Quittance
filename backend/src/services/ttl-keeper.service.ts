@@ -647,10 +647,17 @@ export class TtlKeeper {
       );
       preparedTx.sign(signer);
 
+      // Every submitted transaction counts against the budgets, whether or not
+      // it is later confirmed: a failed or timed-out transaction can still have
+      // paid its fee. Only a definite rejection by the RPC releases the charge.
+      runSpent.value += totalFee;
+      this.dailySpentStroops += totalFee;
+
       let sendRes: SendTxResult;
       try {
         sendRes = await this.rpc.sendTransaction(preparedTx);
       } catch (err) {
+        // Unknown whether the transaction reached the network: keep it counted.
         lastError = errorFields(err).error;
         logger.warn('TTL keeper sendTransaction threw', {
           operation,
@@ -662,6 +669,9 @@ export class TtlKeeper {
 
       const txHash = sendRes.hash || preparedTx.hash().toString('hex');
       if (sendRes.status === 'ERROR' || sendRes.status === 'TRY_AGAIN_LATER') {
+        // Not accepted for inclusion, so no fee was charged.
+        runSpent.value -= totalFee;
+        this.dailySpentStroops -= totalFee;
         lastError = `RPC sendTransaction returned ${sendRes.status}`;
         lastRecord = {
           txHash,
@@ -703,8 +713,6 @@ export class TtlKeeper {
       }
 
       if (txOutcome === 'SUCCESS') {
-        runSpent.value += totalFee;
-        this.dailySpentStroops += totalFee;
         availableBalance.value =
           availableBalance.value > totalFee ? availableBalance.value - totalFee : 0n;
         const record: KeeperSubmissionRecord = {
@@ -823,13 +831,14 @@ export class TtlKeeper {
 
       // Determine instance entry state
       const instanceEntry = scan.entriesByKey.get(instanceKeyXdr);
-      const instanceArchived =
-        !instanceEntry ||
-        instanceEntry.liveUntilLedgerSeq === undefined ||
-        instanceEntry.liveUntilLedgerSeq <= latestLedger;
+      // An entry the RPC does not return is missing (never created, or not
+      // readable), not archived: there is nothing to restore or extend for it.
+      const instanceLiveUntil = instanceEntry?.liveUntilLedgerSeq;
+      const instanceArchived = instanceLiveUntil !== undefined && instanceLiveUntil <= latestLedger;
       const instanceExpiring =
+        instanceLiveUntil !== undefined &&
         !instanceArchived &&
-        instanceEntry!.liveUntilLedgerSeq! - latestLedger <= this.marginLedgers();
+        instanceLiveUntil - latestLedger <= this.marginLedgers();
 
       const archivedItems: TrackedAnchor[] = [];
       const expiringItems: TrackedAnchor[] = [];
@@ -837,16 +846,16 @@ export class TtlKeeper {
       for (const item of tracked) {
         const entry = scan.entriesByKey.get(item.ledgerKeyXdr);
         const liveUntil = entry?.liveUntilLedgerSeq;
-        if (!entry || liveUntil === undefined || liveUntil <= latestLedger) {
+        if (!entry || liveUntil === undefined) {
+          logger.warn('TTL keeper skipped an anchor entry the RPC did not return', {
+            invoiceId: item.invoice.id,
+          });
+        } else if (liveUntil <= latestLedger) {
           archivedItems.push(item);
           await store.updateAnchorTtl(item.invoice.id, {
             anchorLedgerKey: item.ledgerKeyXdr,
-            ...(liveUntil !== undefined
-              ? {
-                  anchorLiveUntilLedger: liveUntil,
-                  anchorExpiresAt: estimateExpiryDate(liveUntil, latestLedger, this.nowFn()),
-                }
-              : {}),
+            anchorLiveUntilLedger: liveUntil,
+            anchorExpiresAt: estimateExpiryDate(liveUntil, latestLedger, this.nowFn()),
           });
         } else {
           item.liveUntilLedger = liveUntil;
@@ -1163,17 +1172,28 @@ export class TtlKeeper {
     const instanceEntry = scan.entriesByKey.get(instanceKeyXdr);
     const anchorEntry = scan.entriesByKey.get(anchorKeyXdr);
 
-    const instanceArchived =
-      !instanceEntry ||
-      instanceEntry.liveUntilLedgerSeq === undefined ||
-      instanceEntry.liveUntilLedgerSeq <= latestLedger;
-    const anchorArchived =
-      !anchorEntry ||
-      anchorEntry.liveUntilLedgerSeq === undefined ||
-      anchorEntry.liveUntilLedgerSeq <= latestLedger;
+    // An entry the RPC does not return is missing, not archived: restoring it
+    // would only burn keeper fees, so nothing is submitted for it.
+    if (!anchorEntry || anchorEntry.liveUntilLedgerSeq === undefined) {
+      throw new TtlKeeperError(
+        404,
+        'ANCHOR_ENTRY_NOT_FOUND',
+        'No on-chain anchor entry was found for this invoice',
+      );
+    }
+    if (!instanceEntry || instanceEntry.liveUntilLedgerSeq === undefined) {
+      throw new TtlKeeperError(
+        503,
+        'ANCHOR_CONTRACT_NOT_FOUND',
+        'The receipt anchoring contract could not be read',
+      );
+    }
+
+    const instanceArchived = instanceEntry.liveUntilLedgerSeq <= latestLedger;
+    const anchorArchived = anchorEntry.liveUntilLedgerSeq <= latestLedger;
 
     if (!instanceArchived && !anchorArchived) {
-      const liveUntil = anchorEntry!.liveUntilLedgerSeq!;
+      const liveUntil = anchorEntry.liveUntilLedgerSeq;
       const approx = estimateExpiryDate(liveUntil, latestLedger, this.nowFn());
       await store.updateAnchorTtl(invoice.id, {
         anchorLedgerKey: anchorKeyXdr,

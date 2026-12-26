@@ -35,6 +35,7 @@ vi.mock('@/lib/stellar', () => ({
   getTrustlineReserveRisk: vi.fn(),
   openSponsoredTrustline: vi.fn(),
   checkWalletConnection: vi.fn().mockResolvedValue(true),
+  isWalletAllowed: vi.fn().mockResolvedValue(true),
   requestWalletAccess: vi.fn().mockResolvedValue(true),
   getUserPublicKey: vi.fn().mockResolvedValue('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V'),
   getAccountBalance: vi.fn().mockResolvedValue([{ assetCode: 'XLM', balance: '10' }]),
@@ -84,7 +85,7 @@ describe('PaymentButton resume-after-reload (#1239)', () => {
     window.sessionStorage.clear();
     window.localStorage.clear();
     mockGetWalletNetwork.mockResolvedValue('TESTNET');
-    mockVerify.mockResolvedValue({ data: { status: 'PAID' } });
+    mockVerify.mockResolvedValue({ success: true, data: { status: 'PAID' } });
   });
 
   afterEach(() => {
@@ -131,6 +132,7 @@ describe('PaymentButton resume-after-reload (#1239)', () => {
       expect(mockVerify).toHaveBeenCalledWith(INVOICE_ID, PENDING_HASH, {
         payerName: undefined,
         payerEmail: undefined,
+        submittedAt: expect.any(Number),
       }),
     );
 

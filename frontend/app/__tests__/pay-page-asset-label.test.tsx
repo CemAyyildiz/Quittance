@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv_1' }),
@@ -75,7 +76,7 @@ describe('PaymentPage amount and asset label', () => {
 
   it('labels a native XLM amount with XLM and no credit-asset note', async () => {
     mockInvoice(nativeXlmInvoice);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const amount = await screen.findByLabelText('12.5 XLM');
 
@@ -86,7 +87,7 @@ describe('PaymentPage amount and asset label', () => {
 
   it('shows the stored asset code beside the amount and marks it as not native XLM', async () => {
     mockInvoice(creditAssetInvoice);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const amount = await screen.findByLabelText('42.25 EURC');
 

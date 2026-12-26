@@ -11,8 +11,8 @@ fn denying_twice_stays_denied() {
     let api = crate::AddressDenylistClient::new(&env, &contract_id);
     env.mock_all_auths();
 
-    api.deny(&admin, &who);
-    api.deny(&admin, &who);
+    api.deny(&who);
+    api.deny(&who);
     assert!(api.is_denied(&who));
 }
 
@@ -25,6 +25,6 @@ fn allowing_an_unknown_address_is_a_no_op() {
     let api = crate::AddressDenylistClient::new(&env, &contract_id);
     env.mock_all_auths();
 
-    api.allow(&admin, &who);
+    api.allow(&who);
     assert!(!api.is_denied(&who));
 }

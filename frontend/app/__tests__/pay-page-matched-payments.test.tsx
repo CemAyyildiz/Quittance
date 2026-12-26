@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv_1' }),
@@ -97,7 +98,7 @@ describe('PaymentPage matched payment hashes', () => {
 
   it('lists the full transaction hash of every matched payment', async () => {
     mockInvoice(partiallyPaidInvoice);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const list = await screen.findByRole('list', {
       name: 'Matched payment transaction hashes',
@@ -110,7 +111,7 @@ describe('PaymentPage matched payment hashes', () => {
 
   it('does not shorten the hashes it shows', async () => {
     mockInvoice(partiallyPaidInvoice);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const hash = await screen.findByText(MATCHED_HASH);
     expect(hash.textContent).toBe(MATCHED_HASH);
@@ -120,7 +121,7 @@ describe('PaymentPage matched payment hashes', () => {
 
   it('omits a payment that never matched the invoice', async () => {
     mockInvoice(partiallyPaidInvoice);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     await screen.findByText(MATCHED_HASH);
     expect(screen.queryByText(UNMATCHED_HASH)).not.toBeInTheDocument();
@@ -128,7 +129,7 @@ describe('PaymentPage matched payment hashes', () => {
 
   it('shows an empty list rather than an error when nothing has been paid', async () => {
     mockInvoice(unpaidInvoice);
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(
       await screen.findByText(/no payments have matched this invoice yet/i),

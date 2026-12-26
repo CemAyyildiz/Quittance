@@ -212,7 +212,9 @@ function AnchorSection({
       setRestoreError(
         status === 429
           ? t('verify.anchor.archived.rateLimited')
-          : error?.response?.data?.error || t('verify.anchor.archived.restoreFailed'),
+          : status === 401 || status === 403
+            ? t('verify.anchor.archived.sellerOnly')
+            : error?.response?.data?.error || t('verify.anchor.archived.restoreFailed'),
       );
     } finally {
       setRestoring(false);

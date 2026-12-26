@@ -1,11 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
 import { buildStellarPaymentUri } from './stellar-payment-uri';
-import { buildSep7PayUri as buildBackendSep7PayUri } from '../../backend/src/utils/sep7-params';
+import { buildSep7PayUri } from '../../backend/src/utils/sep7-params';
 import { parseSep7Uri } from './generated/sep7-params';
 
 const DESTINATION = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const buildBackendStellarPaymentUri = (
+  destination: string,
+  amount: string,
+  assetCode?: string,
+  memo?: string,
+  assetIssuer?: string,
+) => buildSep7PayUri({ destination, amount, assetCode, memo, assetIssuer });
 
 describe('buildStellarPaymentUri', () => {
   // ── XLM (native asset) ─────────────────────────────────────
@@ -137,7 +144,7 @@ describe('buildStellarPaymentUri', () => {
     ];
     for (const [destination, amount, assetCode, memo, assetIssuer] of cases) {
       expect(buildStellarPaymentUri(destination, amount, assetCode, memo, assetIssuer)).toBe(
-        buildBackendSep7PayUri({ destination, amount, assetCode, memo, assetIssuer }),
+        buildSep7PayUri({ destination, amount, assetCode, memo, assetIssuer }),
       );
     }
   });
