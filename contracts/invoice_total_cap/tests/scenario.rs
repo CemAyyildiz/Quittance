@@ -58,6 +58,7 @@ fn sellers_have_independent_running_totals() {
 #[test]
 fn admin_can_raise_the_cap_to_admit_more_invoices() {
     let (_env, client, admin, alice, _bob) = setup(1_000);
+    let _ = &admin;
     client
         .try_record_invoice(&alice, &1_000)
         .expect("invocation should succeed")
@@ -69,7 +70,7 @@ fn admin_can_raise_the_cap_to_admit_more_invoices() {
     assert_eq!(blocked, Ok(CapError::CapExceeded));
 
     client
-        .try_set_cap(&admin, &1_500)
+        .try_set_cap(&1_500)
         .expect("invocation should succeed")
         .expect("admin can raise the cap");
 

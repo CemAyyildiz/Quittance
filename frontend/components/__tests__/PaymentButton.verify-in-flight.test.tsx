@@ -28,6 +28,7 @@ vi.mock('@/lib/stellar', async (importOriginal) => {
     ...actual,
     sendPayment: mockSendPayment,
     checkWalletConnection: vi.fn().mockResolvedValue(true),
+    isWalletAllowed: vi.fn().mockResolvedValue(true),
     requestWalletAccess: vi.fn().mockResolvedValue(true),
     getWalletNetwork: mockGetWalletNetwork,
     getUserPublicKey: vi
@@ -89,17 +90,18 @@ describe('PaymentButton while verification is in flight', () => {
     fireEvent.click(screen.getByRole('button', { name: PAY_LABEL }));
 
     await waitFor(() =>
-      expect(mockVerify).toHaveBeenCalledWith('inv-1131', TX_HASH, {
+      expect(mockVerify).toHaveBeenCalledWith('inv-1131', TX_HASH, expect.objectContaining({
         payerName: undefined,
         payerEmail: undefined,
-      }),
+        submittedAt: expect.any(Number),
+      })),
     );
 
     // Verification is still running: the control must not be clickable.
     expect(screen.getByRole('button', { name: PROCESSING_LABEL })).toBeDisabled();
 
     await act(async () => {
-      resolveVerify({ verified: true });
+      resolveVerify({ success: true, data: { status: 'PAID' } });
     });
 
     // A successful verification settles the invoice, so it stays disabled.
@@ -126,7 +128,7 @@ describe('PaymentButton while verification is in flight', () => {
     expect(mockSendPayment).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      resolveVerify({ verified: true });
+      resolveVerify({ success: true, data: { status: 'PAID' } });
     });
   });
 

@@ -139,3 +139,23 @@ cargo build \
 ## License
 
 MIT.
+
+## Authorization and Storage
+
+- Counters are scoped per owner: `record(owner, ledger)`, `prune(owner, ...)`
+  and `clear(owner)` require `owner.require_auth()`; `count_in_window` and
+  `total` read only that owner's persistent entry.
+- Records live in **persistent** storage `DataKey::Records(owner)`, bounded to
+  `MAX_RECORDS = 64`. Recording a 65th event automatically prunes the oldest
+  records (including records exactly on the window boundary) so the entry
+  cannot grow without bound.
+- `record`, `prune`, `clear` and reads extend TTL through
+  `contracts/storage_ttl::bump_persistent` with `TTL_THRESHOLD = 30 * 17_280`
+  (30 days) and `TTL_LEDGERS = 90 * 17_280` (90 days).
+- Events `RecordedEvent`, `PrunedEvent` and `ClearedEvent` now carry the
+  `owner` topic. Existing error discriminants are unchanged.
+- Migration note: the old single global instance `DataKey::Records` entry is
+  replaced by per-owner persistent entries; there is no automatic mapping from
+  a global stream to owners, so owners must re-record under the new layout.
+- Negative tests in `tests/auth_ttl.rs` use explicit `MockAuth` entries and
+  assert bounded pruning and persistent TTL extension.

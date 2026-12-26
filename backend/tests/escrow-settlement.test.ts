@@ -205,6 +205,8 @@ function createEscrowInvoice(id: string, overrides: Record<string, unknown> = {}
     tokenContractAddress: TOKEN,
     escrowInvoiceKey: key,
     holdSecs: 3600,
+    // The create call was already verified against the configured token.
+    escrowCreateTxHash: CREATE_TX,
     ...overrides,
   } as any);
 }
@@ -349,6 +351,36 @@ describe('escrow settlement from contract events', () => {
     expect(updated.escrowCreateTxHash).toBe(CREATE_TX);
     expect(updated.tokenContractAddress).toBe(TOKEN);
     expect(updated.releaseAfter).toBe(1_800_000_000);
+  });
+
+  it('does not record a create event that names another token contract', async () => {
+    const invoice = createEscrowInvoice('escrow-invoice-hostile-create', {
+      escrowCreateTxHash: undefined,
+    });
+    const key = configuredInvoiceKey(invoice.id);
+    const changed = await processEscrowEvents(memoryStorage, {
+      events: [rawRpcEvent({ type: 'created', key, txHash: CREATE_TX, token: OTHER_TOKEN })],
+    });
+    expect(changed).toBe(0);
+    const stored = memoryStorage.getInvoiceById(invoice.id)!;
+    expect(stored.escrowCreateTxHash).toBeUndefined();
+    expect(stored.tokenContractAddress).toBe(TOKEN);
+  });
+
+  it('ignores funding and release events until the create call is verified', async () => {
+    const invoice = createEscrowInvoice('escrow-invoice-unverified', {
+      escrowCreateTxHash: undefined,
+    });
+    const key = configuredInvoiceKey(invoice.id);
+    const changed = await processEscrowEvents(memoryStorage, {
+      events: [
+        rawRpcEvent({ type: 'created', key, txHash: CREATE_TX, token: OTHER_TOKEN }),
+        rawRpcEvent({ type: 'funded', key, payer: PAYER }),
+        rawRpcEvent({ type: 'released', key, txHash: RELEASE_TX }),
+      ],
+    });
+    expect(changed).toBe(0);
+    expect(memoryStorage.getInvoiceById(invoice.id)!.status).toBe('PENDING');
   });
 
   it('keeps an invoice pending on partial funding and completes with the second payer', async () => {

@@ -101,6 +101,25 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
     return;
   }
 
+  const horizonFreshness = {
+    ...(horizon.coreLatestLedger !== undefined ? { coreLatestLedger: horizon.coreLatestLedger } : {}),
+    ...(horizon.historyLatestLedger !== undefined ? { historyLatestLedger: horizon.historyLatestLedger } : {}),
+    ...(horizon.ledgerGap !== undefined ? { ledgerGap: horizon.ledgerGap } : {}),
+    ...(horizon.latestLedgerClosedAt ? { latestLedgerClosedAt: horizon.latestLedgerClosedAt } : {}),
+    ...(horizon.latestLedgerAgeSeconds !== undefined ? { latestLedgerAgeSeconds: horizon.latestLedgerAgeSeconds } : {}),
+    stale: horizon.stale ?? true,
+  };
+  if (horizon.stale) {
+    res.status(503).json({
+      status: 'error',
+      message: 'Horizon ledger is stale',
+      ...base,
+      latestLedger: horizon.latestLedger,
+      horizonFreshness,
+    });
+    return;
+  }
+
   // Any successful probe satisfies the readiness "Horizon reachable" gate.
   runtime.horizonProbed = true;
 
@@ -108,6 +127,7 @@ registerMountedRoute(router, '/api', getHealthDetail, async (_req: Request, res:
     status: 'ok',
     ...base,
     latestLedger: horizon.latestLedger,
+    horizonFreshness,
   });
 });
 

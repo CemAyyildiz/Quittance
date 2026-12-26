@@ -83,37 +83,66 @@ export function getEscrowRpcServer(): EscrowRpc {
   return new StellarSdk.rpc.Server(url, { allowHttp: url.startsWith('http://') }) as unknown as EscrowRpc;
 }
 
-export function escrowContractId(invoice: EscrowInvoice): string {
-  const id =
-    invoice.escrowContractId ||
-    invoice.escrowContractAddress ||
-    invoice.contractId ||
-    process.env.NEXT_PUBLIC_ESCROW_CONTRACT_ID;
-  if (!id) throw new Error('Escrow contract is not configured');
-  return id;
+/** Raised when an invoice or a simulation does not match this site's escrow configuration. */
+export class EscrowAuthorizationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EscrowAuthorizationError';
+  }
 }
 
+function sameContract(a: string, b: string): boolean {
+  return a.trim().toUpperCase() === b.trim().toUpperCase();
+}
+
+/**
+ * The escrow contract comes only from this site's configuration. An address
+ * carried by the invoice is never used: an invoice that names a different
+ * contract is refused.
+ */
+export function escrowContractId(invoice?: EscrowInvoice): string {
+  const configured = process.env.NEXT_PUBLIC_ESCROW_CONTRACT_ID?.trim();
+  if (!configured) throw new Error('Escrow contract is not configured');
+  const claimed = invoice?.escrowContractId || invoice?.escrowContractAddress || invoice?.contractId;
+  if (claimed && !sameContract(claimed, configured)) {
+    throw new EscrowAuthorizationError(
+      'This invoice names an escrow contract this site does not use.',
+    );
+  }
+  return configured;
+}
+
+/**
+ * The token contract for the invoice asset comes only from this site's
+ * configuration (`NEXT_PUBLIC_ESCROW_TOKEN_CONTRACTS`, a JSON map by asset
+ * code). An invoice that names a different token contract is refused.
+ */
 export function escrowTokenAddress(invoice: EscrowInvoice): string {
   const envMap = process.env.NEXT_PUBLIC_ESCROW_TOKEN_CONTRACTS;
-  let mapped: string | undefined;
+  let configured: string | undefined;
   if (envMap) {
     try {
       const parsed = JSON.parse(envMap);
-      if (parsed && typeof parsed === 'object') {
-        mapped = parsed[invoice.assetCode] ?? parsed[invoice.assetCode?.toUpperCase()];
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const wanted = (invoice.assetCode || '').trim().toUpperCase();
+        for (const [code, value] of Object.entries(parsed)) {
+          if (code.trim().toUpperCase() === wanted && typeof value === 'string' && value.trim()) {
+            configured = value.trim();
+          }
+        }
       }
     } catch {
-      mapped = undefined;
+      configured = undefined;
     }
   }
-  const envKey = `NEXT_PUBLIC_ESCROW_TOKEN_${(invoice.assetCode || '').toUpperCase()}`;
-  const id =
-    invoice.tokenContractAddress ||
-    invoice.tokenContractId ||
-    mapped ||
-    process.env[envKey];
-  if (!id) throw new Error('Escrow token contract is not configured for this asset');
-  return id;
+  if (!configured) throw new Error('Escrow token contract is not configured for this asset');
+  const claimed = invoice.tokenContractAddress || invoice.tokenContractId;
+  if (claimed && !sameContract(claimed, configured)) {
+    throw new EscrowAuthorizationError(
+      'This invoice names a token contract this site does not use for this asset.',
+    );
+  }
+  return configured;
 }
 
 export function escrowInvoiceKey(invoice: EscrowInvoice): string {
@@ -194,6 +223,7 @@ function contractErrorCode(text: string): number | undefined {
 
 /** Decode an RPC/simulation failure into a payer-facing explanation. */
 export function decodeEscrowError(error: unknown): string {
+  if (error instanceof EscrowAuthorizationError) return error.message;
   const text = errorText(error);
 
   // Token contract / trustline failures come from the nested SAC call.
@@ -280,12 +310,100 @@ function sourceAccountAddress(credentials: any): string | undefined {
   }
 }
 
+function invocationMatches(
+  invocation: any,
+  contractId: string,
+  functionName: string,
+  args: StellarSdk.xdr.ScVal[],
+  subInvocationCount: number,
+): boolean {
+  const fn = invocation.function();
+  if (
+    fn.switch().value !==
+    StellarSdk.xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn().value
+  ) {
+    return false;
+  }
+  const call = fn.contractFn();
+  if (StellarSdk.Address.fromScAddress(call.contractAddress()).toString() !== contractId) {
+    return false;
+  }
+  if (call.functionName().toString() !== functionName) return false;
+  const actual: StellarSdk.xdr.ScVal[] = call.args();
+  if (actual.length !== args.length) return false;
+  for (let index = 0; index < args.length; index += 1) {
+    if (actual[index].toXDR('base64') !== args[index].toXDR('base64')) return false;
+  }
+  return invocation.subInvocations().length === subInvocationCount;
+}
+
+/**
+ * Check what a simulated `fund` asks the payer to authorise. The only
+ * accepted tree is one entry for the payer:
+ *
+ *   escrow.fund(payer, invoice_key, amount)
+ *     -> token.transfer(payer, escrow, amount)
+ *
+ * with the escrow and token contracts from this site's configuration and the
+ * invoice amount. Anything else (another token, another amount, a deeper or
+ * additional call) throws before the wallet is asked to sign.
+ */
+export function assertEscrowFundAuth(simulation: any, invoice: EscrowInvoice, payer: string): void {
+  const escrow = escrowContractId(invoice);
+  const token = escrowTokenAddress(invoice);
+  const refuse = (): never => {
+    throw new EscrowAuthorizationError(
+      'This escrow payment asks for an authorization it should not need. Nothing was signed.',
+    );
+  };
+  let ok = false;
+  try {
+    const auth = simulation?.result?.auth;
+    if (Array.isArray(auth) && auth.length === 1) {
+      const entry = auth[0];
+      const payerAddress = StellarSdk.Address.fromString(payer);
+      const credentials = entry.credentials();
+      const credentialType = credentials.switch().value;
+      const forPayer =
+        credentialType ===
+          StellarSdk.xdr.SorobanCredentialsType.sorobanCredentialsSourceAccount().value ||
+        (credentialType ===
+          StellarSdk.xdr.SorobanCredentialsType.sorobanCredentialsAddress().value &&
+          sourceAccountAddress(credentials) === payerAddress.toString());
+      const root = entry.rootInvocation();
+      const amount = StellarSdk.nativeToScVal(escrowTokenAmount(invoice), { type: 'i128' });
+      ok =
+        forPayer &&
+        invocationMatches(root, escrow, 'fund', escrowArguments(invoice, 'fund', payer), 1) &&
+        invocationMatches(
+          root.subInvocations()[0],
+          token,
+          'transfer',
+          [payerAddress.toScVal(), StellarSdk.Address.fromString(escrow).toScVal(), amount],
+          0,
+        );
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) refuse();
+}
+
 /**
  * Use source-account authorization for nested calls made by the payer's
  * address (notably the token `transfer` inside `fund`). Freighter only signs
  * the outer transaction, so no separate authorization-entry signing is needed.
+ *
+ * For a payer's `fund` call pass the invoice as `fundInvoice`: the simulated
+ * authorization tree is then checked with `assertEscrowFundAuth` before any
+ * credential is converted, and a tree that does not match throws.
  */
-export function applySourceAccountAuth(simulation: any, publicKey: string): any {
+export function applySourceAccountAuth(
+  simulation: any,
+  publicKey: string,
+  fundInvoice?: EscrowInvoice,
+): any {
+  if (fundInvoice) assertEscrowFundAuth(simulation, fundInvoice, publicKey);
   const auth = simulation?.result?.auth;
   if (!Array.isArray(auth) || auth.length === 0) return simulation;
   let sourceAddress: string | undefined;
@@ -387,7 +505,9 @@ export async function buildEscrowOperation(
   if (!simulation || StellarSdk.rpc.Api.isSimulationError(simulation)) {
     throw new Error(decodeEscrowError(simulation));
   }
-  simulation = applySourceAccountAuth(simulation, source);
+  // A payer's fund call is refused here, before any wallet prompt, unless the
+  // simulated authorization is exactly the expected fund -> token transfer.
+  simulation = applySourceAccountAuth(simulation, source, method === 'fund' ? invoice : undefined);
   // assembleTransaction charges the classic fee per operation plus the
   // resource fee returned by simulation.
   const inclusionFee = String(Number(baseFee) * Math.max(1, transaction.operations.length));
@@ -530,6 +650,11 @@ export async function confirmEscrowCall(
   onRefresh?: () => void,
   deps: EscrowDeps = {},
 ): Promise<EscrowCallResult> {
+  if (method === 'fund') {
+    // Last gate before the wallet prompt: the simulation being assembled must
+    // still authorise only the expected transfer.
+    assertEscrowFundAuth(simulation.result, invoice, simulation.transaction.source);
+  }
   try {
     const assembled = await assembleEscrowTransaction(
       simulation.transaction,
@@ -545,6 +670,7 @@ export async function confirmEscrowCall(
       tokenAmount: simulation.tokenAmount,
     };
   } catch (error) {
+    if (error instanceof EscrowAuthorizationError) throw error;
     if (!isStaleFootprintError(error)) throw new Error(decodeEscrowError(error));
     onRefresh?.();
     const refreshed = await buildEscrowOperation(invoice, method, payerAddress, deps);

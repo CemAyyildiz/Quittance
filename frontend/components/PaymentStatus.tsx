@@ -6,7 +6,7 @@ import { CheckCircle, XCircle, Clock } from 'lucide-react';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 
 interface PaymentStatusProps {
-  status: 'PENDING' | 'ESCROWED' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+  status: 'PENDING' | 'ESCROWED' | 'PAID' | 'CLAIMABLE' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED' | 'UNCOLLECTIBLE';
   txHash?: string;
 }
 
@@ -23,6 +23,10 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
         return <Clock aria-hidden="true" className="w-16 h-16 text-cyan-500" />;
       case 'REFUNDED':
         return <CheckCircle aria-hidden="true" className="w-16 h-16 text-blue-500" />;
+      case 'CLAIMABLE':
+        return <Clock aria-hidden="true" className="w-16 h-16 text-sky-500" />;
+      case 'UNCOLLECTIBLE':
+        return <XCircle aria-hidden="true" className="w-16 h-16 text-gray-500" />;
       default:
         return <Clock aria-hidden="true" className="w-16 h-16 text-yellow-500" />;
     }
@@ -53,6 +57,18 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
           title: 'Funds in Escrow',
           description: 'This payment is held in escrow until the seller releases it or refunds it.',
           color: 'text-cyan-700',
+        };
+      case 'CLAIMABLE':
+        return {
+          title: 'Funds Waiting to Be Claimed',
+          description: 'The payer funded a claimable balance. The seller claims it from their dashboard.',
+          color: 'text-sky-600',
+        };
+      case 'UNCOLLECTIBLE':
+        return {
+          title: 'Invoice Uncollectible',
+          description: 'This invoice was marked uncollectible by the seller.',
+          color: 'text-gray-600',
         };
       case 'REFUNDED':
         return {

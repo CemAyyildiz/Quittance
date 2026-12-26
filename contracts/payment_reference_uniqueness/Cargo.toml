@@ -3,7 +3,7 @@ name = "payment-reference-uniqueness"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.74"
-description = "Soroban contract that enforces global uniqueness of payment reference strings."
+description = "Soroban contract that enforces per-claimant uniqueness of payment reference strings."
 license.workspace = true
 readme = "README.md"
 keywords = ["stellar", "soroban", "payment", "reference", "quittance"]
@@ -16,6 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 soroban-sdk = { workspace = true }
+quittance-storage-ttl = { path = "../storage_ttl" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

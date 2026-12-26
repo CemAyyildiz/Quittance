@@ -36,6 +36,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
+import { batchConfigFromEnv } from '../utils/batch-create-guard';
 import { getConfig } from '../config/env';
 import { BoundedMap } from '../utils/bounded-map';
 import logger from '../utils/log';
@@ -69,33 +70,32 @@ export function clearRateLimitStore(): void {
 // ── Shared consume helper ───────────────────────────────────────────────────
 
 /**
- * Increments the counter for `clientKey`. Returns true when the request is
- * allowed, false when it was rejected with 429.
+ * Charges `cost` units (default 1) against the counter for `clientKey`.
+ * Returns true when allowed, false when rejected with 429. A rejected
+ * request consumes nothing, so a weighted batch that does not fit leaves
+ * the remaining quota usable by a smaller request (#1266).
  */
 function consumeRateLimit(
   clientKey: string,
   windowMs: number,
   maxRequests: number,
   res: Response,
+  cost = 1,
 ): boolean {
   const now = Date.now();
   let entry = store.get(clientKey);
 
   if (!entry || now > entry.resetAt) {
-    const resetAt = now + windowMs;
-    store.set(clientKey, { count: 1, resetAt }, resetAt);
-    setHeaders(res, maxRequests, maxRequests - 1, resetAt);
-    return true;
+    entry = { count: 0, resetAt: now + windowMs };
+    store.set(clientKey, entry, entry.resetAt);
   }
 
-  entry.count++;
-
-  if (entry.count > maxRequests) {
+  if (entry.count + cost > maxRequests) {
     const retryAfter = Math.ceil((entry.resetAt - now) / 1000);
-    logger.warn('Rate limit exceeded', { client: clientKey, count: entry.count, limit: maxRequests });
+    logger.warn('Rate limit exceeded', { client: clientKey, count: entry.count, cost, limit: maxRequests });
 
     res.set('Retry-After', String(retryAfter));
-    setHeaders(res, maxRequests, 0, entry.resetAt);
+    setHeaders(res, maxRequests, Math.max(0, maxRequests - entry.count), entry.resetAt);
 
     res.status(429).json({
       success: false,
@@ -105,6 +105,7 @@ function consumeRateLimit(
     return false;
   }
 
+  entry.count += cost;
   setHeaders(res, maxRequests, maxRequests - entry.count, entry.resetAt);
   return true;
 }
@@ -203,6 +204,39 @@ export function sellerCreateRateLimit(options: RateLimitOptions = {}) {
 }
 
 /**
+ * Rate-limits batch invoice create per seller, weighted by row count
+ * (#1266): a batch of N invoices costs N units of the same seller-create
+ * quota a single create costs 1 of, under the same counter. The seller is
+ * the session account (`req.sellerAccount`, set by the seller-session
+ * middleware that runs before this one), never a key from the body.
+ * Malformed bodies (no invoice array, empty, or over the batch maximum)
+ * pass through unconsumed so the route can reject them with 400; the
+ * oversize case in particular must not burn quota.
+ */
+export function sellerBatchCreateRateLimit(options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!sellerLimitsEnabled() || !req.sellerAccount) {
+      next();
+      return;
+    }
+
+    const rows = req.body?.invoices;
+    if (!Array.isArray(rows) || rows.length === 0 || rows.length > batchConfigFromEnv().maxCount) {
+      next();
+      return;
+    }
+
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    const clientKey = `seller-create|${req.sellerAccount}`;
+
+    if (!consumeRateLimit(clientKey, windowMs, maxRequests, res, rows.length)) {
+      return;
+    }
+    next();
+  };
+}
+
+/**
  * Rate-limits payment verify per invoice id.
  *
  * On by default for the MVP server. A limited call returns 429 with
@@ -220,6 +254,26 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
     const clientKey = `invoice-verify|${invoiceId}`;
 
     if (!consumeRateLimit(clientKey, windowMs, maxRequests, res)) {
+      return;
+    }
+    next();
+  };
+}
+
+/**
+ * Rate-limits authenticated seller administration by account, regardless of
+ * which endpoint or client IP is used.
+ */
+export function sellerSessionRateLimit(scope: string, options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const sellerAccount = req.sellerAccount;
+    if (!sellerAccount) {
+      next();
+      return;
+    }
+
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    if (!consumeRateLimit(`seller-session|${scope}|${sellerAccount}`, windowMs, maxRequests, res)) {
       return;
     }
     next();

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 const NOW = new Date('2026-06-15T12:00:00.000Z');
 const DESTINATION = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
@@ -72,7 +73,7 @@ function mockInvoice(overrides: Record<string, unknown> = {}) {
 }
 
 async function renderPayPage() {
-  render(<PaymentPage />);
+  renderWithTestCache(<PaymentPage />);
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();

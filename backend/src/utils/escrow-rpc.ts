@@ -601,8 +601,8 @@ export interface EscrowCreateExpectation {
   seller: string;
   /** Configured escrow contract. */
   contractId: string;
-  /** Configured token contract for the invoice asset, when available. */
-  expectedToken?: string;
+  /** Configured token contract for the invoice asset. */
+  expectedToken: string;
 }
 
 export interface EscrowCreateInspection extends EscrowFundingCheck {
@@ -657,10 +657,7 @@ export async function inspectEscrowCreateTransaction(
   if (!created.token || !stringAddress(created.token)) {
     return { ok: false, error: 'Escrow create event has no token contract' };
   }
-  if (
-    expectation.expectedToken &&
-    !sameId(created.token, expectation.expectedToken)
-  ) {
+  if (!sameId(created.token, expectation.expectedToken)) {
     return { ok: false, error: 'Escrow create token does not match the invoice asset' };
   }
   const expected = expectedStroops(expectation.invoice);
@@ -709,7 +706,12 @@ export async function inspectEscrowTransaction(
     (invoice.tokenContractAddress || undefined);
   const transfers = parseEscrowTokenTransfers(result, hash);
 
-  if (expectedContract && !sameId(event.contractId, expectedContract)) {
+  // Both contracts are fixed by server configuration when the invoice is
+  // created; without them the transaction cannot be tied to the invoice asset.
+  if (!expectedContract || !expectedToken) {
+    return { ok: false, error: 'Escrow contract or token is not configured for this invoice' };
+  }
+  if (!sameId(event.contractId, expectedContract)) {
     return { ok: false, error: 'Escrow contract does not match this invoice' };
   }
   if (event.type === 'funded') {
@@ -840,13 +842,20 @@ export async function processEscrowEvents(
     }
     const hash = event.txHash || txHash || '';
     const total = expectedStroops(invoice);
+    // The token is fixed by server configuration; an event never changes it.
+    const expectedToken =
+      configuredEscrowTokenContract(invoice.assetCode) ?? invoice.tokenContractAddress;
+    if (!expectedToken) continue;
+    if (event.token && !sameId(event.token, expectedToken)) continue;
 
     if (event.type === 'created') {
       if (invoice.escrowCreateTxHash === hash) continue;
+      // A create call for another token is not this invoice's escrow.
+      if (!event.token) continue;
       const updated = await store.updateInvoice(invoice.id, {
         settlement: 'escrow',
         escrowContractId: event.contractId ?? expectedContract,
-        tokenContractAddress: event.token ?? invoice.tokenContractAddress,
+        tokenContractAddress: expectedToken,
         escrowInvoiceKey: escrowInvoiceKeyFor(invoice),
         ...(event.releaseAfter !== undefined ? { releaseAfter: event.releaseAfter } : {}),
         escrowCreateTxHash: hash,
@@ -855,6 +864,9 @@ export async function processEscrowEvents(
     } else if (event.type === 'funded') {
       if (invoice.status !== 'PENDING' && invoice.status !== 'ESCROWED') continue;
       if (invoice.status === 'ESCROWED' && invoice.fundingTxHash === hash) continue;
+      // Funding only counts once the create call was verified against the
+      // configured token (confirm route or a matching create event above).
+      if (!invoice.escrowCreateTxHash) continue;
       const totalFunded = event.funded ?? event.amount;
       if (total !== undefined) {
         if (totalFunded === undefined || totalFunded < total) continue;
@@ -864,11 +876,11 @@ export async function processEscrowEvents(
         status: 'ESCROWED',
         fundingTxHash: hash,
         ...(event.payer ? { payerPublicKey: event.payer } : {}),
-        ...(event.token ? { tokenContractAddress: event.token } : {}),
       });
       if (updated) changed += 1;
     } else if (event.type === 'released') {
       if (invoice.status === 'PAID' && invoice.releaseTxHash === hash) continue;
+      if (!invoice.escrowCreateTxHash) continue;
       const updated = await store.updateInvoice(invoice.id, {
         status: 'PAID',
         releaseTxHash: hash,

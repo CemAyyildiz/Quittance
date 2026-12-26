@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import PaymentButton from '../PaymentButton';
 import { Asset } from '@stellar/stellar-sdk';
 import { RequotePathPayment } from '@/lib/pathPayment';
+import { resetWalletStoreForTests } from '@/lib/store';
 
 const {
   mockSendPayment,
@@ -14,6 +15,7 @@ const {
   mockConfirmTrustlineSponsorship,
   mockRequestFeeSponsorship,
   mockCheckWalletConnection,
+  mockIsWalletAllowed,
   mockRequestWalletAccess,
   mockGetUserPublicKey,
   mockGetAccountBalance,
@@ -32,6 +34,7 @@ const {
   mockConfirmTrustlineSponsorship: vi.fn(),
   mockRequestFeeSponsorship: vi.fn(),
   mockCheckWalletConnection: vi.fn(),
+  mockIsWalletAllowed: vi.fn(),
   mockRequestWalletAccess: vi.fn(),
   mockGetUserPublicKey: vi.fn(),
   mockGetAccountBalance: vi.fn(),
@@ -54,6 +57,7 @@ vi.mock('@/lib/stellar', () => ({
   getTrustlineReserveRisk: mockGetTrustlineReserveRisk,
   openSponsoredTrustline: mockOpenSponsoredTrustline,
   checkWalletConnection: mockCheckWalletConnection,
+  isWalletAllowed: mockIsWalletAllowed,
   requestWalletAccess: mockRequestWalletAccess,
   getUserPublicKey: mockGetUserPublicKey,
   getAccountBalance: mockGetAccountBalance,
@@ -119,15 +123,18 @@ function renderButton(overrides: Partial<PaymentButtonProps> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetWalletStoreForTests();
+  window.localStorage.clear();
   vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'TESTNET');
   mockCheckWalletConnection.mockResolvedValue(true);
+  mockIsWalletAllowed.mockResolvedValue(true);
   mockRequestWalletAccess.mockResolvedValue(true);
   mockGetWalletNetwork.mockResolvedValue('TESTNET');
   mockGetUserPublicKey.mockResolvedValue(PAYER_PUBLIC_KEY);
   mockGetAccountBalance.mockResolvedValue([{ assetCode: 'XLM', balance: '1' }]);
   mockIsValidPublicKey.mockReturnValue(true);
   mockSendPayment.mockResolvedValue(TX_HASH);
-  mockVerify.mockResolvedValue({ verified: true });
+  mockVerify.mockResolvedValue({ success: true, data: { status: 'PAID' } });
 });
 
 afterEach(() => {
@@ -217,10 +224,11 @@ describe('PaymentButton', () => {
     fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
 
     await waitFor(() =>
-      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, {
+      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, expect.objectContaining({
         payerName: 'Ada Lovelace',
         payerEmail: 'ada@example.com',
-      }),
+        submittedAt: expect.any(Number),
+      })),
     );
     expect(mockToast.loading).toHaveBeenCalledWith('Confirm in wallet...', {
       id: 'payment-flow',
@@ -228,6 +236,20 @@ describe('PaymentButton', () => {
     expect(onSuccess).toHaveBeenCalledWith(TX_HASH);
     // A verified payment has settled the invoice; the control must stay off.
     expect(screen.getByRole('button', { name: PAY_IDLE_LABEL })).toBeDisabled();
+  });
+
+  it('retries invoice verification while Horizon ingests the submitted transaction', async () => {
+    mockVerify
+      .mockResolvedValueOnce({ success: false, code: 'TX_PENDING_INGESTION', error: 'Pending' })
+      .mockResolvedValueOnce({ success: true, data: { status: 'PAID' } });
+    const { onSuccess } = renderButton({ invoiceId: 'inv-482' });
+
+    fireEvent.click(screen.getByRole('button', { name: PAY_IDLE_LABEL }));
+
+    await waitFor(() => expect(mockVerify).toHaveBeenCalledTimes(2));
+    const firstSubmittedAt = mockVerify.mock.calls[0][2].submittedAt;
+    expect(mockVerify.mock.calls[1][2].submittedAt).toBe(firstSubmittedAt);
+    expect(onSuccess).toHaveBeenCalledWith(TX_HASH);
   });
 
   it('wraps the payment when a fee source is entered', async () => {
@@ -396,10 +418,11 @@ describe('PaymentButton testnet fee funding', () => {
     );
     await waitFor(() => expect(mockSendPayment).toHaveBeenCalled());
     await waitFor(() =>
-      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, {
+      expect(mockVerify).toHaveBeenCalledWith('inv-482', TX_HASH, expect.objectContaining({
         payerName: undefined,
         payerEmail: undefined,
-      }),
+        submittedAt: expect.any(Number),
+      })),
     );
     expect(onSuccess).toHaveBeenCalledWith(TX_HASH);
   });

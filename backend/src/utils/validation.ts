@@ -187,8 +187,6 @@ export function sumLineItems(lineItems: InvoiceLineItem[]): number {
 const createInvoiceObjectSchema = z.object({
   amount: amountSchema,
   settlement: z.enum(['classic', 'escrow']).default('classic'),
-  escrowContractId: z.string().trim().min(1).optional(),
-  tokenContractAddress: z.string().trim().min(1).optional(),
   escrowInvoiceKey: z.string().trim().length(64).regex(/^[0-9a-fA-F]{64}$/).optional(),
   holdSecs: z.number().int().nonnegative().optional(),
   escrowCreateTxHash: z.string().trim().length(64).regex(/^[0-9a-fA-F]{64}$/).optional(),
@@ -289,7 +287,12 @@ export const paymentSchema = z.object({
   amount: z.number().positive(),
 });
 
-export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>;
+export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema> & {
+  /** Set by the server from its escrow configuration; never read from a request. */
+  escrowContractId?: string;
+  /** Set by the server from its escrow configuration; never read from a request. */
+  tokenContractAddress?: string;
+};
 export type PaymentInput = z.infer<typeof paymentSchema>;
 
 export default {
