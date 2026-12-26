@@ -132,9 +132,14 @@ if (!smoke) {
   await show("partial payment", partial, "PENDING");
 
   const refunded = await markPaid(await create("refunded"));
+  // A refund carries the invoice's refund reference as its memo and names
+  // the payment it reverses.
+  const settled = await api(`/invoices/${refunded.id}`);
   const refundTxHash = await submit(seller,
-    Operation.payment({ destination: payer.publicKey(), asset, amount: "10" }), refunded.memo);
-  await api(`/invoices/${refunded.id}/refund`, { refundTxHash });
+    Operation.payment({ destination: payer.publicKey(), asset, amount: "10" }), settled.refundReference);
+  await api(`/invoices/${refunded.id}/refund`, {
+    refundTxHash, paymentTxHash: settled.paymentTxHash, refundAmount: "10",
+  });
   await show("refunded", refunded, "REFUNDED");
   await wait(Math.max(0, expiresAt.getTime() - Date.now() + 1_000));
   await show("expired", expired, "EXPIRED");

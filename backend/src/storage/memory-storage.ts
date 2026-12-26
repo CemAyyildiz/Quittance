@@ -23,6 +23,7 @@ export type InvoiceStatus =
   | 'PAID'
   | 'CLAIMABLE'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'
   | 'UNCOLLECTIBLE';
@@ -82,6 +83,8 @@ export interface Invoice {
   refundTxHash?: string;
   refundedAt?: Date;
   refundLedger?: number;
+  refunds?: InvoiceRefund[];
+  refundedAmount?: string;
   expiresAt: Date;
   /** Expiry at creation (or before the one allowed extension). */
   originalExpiresAt: Date;
@@ -99,6 +102,14 @@ export interface Invoice {
   feeSponsorshipEnabled?: boolean;
 }
 
+export interface InvoiceRefund {
+  txHash: string;
+  paymentTxHash: string;
+  amount: string;
+  ledger: number;
+  refundedAt: Date;
+}
+
 export type StatusEventStatus =
   | 'CREATED'
   | 'ESCROWED'
@@ -108,6 +119,7 @@ export type StatusEventStatus =
   | 'EXTENDED'
   | 'VOIDED'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
   | 'EXPIRED'
   | 'UNCOLLECTIBLE'
   | 'EMAIL_SENT';
@@ -157,6 +169,8 @@ function statusEventFor(
       return 'CLAIMABLE';
     case 'REFUNDED':
       return 'REFUNDED';
+    case 'PARTIALLY_REFUNDED':
+      return 'PARTIALLY_REFUNDED';
     case 'EXPIRED':
       return 'EXPIRED';
     case 'CANCELLED':
@@ -349,6 +363,8 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ?? [],
       receivedAmount: data.receivedAmount ?? '0',
+      refunds: data.refunds ? [...data.refunds] : [],
+      refundedAmount: data.refundedAmount ?? '0',
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
@@ -682,11 +698,24 @@ export class MemoryStorage {
     meta?: { ledger?: number; refundedAt?: Date },
     outboxEvents?: WebhookOutboxInsert[],
   ): Invoice | undefined {
+    const existing = this.invoices.get(id);
+    if (!existing) return undefined;
+    const refundedAt = meta?.refundedAt ?? new Date();
+    const refunds = existing.refunds ?? [];
+    const already = refunds.find((item) => item.txHash === refundTxHash);
     const invoice = this.updateInvoice(id, {
       status: 'REFUNDED',
       refundTxHash,
-      refundedAt: meta?.refundedAt ?? new Date(),
+      refundedAt,
       refundLedger: meta?.ledger,
+      refundedAmount: String(existing.amount),
+      refunds: already ? refunds : [...refunds, {
+        txHash: refundTxHash,
+        paymentTxHash: existing.paymentTxHash ?? '',
+        amount: String(existing.amount),
+        ledger: meta?.ledger ?? existing.ledger ?? 0,
+        refundedAt,
+      }],
     });
     if (invoice) {
       this.invoicesByTxHash.set(refundTxHash, id);
@@ -695,6 +724,58 @@ export class MemoryStorage {
       }
     }
     return invoice;
+  }
+
+  /**
+   * Record one refund against a payment. Idempotent per transaction hash and
+   * atomic: concurrent calls cannot push the refunded total past the payment
+   * or the invoice amount.
+   */
+  recordRefund(
+    id: string,
+    refund: InvoiceRefund,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice) return undefined;
+
+    const recorded = (invoice.refunds ?? []).find((item) => item.txHash === refund.txHash);
+    if (recorded) {
+      return recorded.paymentTxHash === refund.paymentTxHash &&
+        compareDecimals(recorded.amount, refund.amount) === 0
+        ? invoice
+        : undefined;
+    }
+    if (this.invoicesByTxHash.has(refund.txHash)) return undefined;
+    if (invoice.status !== 'PAID' && invoice.status !== 'PARTIALLY_REFUNDED') return undefined;
+
+    const payment = (invoice.payments ?? []).find((item) => item.txHash === refund.paymentTxHash);
+    const paymentAmount = payment?.amount ??
+      (invoice.paymentTxHash === refund.paymentTxHash ? String(invoice.amount) : undefined);
+    if (!paymentAmount || compareDecimals(refund.amount, '0') <= 0) return undefined;
+
+    const alreadyRefundedForPayment = (invoice.refunds ?? [])
+      .filter((item) => item.paymentTxHash === refund.paymentTxHash)
+      .reduce((sum, item) => addDecimalAmounts(sum, item.amount), '0');
+    const remainingForPayment = subtractDecimalAmounts(paymentAmount, alreadyRefundedForPayment);
+    if (compareDecimals(refund.amount, remainingForPayment) > 0) return undefined;
+
+    const nextRefundedAmount = addDecimalAmounts(invoice.refundedAmount ?? '0', refund.amount);
+    if (compareDecimals(nextRefundedAmount, String(invoice.amount)) > 0) return undefined;
+    const refunds = [...(invoice.refunds ?? []), refund];
+    const updated = this.updateInvoice(id, {
+      refunds,
+      refundedAmount: nextRefundedAmount,
+      refundTxHash: refund.txHash,
+      refundLedger: refund.ledger,
+      refundedAt: refund.refundedAt,
+      status: compareDecimals(nextRefundedAmount, String(invoice.amount)) === 0
+        ? 'REFUNDED'
+        : 'PARTIALLY_REFUNDED',
+    });
+    if (updated) {
+      this.invoicesByTxHash.set(refund.txHash, id);
+    }
+    return updated;
   }
 
   /**

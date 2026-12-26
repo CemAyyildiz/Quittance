@@ -38,10 +38,10 @@ type MockInvoice = Invoice;
 
 /** Fills the server-computed DTO fields the demo rows do not spell out. */
 function mockInvoice(
-  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount' | 'refunds' | 'refundedAmount' | 'refundReference'> &
     Partial<Invoice>,
 ): MockInvoice {
-  const paid = fields.status === 'PAID';
+  const paid = fields.status === 'PAID' || fields.status === 'PARTIALLY_REFUNDED' || fields.status === 'REFUNDED';
   return {
     network: 'TESTNET',
     // Mock invoices are never anchored; any 32-byte hex value will do.
@@ -49,6 +49,9 @@ function mockInvoice(
     originalExpiresAt: fields.expiresAt,
     expiryExtended: false,
     payments: [],
+    refunds: [],
+    refundedAmount: '0',
+    refundReference: `QRF-MOCK-${fields.id}`,
     receivedAmount: paid ? String(fields.amount) : '0',
     remainingAmount: paid ? '0' : String(fields.amount),
     lineItems: [{ label: fields.description || 'Item', quantity: 1, unitPrice: fields.amount }],
@@ -593,20 +596,49 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice };
   },
 
-  refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
+  refund: async (id, data) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
-    const refundable =
+    if (
       invoice &&
       invoice.sellerPublicKey === data.sellerPublicKey &&
-      (invoice.status === 'PAID' ||
-        (invoice.settlement === 'escrow' && invoice.status === 'ESCROWED'));
-    if (!refundable) {
+      invoice.settlement === 'escrow' &&
+      invoice.status === 'ESCROWED'
+    ) {
+      // An escrow refund returns the whole escrowed amount in one contract call.
+      invoice.status = 'REFUNDED';
+      invoice.refundTxHash = data.refundTxHash;
+      invoice.refundedAt = new Date().toISOString();
+      return { success: true as const, data: invoice, message: 'Escrow refund verified on Soroban' };
+    }
+    const paymentTxHash = data.paymentTxHash;
+    const payment = invoice?.payments?.find((item) => item.txHash === paymentTxHash) ??
+      (invoice && invoice.paymentTxHash === paymentTxHash && invoice.payerPublicKey
+        ? { txHash: invoice.paymentTxHash, payerPublicKey: invoice.payerPublicKey, amount: String(invoice.amount) }
+        : undefined);
+    if (!invoice || !paymentTxHash || !payment || !['PAID', 'PARTIALLY_REFUNDED'].includes(invoice.status) || invoice.sellerPublicKey !== data.sellerPublicKey) {
       throw new Error('Invoice cannot be refunded');
     }
-    invoice.status = 'REFUNDED';
+    const amount = Number(data.refundAmount);
+    const refundedForPayment = invoice.refunds
+      .filter((item) => item.paymentTxHash === paymentTxHash)
+      .reduce((sum, item) => sum + Number(item.amount), 0);
+    if (!Number.isFinite(amount) || amount <= 0 || refundedForPayment + amount > Number(payment.amount) + 1e-9) {
+      throw new Error('Refund amount exceeds the selected payment');
+    }
+    const refundedAt = new Date().toISOString();
+    invoice.refunds = [...invoice.refunds, {
+      txHash: data.refundTxHash,
+      paymentTxHash: paymentTxHash,
+      amount: String(data.refundAmount),
+      ledger: 1,
+      refundedAt,
+    }];
+    const totalRefunded = invoice.refunds.reduce((sum, item) => sum + Number(item.amount), 0);
+    invoice.refundedAmount = String(totalRefunded);
     invoice.refundTxHash = data.refundTxHash;
-    invoice.refundedAt = new Date().toISOString();
+    invoice.refundedAt = refundedAt;
+    invoice.status = Math.abs(totalRefunded - Number(invoice.amount)) < 1e-9 ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
     return { success: true as const, data: invoice, message: 'Refund verified on Stellar' };
   },
 

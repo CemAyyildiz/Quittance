@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { toInvoiceDTO, type InvoiceDTO } from '../invoice-dto';
 import { invoiceKeyForNetwork } from '../invoice-key';
+import { getRefundReference } from '../refund-reference';
 
 function makeInvoice(overrides: Partial<Parameters<typeof toInvoiceDTO>[0]> = {}) {
   return {
@@ -56,6 +57,9 @@ describe('toInvoiceDTO', () => {
       refundTxHash: undefined,
       refundedAt: undefined,
       refundLedger: undefined,
+      refunds: [],
+      refundedAmount: '0',
+      refundReference: getRefundReference('inv-001'),
       expiresAt: '2026-08-04T10:00:00.000Z',
       originalExpiresAt: '2026-08-04T10:00:00.000Z',
       expiryExtended: false,
@@ -144,6 +148,9 @@ describe('toInvoiceDTO', () => {
       refundTxHash: undefined,
       refundedAt: undefined,
       refundLedger: undefined,
+      refunds: [],
+      refundedAmount: '0',
+      refundReference: getRefundReference('inv-001'),
       expiresAt: '2026-07-25T10:00:00.000Z',
       originalExpiresAt: '2026-07-25T10:00:00.000Z',
       expiryExtended: false,
@@ -180,6 +187,9 @@ describe('toInvoiceDTO', () => {
       refundTxHash: undefined,
       refundedAt: undefined,
       refundLedger: undefined,
+      refunds: [],
+      refundedAmount: '0',
+      refundReference: getRefundReference('inv-001'),
       expiresAt: '2026-07-20T10:00:00.000Z',
       originalExpiresAt: '2026-07-20T10:00:00.000Z',
       expiryExtended: false,
@@ -239,8 +249,11 @@ describe('toInvoiceDTO', () => {
       'payments',
       'receivedAmount',
       'refundLedger',
+      'refundReference',
       'refundTxHash',
+      'refundedAmount',
       'refundedAt',
+      'refunds',
       'remainingAmount',
       'sellerPublicKey',
       'status',

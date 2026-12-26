@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   description TEXT,
   customer_name VARCHAR(255),
   customer_email VARCHAR(255),
-  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
+  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'PARTIALLY_REFUNDED', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
   payment_tx_hash VARCHAR(64),
   claimable_balance_id TEXT,
   claim_tx_hash VARCHAR(64),

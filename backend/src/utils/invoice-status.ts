@@ -4,6 +4,7 @@ export type InvoiceStatus =
   | 'PAID'
   | 'CLAIMABLE'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'
   | 'UNCOLLECTIBLE';

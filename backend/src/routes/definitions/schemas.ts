@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'PARTIALLY_REFUNDED', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
@@ -107,6 +107,15 @@ export const Invoice = z
     refundTxHash: z.string().optional(),
     refundedAt: isoDateTime.optional(),
     refundLedger: z.number().int().optional(),
+    refunds: z.array(z.object({
+      txHash: z.string(),
+      paymentTxHash: z.string(),
+      amount: z.string(),
+      ledger: z.number().int(),
+      refundedAt: isoDateTime,
+    })),
+    refundedAmount: z.string(),
+    refundReference: z.string(),
     expiresAt: isoDateTime,
     originalExpiresAt: isoDateTime,
     expiryExtended: z.boolean(),

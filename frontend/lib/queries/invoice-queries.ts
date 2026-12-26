@@ -380,13 +380,21 @@ export function useUpdateInvoiceDescription(): UseMutationResult<
 
 export interface RefundInvoiceVariables extends InvoiceMutationVariables {
   refundTxHash: string;
+  /** Classic refunds name the payment being reversed and the amount. */
+  paymentTxHash?: string;
+  refundAmount?: string;
 }
 
 export function useRefundInvoice(): UseMutationResult<Invoice, RefundInvoiceVariables> {
   const client = useQueryClient();
   return useMutation<Invoice, RefundInvoiceVariables>({
-    mutationFn: async ({ id, sellerPublicKey, refundTxHash }) =>
-      (await invoiceApi.refund(id, { sellerPublicKey, refundTxHash })).data,
+    mutationFn: async ({ id, sellerPublicKey, refundTxHash, paymentTxHash, refundAmount }) =>
+      (await invoiceApi.refund(id, {
+        sellerPublicKey,
+        refundTxHash,
+        ...(paymentTxHash !== undefined ? { paymentTxHash } : {}),
+        ...(refundAmount !== undefined ? { refundAmount } : {}),
+      })).data,
     onSuccess: async (invoice, { id, sellerPublicKey }) =>
       settleMutation(
         client,
