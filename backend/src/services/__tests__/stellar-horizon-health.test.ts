@@ -20,13 +20,24 @@ describe('StellarService.checkHorizonHealth', () => {
       'fetch',
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ history_latest_ledger: 987654 }),
+        json: async () => ({
+          history_latest_ledger: 987654,
+          core_latest_ledger: 987660,
+          history_latest_ledger_closed_at: new Date().toISOString(),
+        }),
       })
     );
 
-    const result = await stellarService.checkHorizonHealth(500);
+    const result = await stellarService.checkHorizonHealth(500, true);
 
-    expect(result).toEqual({ reachable: true, latestLedger: 987654 });
+    expect(result).toMatchObject({
+      reachable: true,
+      latestLedger: 987654,
+      coreLatestLedger: 987660,
+      historyLatestLedger: 987654,
+      ledgerGap: 6,
+      stale: false,
+    });
     expect(fetch).toHaveBeenCalledWith(
       'https://horizon-testnet.example/',
       expect.objectContaining({ method: 'GET' })
@@ -53,7 +64,7 @@ describe('StellarService.checkHorizonHealth', () => {
       })
     );
 
-    const result = await stellarService.checkHorizonHealth(40);
+    const result = await stellarService.checkHorizonHealth(40, true);
 
     expect(result).toEqual({ reachable: false });
   });
@@ -68,8 +79,33 @@ describe('StellarService.checkHorizonHealth', () => {
       })
     );
 
-    const result = await stellarService.checkHorizonHealth(500);
+    const result = await stellarService.checkHorizonHealth(500, true);
 
     expect(result).toEqual({ reachable: false });
+  });
+
+  it('marks a closed ledger older than the configured threshold as stale', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        history_latest_ledger: 100,
+        core_latest_ledger: 120,
+        history_latest_ledger_closed_at: new Date(Date.now() - 120_000).toISOString(),
+      }),
+    }));
+    const result = await stellarService.checkHorizonHealth(500, true);
+    expect(result).toMatchObject({ reachable: true, latestLedger: 100, ledgerGap: 20, stale: true });
+    expect(result.latestLedgerAgeSeconds).toBeGreaterThanOrEqual(120);
+  });
+
+  it('shares one in-flight request and caches the freshness snapshot', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ history_latest_ledger: 987654, history_latest_ledger_closed_at: new Date().toISOString() }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await Promise.all([stellarService.checkHorizonHealth(500, true), stellarService.checkHorizonHealth(500, true)]);
+    await stellarService.checkHorizonHealth();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -10,10 +10,10 @@ pub enum Role {
     Payer,
 }
 
+/// Admin state is stored by `admin_control` under namespaced instance keys.
 #[contracttype]
 #[derive(Clone)]
 pub(crate) enum DataKey {
-    Admin,
     Denied(Address),
 }
 

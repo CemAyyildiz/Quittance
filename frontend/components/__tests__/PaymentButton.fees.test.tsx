@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import PaymentButton from '../PaymentButton';
 import { PaymentPipelineError } from '@/lib/stellar';
 import { savePendingPayment, clearPendingPayment } from '@/lib/pendingPayment';
+import { resetWalletStoreForTests } from '@/lib/store';
 
 const {
   mockSendPayment,
@@ -37,6 +38,7 @@ vi.mock('@/lib/stellar', async () => {
     speedUpPendingPayment: mockSpeedUpPendingPayment,
     checkAssetReadiness: vi.fn().mockResolvedValue('ok'),
     checkWalletConnection: vi.fn().mockResolvedValue(true),
+    isWalletAllowed: vi.fn().mockResolvedValue(true),
     requestWalletAccess: vi.fn().mockResolvedValue(true),
     getUserPublicKey: vi.fn().mockResolvedValue('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V'),
     getAccountBalance: vi.fn().mockResolvedValue([{ assetCode: 'XLM', balance: '10' }]),
@@ -78,6 +80,7 @@ const BUMP_HASH = 'e'.repeat(64);
 describe('PaymentButton dynamic fees and recovery (#1240)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWalletStoreForTests();
     window.sessionStorage.clear();
     window.localStorage.clear();
     mockGetWalletNetwork.mockResolvedValue('TESTNET');

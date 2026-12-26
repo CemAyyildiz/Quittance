@@ -13,9 +13,6 @@ import {
   getTrustlineReserveRisk,
   openSponsoredTrustline,
   requestWalletAccess,
-  getWalletNetwork,
-  getConfiguredNetwork,
-  getNetworkMismatch,
   getUserPublicKey,
   getAccountBalance,
   getPaymentPathQuotes,
@@ -23,8 +20,14 @@ import {
   isTestnetNetwork,
   isValidPublicKey,
   hasEnoughXlmForFee,
-  type WalletNetwork,
 } from '@/lib/stellar';
+import {
+  useConfiguredNetwork,
+  useNetworkMismatch,
+  useWalletAddress,
+  useWalletNetwork,
+  useWalletStore,
+} from '@/lib/store';
 import { toast } from 'sonner';
 import { Wallet, Loader2 } from 'lucide-react';
 import {
@@ -73,6 +76,12 @@ import {
   withActivePaymentInvoiceId,
   type PendingPaymentRecord,
 } from '@/lib/pendingPayment';
+import {
+  confirmEscrowCall,
+  decodeEscrowError,
+  simulateEscrowTransaction,
+  type EscrowInvoice,
+} from '@/lib/escrow';
 
 const DEFAULT_STUCK_PENDING_THRESHOLD_MS = 15_000;
 
@@ -91,16 +100,17 @@ interface PaymentButtonProps {
   walletAddress?: string | null;
   payerName?: string;
   payerEmail?: string;
+  escrow?: EscrowInvoice;
   /**
    * Parent-owned busy state (for example an in-flight manual verification).
    * While true the pay control is not clickable.
    */
   disabled?: boolean;
-  onSuccess?: (txHash: string) => void;
-  onError?: (error: unknown) => void;
+  onSuccess?: (_txHash: string) => void;
+  onError?: (_error: unknown) => void;
   /** Controlled pay-flow machine owned by the page (#1271). */
   flow?: PayFlowMachine;
-  dispatchFlow?: (event: PayFlowEvent) => void;
+  dispatchFlow?: (_event: PayFlowEvent) => void;
   /** Explorer base URL for the recoverable-verification retry link. */
   explorerBaseUrl?: string;
   /** Elapsed ms before offering a speed-up fee bump on a still-pending payment (#1240). */
@@ -137,6 +147,7 @@ export default function PaymentButton({
   walletAddress,
   payerName,
   payerEmail,
+  escrow,
   disabled = false,
   onSuccess,
   onError,
@@ -160,6 +171,7 @@ export default function PaymentButton({
   });
   const flow = controlledFlow ?? internalFlow;
   const flowRef = useRef(flow);
+  const submittedAtByHash = useRef(new Map<string, number>());
   flowRef.current = flow;
   const dispatch = useCallback(
     (event: PayFlowEvent) => {
@@ -178,14 +190,25 @@ export default function PaymentButton({
   const offerFunding = flow.state === 'needs-funding';
   const [funding, setFunding] = useState(false);
   const fundingError = offerFunding ? flow.context.error : null;
-  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
-  const [networkMismatch, setNetworkMismatch] = useState(false);
-  const configuredNetwork = getConfiguredNetwork();
+  // Wallet/network state comes from the single wallet store (#1264); the
+  // shared watcher keeps it current instead of a per-component interval.
+  const walletNetwork = useWalletNetwork();
+  const configuredNetwork = useConfiguredNetwork();
+  const networkMismatch = useNetworkMismatch();
+  const storeWalletAddress = useWalletAddress();
+  const effectiveWalletAddress = walletAddress ?? storeWalletAddress;
   const [quotes, setQuotes] = useState<PathQuote[]>([]);
   const [selectedAsset, setSelectedAsset] = useState('');
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [quoteStatus, setQuoteStatus] = useState('');
   const [refreshCount, setRefreshCount] = useState(0);
+  const [escrowFees, setEscrowFees] = useState<{
+    resourceFee: string;
+    inclusionFee: string;
+    totalFee: string;
+    tokenAmount?: string;
+  } | null>(null);
+  const escrowSetupPending = Boolean(escrow && !escrow.escrowCreateTxHash);
   const quoteRequest = useRef<AbortController | undefined>();
   const activeQuote = quotes.find((quote) => assetId(quote.source) === selectedAsset);
 
@@ -198,29 +221,10 @@ export default function PaymentButton({
   const [speedingUp, setSpeedingUp] = useState(false);
   const resumedInvoiceRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const recheckNetwork = async () => {
-      const wallet = await getWalletNetwork();
-      if (!cancelled) {
-        setWalletNetwork(wallet);
-        setNetworkMismatch(getNetworkMismatch(wallet, configuredNetwork));
-      }
-    };
-    void recheckNetwork();
-    const interval = window.setInterval(recheckNetwork, 500);
-    window.addEventListener('focus', recheckNetwork);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('focus', recheckNetwork);
-    };
-  }, [configuredNetwork]);
-
   const issuer = assetIssuer || getAssetByCode(assetCode)?.issuer;
   const timeBounds = expiresAt ? getInvoiceTimeBounds(expiresAt) : undefined;
   const canQuote =
-    !!walletAddress &&
+    !!effectiveWalletAddress &&
     !networkMismatch &&
     !settled &&
     !loading &&
@@ -246,11 +250,11 @@ export default function PaymentButton({
   // Estimate whether a non-native payment will include a changeTrust operation.
   useEffect(() => {
     let cancelled = false;
-    if (!walletAddress || assetCode === 'XLM' || !issuer || selectedAsset) {
+    if (!effectiveWalletAddress || assetCode === 'XLM' || !issuer || selectedAsset) {
       setNeedsTrustlineOp(false);
       return;
     }
-    void Promise.resolve(checkAssetReadiness(walletAddress, assetCode, issuer, amount))
+    void Promise.resolve(checkAssetReadiness(effectiveWalletAddress, assetCode, issuer, amount))
       .then((readiness) => {
         if (!cancelled) setNeedsTrustlineOp(readiness === 'no-trustline');
       })
@@ -260,7 +264,7 @@ export default function PaymentButton({
     return () => {
       cancelled = true;
     };
-  }, [walletAddress, assetCode, issuer, amount, selectedAsset]);
+  }, [effectiveWalletAddress, assetCode, issuer, amount, selectedAsset]);
 
   const operationCount = needsTrustlineOp ? 2 : 1;
   const activeBids = feeStats?.bids ?? FALLBACK_FEE_BIDS;
@@ -268,21 +272,44 @@ export default function PaymentButton({
   const chosenTotalFeeStroops = computeTotalFeeStroops(chosenPerOpStroops, operationCount);
   const displayFeeXlm = stroopsToXlm(chosenTotalFeeStroops);
 
+  // Quotes and fee-bump/sponsorship inputs are tied to the paying account:
+  // an account switch resets them so nothing from the previous account is
+  // reused.
+  const previousPayerRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     setQuotes([]);
     setSelectedAsset('');
     setQuoteStatus('');
-  }, [walletAddress, assetCode, issuer, amount]);
+    setFeeBumpEnabled(false);
+    setFeeSource('');
+    setOfferSponsorship(false);
+    setSponsoredTrustline(false);
+    // A genuine account switch resets an unsubmitted funding attempt; the
+    // flow machine owns that state now. Adopting the wallet mid-payment
+    // (null -> address during pay()) must not reset a busy flow.
+    const previousPayer = previousPayerRef.current;
+    previousPayerRef.current = effectiveWalletAddress ?? null;
+    if (
+      previousPayer !== undefined &&
+      previousPayer !== null &&
+      previousPayer !== effectiveWalletAddress &&
+      !isBusy(flowRef.current) &&
+      flowRef.current.context.submittedTxHash === null
+    ) {
+      dispatch({ type: 'WALLET_CHANGED', wallet: effectiveWalletAddress ?? null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveWalletAddress, assetCode, issuer, amount]);
 
   useEffect(() => {
-    if (!canQuote || !walletAddress) return;
+    if (!canQuote || !effectiveWalletAddress) return;
     const request = async () => {
       quoteRequest.current?.abort();
       const controller = new AbortController();
       quoteRequest.current = controller;
       try {
         const next = await getPaymentPathQuotes(
-          walletAddress,
+          effectiveWalletAddress,
           assetCode,
           issuer,
           amount,
@@ -303,14 +330,38 @@ export default function PaymentButton({
       window.clearInterval(interval);
       quoteRequest.current?.abort();
     };
-  }, [canQuote, walletAddress, assetCode, issuer, amount, selectedAsset, refreshCount]);
+  }, [canQuote, effectiveWalletAddress, assetCode, issuer, amount, selectedAsset, refreshCount]);
 
   const verifySubmitted = useCallback(
-    async (txHash: string) => {
+    async (txHash: string, submittedAt?: number) => {
+      const sentAt = submittedAtByHash.current.get(txHash) ?? submittedAt ?? Date.now();
+      submittedAtByHash.current.set(txHash, sentAt);
       dispatch({ type: 'VERIFY_STARTED', txHash });
       toast.loading(t('ui.verifying.payment.00a55a'), { id: PAY_TOAST_ID });
       try {
-        const result = await invoiceApi.verify(invoiceId!, txHash, { payerName, payerEmail });
+        let result: Awaited<ReturnType<typeof invoiceApi.verify>>;
+        let delayMs = 500;
+        while (true) {
+          try {
+            result = await invoiceApi.verify(invoiceId!, txHash, {
+              payerName,
+              payerEmail,
+              submittedAt: sentAt,
+            });
+            if (!result || result.success !== false) break;
+            if (result.code !== 'TX_PENDING_INGESTION' || Date.now() - sentAt >= 30_000) {
+              throw Object.assign(new Error(result.error), { response: { data: result } });
+            }
+          } catch (error) {
+            const code = (error as { response?: { data?: { code?: unknown } } })?.response?.data
+              ?.code;
+            if (code !== 'TX_PENDING_INGESTION' || Date.now() - sentAt >= 30_000) throw error;
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(delayMs, 30_000 - (Date.now() - sentAt))),
+            );
+            delayMs = Math.min(delayMs * 2, 3_000);
+          }
+        }
         const verified = result?.data;
         if (invoiceId) {
           clearPendingPayment(invoiceId);
@@ -496,16 +547,21 @@ export default function PaymentButton({
     setInsufficientFeeError(null);
     setPendingToSpeedUp(null);
     dispatch({ type: 'BUILD_STARTED' });
+    // The account this payment is started from. If the extension switches
+    // accounts mid-payment, verification of the already-sent transaction
+    // still proceeds, but balance refreshes and account-scoped UI must not
+    // be attributed to the new account.
+    let payerAtStart = useWalletStore.getState().address;
     try {
-      const liveWalletNetwork = await getWalletNetwork();
-      const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
-      setWalletNetwork(liveWalletNetwork);
-      setNetworkMismatch(mismatch);
-      dispatch({ type: 'NETWORK_CHANGED', mismatch });
-      if (mismatch) {
+      // Explicit recheck through the single store (deduplicated with the
+      // watcher) rather than a private network query.
+      await useWalletStore.getState().refreshWallet({ force: true });
+      const wallet = useWalletStore.getState();
+      dispatch({ type: 'NETWORK_CHANGED', mismatch: wallet.networkMismatch });
+      if (wallet.networkMismatch) {
         dispatch({ type: 'BUILD_FAILED', message: 'Network mismatch' });
         toast.error(
-          `Network mismatch: Freighter is on ${liveWalletNetwork}, but the API is configured for ${configuredNetwork}.`,
+          `Network mismatch: Freighter is on ${wallet.walletNetwork}, but the API is configured for ${wallet.configuredNetwork}.`,
         );
         return;
       }
@@ -518,6 +574,10 @@ export default function PaymentButton({
           return;
         }
       }
+      // Access granted in the pay flow adopts the wallet into the store.
+      await useWalletStore.getState().syncConnectedWallet();
+      payerAtStart = useWalletStore.getState().address ?? payerAtStart;
+
       if (
         checkFeeBalance &&
         !feeBumpEnabled &&
@@ -527,6 +587,64 @@ export default function PaymentButton({
         dispatch({ type: 'NEEDS_FUNDING' });
         return;
       }
+      if (escrow) {
+        if (!escrow.escrowCreateTxHash) {
+          const message = t('ui.escrow.setup.blockedMessage');
+          dispatch({ type: 'BUILD_FAILED', message });
+          toast.error(message, { id: PAY_TOAST_ID });
+          return;
+        }
+        toast.loading('Simulating escrow funding...', { id: PAY_TOAST_ID });
+        const simulated = await simulateEscrowTransaction(escrow, 'fund');
+        setEscrowFees({
+          resourceFee: simulated.resourceFee,
+          inclusionFee: simulated.inclusionFee,
+          totalFee: simulated.totalFee,
+          tokenAmount: simulated.tokenAmount,
+        });
+        if (!feeBumpEnabled && !feeSponsorshipEnabled) {
+          const feePayer = await getUserPublicKey();
+          if (feePayer) {
+            const balances = await getAccountBalance(feePayer);
+            const xlm = Number(balances.find((entry) => entry.assetCode === 'XLM')?.balance ?? 0);
+            const requiredXlm = Number(simulated.totalFee) / 10_000_000;
+            if (!Number.isFinite(xlm) || xlm < requiredXlm) {
+              const message = 'Not enough XLM to pay the escrow network fee.';
+              dispatch({ type: 'BUILD_FAILED', message });
+              toast.error(message, { id: PAY_TOAST_ID });
+              return;
+            }
+          }
+        }
+        dispatch({ type: 'SIGNATURE_REQUESTED' });
+        toast.loading(t('ui.confirm.in.wallet.8f5f53'), { id: PAY_TOAST_ID });
+        // Simulate -> assemble -> sign -> submit through Soroban RPC and poll
+        // for confirmation. A stale footprint is re-simulated once.
+        const submitted = await confirmEscrowCall(simulated, escrow, 'fund', walletAddress ?? undefined);
+        setEscrowFees({
+          resourceFee: submitted.resourceFee,
+          inclusionFee: submitted.inclusionFee,
+          totalFee: submitted.totalFee,
+          tokenAmount: submitted.tokenAmount,
+        });
+        dispatch({ type: 'SUBMIT_STARTED' });
+        dispatch({ type: 'TX_SUBMITTED', txHash: submitted.hash });
+        if (invoiceId) {
+          // The same verify endpoint checks the Soroban funding event for the
+          // invoice key, token and amount, and moves the invoice to ESCROWED.
+          await verifySubmitted(submitted.hash);
+        } else {
+          dispatch({ type: 'VERIFY_STARTED', txHash: submitted.hash });
+          dispatch({ type: 'VERIFY_SUCCEEDED', partiallyPaid: false });
+          toast.success('Escrow funded', {
+            id: PAY_TOAST_ID,
+            description: `TX: ${submitted.hash.slice(0, 8)}...${submitted.hash.slice(-8)}`,
+          });
+          onSuccess?.(submitted.hash);
+        }
+        return;
+      }
+
       // Without a trustline the payer cannot receive the invoice asset path; when
       // this deployment sponsors reserves, offer that instead of failing on-chain.
       if (sponsorshipEnabled && !selectedAsset && invoiceId && issuer && assetCode !== 'XLM') {
@@ -606,7 +724,7 @@ export default function PaymentButton({
       dispatch({ type: 'SUBMIT_STARTED' });
       dispatch({ type: 'TX_SUBMITTED', txHash });
       if (invoiceId) {
-        await verifySubmitted(txHash);
+        await verifySubmitted(txHash, Date.now());
       } else {
         // No invoice to settle: the control is re-enterable for a new payment.
         dispatch({ type: 'VERIFY_STARTED', txHash });
@@ -617,6 +735,14 @@ export default function PaymentButton({
         });
         onSuccess?.(txHash);
       }
+
+      if (useWalletStore.getState().address !== payerAtStart && payerAtStart) {
+        toast.warning(
+          'Wallet account switched during payment. The payment was sent from the previous account.',
+        );
+      }
+      // Payment event: refresh balances (deduplicated in the store).
+      void useWalletStore.getState().refreshBalances({ force: true });
     } catch (error: any) {
       // Nothing was submitted (no hash), so returning to payable is safe.
       if (flowRef.current.context.submittedTxHash === null) {
@@ -644,7 +770,7 @@ export default function PaymentButton({
       } else {
         toast.error(t('ui.payment.failed.b1e8e7'), {
           id: PAY_TOAST_ID,
-          description: horizonStatus(error) || error.message || 'Try again',
+          description: escrow ? decodeEscrowError(error) : horizonStatus(error) || error.message || 'Try again',
         });
       }
     }
@@ -703,14 +829,15 @@ export default function PaymentButton({
     if (!invoiceId || !issuer || !sponsorshipEnabled || sponsoring) return;
     setSponsoring(true);
     try {
-      const network = await getWalletNetwork();
-      if (getNetworkMismatch(network, configuredNetwork)) throw new Error(t('sponsor.networkMismatch'));
+      await useWalletStore.getState().refreshWallet({ force: true });
+      if (useWalletStore.getState().networkMismatch) throw new Error(t('sponsor.networkMismatch'));
       const payer = await getUserPublicKey();
       if (!payer) throw new Error(t('sponsor.connectFirst'));
       const grant = await requestTrustlineSponsorship(invoiceId, payer);
       const hash = await openSponsoredTrustline(grant, payer, assetCode, issuer);
       setSponsoredTrustline(true);
       setOfferSponsorship(false);
+      void useWalletStore.getState().refreshBalances({ force: true });
       toast.success(t('sponsor.openedToast'));
       try {
         await confirmTrustlineSponsorship(invoiceId, hash);
@@ -739,11 +866,8 @@ export default function PaymentButton({
     setCreatingClaimable(true);
     dispatch({ type: 'BUILD_STARTED' });
     try {
-      const liveWalletNetwork = await getWalletNetwork();
-      const mismatch = getNetworkMismatch(liveWalletNetwork, configuredNetwork);
-      setWalletNetwork(liveWalletNetwork);
-      setNetworkMismatch(mismatch);
-      if (mismatch) {
+      await useWalletStore.getState().refreshWallet({ force: true });
+      if (useWalletStore.getState().networkMismatch) {
         dispatch({ type: 'BUILD_FAILED', message: 'Network mismatch' });
         return;
       }
@@ -794,6 +918,7 @@ export default function PaymentButton({
       }
 
       await requestFriendbotFunding(publicKey);
+      void useWalletStore.getState().refreshBalances({ force: true });
       dispatch({ type: 'FUNDING_SUCCEEDED' });
       // Skip the balance check on the retry: Horizon may lag behind Friendbot.
       await pay(false);
@@ -955,6 +1080,19 @@ export default function PaymentButton({
         >
           {timeBounds.message}
         </p>
+      )}
+      {escrowSetupPending && (
+        <p role="status" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+          {t('ui.escrow.setup.pendingButton')}
+        </p>
+      )}
+      {escrow && escrowFees && (
+        <div className="mb-4 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm">
+          <p><b>Escrow token amount:</b> {amount} {assetCode}{escrowFees.tokenAmount ? ` (${escrowFees.tokenAmount} token stroops)` : ''}</p>
+          <p><b>Resource fee:</b> {escrowFees.resourceFee} stroops</p>
+          <p><b>Inclusion fee:</b> {escrowFees.inclusionFee} stroops</p>
+          <p><b>Total network fee:</b> {escrowFees.totalFee} stroops</p>
+        </div>
       )}
       {isTestnetNetwork() && offerFunding && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4" role="status">
@@ -1150,6 +1288,7 @@ export default function PaymentButton({
           !canBuildPayment(flow) ||
           sponsoring ||
           disabled ||
+          escrowSetupPending ||
           networkMismatch ||
           (timeBounds !== undefined && !timeBounds.ok)
         }

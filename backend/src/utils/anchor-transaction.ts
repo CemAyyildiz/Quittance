@@ -1,12 +1,5 @@
 /**
- * Verify that a transaction hash really is the seller's on-chain anchor call.
- *
- * The backend never signs, so the only evidence it has for an anchor is the
- * Horizon transaction. Accepting any 64-hex string would let a caller claim an
- * anchor that never happened (and, because an invoice can only be anchored
- * once, permanently block the seller from anchoring the real proof). This
- * module checks the returned transaction and operation shape without any
- * network access so it can be unit-tested with plain objects.
+ * Verify a successful Soroban RPC transaction by decoding its signed envelope.
  *
  * The receipt contract's entry point is
  * `anchor(seller: Address, invoice_id: String, digest: Bytes)`; the anchor is
@@ -16,9 +9,15 @@ import * as StellarSdk from '@stellar/stellar-sdk';
 import { NETWORK_PASSPHRASE } from '../config/stellar';
 
 export type AnchorTransactionFailure =
-  | 'TRANSACTION_FAILED'
-  | 'WRONG_SOURCE'
-  | 'NO_ANCHOR_OPERATION';
+  | 'TX_FAILED'
+  | 'TX_NOT_FINAL'
+  | 'WRONG_CONTRACT'
+  | 'WRONG_FUNCTION'
+  | 'WRONG_SELLER'
+  | 'WRONG_INVOICE'
+  | 'WRONG_DIGEST'
+  | 'NOT_AUTHORISED'
+  | 'INVALID_ENVELOPE';
 
 export type AnchorTransactionCheck =
   | { ok: true }
@@ -48,97 +47,167 @@ function expectedArguments(input: AnchorArguments): string[] {
   ].map((argument) => argument.toXDR('base64'));
 }
 
-function sameArguments(expected: string[], observed: unknown[]): boolean {
-  return (
-    Array.isArray(observed) &&
-    expected.length === observed.length &&
-    expected.every((argument, index) => argument === observed[index])
-  );
+function sameArguments(expected: string[], observed: string[]): boolean {
+  return expected.every((argument, index) => argument === observed[index]);
 }
 
-function operationsMatch(expected: string[], input: AnchorArguments & { operations: any[] }): boolean {
-  for (const operation of input.operations ?? []) {
-    if (operation?.type !== 'invoke_host_function') continue;
-    const call = operation.function?.invoke_contract;
-    if (!call) continue;
-    if ((call.contract_id ?? call.contract) !== input.contractId) continue;
-    if (call.function_name !== 'anchor') continue;
-    if (sameArguments(expected, call.args ?? [])) return true;
-  }
-  return false;
+function baseAccount(address: string): string {
+  return StellarSdk.StrKey.isValidMed25519PublicKey(address)
+    ? StellarSdk.extractBaseAddress(address)
+    : address;
 }
 
-/**
- * True when `operations` contains the `anchor(seller, invoice_id, digest)`
- * invocation for `contractId` with exactly the expected arguments.
- */
-export function anchorOperationMatches(
-  input: AnchorArguments & { operations: any[] },
-): AnchorTransactionCheck {
-  try {
-    return operationsMatch(expectedArguments(input), input)
-      ? { ok: true }
-      : { ok: false, reason: 'NO_ANCHOR_OPERATION' };
-  } catch {
-    return { ok: false, reason: 'NO_ANCHOR_OPERATION' };
-  }
-}
-
-/** Decode the signed envelope and look for the exact anchor invocation. */
-function envelopeMatches(expected: string[], input: AnchorArguments, envelope: string): boolean {
-  const decoded = StellarSdk.TransactionBuilder.fromXDR(envelope, NETWORK_PASSPHRASE);
-  const transaction =
-    decoded instanceof StellarSdk.FeeBumpTransaction ? decoded.innerTransaction : decoded;
-  if (transaction.source !== input.sellerPublicKey) return false;
-  return transaction.operations.some((operation) => {
-    if (operation.type !== 'invokeHostFunction') return false;
-    if (operation.func.switch().name !== 'hostFunctionTypeInvokeContract') return false;
-    const call = operation.func.invokeContract();
+function sellerAuthorized(
+  operation: { auth?: StellarSdk.xdr.SorobanAuthorizationEntry[] },
+  source: string,
+  seller: string,
+): boolean {
+  if (baseAccount(source) === seller) return true;
+  return (operation.auth ?? []).some((entry: StellarSdk.xdr.SorobanAuthorizationEntry) => {
+    const credentials = entry.credentials();
+    if (credentials.switch().name !== 'sorobanCredentialsAddress') return false;
     return (
-      StellarSdk.Address.fromScAddress(call.contractAddress()).toString() === input.contractId &&
-      call.functionName().toString() === 'anchor' &&
-      sameArguments(
-        expected,
-        call.args().map((argument) => argument.toXDR('base64')),
-      )
+      StellarSdk.Address.fromScAddress(credentials.address().address()).toString() === seller
     );
   });
 }
 
 /**
- * Validate a Horizon transaction receipt as the anchor for this invoice.
- *
- * The transaction must be successful, sourced by the owning seller's wallet,
- * and contain the expected `anchor(seller, invoice_id, digest)` contract call.
- * When Horizon returns the envelope XDR it is decoded and checked as the
- * authoritative record of what was signed.
+ * Validate Soroban RPC's transaction status and signed envelope. The envelope
+ * is authoritative; Horizon's operation representation is not used.
  */
 export function verifyAnchorTransaction(input: {
-  transaction: any;
-  operations: any[];
+  status: 'SUCCESS' | 'FAILED' | 'NOT_FOUND';
+  envelopeXdr?: string;
   sellerPublicKey: string;
   contractId: string;
   invoiceId: string;
   digest: string;
 }): AnchorTransactionCheck {
-  const { transaction } = input;
-
-  if (!transaction || transaction.successful !== true) {
-    return { ok: false, reason: 'TRANSACTION_FAILED' };
-  }
-
-  if (transaction.source_account !== input.sellerPublicKey) {
-    return { ok: false, reason: 'WRONG_SOURCE' };
-  }
+  if (input.status === 'FAILED') return { ok: false, reason: 'TX_FAILED' };
+  if (input.status === 'NOT_FOUND') return { ok: false, reason: 'TX_NOT_FINAL' };
+  if (!input.envelopeXdr) return { ok: false, reason: 'INVALID_ENVELOPE' };
 
   try {
     const expected = expectedArguments(input);
-    const matched =
-      typeof transaction.envelope_xdr === 'string'
-        ? envelopeMatches(expected, input, transaction.envelope_xdr)
-        : operationsMatch(expected, input);
-    return matched ? { ok: true } : { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+    const decoded = StellarSdk.TransactionBuilder.fromXDR(
+      input.envelopeXdr,
+      NETWORK_PASSPHRASE,
+    );
+    const transaction =
+      decoded instanceof StellarSdk.FeeBumpTransaction ? decoded.innerTransaction : decoded;
+    let sawAnchor = false;
+    for (const operation of transaction.operations) {
+      if (operation.type !== 'invokeHostFunction') continue;
+      if (operation.func.switch().name !== 'hostFunctionTypeInvokeContract') continue;
+      const call = operation.func.invokeContract();
+      if (StellarSdk.Address.fromScAddress(call.contractAddress()).toString() !== input.contractId) {
+        continue;
+      }
+      sawAnchor = true;
+      if (call.functionName().toString() !== 'anchor') {
+        return { ok: false, reason: 'WRONG_FUNCTION' };
+      }
+      const args = call.args();
+      if (args.length !== 3 || !sameArguments(expected, args.map((arg) => arg.toXDR('base64')))) {
+        const sellerArg = args[0]
+          ? args[0].toXDR('base64')
+          : '';
+        const invoiceArg = args[1]
+          ? args[1].toXDR('base64')
+          : '';
+        if (sellerArg !== expected[0]) return { ok: false, reason: 'WRONG_SELLER' };
+        if (invoiceArg !== expected[1]) return { ok: false, reason: 'WRONG_INVOICE' };
+        return { ok: false, reason: 'WRONG_DIGEST' };
+      }
+      if (baseAccount(transaction.source) !== input.sellerPublicKey &&
+          !sellerAuthorized(operation, transaction.source, input.sellerPublicKey)) {
+        return { ok: false, reason: 'NOT_AUTHORISED' };
+      }
+      return { ok: true };
+    }
+    return { ok: false, reason: sawAnchor ? 'WRONG_FUNCTION' : 'WRONG_CONTRACT' };
   } catch {
-    return { ok: false, reason: 'NO_ANCHOR_OPERATION' };
+    return { ok: false, reason: 'INVALID_ENVELOPE' };
+  }
+}
+
+export type BatchAnchorTransactionFailure =
+  | 'TX_FAILED'
+  | 'TX_NOT_FINAL'
+  | 'WRONG_CONTRACT'
+  | 'WRONG_FUNCTION'
+  | 'WRONG_SELLER'
+  | 'WRONG_ROOT'
+  | 'WRONG_LEAF_COUNT'
+  | 'NOT_AUTHORISED'
+  | 'INVALID_ENVELOPE';
+
+export type BatchAnchorTransactionCheck =
+  | { ok: true }
+  | { ok: false; reason: BatchAnchorTransactionFailure };
+
+/**
+ * Validate Soroban RPC's transaction status and signed envelope as the
+ * `anchor_batch(seller, root, leaf_count)` call for this contract. Same model
+ * as `verifyAnchorTransaction`: the envelope is authoritative and Horizon is
+ * not consulted.
+ */
+export function verifyBatchAnchorTransaction(input: {
+  status: 'SUCCESS' | 'FAILED' | 'NOT_FOUND';
+  envelopeXdr?: string;
+  sellerPublicKey: string;
+  contractId: string;
+  root: string;
+  leafCount: number;
+}): BatchAnchorTransactionCheck {
+  if (input.status === 'FAILED') return { ok: false, reason: 'TX_FAILED' };
+  if (input.status === 'NOT_FOUND') return { ok: false, reason: 'TX_NOT_FINAL' };
+  if (!input.envelopeXdr) return { ok: false, reason: 'INVALID_ENVELOPE' };
+
+  try {
+    if (typeof input.root !== 'string' || !DIGEST_HEX.test(input.root.trim())) {
+      throw new Error('Root must be 32 bytes of hexadecimal');
+    }
+    if (!Number.isInteger(input.leafCount) || input.leafCount <= 0) {
+      throw new Error('Leaf count must be a positive integer');
+    }
+    const expected = [
+      new StellarSdk.Address(input.sellerPublicKey).toScVal(),
+      StellarSdk.nativeToScVal(Buffer.from(input.root.trim(), 'hex'), { type: 'bytes' }),
+      StellarSdk.nativeToScVal(input.leafCount, { type: 'u32' }),
+    ].map((argument) => argument.toXDR('base64'));
+    const decoded = StellarSdk.TransactionBuilder.fromXDR(
+      input.envelopeXdr,
+      NETWORK_PASSPHRASE,
+    );
+    const transaction =
+      decoded instanceof StellarSdk.FeeBumpTransaction ? decoded.innerTransaction : decoded;
+    let sawContract = false;
+    for (const operation of transaction.operations) {
+      if (operation.type !== 'invokeHostFunction') continue;
+      if (operation.func.switch().name !== 'hostFunctionTypeInvokeContract') continue;
+      const call = operation.func.invokeContract();
+      if (StellarSdk.Address.fromScAddress(call.contractAddress()).toString() !== input.contractId) {
+        continue;
+      }
+      sawContract = true;
+      if (call.functionName().toString() !== 'anchor_batch') {
+        return { ok: false, reason: 'WRONG_FUNCTION' };
+      }
+      const args = call.args().map((arg) => arg.toXDR('base64'));
+      if (args.length !== 3 || !sameArguments(expected, args)) {
+        if (args[0] !== expected[0]) return { ok: false, reason: 'WRONG_SELLER' };
+        if (args[1] !== expected[1]) return { ok: false, reason: 'WRONG_ROOT' };
+        return { ok: false, reason: 'WRONG_LEAF_COUNT' };
+      }
+      if (!sellerAuthorized(operation, transaction.source, input.sellerPublicKey)) {
+        return { ok: false, reason: 'NOT_AUTHORISED' };
+      }
+      return { ok: true };
+    }
+    return { ok: false, reason: sawContract ? 'WRONG_FUNCTION' : 'WRONG_CONTRACT' };
+  } catch {
+    return { ok: false, reason: 'INVALID_ENVELOPE' };
   }
 }

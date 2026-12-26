@@ -1,17 +1,13 @@
-//! Storage keys and contract errors for `invoice-total-cap`.
+//! Storage keys, errors, and events for `invoice-total-cap`.
 
 use soroban_sdk::{contracterror, contractevent, contracttype, Address};
 
 /// Keys used by the contract's instance and persistent storage.
 ///
-/// The admin address and the current cap are global and therefore live in
-/// instance storage. Running totals are per seller and live in persistent
-/// storage so that they survive instance rollovers.
+/// Admin state is stored by `admin_control` under namespaced instance keys.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
-    /// Address allowed to change the cap.
-    Admin,
     /// Current per-seller invoice total cap, in the smallest unit of the
     /// invoice asset.
     Cap,
@@ -20,9 +16,6 @@ pub enum DataKey {
 }
 
 /// Errors returned by [`crate::InvoiceTotalCap`].
-///
-/// Every variant has a stable `u32` discriminant so off-chain tooling can
-/// match on the numeric code without depending on the Rust identifier.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -41,6 +34,8 @@ pub enum CapError {
     Overflow = 6,
     /// The caller is not the configured admin.
     Unauthorized = 7,
+    /// The admin renounced; privileged operations are permanently disabled.
+    AdminRenounced = 8,
 }
 
 /// Emitted once, when the contract is initialized.

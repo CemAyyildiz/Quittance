@@ -4,13 +4,13 @@ import { StrKey, Transaction } from '@stellar/stellar-sdk';
 import { rateLimitStub } from '../middleware/rate-limit-stub';
 import { registerMountedRoute } from './define-route';
 import {
-  exchangeAuthToken, getAuthChallenge, getAuthSession, listAuthSessions, logoutAllAuthSessions,
-  logoutAuthSession, refreshAuthSession,
+  exchangeAuthToken, exchangePayerToken, getAuthChallenge, getAuthSession, listAuthSessions,
+  logoutAllAuthSessions, logoutAuthSession, refreshAuthSession,
 } from './definitions/auth';
 import { requireSellerSession } from '../middleware/seller-session';
 import {
-  ChallengeWeightError, hashRefreshToken, issueChallenge, issueRefreshToken, issueSellerToken, readChallenge,
-  verifyChallenge, type AccountAuthState, type AuthConfig,
+  ChallengeWeightError, hashRefreshToken, issueChallenge, issuePayerToken, issueRefreshToken, issueSellerToken,
+  readChallenge, verifyChallenge, type AccountAuthState, type AuthConfig,
 } from '../services/auth.service';
 import stellarService from '../services/stellar.service';
 import { getSessionStore, SessionStoreFullError } from '../storage/session-store';
@@ -81,17 +81,22 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
     return res.json({ transaction, network_passphrase: config.network });
   }));
 
-  registerMountedRoute(router, MOUNT, exchangeAuthToken, limiter, handle(async (req, res) => {
-    if (!config) return unavailable(res);
+  /**
+   * Verify the signed challenge in the body and consume its nonce. Returns
+   * the account, or null once an error response has been sent.
+   */
+  async function exchangeChallenge(config: AuthConfig, req: Request, res: Response): Promise<string | null> {
     const transaction = req.body?.transaction;
     if (typeof transaction !== 'string' || transaction.length > 4096) {
-      return res.status(400).json(fail('INVALID_CHALLENGE', 'transaction must be a signed challenge envelope'));
+      res.status(400).json(fail('INVALID_CHALLENGE', 'transaction must be a signed challenge envelope'));
+      return null;
     }
     let account: string;
     try {
       account = readChallenge(config, transaction).account;
     } catch {
-      return res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      return null;
     }
     // Signers and thresholds as they are on the ledger now. An outage is a
     // 503, never a fallback to the master key.
@@ -99,7 +104,8 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
     try {
       state = await stellarService.loadAccountAuthState(account);
     } catch {
-      return res.status(503).json(fail('HORIZON_UNAVAILABLE', 'Horizon is unavailable; try again shortly'));
+      res.status(503).json(fail('HORIZON_UNAVAILABLE', 'Horizon is unavailable; try again shortly'));
+      return null;
     }
     let challenge: ReturnType<typeof verifyChallenge>;
     try {
@@ -107,30 +113,42 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
     } catch (error) {
       if (error instanceof ChallengeWeightError) {
         // The challenge stays open, so more signers can add their signatures.
-        return res.status(401).json({
+        res.status(401).json({
           ...fail('INSUFFICIENT_SIGNER_WEIGHT', 'The signatures do not reach the account medium threshold'),
           requiredWeight: error.requiredWeight,
           providedWeight: error.providedWeight,
         });
+        return null;
       }
-      return res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      return null;
     }
     const store = await getSessionStore();
     const consumed = await store.consumeNonce(challenge.id, Date.now());
     if (consumed === 'replayed') {
-      return res.status(401).json(fail('CHALLENGE_ALREADY_USED', 'This challenge was already exchanged'));
+      res.status(401).json(fail('CHALLENGE_ALREADY_USED', 'This challenge was already exchanged'));
+      return null;
     }
     if (consumed !== 'ok') {
-      return res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      return null;
     }
+    return challenge.account;
+  }
+
+  registerMountedRoute(router, MOUNT, exchangeAuthToken, limiter, handle(async (req, res) => {
+    if (!config) return unavailable(res);
+    const account = await exchangeChallenge(config, req, res);
+    if (!account) return undefined;
+    const store = await getSessionStore();
     const now = unixTime();
-    const access = issueSellerToken(config, challenge.account, now);
+    const access = issueSellerToken(config, account, now);
     const refreshToken = issueRefreshToken();
     try {
       await store.createSession({
         tokenId: access.tokenId,
         familyId: randomUUID(),
-        account: challenge.account,
+        account,
         issuedAt: now,
         expiresAt: access.expiresAt,
         refreshExpiresAt: now + config.refreshLifetime,
@@ -141,6 +159,16 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
       return res.status(503).json(fail('AUTH_BUSY', 'Too many sign-ins in progress; try again shortly'));
     }
     return res.json({ token: access.token, refreshToken, expiresAt: access.expiresAt });
+  }));
+
+  // A payer token reads the receipts of its account only. It is not stored
+  // and cannot be refreshed: the payer signs a new challenge after expiry.
+  registerMountedRoute(router, MOUNT, exchangePayerToken, limiter, handle(async (req, res) => {
+    if (!config) return unavailable(res);
+    const account = await exchangeChallenge(config, req, res);
+    if (!account) return undefined;
+    const { token, expiresAt } = issuePayerToken(config, account);
+    return res.json({ token, expiresAt });
   }));
 
   registerMountedRoute(router, MOUNT, refreshAuthSession, limiter, handle(async (req, res) => {

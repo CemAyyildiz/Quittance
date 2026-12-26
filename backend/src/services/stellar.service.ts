@@ -3,6 +3,7 @@ import { server, NETWORK_PASSPHRASE, getSellerKeypair, STELLAR_HORIZON_URL } fro
 import { VerifyErrorCode } from '../utils/verify-errors';
 import logger from '../utils/log';
 import { metrics, observeUpstream, secondsSince } from '../utils/metrics';
+import { getConfig } from '../config/env';
 import { BoundedMap } from '../utils/bounded-map';
 import type { AccountAuthState } from './auth.service';
 
@@ -10,8 +11,8 @@ const log = logger.child({ component: 'stellar' });
 
 /**
  * Time one Horizon request. `operation` names the Horizon endpoint, never an
- * account or hash, so the metric labels stay bounded. (This codebase makes no
- * Soroban RPC calls yet; `observeUpstream('soroban_rpc', ...)` is ready for them.)
+ * account or hash, so the metric labels stay bounded. Soroban RPC calls use
+ * the separate `SorobanRpcClient`.
  */
 const horizon = <T>(operation: string, fn: () => Promise<T>): Promise<T> =>
   observeUpstream('horizon', operation, fn);
@@ -91,16 +92,25 @@ export interface PaymentRecord {
 export interface HorizonHealthResult {
   reachable: boolean;
   latestLedger?: number;
+  coreLatestLedger?: number;
+  historyLatestLedger?: number;
+  ledgerGap?: number;
+  latestLedgerClosedAt?: string;
+  latestLedgerAgeSeconds?: number;
+  stale?: boolean;
 }
 
 /** Default probe timeout — slow Horizon must become 503, not a hung request. */
 const HORIZON_HEALTH_TIMEOUT_MS = 3000;
+const HORIZON_HEALTH_CACHE_MS = 5000;
 
 /** Brief per-account cache so repeated sign-ins do not multiply Horizon traffic. */
 const ACCOUNT_AUTH_CACHE_TTL_MS = 15_000;
 const ACCOUNT_AUTH_CACHE_MAX = 10_000;
 
 class StellarService {
+  private healthCache?: { checkedAt: number; result: HorizonHealthResult };
+  private healthProbe?: Promise<HorizonHealthResult>;
   private readonly accountAuthCache = new BoundedMap<string, AccountAuthState>(
     ACCOUNT_AUTH_CACHE_MAX, ACCOUNT_AUTH_CACHE_TTL_MS,
   );
@@ -153,8 +163,34 @@ class StellarService {
    * Returns the latest ledger sequence on success; never throws.
    */
   async checkHorizonHealth(
-    timeoutMs: number = HORIZON_HEALTH_TIMEOUT_MS
+    timeoutMs: number = HORIZON_HEALTH_TIMEOUT_MS,
+    refresh = false,
   ): Promise<HorizonHealthResult> {
+    const now = Date.now();
+    if (!refresh && this.healthCache && now - this.healthCache.checkedAt < HORIZON_HEALTH_CACHE_MS) {
+      return this.withLedgerAge(this.healthCache.result, now);
+    }
+    if (this.healthProbe) return this.healthProbe;
+    this.healthProbe = this.probeHorizonHealth(timeoutMs).then((result) => {
+      this.healthCache = { checkedAt: Date.now(), result };
+      return result;
+    }).finally(() => { this.healthProbe = undefined; });
+    return this.healthProbe;
+  }
+
+  private withLedgerAge(result: HorizonHealthResult, now: number): HorizonHealthResult {
+    if (!result.reachable || !result.latestLedgerClosedAt) return result;
+    const closedAt = Date.parse(result.latestLedgerClosedAt);
+    if (!Number.isFinite(closedAt)) return { ...result, stale: true };
+    const latestLedgerAgeSeconds = Math.max(0, Math.floor((now - closedAt) / 1000));
+    return {
+      ...result,
+      latestLedgerAgeSeconds,
+      stale: latestLedgerAgeSeconds > getConfig().horizonMaxLedgerAgeSeconds,
+    };
+  }
+
+  private async probeHorizonHealth(timeoutMs: number): Promise<HorizonHealthResult> {
     const baseUrl = STELLAR_HORIZON_URL.replace(/\/$/, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -180,11 +216,15 @@ class StellarService {
       const body = (await response.json()) as {
         history_latest_ledger?: number;
         core_latest_ledger?: number;
+        history_latest_ledger_closed_at?: string;
+        core_latest_ledger_closed_at?: string;
       };
 
-      const latestLedger = Number(
-        body.history_latest_ledger ?? body.core_latest_ledger
-      );
+      const historyLatestLedger = Number(body.history_latest_ledger);
+      const coreLatestLedger = Number(body.core_latest_ledger);
+      const latestLedger = Number.isFinite(historyLatestLedger) && historyLatestLedger > 0
+        ? historyLatestLedger : coreLatestLedger;
+      const latestLedgerClosedAt = body.history_latest_ledger_closed_at ?? body.core_latest_ledger_closed_at;
 
       if (!Number.isFinite(latestLedger) || latestLedger <= 0) {
         record(false);
@@ -192,13 +232,30 @@ class StellarService {
       }
 
       record(true);
-      return { reachable: true, latestLedger };
+      return this.withLedgerAge({
+        reachable: true,
+        latestLedger,
+        ...(Number.isFinite(coreLatestLedger) ? { coreLatestLedger } : {}),
+        ...(Number.isFinite(historyLatestLedger) ? { historyLatestLedger } : {}),
+        ...(Number.isFinite(coreLatestLedger) && Number.isFinite(historyLatestLedger)
+          ? { ledgerGap: Math.max(0, coreLatestLedger - historyLatestLedger) } : {}),
+        ...(latestLedgerClosedAt ? { latestLedgerClosedAt } : {}),
+        stale: true,
+      }, Date.now());
     } catch {
       record(false);
       return { reachable: false };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Refresh cached ledger freshness on a timer; module import stays inert. */
+  startHorizonFreshnessTracker(intervalMs = HORIZON_HEALTH_CACHE_MS): () => void {
+    void this.checkHorizonHealth(HORIZON_HEALTH_TIMEOUT_MS, true);
+    const timer = setInterval(() => { void this.checkHorizonHealth(HORIZON_HEALTH_TIMEOUT_MS, true); }, intervalMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
   }
 
   /**

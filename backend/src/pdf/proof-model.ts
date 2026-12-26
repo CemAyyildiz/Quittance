@@ -46,6 +46,12 @@ export interface ProofModel {
   lineItems: Array<{ label: string; quantity: string; unitPrice: string; total: string }>;
   payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: string }>;
   refund?: { txHash: string; refundedAt?: string; ledger?: number; explorerUrl?: string };
+  escrow?: {
+    contractId: string;
+    tokenContractAddress?: string;
+    fundingTxHash?: string;
+    releaseTxHash?: string;
+  };
   anchor?: { txHash: string; explorerUrl?: string };
   digest: { scheme: string; hex: string };
   verifyUrl: string;
@@ -242,6 +248,23 @@ export function buildProofModel(invoice: Invoice, options: ProofModelOptions): P
       txHash,
       ...(explorerTxUrl(network, txHash) ? { explorerUrl: explorerTxUrl(network, txHash) } : {}),
     };
+  }
+
+  if (invoice.settlement === 'escrow' && invoice.escrowContractId) {
+    const fundingTxHash = invoice.fundingTxHash?.toLowerCase();
+    const releaseTxHash = (
+      invoice.releaseTxHash ?? (invoice.status === 'PAID' ? invoice.paymentTxHash : undefined)
+    )?.toLowerCase();
+    if (fundingTxHash || releaseTxHash) {
+      model.escrow = {
+        contractId: invoice.escrowContractId,
+        ...(invoice.tokenContractAddress
+          ? { tokenContractAddress: invoice.tokenContractAddress }
+          : {}),
+        ...(fundingTxHash && TX_HASH.test(fundingTxHash) ? { fundingTxHash } : {}),
+        ...(releaseTxHash && TX_HASH.test(releaseTxHash) ? { releaseTxHash } : {}),
+      };
+    }
   }
 
   return model;

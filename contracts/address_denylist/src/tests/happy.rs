@@ -10,8 +10,8 @@ fn admin_denies_and_then_allows() {
     env.mock_all_auths();
 
     assert!(!api.is_denied(&who));
-    api.deny(&admin, &who);
+    api.deny(&who);
     assert!(api.is_denied(&who));
-    api.allow(&admin, &who);
+    api.allow(&who);
     assert!(!api.is_denied(&who));
 }

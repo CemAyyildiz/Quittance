@@ -43,20 +43,19 @@ use soroban_sdk::{Env, IntoVal, Val};
 /// when the caller does not need a custom threshold.
 ///
 /// When the remaining TTL of a ledger entry is **at or below**
-/// `DEFAULT_THRESHOLD`, the extension is applied.  If the remaining TTL
-/// is above the threshold, `extend_ttl` is a no-op.  The value is chosen
-/// to be large enough that even slow-moving contracts have ample time to
-/// call `extend_ttl` before the entry actually expires (the minimum TTL
-/// on Testnet / Futurenet is typically 16 ledgers ≈ 80 seconds).
-pub const DEFAULT_THRESHOLD: u32 = 100;
+/// `DEFAULT_THRESHOLD`, the extension is applied. If the remaining TTL
+/// is above the threshold, `extend_ttl` is a no-op. Production retention:
+/// 30 days at 5-second ledger close (17,280 ledgers/day) = 518,400 ledgers.
+/// This gives contracts 30 days of headroom to renew before an entry expires.
+pub const DEFAULT_THRESHOLD: u32 = 30 * 17_280;
 
 /// The default number of ledgers that the convenience helpers append
 /// when the caller does not provide a custom value.
 ///
-/// This is deliberately conservative: 120 ledgers ≈ 10 minutes on
-/// Testnet / Futurenet.  Production contracts should tune this to the
-/// maximum allowed by the current network configuration.
-pub const DEFAULT_LEDGERS: u32 = 120;
+/// Production retention: 90 days = 1,555,200 ledgers. This stays inside the
+/// network's 6,312,000-ledger `max_entry_ttl` (~365 days) while keeping an
+/// entry alive for 60 days after the renewal threshold is crossed.
+pub const DEFAULT_LEDGERS: u32 = 90 * 17_280;
 
 // ---------------------------------------------------------------------------
 // Instance storage
@@ -274,8 +273,16 @@ mod tests {
         // Sanity: the default helpers exist and are callable.
         // They will panic on Env::default() (no storage backend),
         // but the compiler verifies the delegation chain is wired.
-        assert_eq!(DEFAULT_THRESHOLD, 100);
-        assert_eq!(DEFAULT_LEDGERS, 120);
+        assert_eq!(DEFAULT_THRESHOLD, 30 * 17_280);
+        assert_eq!(DEFAULT_LEDGERS, 90 * 17_280);
+        // Production retention is at least 30/90 days and stays below the
+        // network's 6,312,000-ledger max_entry_ttl.
+        const {
+            assert!(DEFAULT_THRESHOLD >= 30 * 17_280);
+            assert!(DEFAULT_LEDGERS >= 90 * 17_280);
+            assert!(DEFAULT_LEDGERS <= 6_312_000);
+            assert!(DEFAULT_LEDGERS > DEFAULT_THRESHOLD);
+        }
     }
 
     #[test]

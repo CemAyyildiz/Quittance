@@ -7,6 +7,7 @@ import {
   loadPendingPayment,
   savePendingPayment,
 } from '@/lib/pendingPayment';
+import { resetWalletStoreForTests } from '@/lib/store';
 
 const {
   mockSendPayment,
@@ -35,6 +36,7 @@ vi.mock('@/lib/stellar', () => ({
   getTrustlineReserveRisk: vi.fn(),
   openSponsoredTrustline: vi.fn(),
   checkWalletConnection: vi.fn().mockResolvedValue(true),
+  isWalletAllowed: vi.fn().mockResolvedValue(true),
   requestWalletAccess: vi.fn().mockResolvedValue(true),
   getUserPublicKey: vi.fn().mockResolvedValue('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V'),
   getAccountBalance: vi.fn().mockResolvedValue([{ assetCode: 'XLM', balance: '10' }]),
@@ -81,6 +83,7 @@ const INVOICE_ID = 'inv-resume-1239';
 describe('PaymentButton resume-after-reload (#1239)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWalletStoreForTests();
     window.sessionStorage.clear();
     window.localStorage.clear();
     mockGetWalletNetwork.mockResolvedValue('TESTNET');
@@ -131,6 +134,7 @@ describe('PaymentButton resume-after-reload (#1239)', () => {
       expect(mockVerify).toHaveBeenCalledWith(INVOICE_ID, PENDING_HASH, {
         payerName: undefined,
         payerEmail: undefined,
+        submittedAt: expect.any(Number),
       }),
     );
 

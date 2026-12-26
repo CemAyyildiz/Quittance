@@ -211,6 +211,22 @@ export const checkWalletConnection = async (): Promise<boolean> => {
 };
 
 /**
+ * Whether this site is already allowed to read the wallet. Unlike
+ * `requestWalletAccess` this never prompts, so the wallet watcher can poll
+ * it. A locked wallet may report allowed while `getUserPublicKey` still
+ * fails; callers must treat that as indeterminate, not as a disconnect.
+ */
+export const isWalletAllowed = async (): Promise<boolean> => {
+  if (readLocalWallet()) return true;
+  try {
+    return await isAllowed();
+  } catch (error) {
+    console.error('Error checking wallet allowance:', error);
+    return false;
+  }
+};
+
+/**
  * Request permission to access wallet
  */
 export const requestWalletAccess = async (): Promise<boolean> => {
@@ -1778,6 +1794,7 @@ const stellarClient = {
   server,
   NETWORK_PASSPHRASE,
   checkWalletConnection,
+  isWalletAllowed,
   requestWalletAccess,
   getUserPublicKey,
   loadAccount,

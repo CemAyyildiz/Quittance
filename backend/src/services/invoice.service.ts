@@ -198,15 +198,15 @@ class InvoiceService {
   /**
    * Mark expired invoices
    */
-  async markExpiredInvoices(): Promise<number> {
+  async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const query = `
       UPDATE invoices 
       SET status = 'EXPIRED'
-      WHERE status = 'PENDING' AND expires_at < NOW()
+      WHERE status = 'PENDING' AND expires_at < $1
       RETURNING id
     `;
 
-    const result = await pool.query(query);
+    const result = await pool.query(query, [expiredBefore ?? new Date()]);
     logger.info('Marked invoices as expired', { count: result.rowCount });
     return result.rowCount || 0;
   }

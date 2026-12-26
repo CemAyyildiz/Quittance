@@ -13,6 +13,9 @@ import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
 import {
   AnchorDigest,
+  BatchAnchorPlan,
+  BatchAnchorProof,
+  BatchCreateResult,
   CreateInvoiceRequest,
   CreateInvoiceResult,
   DuplicateInvoiceResult,
@@ -42,8 +45,12 @@ const TAGS = ['Invoices'];
  */
 const sellerSession = {
   Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
+  'X-Acting-For': {
+    description: 'Optional seller account (G...) that delegated a role to the session account; the call then acts for that seller.',
+  },
 };
-const sessionErrors = () => errors(401, 503);
+/** 403 when X-Acting-For names a seller without a delegation, or a role too low for the route. */
+const sessionErrors = () => errors(401, 403, 503);
 
 // ---------------------------------------------------------------------------
 // Examples (main flows)
@@ -188,6 +195,38 @@ export const createInvoice = defineRoute({
       description: 'No unique memo could be generated (MEMO_GENERATION_FAILED; retry), or seller sign-in is not configured (AUTH_UNAVAILABLE).',
       schema: errors(503)[503].schema,
     },
+  },
+});
+
+export const createInvoiceBatch = defineRoute({
+  method: 'post',
+  path: '/api/invoices/batch',
+  operationId: 'createInvoiceBatch',
+  summary: 'Create a batch of invoices atomically (all rows or none)',
+  description:
+    'Requires a seller session. Every row is validated like POST /api/invoices and must belong to the session seller account (a row may omit sellerPublicKey and inherit the session account, or use a muxed address of it; a top-level sellerPublicKey, when sent, must also be that account). Any invalid row rejects the whole batch with per-row field errors in `rowErrors` and creates nothing. Counts as a weighted cost (one unit per row) against the seller-create limiter; with an Idempotency-Key header, a repeated submit of the same batch returns the original invoices, and the same key with a different (even partially overlapping) batch is a conflict. An oversize body is rejected with a detailed 413 before parsing. The body schema here is deliberately loose: row validation is the handler\'s, so failures keep the per-row error shape.',
+  tags: TAGS,
+  headers: {
+    ...sellerSession,
+    'Idempotency-Key': { description: 'Optional client key that makes a double submit safe.' },
+  },
+  body: z.looseObject({
+    sellerPublicKey: z
+      .string()
+      .optional()
+      .meta({ description: 'Optional; when present it must be the session seller account (or a muxed address of it). The session, not this field, identifies the seller.', example: EXAMPLE_SELLER }),
+    invoices: z
+      .array(z.record(z.string(), z.unknown()))
+      .optional()
+      .meta({ description: 'Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row and then inherits the session account.' }),
+  }),
+  responses: {
+    201: {
+      description: 'Batch created (or replayed), invoices in input order.',
+      schema: success(BatchCreateResult),
+      headers: { 'Idempotent-Replayed': 'true when an Idempotency-Key replay returned the original batch.' },
+    },
+    ...errors(400, 401, 403, 409, 413, 429, 501, 503),
   },
 });
 
@@ -497,6 +536,79 @@ export const anchorInvoice = defineRoute({
   ],
   responses: {
     200: { description: 'Anchored invoice.', schema: success(Invoice) },
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(400, 404, 409, 500, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const verifyAnchor = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/anchor/verify',
+  operationId: 'verifyAnchor',
+  summary: 'Recheck a recorded receipt anchor against Soroban RPC',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  params: invoiceIdParams,
+  responses: {
+    200: {
+      description: 'Recorded anchor verification result.',
+      schema: success(z.object({
+        verified: z.boolean(),
+        txHash: z.string(),
+        reason: z.string().optional(),
+      })),
+    },
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(404, 409, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const getAnchorProof = defineRoute({
+  method: 'get',
+  path: '/api/invoices/:id/anchor-proof',
+  operationId: 'getAnchorProof',
+  summary: 'Merkle inclusion proof for a batch-anchored invoice (owner only)',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  params: invoiceIdParams,
+  responses: {
+    200: { description: 'Batch root, leaf index and inclusion proof.', schema: success(BatchAnchorProof) },
+    ...errors(404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const prepareBatchAnchor = defineRoute({
+  method: 'post',
+  path: '/api/anchors/batch/prepare',
+  operationId: 'prepareBatchAnchor',
+  summary: 'Build the Merkle root and proofs for a seller batch',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  body: z.object({ invoiceIds: z.array(z.string()).min(1) }),
+  inputErrors: [
+    { in: 'body', field: 'invoiceIds', code: 'BATCH_INELIGIBLE', error: 'Select at least one paid invoice' },
+  ],
+  responses: {
+    200: { description: 'Prepared root and per-invoice proofs.', schema: success(BatchAnchorPlan) },
     ...errors(400, 404, 409, 500),
     ...sessionErrors(),
   },
@@ -529,6 +641,45 @@ export const restoreAnchor = defineRoute({
       ),
     },
     ...errors(400, 404, 429, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const anchorBatch = defineRoute({
+  method: 'post',
+  path: '/api/anchors/batch',
+  operationId: 'anchorBatch',
+  summary: 'Record a confirmed anchor_batch transaction',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  body: z.object({
+    invoiceIds: z.array(z.string()).min(1),
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
+  }),
+  inputErrors: [
+    { in: 'body', field: 'invoiceIds', code: 'BATCH_INELIGIBLE', error: 'Select at least one paid invoice' },
+    { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },
+  ],
+  responses: {
+    200: {
+      description: 'Invoices marked with their batch proof.',
+      schema: success(z.object({
+        root: z.string(),
+        leafCount: z.number().int().positive(),
+        txHash: z.string(),
+        invoices: z.array(Invoice),
+      })),
+    },
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(400, 404, 409, 500, 503),
     ...sessionErrors(),
   },
 });
@@ -648,7 +799,7 @@ export const sendInvoice = defineRoute({
         }),
       }),
     },
-    ...errors(400, 401, 404, 409, 429, 500, 503),
+    ...errors(400, 401, 403, 404, 409, 429, 500, 503),
   },
 });
 
@@ -718,11 +869,12 @@ export const verifyPayment = defineRoute({
   operationId: 'verifyPayment',
   summary: 'Verify a Stellar payment for an invoice',
   description:
-    'Checks the transaction on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) and records it. A payment below the remaining amount is recorded as partial.',
+    'Checks a classic payment on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) or an escrow contract transaction on Soroban RPC (funded, released or refunded event matching the invoice key, token and amount), then records the resulting status.',
   tags: TAGS,
   params: invoiceIdParams,
   body: z.object({
     txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
+    submittedAt: z.number().int().nonnegative().optional().meta({ description: 'Unix time in milliseconds when the wallet submitted this transaction.' }),
     network: z.string().optional().meta({ description: 'TESTNET or PUBLIC as reported by the wallet.' }),
     networkPassphrase: z.string().optional(),
     payerName: z.string().optional(),
@@ -740,6 +892,10 @@ export const verifyPayment = defineRoute({
     },
   ],
   responses: {
+    202: {
+      description: 'The transaction may still be waiting for Horizon ingestion; retry the same hash after Retry-After.',
+      schema: z.object({ success: z.literal(false), code: z.literal(VerifyErrorCode.TX_PENDING_INGESTION), error: z.string() }),
+    },
     200: {
       description: 'Payment recorded.',
       schema: success(Invoice, { message: z.string() }),
@@ -841,6 +997,54 @@ export const refundInvoice = defineRoute({
     200: { description: 'Refunded invoice.', schema: success(Invoice, { message: z.string() }) },
     ...errors(400, 404, 500),
     ...sessionErrors(),
+  },
+});
+
+
+export const confirmEscrowInvoice = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/escrow/confirm',
+  operationId: 'confirmEscrowInvoice',
+  summary: 'Record a verified escrow contract create call (owner only)',
+  description:
+    'Takes the seller from the session, the escrow contract and token contract from server configuration and the invoice key from the invoice id. Reads the create transaction over Soroban RPC and records its hash only after the create event matches the seller, key, contract, token and amount.',
+  tags: TAGS,
+  headers: sellerSession,
+  params: invoiceIdParams,
+  body: z.object({
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/).meta({ description: 'Escrow create transaction hash.', example: EXAMPLE_TX_HASH }),
+  }),
+  inputErrors: [
+    { in: 'body', field: 'txHash', code: 'INVALID_TX_HASH', error: 'Invalid escrow create transaction hash' },
+  ],
+  responses: {
+    200: { description: 'Escrow create call recorded.', schema: success(Invoice) },
+    ...errors(400, 404, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const syncEscrowEvents = defineRoute({
+  method: 'post',
+  path: '/api/escrow/sync',
+  operationId: 'syncEscrowEvents',
+  summary: 'Index escrow contract events from Soroban RPC (operator only)',
+  description:
+    'Requires `Authorization: Bearer <ESCROW_SYNC_TOKEN>`. Events are read only from the configured ESCROW_CONTRACT_ID and settle invoices by invoice key.',
+  tags: TAGS,
+  headers: {
+    Authorization: { description: 'Bearer ESCROW_SYNC_TOKEN.', required: true },
+  },
+  body: z.object({
+    startLedger: z.unknown().optional().meta({ description: 'First ledger to read (positive integer).', example: 1000 }),
+    limit: z.unknown().optional().meta({ description: 'Events per page, 1 to 200 (default 100).', example: 100 }),
+  }),
+  responses: {
+    200: {
+      description: 'Counts of fetched, changed and skipped events.',
+      schema: success(z.object({ fetched: z.number().int(), changed: z.number().int(), skipped: z.number().int() })),
+    },
+    ...errors(400, 401, 500, 503),
   },
 });
 

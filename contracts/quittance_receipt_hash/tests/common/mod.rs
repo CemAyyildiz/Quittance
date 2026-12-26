@@ -111,6 +111,7 @@ pub const SELLERS: usize = 3;
 pub struct AnchorHarness {
     pub env: Env,
     pub contract_id: Address,
+    pub admin: Address,
     pub sellers: Vec<Address>,
     pub invoices: Vec<String>,
 }
@@ -128,7 +129,8 @@ impl AnchorHarness {
         if mock_all_auths {
             env.mock_all_auths();
         }
-        let contract_id = env.register(QuittanceAnchor, ());
+        let admin = Address::generate(&env);
+        let contract_id = env.register(QuittanceAnchor, (&admin,));
         let sellers = (0..SELLERS).map(|_| Address::generate(&env)).collect();
         let invoices = INVOICE_IDS
             .iter()
@@ -137,6 +139,7 @@ impl AnchorHarness {
         Self {
             env,
             contract_id,
+            admin,
             sellers,
             invoices,
         }

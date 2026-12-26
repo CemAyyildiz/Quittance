@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import InvoiceDetailPage from '../invoice/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { resetWalletStoreForTests } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
 
 const SELLER = 'GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V';
 const OTHER = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
@@ -10,6 +12,23 @@ const OTHER = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv_1' }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+}));
+
+// The wallet store watcher probes through these helpers (#1264); the
+// stand-in WalletConnect below drives the hoisted address.
+const wallet = vi.hoisted(() => ({ address: null as string | null }));
+vi.mock('@/lib/stellar', () => ({
+  checkWalletConnection: vi.fn().mockResolvedValue(true),
+  isWalletAllowed: vi.fn().mockResolvedValue(true),
+  getUserPublicKey: vi.fn(async () => wallet.address),
+  getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  getConfiguredNetwork: () => 'TESTNET',
+  getNetworkMismatch: (network: string, configured: string) =>
+    network !== 'UNKNOWN' && network !== configured,
+  getAccountBalance: vi
+    .fn()
+    .mockResolvedValue([{ assetCode: 'XLM', balance: '10.0000000' }]),
+  requestWalletAccess: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock('sonner', () => ({
@@ -25,11 +44,15 @@ vi.mock('@/lib/api', () => ({
     cancel: vi.fn(),
     markUncollectible: vi.fn(),
     updateDescription: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
   },
 }));
 
 // The connected wallet counts as signed in (the session flow has its own tests).
 vi.mock('@/lib/seller-session', () => ({
+  // The wallet store clears/reads the session on account change (#1264).
+  clearSellerSession: vi.fn(),
+  readSellerSession: () => null,
   useSellerSession: (account: string | null | undefined) => ({
     session: account ? { account, token: 'test-token', expiresAt: 0 } : null,
     signedIn: Boolean(account),
@@ -46,25 +69,55 @@ vi.mock('@/lib/export', () => ({
 }));
 vi.mock('@/lib/anchor', () => ({ submitAnchorTransaction: vi.fn() }));
 vi.mock('@/components/SellerSignIn', () => ({ default: () => null }));
-vi.mock('@/components/WalletConnect', () => ({
-  default: ({ onConnect }: { onConnect?: (publicKey: string) => void }) => (
-    <div>
-      <button type="button" onClick={() => onConnect?.(SELLER)}>
-        connect-seller
+// WalletConnect adopts the wallet into the single wallet store; the page
+// reads the address from there (#1264), so the stand-in does the same.
+vi.mock('@/components/WalletConnect', async () => {
+  const { useWalletStore } = await import('@/lib/store');
+  const connect = (address: string) => {
+    wallet.address = address;
+    useWalletStore.setState({
+      status: 'connected',
+      address,
+      publicKey: address,
+      connected: true,
+      intentToStayConnected: true,
+    });
+  };
+  return {
+    default: () => (
+      <div>
+        <button
+          type="button"
+          onClick={() => connect('GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V')}
+        >
+          connect-seller
+        </button>
+        <button
+          type="button"
+          onClick={() => connect('GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL')}
+        >
+          connect-other
+        </button>
+      </div>
+    ),
+  };
+});
+vi.mock('@/components/UserProfile', async () => {
+  const { useWalletStore } = await import('@/lib/store');
+  return {
+    default: () => (
+      <button
+        type="button"
+        onClick={() => {
+          wallet.address = null;
+          useWalletStore.getState().disconnect();
+        }}
+      >
+        disconnect
       </button>
-      <button type="button" onClick={() => onConnect?.(OTHER)}>
-        connect-other
-      </button>
-    </div>
-  ),
-}));
-vi.mock('@/components/UserProfile', () => ({
-  default: ({ onDisconnect }: { onDisconnect?: () => void }) => (
-    <button type="button" onClick={() => onDisconnect?.()}>
-      disconnect
-    </button>
-  ),
-}));
+    ),
+  };
+});
 vi.mock('@/components/PaymentReceipt', () => ({ default: () => null }));
 vi.mock('@/components/PaymentQrCodes', () => ({ default: () => null }));
 vi.mock('@/components/PaymentStatus', () => ({ default: () => null }));
@@ -85,6 +138,9 @@ const pendingInvoice = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  wallet.address = null;
+  resetWalletStoreForTests();
+  window.localStorage.clear();
   vi.mocked(invoiceApi.getById).mockResolvedValue({ data: pendingInvoice } as never);
   vi.mocked(invoiceApi.getPaymentInfo).mockResolvedValue({
     data: { paymentUrl: 'https://app.quittance.test/pay/inv_1' },
@@ -93,7 +149,7 @@ beforeEach(() => {
 
 describe('InvoiceDetailPage seller-only edits', () => {
   it('hides edit, void and uncollectible until the seller wallet connects', async () => {
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
 
     expect(screen.queryByRole('button', { name: 'Void Invoice' })).not.toBeInTheDocument();
@@ -112,7 +168,7 @@ describe('InvoiceDetailPage seller-only edits', () => {
       data: { ...pendingInvoice, description: 'Updated copy' },
     } as never);
 
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
     fireEvent.click(screen.getByRole('button', { name: 'connect-seller' }));
 
@@ -138,7 +194,7 @@ describe('InvoiceDetailPage seller-only edits', () => {
       data: { ...pendingInvoice, status: 'UNCOLLECTIBLE' },
     } as never);
 
-    render(<InvoiceDetailPage />);
+    renderWithTestCache(<InvoiceDetailPage />);
     await screen.findByText('Website redesign');
     fireEvent.click(screen.getByRole('button', { name: 'connect-seller' }));
 

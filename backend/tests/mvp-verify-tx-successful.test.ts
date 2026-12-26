@@ -167,6 +167,30 @@ describe('MVP verify requires a successful transaction', () => {
     await expectStillPending(invoice.id);
   });
 
+  it('returns retryable 202 while a recently submitted hash is within the ingestion grace period', async () => {
+    const invoice = seedInvoice();
+    getTransaction.mockRejectedValue(Object.assign(new Error('Transaction not found'), { code: 'TX_NOT_FOUND' }));
+    const { status, body } = await call('POST', `/api/invoices/${invoice.id}/verify`, {
+      txHash: TX_HASH,
+      submittedAt: Date.now(),
+    });
+    expect(status).toBe(202);
+    expect(body.code).toBe('TX_PENDING_INGESTION');
+    await expectStillPending(invoice.id);
+  });
+
+  it('returns TX_NOT_FOUND after the submitted hash outlives the ingestion grace period', async () => {
+    const invoice = seedInvoice();
+    getTransaction.mockRejectedValue(Object.assign(new Error('Transaction not found'), { code: 'TX_NOT_FOUND' }));
+    const { status, body } = await call('POST', `/api/invoices/${invoice.id}/verify`, {
+      txHash: TX_HASH,
+      submittedAt: Date.now() - 31_000,
+    });
+    expect(status).toBe(404);
+    expect(body.code).toBe('TX_NOT_FOUND');
+    await expectStillPending(invoice.id);
+  });
+
   it('keeps other Horizon failures as a generic verify failure', async () => {
     const invoice = seedInvoice();
     getTransaction.mockRejectedValue(new Error('Horizon unavailable'));

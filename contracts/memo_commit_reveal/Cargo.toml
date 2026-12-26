@@ -16,8 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 soroban-sdk = { workspace = true }
-# `default-features = false` keeps the crate `no_std`, so the same digest
-# helper can be compiled into the wasm contract and into off-chain tooling.
+quittance-storage-ttl = { path = "../storage_ttl" }
 sha2 = { version = "0.10", default-features = false }
 
 [dev-dependencies]

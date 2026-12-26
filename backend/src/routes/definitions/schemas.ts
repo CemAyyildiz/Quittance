@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
@@ -70,6 +70,15 @@ export const ReceiptFields = z
 export const Invoice = z
   .object({
     id: z.string(),
+    settlement: z.enum(['classic', 'escrow']).optional(),
+    escrowContractId: z.string().optional(),
+    tokenContractAddress: z.string().optional(),
+    escrowInvoiceKey: z.string().optional(),
+    holdSecs: z.number().int().optional(),
+    releaseAfter: z.number().int().optional(),
+    escrowCreateTxHash: z.string().optional(),
+    fundingTxHash: z.string().optional(),
+    releaseTxHash: z.string().optional(),
     network: z.enum(['TESTNET', 'PUBLIC']),
     invoiceKey: z.string().meta({ description: 'Fixed-width 32-byte invoice key (hex) shared with the contracts.' }),
     invoiceNumber: z.string().optional(),
@@ -143,6 +152,7 @@ export const StatusHistoryEntry = z
     status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'CLAIMABLE', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
     at: isoDateTime,
     txHash: z.string().optional(),
+    actor: z.string().optional().meta({ description: 'Delegate wallet that made the change while acting for the seller.' }),
   })
   .meta({ id: 'StatusHistoryEntry' });
 
@@ -201,6 +211,55 @@ export const AnchorDigest = z
   })
   .meta({ id: 'AnchorDigest' });
 
+export const BatchAnchorLeaf = z
+  .object({
+    invoiceId: z.string(),
+    digest: z.string(),
+    index: z.number().int().nonnegative(),
+    proof: z.array(z.string()),
+  })
+  .meta({ id: 'BatchAnchorLeaf' });
+
+export const BatchAnchorPlan = z
+  .object({
+    seller: z.string(),
+    root: z.string(),
+    leafCount: z.number().int().positive(),
+    leaves: z.array(BatchAnchorLeaf),
+    contractId: z.string().nullable(),
+  })
+  .meta({ id: 'BatchAnchorPlan' });
+
+export const BatchAnchorProof = z
+  .object({
+    invoiceId: z.string(),
+    digest: z.string(),
+    root: z.string(),
+    txHash: z.string(),
+    leafIndex: z.number().int().nonnegative(),
+    leafCount: z.number().int().positive(),
+    proof: z.array(z.string()),
+    contractId: z.string().nullable(),
+  })
+  .meta({ id: 'BatchAnchorProof' });
+/** Result of the atomic batch create (#1266): created invoices in input order. */
+export const BatchCreateResult = z
+  .object({
+    count: z.number().int(),
+    invoices: z.array(
+      z.object({
+        invoice: Invoice,
+        paymentUrl: z.string(),
+        stellarPaymentUri: z.string(),
+        payees: z
+          .array(z.object({ address: z.string(), bps: z.number().int() }))
+          .optional()
+          .meta({ description: 'Escrow payee split, present when the row created an escrow invoice.' }),
+      }),
+    ),
+  })
+  .meta({ id: 'BatchCreateResult' });
+
 export const ImportResult = z
   .object({ imported: z.number().int(), skippedIds: z.array(z.string()) })
   .meta({ id: 'ImportResult' });
@@ -227,6 +286,15 @@ export const ErrorEnvelope = z
       .optional()
       .meta({ description: 'Per-field messages, present when code is VALIDATION_FAILED.' }),
     reason: z.string().optional(),
+    rowErrors: z
+      .array(
+        z.object({
+          index: z.number().int().meta({ description: 'Zero-based index of the rejected row in the submitted batch.' }),
+          fields: z.record(z.string(), z.array(z.string())),
+        }),
+      )
+      .optional()
+      .meta({ description: 'Per-row field errors, present on batch-create rejections (#1266); nothing was created.' }),
     retryAfter: z.number().optional().meta({ description: 'Seconds to wait, present on 429.' }),
   })
   .loose()
@@ -243,6 +311,7 @@ const ERROR_DESCRIPTIONS: Record<number, string> = {
   403: 'The caller is not the owning seller.',
   404: 'Not found.',
   409: 'Conflict with the current state.',
+  413: 'Request body too large.',
   429: 'Rate limit exceeded.',
   500: 'Unexpected server error.',
   503: 'Service unavailable.',

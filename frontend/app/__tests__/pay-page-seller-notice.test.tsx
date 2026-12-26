@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { resetWalletStoreForTests } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
 
 const SELLER = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
 const OTHER_SELLER = 'GCQTGZQQ5G4PTM2GL7CDIFKUBIPEC52BROAQIAPW53XBRJVN6ZJVTG6V';
@@ -14,6 +16,32 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), loading: vi.fn() },
+}));
+
+
+// The wallet store watcher probes through these helpers (#1264): the site
+// is allowed for the account, but nothing auto-connects until the user
+// connects (intent), so the connect button stays visible.
+vi.mock('@/lib/stellar', () => ({
+  checkWalletConnection: vi.fn().mockResolvedValue(true),
+  isWalletAllowed: vi.fn().mockResolvedValue(true),
+  getUserPublicKey: vi.fn().mockResolvedValue('GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL'),
+  getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  getConfiguredNetwork: () => 'TESTNET',
+  getNetworkMismatch: (wallet: string, configured: string) =>
+    wallet !== 'UNKNOWN' && wallet !== configured,
+  getAccountBalance: vi
+    .fn()
+    .mockResolvedValue([{ assetCode: 'XLM', balance: '10.0000000' }]),
+  requestWalletAccess: vi.fn().mockResolvedValue(true),
+  getAccountStreams: () => ({ subscribe: () => () => undefined }),
+  server: {
+    payments: () => ({
+      forAccount: () => ({
+        cursor: () => ({ stream: () => () => undefined }),
+      }),
+    }),
+  },
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -32,13 +60,29 @@ vi.mock('@/lib/export', () => ({
 
 // WalletConnect normally talks to the Freighter extension; a button stands in
 // for it so a test can connect the seller's wallet.
-vi.mock('@/components/WalletConnect', () => ({
-  default: ({ onConnect }: { onConnect?: (publicKey: string) => void }) => (
-    <button type="button" onClick={() => onConnect?.('GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL')}>
-      connect-wallet
-    </button>
-  ),
-}));
+vi.mock('@/components/WalletConnect', async () => {
+  const { useWalletStore } = await import('@/lib/store');
+  return {
+    default: ({ onConnect }: { onConnect?: (publicKey: string) => void }) => (
+      <button
+        type="button"
+        onClick={() => {
+          const address = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
+          useWalletStore.setState({
+            status: 'connected',
+            address,
+            publicKey: address,
+            connected: true,
+            intentToStayConnected: true,
+          });
+          onConnect?.(address);
+        }}
+      >
+        connect-wallet
+      </button>
+    ),
+  };
+});
 
 vi.mock('@/components/UserProfile', () => ({ default: () => null }));
 vi.mock('@/components/PaymentButton', () => ({ default: () => null }));
@@ -68,11 +112,13 @@ function mockInvoice(overrides: Record<string, unknown> = {}) {
 describe('PaymentPage seller self-payment notice', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWalletStoreForTests();
+    window.localStorage.clear();
   });
 
   it('tells a connected seller they cannot settle their own invoice', async () => {
     mockInvoice();
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const connectButtons = await screen.findAllByRole('button', {
       name: 'connect-wallet',
@@ -86,7 +132,7 @@ describe('PaymentPage seller self-payment notice', () => {
 
   it('shows no self-payment notice for a different connected wallet', async () => {
     mockInvoice({ sellerPublicKey: OTHER_SELLER });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const connectButtons = await screen.findAllByRole('button', {
       name: 'connect-wallet',

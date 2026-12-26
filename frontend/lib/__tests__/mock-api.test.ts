@@ -227,4 +227,44 @@ describe('mockInvoiceApi', () => {
       expect(stats.data[0].asset_code).toBe('XLM');
     });
   });
+
+  describe('createBatch (#1266)', () => {
+    const seller = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
+
+    it('creates all rows in input order and replays under the same key', async () => {
+      const rows = [
+        { amount: 10, assetCode: 'XLM', customerName: 'Batch Alice', sellerPublicKey: seller },
+        { amount: 2, assetCode: 'XLM', customerName: 'Batch Bob', memo: 'MOCK-BATCH-1', sellerPublicKey: seller },
+      ];
+      const first = await mockInvoiceApi.createBatch(seller, rows, { idempotencyKey: 'mock-batch-key' });
+      expect(first.data.count).toBe(2);
+      expect(first.data.invoices.map((e: any) => e.invoice.customerName)).toEqual(['Batch Alice', 'Batch Bob']);
+      expect(first.data.invoices[1].invoice.memo).toBe('MOCK-BATCH-1');
+      expect(first.data.invoices[0].paymentUrl).toContain('/pay/');
+
+      const replay = await mockInvoiceApi.createBatch(seller, rows, { idempotencyKey: 'mock-batch-key' });
+      expect(replay.data.invoices.map((e: any) => e.invoice.id)).toEqual(
+        first.data.invoices.map((e: any) => e.invoice.id),
+      );
+
+      await expect(
+        mockInvoiceApi.createBatch(seller, [rows[0]], { idempotencyKey: 'mock-batch-key' }),
+      ).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    it('rejects the whole batch on a memo collision, creating nothing', async () => {
+      const before = (await mockInvoiceApi.getAll({ limit: 100 })).data.length;
+      await expect(
+        mockInvoiceApi.createBatch(seller, [
+          { amount: 1, assetCode: 'XLM', memo: 'MOCK-DUP', sellerPublicKey: seller },
+          { amount: 1, assetCode: 'XLM', memo: 'MOCK-DUP', sellerPublicKey: seller },
+        ]),
+      ).rejects.toMatchObject({
+        code: 'BATCH_VALIDATION_FAILED',
+        rowErrors: [{ index: 1, fields: { memo: [expect.any(String)] } }],
+      });
+      const after = (await mockInvoiceApi.getAll({ limit: 100 })).data.length;
+      expect(after).toBe(before);
+    });
+  });
 });

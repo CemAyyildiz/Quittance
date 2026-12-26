@@ -158,6 +158,20 @@ const horizon = createServer({
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${horizonPort}`);
   const parts = url.pathname.split('/').filter(Boolean);
 
+  // The backend probes Horizon's root document before allowing the payment
+  // monitor to settle invoices. Keep this scripted root compatible with the
+  // fields returned by Horizon's `/` endpoint.
+  if (req.method === 'GET' && url.pathname === '/') {
+    sendJson(res, 200, {
+      network_passphrase: networkPassphrase,
+      history_latest_ledger: ledger,
+      history_latest_ledger_closed_at: new Date().toISOString(),
+      core_latest_ledger: ledger,
+      core_latest_ledger_closed_at: new Date().toISOString(),
+    });
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/__test/accounts') {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -333,15 +347,18 @@ await new Promise((resolve, reject) => {
 });
 
 // Runs the TypeScript source directly: `npm start` needs a compiled dist/.
-const backendProcess = spawn('npx', ['tsx', 'src/server-mvp.ts'], {
+const npxCommand = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+const backendProcess = spawn(npxCommand, ['tsx', 'src/server-mvp.ts'], {
   cwd: backend,
   stdio: 'inherit',
+  shell: process.platform === 'win32',
   env: {
     ...process.env,
     PORT: String(backendPort),
     FRONTEND_URL: 'http://127.0.0.1:38082',
     STELLAR_NETWORK: 'TESTNET',
     STELLAR_HORIZON_URL: `https://127.0.0.1:${horizonPort}`,
+    SOROBAN_RPC_URL: 'https://soroban-testnet.stellar.org',
     NODE_TLS_REJECT_UNAUTHORIZED: '0',
     RATE_LIMIT_ENABLED: 'false',
     // Seller sign-in with throwaway per-process credentials. The backend
