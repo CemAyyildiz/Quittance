@@ -9,9 +9,10 @@ import {
 } from './definitions/auth';
 import { requireSellerSession } from '../middleware/seller-session';
 import {
-  hashRefreshToken, issueChallenge, issuePayerToken, issueRefreshToken, issueSellerToken,
-  verifyChallenge, type AuthConfig,
+  ChallengeWeightError, hashRefreshToken, issueChallenge, issuePayerToken, issueRefreshToken, issueSellerToken,
+  readChallenge, verifyChallenge, type AccountAuthState, type AuthConfig,
 } from '../services/auth.service';
+import stellarService from '../services/stellar.service';
 import { getSessionStore, SessionStoreFullError } from '../storage/session-store';
 
 const MOUNT = '/api/auth';
@@ -90,10 +91,35 @@ export function createSellerAuthRouter(config: AuthConfig | undefined) {
       res.status(400).json(fail('INVALID_CHALLENGE', 'transaction must be a signed challenge envelope'));
       return null;
     }
+    let account: string;
+    try {
+      account = readChallenge(config, transaction).account;
+    } catch {
+      res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
+      return null;
+    }
+    // Signers and thresholds as they are on the ledger now. An outage is a
+    // 503, never a fallback to the master key.
+    let state: AccountAuthState;
+    try {
+      state = await stellarService.loadAccountAuthState(account);
+    } catch {
+      res.status(503).json(fail('HORIZON_UNAVAILABLE', 'Horizon is unavailable; try again shortly'));
+      return null;
+    }
     let challenge: ReturnType<typeof verifyChallenge>;
     try {
-      challenge = verifyChallenge(config, transaction);
-    } catch {
+      challenge = verifyChallenge(config, transaction, state);
+    } catch (error) {
+      if (error instanceof ChallengeWeightError) {
+        // The challenge stays open, so more signers can add their signatures.
+        res.status(401).json({
+          ...fail('INSUFFICIENT_SIGNER_WEIGHT', 'The signatures do not reach the account medium threshold'),
+          requiredWeight: error.requiredWeight,
+          providedWeight: error.providedWeight,
+        });
+        return null;
+      }
       res.status(401).json(fail('INVALID_CHALLENGE', 'The challenge signature could not be verified'));
       return null;
     }

@@ -22,6 +22,85 @@ The proof document for a single payment contains the following fields. Each fiel
 | **Description** (optional) | Line item the seller attached at invoice creation (e.g. "Logo design — revision 2"). Repeats verbatim what the seller typed. | Invoice record (owner-supplied) |
 | **Seller metadata** (optional) | Seller name/email the seller added to their own invoice for their bookkeeping. Appears because the seller typed it; not because Quittance inferred it. | Invoice record (owner-supplied) |
 
+## Receipt digest (`quittance-receipt-v1`)
+
+Every paid invoice has exactly one receipt digest, named by the scheme identifier **`quittance-receipt-v1`** wherever it appears (issue #1263):
+
+- `toInvoiceDTO` publishes it as `receiptDigest: { scheme, hex }`, together with `receiptFields` holding exactly the digest inputs so any client can recompute it.
+- `GET /api/invoices/:id/proof-digest` and the anchor routes (`POST /api/invoices/:id/anchor/prepare`, `POST /api/invoices/:id/anchor`) return/validate the same value, and it is the digest the seller writes on chain through `contracts/quittance_receipt_hash`.
+- The proof document and the frontend receipt display this digest with its scheme.
+
+The digest is the tagged binary encoding implemented identically by `backend/src/utils/canonical-proof.ts`, `frontend/lib/receiptDigest.ts` and `contracts/quittance_receipt_hash/src/encoding.rs`. Shared test vectors live in [`fixtures/receipt-digest.json`](../fixtures/receipt-digest.json) and are consumed by the backend tests, the frontend tests and the Rust crate. Changing the byte layout requires a new scheme identifier.
+
+### Inputs (`receiptFields`)
+
+| Field | Meaning |
+|---|---|
+| `networkPassphrase` | Full Stellar network passphrase (e.g. `Test SDF Network ; September 2015`), never a label such as `TESTNET` |
+| `paymentTxHash` | Lowercase 64-char hex hash of the settling payment (upper-case input produces the same digest) |
+| `ledger` | Ledger sequence that closed the settling payment |
+| `sellerPublicKey` | Seller account; for a muxed (M…) seller this is the base G… account |
+| `sellerIsBaseAccountForMuxedAddress` | `true` when `sellerPublicKey` is the base account of a muxed seller (not itself hashed) |
+| `payerPublicKey` | Payer account of the settling payment |
+| `amountStroops` | Invoice amount in stroops as a decimal string (i64; may exceed a JSON number) |
+| `assetCode` | Asset code (`XLM` for native) |
+| `assetIssuer` | Issuer account for a credit asset; `null` for native XLM |
+| `memo` | Invoice memo; `null` only when absent (an empty string is a different, present value) |
+| `invoiceId` | Invoice id; `null` only when absent |
+
+**Multi-payment invoices:** the digest is over the *settling* payment — the payment that brought the received amount to the invoice total (for a single-payment invoice, that payment). Its hash, payer and ledger are the invoice-level `paymentTxHash`, `payerPublicKey` and `ledger`; the DTO lists every payment in `payments` alongside `receiptFields`.
+
+**No digest** is published when an input would have to be invented: a missing ledger, a missing payer, a credit asset without an issuer, or a payment hash that is not 64 hex characters — in particular an invoice paid through simulation has no digest. `computeCanonicalDigest` rejects those inputs instead of encoding ledger `0` or an empty payer.
+
+### Byte layout
+
+All integers are big-endian. A tagged field is `field(tag, value) = u32be(len(tag)) || tag || u32be(len(value)) || value`, and an optional string is encoded as `0x00` when absent or `0x01 || u32be(len) || utf8` when present. The digest is `SHA-256(preimage)` where:
+
+```text
+preimage =
+    u32be(len("Quittance/ReceiptHash/v1/STELLAR")) || "Quittance/ReceiptHash/v1/STELLAR"
+ || u32be(1)                                            -- version
+ || field("network",      utf8(networkPassphrase))
+ || field("tx_hash",      32 raw bytes of paymentTxHash)
+ || field("ledger",       u32be(ledger))
+ || field("seller",       utf8(sellerPublicKey))
+ || field("payer",        utf8(payerPublicKey))
+ || field("amount",       i64be(amountStroops))
+ || field("asset_code",   utf8(assetCode))
+ || field("asset_issuer", optional(assetIssuer))
+ || field("memo",         optional(memo))
+ || field("invoice_id",   optional(invoiceId))
+```
+
+### Worked example
+
+The `native-xlm-testnet` case of `fixtures/receipt-digest.json`: testnet passphrase, payment hash `abab…ab` (32 bytes of `0xab`), ledger `12345`, seller `SellerA-PubKey-1234567890123456789012345678901234`, payer `PayerA-PubKey-123456789012345678901234567890123456`, amount `100000000` stroops (10 XLM), asset `XLM` with no issuer, memo `Invoice INV-001`, invoice id `11111111-1111-1111-1111-111111111111`. Its preimage is:
+
+```text
+00000020 5175697474616e63652f52656365697074486173682f76312f5354454c4c4152
+00000001
+00000007 6e6574776f726b 00000021 5465737420534446204e6574776f726b203b2053657074656d6265722032303135
+00000007 74785f68617368 00000020 abababababababababababababababababababababababababababababababab
+00000006 6c6564676572 00000004 00003039
+00000006 73656c6c6572 00000031 53656c6c6572412d5075624b65792d31323334353637383930313233343536373839303132333435363738393031323334
+00000005 7061796572 00000032 5061796572412d5075624b65792d313233343536373839303132333435363738393031323334353637383930313233343536
+00000006 616d6f756e74 00000008 0000000005f5e100
+0000000a 61737365745f636f6465 00000003 584c4d
+0000000c 61737365745f697373756572 00000001 00
+00000004 6d656d6f 00000014 01 0000000f 496e766f69636520494e562d303031
+0000000a 696e766f6963655f6964 00000029 01 00000024 31313131313131312d313131312d313131312d313131312d313131313131313131313131
+```
+
+SHA-256 of that preimage is the receipt digest:
+
+```text
+45d16a23e4b9492ccd2d36951094398064db488e804d2e975f0222c4fdde8e31
+```
+
+### Deprecated legacy digest
+
+Before #1263 the DTO published a second, incompatible digest: SHA-256 over nine newline-joined strings (network label, invoice id, `String(amount)`, asset code, issuer or empty string, memo, seller, payer, transaction hash). That value remains for one release under the explicitly deprecated names `deprecatedLegacyProofDigest` / `deprecatedLegacyProofCanonical`. It is not the receipt digest, is not what anchoring writes on chain, and is no longer labelled as the proof digest in any UI. Exported backups never contain either digest (digests are derived, not stored); older backups that contain the legacy `proofDigest` field are still accepted on import and the field is ignored.
+
 ## What is deliberately not in the proof
 
 The proof **does not** include — and Quittance does not collect — any of the following:
@@ -56,7 +135,7 @@ The proof document is rendered by the API from its stored invoice, not by the br
 - **Route:** `GET /api/invoices/:id/proof.pdf`, for paid and refunded invoices. A simulated payment (`ALLOW_SIMULATE`) has no transaction and therefore no proof (409 `PROOF_NOT_AVAILABLE`).
 - **Who can download it:** the owning seller (signed-in seller session, `Authorization: Bearer`), or anyone holding a signed link the seller created with `POST /api/invoices/:id/proof-link` (7 days by default, at most 30). An expired link answers 410, a tampered or foreign one 403. A link never shows the seller's or the customer's email.
 - **Customer email:** printed only when the seller asks for it with `includeCustomerEmail=true`.
-- **Contents:** every field in the table above as selectable text, the receipt digest (`Quittance/ReceiptHash/v1/STELLAR`, the value anchored on chain), the network, the explorer and verification links, a QR code for the verification link, line items, every payment of a partially paid invoice, the refund, and the anchoring transaction.
+- **Contents:** every field in the table above as selectable text, the receipt digest (scheme `quittance-receipt-v1`, the value anchored on chain), the network, the explorer and verification links, a QR code for the verification link, line items, every payment of a partially paid invoice, the refund, and the anchoring transaction.
 - **Deterministic bytes:** metadata dates come from the invoice (paid at, refunded at), never the render time, and the file contains no random identifiers. The response carries the file's SHA-256 in `X-Content-SHA256` and `Repr-Digest`, and as a strong `ETag`; `If-None-Match` answers 304.
 - **Caching:** files are cached by invoice, receipt digest and a hash of everything the document shows. Recording a refund or an anchor drops the invoice's cached files.
 - **Bounded rendering:** worker threads with a heap limit and a timeout (`PROOF_PDF_CONCURRENCY`, `PROOF_PDF_QUEUE`, `PROOF_PDF_TIMEOUT_MS`, `PROOF_PDF_MAX_HEAP_MB`). When they are saturated the API answers 503 with `Retry-After`.

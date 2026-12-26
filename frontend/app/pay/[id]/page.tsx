@@ -10,7 +10,7 @@ import { getPublicConfig } from '@/lib/config';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
@@ -35,6 +35,7 @@ import {
   type PayFlowEvent,
 } from '@/lib/payFlow';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
+import { useWalletAddress, useWalletStore } from '@/lib/store';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -78,7 +79,6 @@ export default function PaymentPage() {
   const [paymentInfoLoading, setPaymentInfoLoading] = useState(true);
   const [paymentInfoError, setPaymentInfoError] = useState<string | null>(null);
   const [issuerDomain, setIssuerDomain] = useState<string | null>(null);
-  const [userWallet, setUserWalletState] = useState<string | null>(null);
   // Explicit pay-flow machine (#1271). A submitted hash persisted before a
   // reload restores as recoverable verification, never as payable.
   const [flow, dispatchFlow] = useReducer(payFlowReducer, initialPayFlow, (init) => {
@@ -94,10 +94,6 @@ export default function PaymentPage() {
     flowRef.current = payFlowReducer(flowRef.current, event);
     dispatchFlow(event);
   };
-  const setUserWallet = (wallet: string | null) => {
-    setUserWalletState(wallet);
-    dispatch({ type: 'WALLET_CHANGED', wallet });
-  };
   useEffect(() => {
     try {
       if (flow.context.submittedTxHash) {
@@ -108,10 +104,33 @@ export default function PaymentPage() {
     } catch { /* sessionStorage unavailable: flow still works without resume */ }
   }, [flow.context.submittedTxHash, flow.state, id]);
   const verifiedRef = useRef(false);
+  // The connected wallet comes from the single wallet store (#1264), not
+  // local page state, so an extension account switch is seen here too.
+  const userWallet = useWalletAddress();
   const invoiceStatusRef = useRef<string | null>(null);
   const [txHash, setTxHash] = useState('');
   const verifying = flow.state === 'verifying' && flow.context.manualVerification;
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const previousWalletRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      previousWalletRef.current !== null &&
+      previousWalletRef.current !== userWallet
+    ) {
+      setTxHash('');
+      setVerifyError(null);
+    }
+    const previousWallet = previousWalletRef.current;
+    previousWalletRef.current = userWallet;
+    // The pay-flow machine tracks the store wallet (#1264/#1271): a switch
+    // resets an unsubmitted attempt, never a submitted hash. Adopting the
+    // wallet mid-payment (null -> address) must not reset a busy flow.
+    if (previousWallet !== null || !isBusy(flowRef.current)) {
+      dispatch({ type: 'WALLET_CHANGED', wallet: userWallet });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userWallet]);
   const timeRemaining = useCountdown(invoice?.status === 'PENDING' ? invoice.expiresAt : null);
   // A pending invoice whose countdown has reached zero is expired on this page
   // even if the server sweep has not flipped status yet. Paid invoices never
@@ -284,6 +303,8 @@ export default function PaymentPage() {
     // The machine already reached settled/partially-paid in PaymentButton;
     // refresh invoice data immediately instead of the old 2s reload timer.
     verifiedRef.current = true;
+    // Payment event: refresh the payer balance (deduplicated in the store).
+    void useWalletStore.getState().refreshBalances({ force: true });
     await Promise.all([loadInvoice(), loadPaymentInfo()]);
   };
 
@@ -312,6 +333,7 @@ export default function PaymentPage() {
     dispatch({ type: 'MANUAL_VERIFY_STARTED', txHash: candidate });
     try {
       const result = await invoiceApi.verify(id, candidate);
+      if (result.success === false) throw new Error(result.error);
       verifiedRef.current = true;
       dispatch({
         type: 'VERIFY_SUCCEEDED',
@@ -319,6 +341,7 @@ export default function PaymentPage() {
       });
       setTxHash('');
       toast.success(t('ui.payment.verified.911fd0'));
+      void useWalletStore.getState().refreshBalances({ force: true });
       await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
       const message = describeVerifyFailure(error);
@@ -334,12 +357,14 @@ export default function PaymentPage() {
     dispatch({ type: 'RETRY_VERIFY' });
     try {
       const result = await invoiceApi.verify(id, hash);
+      if (result.success === false) throw new Error(result.error);
       dispatch({
         type: 'VERIFY_SUCCEEDED',
         partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,
       });
       setVerifyError(null);
       toast.success(t('ui.payment.verified.911fd0'));
+      void useWalletStore.getState().refreshBalances({ force: true });
       await Promise.all([loadInvoice(), loadPaymentInfo()]);
     } catch (error: any) {
       const message = describeVerifyFailure(error);
@@ -426,7 +451,7 @@ export default function PaymentPage() {
         <div className="orb orb-2"></div>
         <div className="orb orb-3"></div>
         <div className="card text-center max-w-md relative z-10">
-          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('ui.invoice.not.found.337b2d')}</h2>
+          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('pay.invoiceNotFound')}</h2>
           <p className="text-gray-700">{t('ui.the.invoice.you.re.looking.for.doesn.t.exist.8f7e08')}</p>
         </div>
       </div>
@@ -444,6 +469,17 @@ export default function PaymentPage() {
       invoice.memo,
       invoice.assetIssuer
     );
+  const stellarTxUri =
+    paymentInfo?.stellarTxUri ??
+    buildStellarTxUri({
+      invoiceId: invoice.id,
+      destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+      amount: payableAmount,
+      assetCode: invoice.assetCode,
+      assetIssuer: invoice.assetIssuer,
+      memo: invoice.memo,
+      expiresAt: invoice.expiresAt,
+    });
   const sellerWalletConnected = userWallet === invoice.sellerPublicKey;
 
   const horizonUrl =
@@ -466,9 +502,9 @@ export default function PaymentPage() {
             </Link>
             <div className="flex items-center gap-3">
               {!userWallet ? (
-                <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
+                <WalletConnect />
               ) : (
-                <UserProfile userWallet={userWallet} onDisconnect={() => { setUserWallet(null); dispatchFlow({ type: 'WALLET_CHANGED', wallet: null }); }} />
+                <UserProfile userWallet={userWallet} />
               )}
             </div>
           </div>
@@ -591,6 +627,12 @@ export default function PaymentPage() {
                       <span className="text-red-700 font-semibold">{t('ui.expired.a689a9')}</span>
                     </>
                   )}
+                  {invoice.status === 'CLAIMABLE' && (
+                    <>
+                      <div className="w-2 h-2 bg-sky-500 rounded-full"></div>
+                      <span className="text-sky-700 font-semibold">{t('claimable.waiting')}</span>
+                    </>
+                  )}
                   {invoice.status === 'CANCELLED' && (
                     <>
                       <div className="w-2 h-2 bg-gray-500 rounded-full"></div>
@@ -599,6 +641,16 @@ export default function PaymentPage() {
                   )}
                 </div>
               </div>
+
+              {invoice.status === 'CLAIMABLE' && (
+                <div className="bg-sky-50 border border-sky-200 rounded-lg p-4" role="status">
+                  <p className="text-sm font-semibold text-sky-900 mb-1">{t('claimable.waiting')}</p>
+                  <p className="text-sm text-sky-800">
+                    The payer funded a claimable balance. The seller claims it from their dashboard;
+                    if they do not, the payer can reclaim it 30 days after the invoice expires.
+                  </p>
+                </div>
+              )}
 
               {invoice.status === 'PENDING' &&
                 userWallet &&
@@ -646,36 +698,23 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.status === 'PAID' && invoice.proofDigest && (
+              {invoice.status === 'PAID' && invoice.receiptDigest?.hex && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
                   <div>
-                    <p className="text-sm text-slate-600 font-semibold mb-1">{t('ui.proof.digest.ab6203')}</p>
+                    <p className="text-sm text-slate-600 font-semibold mb-1">
+                      {t('ui.proof.digest.ab6203')} ({invoice.receiptDigest.scheme})
+                    </p>
                     <code className="block text-xs font-mono text-slate-900 break-all bg-white border rounded p-2">
-                      {invoice.proofDigest}
+                      {invoice.receiptDigest?.hex}
                     </code>
                     <button
                       type="button"
-                      onClick={() => copyInfo(invoice.proofDigest, 'Proof digest')}
+                      onClick={() => copyInfo(invoice.receiptDigest?.hex ?? '', 'Receipt digest')}
                       className="mt-2 text-xs text-cyan-700 hover:underline"
                     >
                       {t('ui.copy.digest.8ed2d0')}
                     </button>
                   </div>
-                  {invoice.proofCanonical && (
-                    <div>
-                      <p className="text-sm text-slate-600 font-semibold mb-1">{t('ui.canonical.string.4c0020')}</p>
-                      <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap break-all bg-white border rounded p-2">
-                        {invoice.proofCanonical}
-                      </pre>
-                      <button
-                        type="button"
-                        onClick={() => copyInfo(invoice.proofCanonical, 'Canonical string')}
-                        className="mt-2 text-xs text-cyan-700 hover:underline"
-                      >
-                        {t('ui.copy.canonical.string.1757d2')}
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -957,6 +996,7 @@ export default function PaymentPage() {
                     <PaymentQrCodes
                       paymentUrl={paymentInfo.paymentUrl}
                       stellarPaymentUri={stellarPaymentUri}
+                      stellarTxUri={stellarTxUri}
                       size={220}
                     />
                   )}
@@ -999,6 +1039,7 @@ export default function PaymentPage() {
                 </>
                 )}
 
+                {invoice.status !== 'CLAIMABLE' && (
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">{t('ui.pay.with.wallet.389531')}</h3>
 
@@ -1012,7 +1053,7 @@ export default function PaymentPage() {
                   </div>
 
                   <div className="flex justify-center mb-4">
-                    <WalletConnect onConnect={(wallet: string) => { setUserWallet(wallet); dispatchFlow({ type: 'WALLET_CHANGED', wallet }); }} />
+                    <WalletConnect />
                   </div>
 
                   <PaymentButton
@@ -1023,6 +1064,7 @@ export default function PaymentPage() {
                     assetIssuer={invoice.assetIssuer}
                     invoiceId={invoice.id}
                     sponsorshipEnabled={invoice.sponsorshipEnabled === true}
+                    feeSponsorshipEnabled={invoice.feeSponsorshipEnabled === true}
                     walletAddress={userWallet}
                     expiresAt={invoice.expiresAt}
                     disabled={verifying || countdownExpired || effectiveFlow.context.manualVerification}
@@ -1037,6 +1079,7 @@ export default function PaymentPage() {
                     <p className="text-xs text-gray-500">{t('ui.secure.payment.on.stellar.blockchain.79f9ea')}</p>
                   </div>
                 </div>
+                )}
               </>
             )}
           </div>

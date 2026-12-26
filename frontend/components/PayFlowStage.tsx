@@ -18,6 +18,7 @@ const STAGE_KEYS: Record<PayFlowState, MessageKey> = {
   confirming: 'pay.stage.confirming',
   verifying: 'pay.stage.verifying',
   'partially-paid': 'pay.stage.partiallyPaid',
+  claimable: 'pay.stage.claimable',
   settled: 'pay.stage.settled',
   expired: 'pay.stage.expired',
   voided: 'pay.stage.voided',

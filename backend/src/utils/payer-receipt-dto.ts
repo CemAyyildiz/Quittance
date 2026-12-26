@@ -1,9 +1,6 @@
 import {
-  buildProofCanonicalString,
-  computeProofDigest,
   toInvoiceDTO,
   type InvoiceDTO,
-  type ProofDigestFields,
   type ToInvoiceDTOOptions,
 } from './invoice-dto';
 import {
@@ -41,13 +38,33 @@ export function toPayerReceiptDTO(
   }));
 
   const latest = ownPayments[ownPayments.length - 1];
+  // The invoice-level payment fields and the receipt digest describe the
+  // payment that settled the invoice. They belong on this receipt only when
+  // this payer made that payment; another payer's key, transaction hash and
+  // digest are never shown.
+  const settledByPayer =
+    invoice.payerPublicKey === account &&
+    (ownPayments.length === 0
+      ? (invoice.payments ?? []).length === 0
+      : ownPayments.some((payment) => payment.txHash === dto.paymentTxHash));
+  const {
+    paymentTxHash: _settlingTxHash,
+    payerPublicKey: _settlingPayer,
+    ledger: _settlingLedger,
+    paidAt: _settlingPaidAt,
+    receiptDigest: _receiptDigest,
+    receiptFields: _receiptFields,
+    deprecatedLegacyProofDigest: _legacyDigest,
+    deprecatedLegacyProofCanonical: _legacyCanonical,
+    ...shared
+  } = dto;
   const receipt: PayerReceiptDTO = {
-    ...dto,
+    ...(settledByPayer ? dto : shared),
     customerEmail: undefined,
     sellerEmail: undefined,
     payments: ownPayments,
     payerContribution: payerContribution(invoice, account),
-    ...(latest
+    ...(latest && !settledByPayer
       ? {
           paymentTxHash: latest.txHash,
           ledger: latest.ledger,
@@ -56,27 +73,6 @@ export function toPayerReceiptDTO(
         }
       : {}),
   };
-
-  // The invoice-level digest is built from the payment that settled the invoice.
-  // A receipt must prove this payer's own payment, not another payer's.
-  if (
-    latest &&
-    (invoice.status === 'PAID' || invoice.status === 'REFUNDED')
-  ) {
-    const proofFields: ProofDigestFields = {
-      network: dto.network,
-      invoiceId: invoice.id,
-      amount: invoice.amount,
-      assetCode: invoice.assetCode,
-      assetIssuer: invoice.assetIssuer ?? '',
-      memo: invoice.memo,
-      sellerPublicKey: invoice.sellerPublicKey,
-      payerPublicKey: account,
-      paymentTxHash: latest.txHash,
-    };
-    receipt.proofCanonical = buildProofCanonicalString(proofFields);
-    receipt.proofDigest = computeProofDigest(proofFields);
-  }
 
   return receipt;
 }

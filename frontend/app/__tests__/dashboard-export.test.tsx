@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import { downloadAllInvoicesCSV, downloadPaidInvoiceCSV } from '@/lib/export';
 
 const SELLER = 'GSELLER';
@@ -14,11 +14,22 @@ vi.mock('@/lib/api', () => ({
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({
+      success: true,
+      data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 },
+    }),
   },
 }));
 
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+}));
+
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -61,10 +72,8 @@ function invoice(id: string, status: string, sellerPublicKey = SELLER) {
 describe('Dashboard CSV exports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({
-      connected: true,
-      publicKey: SELLER,
-    } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
   });
 

@@ -1,6 +1,18 @@
 -- Quittance Database Schema
 -- PostgreSQL Database
 
+-- Seller delegates: a seller account grants a scoped role to another wallet.
+CREATE TABLE IF NOT EXISTS seller_delegates (
+  seller_account VARCHAR(56) NOT NULL,
+  delegate_account VARCHAR(56) NOT NULL,
+  role VARCHAR(16) NOT NULL CHECK (role IN ('viewer', 'operator', 'manager')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (seller_account, delegate_account)
+);
+
+CREATE INDEX IF NOT EXISTS idx_seller_delegates_delegate
+  ON seller_delegates(delegate_account);
+
 -- Users Table
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -27,8 +39,12 @@ CREATE TABLE IF NOT EXISTS invoices (
   description TEXT,
   customer_name VARCHAR(255),
   customer_email VARCHAR(255),
-  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
+  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
   payment_tx_hash VARCHAR(64),
+  claimable_balance_id TEXT,
+  claim_tx_hash VARCHAR(64),
+  claimable_reclaim_at TIMESTAMPTZ,
+  claimable_reclaimed_at TIMESTAMPTZ,
   payer_public_key VARCHAR(56),
   payer_name VARCHAR(255),
   payer_email VARCHAR(255),
@@ -38,6 +54,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '7 days',
   original_expires_at TIMESTAMP,
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
+  fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
   payees JSONB,
   metadata JSONB
@@ -45,6 +62,7 @@ CREATE TABLE IF NOT EXISTS invoices (
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 
 -- Transactions Table
 CREATE TABLE IF NOT EXISTS transactions (

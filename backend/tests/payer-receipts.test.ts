@@ -5,10 +5,12 @@
  */
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/server-mvp';
 import memoryStorage from '../src/storage/memory-storage';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
+import { UNFUNDED_ACCOUNT } from '../src/services/auth.service';
+import stellarService from '../src/services/stellar.service';
 import { MemorySessionStore, resetSessionStore, setSessionStore } from '../src/storage/session-store';
 import { SIMULATED_PAYER_PUBLIC_KEY } from '../src/utils/payer-lookup';
 
@@ -71,9 +73,12 @@ beforeEach(() => {
   memoryStorage.clear();
   clearRateLimitStore();
   setSessionStore(new MemorySessionStore());
+  // The test accounts are not on the ledger: the master key signs alone.
+  vi.spyOn(stellarService, 'loadAccountAuthState').mockResolvedValue(UNFUNDED_ACCOUNT);
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   resetSessionStore();
 });
 
@@ -133,7 +138,9 @@ describe('payer receipts', () => {
 
     const detail = await request(app).get(`/api/payer/receipts/${invoice.id}`).set(auth(token)).expect(200);
     expect(detail.body.data).toMatchObject({ paymentTxHash: hash, ledger: 40, paidAt: paidAt.toISOString() });
-    expect(detail.body.data.proofDigest).toMatch(/^[0-9a-f]{64}$/);
+    // This payer made the settling payment, so the receipt carries its digest.
+    expect(detail.body.data.receiptDigest?.hex).toMatch(/^[0-9a-f]{64}$/);
+    expect(detail.body.data.receiptFields).toMatchObject({ payerPublicKey: PAYER.publicKey(), paymentTxHash: hash });
   });
 
   it('shows a partial payment with this payer contribution and the remaining balance', async () => {
@@ -157,10 +164,18 @@ describe('payer receipts', () => {
     const b = otherList.body.data[0];
     expect(a).toMatchObject({ payerContribution: '3', paymentTxHash: mine, payerPublicKey: PAYER.publicKey() });
     expect(a.payments).toHaveLength(1);
-    expect(a.proofCanonical).toContain(mine);
-    expect(a.proofCanonical).not.toContain(OTHER_PAYER.publicKey());
-    expect(b).toMatchObject({ payerContribution: '7', paymentTxHash: theirs });
-    expect(b.proofDigest).not.toBe(a.proofDigest);
+    // The digest describes the settling payment, which the other payer made:
+    // this payer's receipt carries no digest and nothing of that payment.
+    expect(a.receiptDigest).toBeUndefined();
+    expect(a.receiptFields).toBeUndefined();
+    expect(a.deprecatedLegacyProofDigest).toBeUndefined();
+    expect(a.deprecatedLegacyProofCanonical).toBeUndefined();
+    expect(JSON.stringify(a)).not.toContain(OTHER_PAYER.publicKey());
+    expect(JSON.stringify(a)).not.toContain(theirs);
+    expect(b).toMatchObject({ payerContribution: '7', paymentTxHash: theirs, payerPublicKey: OTHER_PAYER.publicKey() });
+    expect(b.receiptDigest?.hex).toMatch(/^[0-9a-f]{64}$/);
+    expect(b.receiptFields).toMatchObject({ payerPublicKey: OTHER_PAYER.publicKey(), paymentTxHash: theirs });
+    expect(JSON.stringify(b)).not.toContain(mine);
   });
 
   it('includes the refund of a refunded invoice', async () => {

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 import WalletConnect from '@/components/WalletConnect';
+import { useWalletAddress } from '@/lib/store';
 import SellerSignIn from '@/components/SellerSignIn';
 import { useSellerSession } from '@/lib/seller-session';
 import {
@@ -38,7 +39,9 @@ function parseAsset(text: string) {
 function Settings() {
   const params = useSearchParams();
   const section = SECTIONS.find((item) => item === params.get('section')) ?? 'profile';
-  const [wallet, setWallet] = useState<string | null>(null);
+  // The connected wallet comes from the single wallet store (#1264), so an
+  // extension account switch reloads that account's settings instead.
+  const wallet = useWalletAddress();
   const [settings, setSettings] = useState<SellerSettings | null>(null);
   const [profile, setProfile] = useState<SellerProfile | null>(null);
   const [busy, setBusy] = useState(false);
@@ -102,7 +105,7 @@ function Settings() {
     <main className="mx-auto max-w-3xl px-5 py-10">
       <Link href="/" className="text-sm underline">{t('ui.quittance.4488b8')}</Link>
       <h1 className="mb-5 mt-2 text-3xl font-bold">{t('settings.title')}</h1>
-      <WalletConnect onConnect={setWallet} />
+      <WalletConnect />
       <nav aria-label={t('settings.nav')} className="my-5 flex gap-5 border-b pb-3">
         {SECTIONS.map((item) => (
           <Link

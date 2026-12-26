@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const SELLER = 'GSELLERFIXTURE';
 
@@ -13,11 +13,13 @@ vi.mock('@/lib/api', () => ({
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
   },
 }));
 
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -36,6 +38,11 @@ vi.mock('@/lib/seller-session', () => ({
   }),
 }));
 
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
+}));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -67,10 +74,8 @@ function invoice(id: string, status: string) {
 describe('dashboard uncollectible filter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({
-      connected: true,
-      publicKey: SELLER,
-    } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
     vi.mocked(invoiceApi.getAll).mockImplementation(async (params) => {
       if (params?.status === 'UNCOLLECTIBLE') {

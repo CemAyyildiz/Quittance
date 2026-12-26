@@ -130,4 +130,4 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm test -- src/storage/__tests__/invoice-store-contract.test.ts src/storage/__tests__/session-store-contract.test.ts
+      - run: npm test -- src/storage/__tests__/invoice-store-contract.test.ts src/storage/__tests__/session-store-contract.test.ts tests/fee-sponsor.postgres.test.ts

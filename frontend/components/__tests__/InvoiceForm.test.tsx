@@ -14,6 +14,12 @@ vi.mock('sonner', () => ({
 vi.mock('@/lib/stellar', () => ({
   checkAssetReadiness: vi.fn().mockResolvedValue('ok'),
   getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  // The wallet store watcher probes through these (#1264): no extension.
+  checkWalletConnection: vi.fn().mockResolvedValue(false),
+  isWalletAllowed: vi.fn().mockResolvedValue(false),
+  requestWalletAccess: vi.fn().mockResolvedValue(false),
+  getUserPublicKey: vi.fn().mockResolvedValue(null),
+  getAccountBalance: vi.fn().mockResolvedValue([]),
   getConfiguredNetwork: () => 'TESTNET',
   getNetworkMismatch: (wallet: string, configured: string) =>
     wallet !== 'UNKNOWN' && wallet !== configured,
@@ -48,6 +54,22 @@ const REMEMBERED_ASSET_KEY = 'quittance:last-invoiced-asset';
 const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
 describe('InvoiceForm remembered asset', () => {
+  it('sends the seller fee-sponsorship opt-in with the invoice', async () => {
+    const { invoiceApi } = await import('@/lib/api');
+    render(<InvoiceForm userWallet="GABC1234567890" />);
+
+    fireEvent.change(screen.getByPlaceholderText('10.00'), { target: { value: '5' } });
+    fireEvent.click(screen.getByLabelText("Allow the payer's network fee to be sponsored, when available"));
+    fireEvent.click(screen.getByRole('button', { name: /create invoice/i }));
+
+    await waitFor(() => {
+      expect(invoiceApi.create).toHaveBeenCalledWith(
+        expect.objectContaining({ feeSponsorshipEnabled: true }),
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      );
+    });
+  });
+
   it('remembers the successful invoice asset for the next form, regardless of wallet', async () => {
     const { invoiceApi } = await import('@/lib/api');
     const firstForm = render(<InvoiceForm userWallet="GABC1234567890" />);

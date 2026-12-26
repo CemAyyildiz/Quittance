@@ -3,6 +3,7 @@
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import type { HealthCheck, Invoice, InvoiceApi, InvoiceStats, ListInvoicesParams, StellarApi } from '@/lib/api-contract';
 import type {
+  CreateInvoiceBatchResponse,
   GetPayerReceiptResponse,
   ListInvoicesResponse,
   ListPayerReceiptsResponse,
@@ -37,6 +38,7 @@ function mockInvoice(
 
 const MOCK_QR =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const mockAnchorHashes = new Map<string, string>();
 
 function notFound(): never {
   throw new Error('Invoice not found');
@@ -113,7 +115,19 @@ type MockInvoiceApi = Omit<InvoiceApi, 'getAll'> & {
   ): Promise<ListInvoicesResponse & { pagination: ListInvoicesResponse['pagination'] & { total: number } }>;
 };
 
+/** Completed mock batches by `${seller}|${key}`, for idempotent replay. */
+const mockBatchIdempotency = new Map<
+  string,
+  { fingerprint: string; result: CreateInvoiceBatchResponse }
+>();
+
 export const mockInvoiceApi: MockInvoiceApi = {
+  getUnmatchedPayments: async (limit = 50, offset = 0) => ({
+    success: true,
+    data: { items: [], total: 0, openCount: 0, limit, offset },
+  }),
+  resolveUnmatchedPayment: async () => ({ success: true, data: {} } as never),
+  applyUnmatchedPayment: async () => ({ success: true, data: {} } as never),
   lookupInvoices: async (_sellerPublicKey, _txHashes) => ({ success: true as const, data: {} }),
   create: async (data, _options) => {
     await delay(1000); // Simulate network delay
@@ -159,6 +173,130 @@ export const mockInvoiceApi: MockInvoiceApi = {
       },
     };
   },
+
+  /**
+   * Atomic batch create (#1266), mirroring the backend contract: seller
+   * match per row, memo uniqueness within the batch and against pending
+   * mock invoices, generated memos, credit-asset issuer required, and
+   * idempotent replay under the same key (a different batch under the
+   * same key is a conflict). Errors carry `rowErrors` like the API body.
+   */
+  createBatch: async (sellerPublicKey, invoices, options) => {
+    await delay(500);
+    const fingerprint = JSON.stringify(invoices);
+    const scope = options?.idempotencyKey
+      ? `${sellerPublicKey}|${options.idempotencyKey}`
+      : undefined;
+    if (scope) {
+      const previous = mockBatchIdempotency.get(scope);
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) {
+          throw Object.assign(
+            new Error('Idempotency-Key was already used with a different batch of invoices.'),
+            { code: 'IDEMPOTENCY_KEY_REUSED', rowErrors: [] },
+          );
+        }
+        return previous.result;
+      }
+    }
+
+    const pendingMemos = new Set(
+      mockInvoices.filter((inv) => inv.status === 'PENDING').map((inv) => inv.memo),
+    );
+    const claimed = new Set<string>();
+    const rowErrors: Array<{ index: number; fields: Record<string, string[]> }> = [];
+
+    invoices.forEach((row, index: number) => {
+      const fields: Record<string, string[]> = {};
+      if (row.sellerPublicKey && row.sellerPublicKey !== sellerPublicKey) {
+        fields.sellerPublicKey = ['Invoice seller must match the batch seller account.'];
+      }
+      if (!(Number(row.amount) > 0)) {
+        fields.amount = ['Amount must be a positive decimal'];
+      }
+      const assetCode = (row.assetCode || 'XLM').toUpperCase();
+      if (assetCode !== 'XLM' && !row.assetIssuer) {
+        fields.assetIssuer = [`${assetCode} requires an asset issuer`];
+      }
+      if (row.memo) {
+        if (claimed.has(row.memo)) {
+          fields.memo = ['This memo is used by another row in this batch.'];
+        } else if (pendingMemos.has(row.memo)) {
+          fields.memo = ['This memo is already used by a pending invoice.'];
+        }
+        claimed.add(row.memo);
+      }
+      if (Object.keys(fields).length > 0) rowErrors.push({ index, fields });
+    });
+
+    if (rowErrors.length > 0) {
+      throw Object.assign(new Error('Some rows are invalid; no invoices were created.'), {
+        code: 'BATCH_VALIDATION_FAILED',
+        rowErrors,
+      });
+    }
+
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const created = invoices.map((row, index: number) => {
+      let memo = row.memo;
+      if (!memo) {
+        do {
+          memo = `INV-${Date.now().toString(36).toUpperCase()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)
+            .toUpperCase()}${index}`;
+        } while (pendingMemos.has(memo) || claimed.has(memo));
+        claimed.add(memo);
+      }
+      const invoice: MockInvoice = mockInvoice({
+        id: Math.random().toString(36).slice(2, 11),
+        amount: Number(row.amount),
+        assetCode: (row.assetCode || 'XLM').toUpperCase(),
+        assetIssuer:
+          (row.assetCode || 'XLM').toUpperCase() === 'XLM' ? undefined : row.assetIssuer,
+        description: row.description || '',
+        customerName: row.customerName || '',
+        customerEmail: row.customerEmail,
+        sellerName: row.sellerName,
+        sellerEmail: row.sellerEmail,
+        lineItems: row.lineItems,
+        ...(row.payees && row.payees.length > 0 ? { payees: row.payees } : {}),
+        status: 'PENDING',
+        memo,
+        sellerPublicKey,
+        createdAt: new Date().toISOString(),
+        expiresAt:
+          row.expiresAt ||
+          new Date(Date.now() + (row.expiresInDays || 7) * 24 * 60 * 60 * 1000).toISOString(),
+      });
+      return {
+        invoice,
+        ...(row.payees && row.payees.length > 0 ? { payees: row.payees } : {}),
+        paymentUrl: `${origin}/pay/${invoice.id}`,
+        stellarPaymentUri: buildStellarPaymentUri(
+          sellerPublicKey,
+          invoice.amount.toString(),
+          invoice.assetCode,
+          invoice.memo,
+          invoice.assetIssuer,
+        ),
+      };
+    });
+    // Insert only after every row validated: all or none, input order kept
+    // in the response (the list itself is newest-first).
+    for (const { invoice } of [...created].reverse()) {
+      mockInvoices.unshift(invoice);
+    }
+
+    const result = {
+      success: true as const,
+      data: { count: created.length, invoices: created },
+    };
+    if (scope) mockBatchIdempotency.set(scope, { fingerprint, result });
+    return result;
+  },
+
 
   getById: async (id: string) => {
     await delay(500);
@@ -206,7 +344,7 @@ export const mockInvoiceApi: MockInvoiceApi = {
 
   getProofDigest: async (_id: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true as const, data: { invoiceId: _id, digest: '', contractId: null } };
+    return { success: true as const, data: { invoiceId: _id, scheme: 'quittance-receipt-v1' as const, digest: '', contractId: null } };
   },
 
   // Proof PDFs are rendered by the API server; the mock cannot produce one.
@@ -228,13 +366,28 @@ export const mockInvoiceApi: MockInvoiceApi = {
 
   prepareAnchorProof: async (id: string, digest: string, _sellerPublicKey: string) => {
     await delay(200);
-    return { success: true as const, data: { invoiceId: id, digest, contractId: null } };
+    return { success: true as const, data: { invoiceId: id, scheme: 'quittance-receipt-v1' as const, digest, contractId: null } };
   },
 
-  anchorProof: async (id, _payload) => {
+  anchorProof: async (id, payload) => {
     await delay(200);
-    // The real endpoint returns the anchored invoice (the mock returned {}).
-    return { success: true as const, data: mockInvoices.find((inv) => inv.id === id) ?? notFound() };
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice) return notFound();
+    mockAnchorHashes.set(id, payload.txHash);
+    return { success: true as const, data: invoice };
+  },
+
+  verifyAnchor: async (id: string, _sellerPublicKey: string) => {
+    await delay(200);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    const txHash = mockAnchorHashes.get(id);
+    if (!invoice || !txHash) {
+      throw new Error('Invoice has no recorded anchor');
+    }
+    return {
+      success: true as const,
+      data: { verified: true, txHash },
+    };
   },
 
   getPaymentInfo: async (id: string) => {
@@ -397,6 +550,12 @@ export const mockInvoiceApi: MockInvoiceApi = {
     invoice.remainingAmount = '0';
 
     return { success: true as const, data: invoice, message: 'Payment verified on Stellar' };
+  },
+
+  verifyClaimable: async (id: string) => {
+    await delay(500);
+    const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
+    return { success: true as const, data: invoice, message: 'Claimable state recorded' };
   },
 
   getStats: async () => {

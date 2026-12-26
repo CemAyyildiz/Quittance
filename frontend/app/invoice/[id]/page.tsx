@@ -2,12 +2,12 @@
 
 import { t } from '@/lib/i18n/format';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
@@ -21,7 +21,9 @@ import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
 import SellerSignIn from '@/components/SellerSignIn';
+import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import { useSellerSession } from '@/lib/seller-session';
+import { useWalletAddress } from '@/lib/store';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -45,7 +47,10 @@ export default function InvoiceDetailPage() {
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
-  const [userWallet, setUserWallet] = useState<string | null>(null);
+  const [unrecordedAnchorTxHash, setUnrecordedAnchorTxHash] = useState<string | null>(null);
+  // The connected wallet comes from the single wallet store (#1264), not
+  // local page state, so an extension account switch is seen here too.
+  const userWallet = useWalletAddress();
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
   // Seller actions call seller routes, which need the wallet's session.
@@ -65,6 +70,26 @@ export default function InvoiceDetailPage() {
   useEffect(() => {
     setDescriptionDraft(invoice?.description ?? '');
   }, [invoice?.id, invoice?.description]);
+
+  // Account-scoped forms/dialogs belong to the previous account: reset
+  // them the moment the account changes. The invoice itself is refetched
+  // for the new viewer by the load effect above, and seller-only fields
+  // stay gated on the new wallet being the signed-in seller.
+  const previousWalletRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (
+      previousWalletRef.current !== undefined &&
+      previousWalletRef.current !== userWallet
+    ) {
+      setRefundTxHash('');
+      setRefundError(null);
+      setDuplicateOpen(false);
+      setVoidOpen(false);
+      setUncollectibleOpen(false);
+      setCopyCustomerEmail(false);
+    }
+    previousWalletRef.current = userWallet;
+  }, [userWallet]);
 
   // Live updates while pending. The stream carries only public fields, and
   // the seller's copy has private ones, so a change triggers one refetch
@@ -240,24 +265,33 @@ export default function InvoiceDetailPage() {
     setAnchoring(true);
     try {
       const digestResult = await invoiceApi.getProofDigest(id, userWallet);
-      const digest = digestResult.data?.digest;
+      const digest = digestResult.data?.receiptDigest?.hex ?? digestResult.data?.digest;
+      const scheme = digestResult.data?.receiptDigest?.scheme ?? digestResult.data?.scheme;
       if (typeof digest !== 'string' || !digest) {
-        throw new Error('Could not compute the invoice proof digest');
+        throw new Error('Could not compute the invoice receipt digest');
       }
 
-      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet);
+      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet, scheme);
       const contractId = preparedResult.data?.contractId;
       if (typeof contractId !== 'string' || !contractId) {
         throw new Error('Receipt anchoring contract is not configured');
       }
 
-      const txHash = await submitAnchorTransaction(contractId, id, digest);
+      const txHash =
+        unrecordedAnchorTxHash ??
+        (await submitAnchorTransaction(contractId, id, digest));
+      if (!unrecordedAnchorTxHash) setUnrecordedAnchorTxHash(txHash);
       const result = await invoiceApi.anchorProof(id, {
         digest,
+        scheme,
         txHash,
         sellerPublicKey: userWallet,
       });
+      if (!result.success) {
+        throw new Error(`${result.error} (retry in ${result.retryAfterSeconds}s)`);
+      }
       setInvoice(result.data);
+      setUnrecordedAnchorTxHash(null);
       toast.success(t('ui.proof.anchored.on.chain.8bd05c'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? error.message ?? 'Could not anchor proof');
@@ -322,9 +356,9 @@ export default function InvoiceDetailPage() {
 
             <div className="flex items-center gap-3">
               {!userWallet ? (
-                <WalletConnect onConnect={setUserWallet} />
+                <WalletConnect />
               ) : (
-                <UserProfile userWallet={userWallet} onDisconnect={() => setUserWallet(null)} />
+                <UserProfile userWallet={userWallet} />
               )}
               {invoice.status === 'PENDING' && (
                 <button
@@ -517,22 +551,29 @@ export default function InvoiceDetailPage() {
                 )}
 
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
-                  <button
-                    type="button"
-                    onClick={handleAnchorProof}
-                    disabled={anchoring}
-                    className="btn btn-outline w-full flex items-center justify-center gap-2"
-                    aria-label={t('ui.anchor.proof.8c673b')}
-                  >
-                    {anchoring ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                        {t('ui.anchoring.3baf2b')}
-                      </>
-                    ) : (
-                      'Anchor Proof On Chain'
+                  <>
+                    {unrecordedAnchorTxHash && (
+                      <p className="font-mono text-xs break-all" role="status" aria-live="polite">
+                        Confirmed transaction; retry saving this hash: {unrecordedAnchorTxHash}
+                      </p>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleAnchorProof}
+                      disabled={anchoring}
+                      className="btn btn-outline w-full flex items-center justify-center gap-2"
+                      aria-label={t('ui.anchor.proof.8c673b')}
+                    >
+                      {anchoring ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                          {t('ui.anchoring.3baf2b')}
+                        </>
+                      ) : (
+                        unrecordedAnchorTxHash ? 'Retry saving confirmed anchor' : 'Anchor Proof On Chain'
+                      )}
+                    </button>
+                  </>
                 )}
 
                 {invoice.anchoringTxHash && (
@@ -717,6 +758,18 @@ export default function InvoiceDetailPage() {
                         invoice.assetIssuer
                       )
                     }
+                    stellarTxUri={
+                      paymentInfo.stellarTxUri ??
+                      buildStellarTxUri({
+                        invoiceId: invoice.id,
+                        destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+                        amount: invoice.amount.toString(),
+                        assetCode: invoice.assetCode,
+                        assetIssuer: invoice.assetIssuer,
+                        memo: invoice.memo,
+                        expiresAt: invoice.expiresAt,
+                      })
+                    }
                     size={200}
                   />
                   <Link
@@ -729,6 +782,7 @@ export default function InvoiceDetailPage() {
               )}
             </div>
           </div>
+          {isSeller && <UnmatchedPaymentsPanel invoiceId={invoice.id} />}
         </main>
       </div>
     </div>

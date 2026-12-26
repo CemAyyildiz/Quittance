@@ -210,9 +210,9 @@ export default function ReceiptsPage() {
                             : t('receipts.refunded', { tx: receipt.refundTxHash ?? '' })}
                         </p>
                       )}
-                      {receipt.proofDigest && (
+                      {receipt.receiptDigest?.hex && (
                         <p className="text-xs font-mono text-gray-500 break-all">
-                          {t('receipts.proof', { digest: receipt.proofDigest })}
+                          {t('receipts.proof', { digest: receipt.receiptDigest.hex })}
                         </p>
                       )}
                     </div>

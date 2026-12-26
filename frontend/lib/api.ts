@@ -2,7 +2,7 @@ import axios from 'axios';
 import { mockInvoiceApi, mockStellarApi, mockHealthCheck, mockPayerApi } from './mock-api';
 import { isMockEnabled } from './api-config';
 import { getPublicConfig } from './config';
-import { clearSellerSession, getSellerToken, isSellerSessionError, readSellerSession } from './seller-session';
+import { clearSellerSession, getActingFor, getSellerToken, isSellerSessionError, readSellerSession } from './seller-session';
 import { clearPayerSession, getPayerToken, isPayerSessionError } from './payer-session';
 import type * as Api from './generated/api-types';
 import type {
@@ -43,8 +43,23 @@ export const sellerApi = axios.create({
 sellerApi.interceptors.request.use((config) => {
   const token = getSellerToken();
   if (token) config.headers.set('Authorization', `Bearer ${token}`);
+  // A delegate acting for a seller (issue #1209); the backend checks the role.
+  const actingFor = token ? getActingFor() : null;
+  if (actingFor) config.headers.set('X-Acting-For', actingFor);
   return config;
 });
+
+export type SellerRole = 'owner' | 'manager' | 'operator' | 'viewer';
+export interface SellerMembership {
+  sellerAccount: string;
+  role: SellerRole;
+}
+
+/** Sellers the signed-in account can act for, itself (owner) first. */
+export async function getSellerMemberships(): Promise<SellerMembership[]> {
+  const body = await data<{ data: SellerMembership[] }>(sellerApi.get('/seller/memberships'));
+  return body.data;
+}
 
 /**
  * Receipts of the paying wallet. Only this client sends the payer token
@@ -154,10 +169,23 @@ export function apiAbsoluteUrl(path: string): string {
 }
 
 const realInvoiceApi: InvoiceApi = {
+  getUnmatchedPayments: (limit = 50, offset = 0, invoiceId) => data(sellerApi.get('/unmatched-payments', { params: { limit, offset, invoiceId } })),
+  resolveUnmatchedPayment: (id, body) => data(sellerApi.post(`/unmatched-payments/${encodeURIComponent(id)}/resolve`, body)),
+  applyUnmatchedPayment: (id) => data(sellerApi.post(`/unmatched-payments/${encodeURIComponent(id)}/apply`)),
   create: (body, options) =>
     // A key per submit attempt lets the backend return the original invoice
     // if the same submit reaches it twice.
     data(sellerApi.post('/invoices', body, {
+      headers: options?.idempotencyKey
+        ? { 'Idempotency-Key': options.idempotencyKey }
+        : undefined,
+    })),
+
+  // Atomic batch create (#1266): every row or none, weighted rate-limit
+  // cost and idempotent under the same key, like the single create. The
+  // seller session identifies the seller; rows name it as the payee.
+  createBatch: (_sellerPublicKey, invoices, options) =>
+    data(sellerApi.post('/invoices/batch', { invoices }, {
       headers: options?.idempotencyKey
         ? { 'Idempotency-Key': options.idempotencyKey }
         : undefined,
@@ -202,10 +230,14 @@ const realInvoiceApi: InvoiceApi = {
   createProofLink: (id, body = {}) =>
     data(sellerApi.post(invoicePath(id, '/proof-link'), withoutSeller(body))),
 
-  prepareAnchorProof: (id, digest) =>
-    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest })),
+  // Unified receipt digest (scheme quittance-receipt-v1) the seller writes
+  // on chain — the same value the invoice DTO publishes as receiptDigest.
+  prepareAnchorProof: (id, digest, _sellerPublicKey, scheme) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest, scheme })),
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
+  verifyAnchor: (id, sellerPublicKey) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/verify'))),
 
   // Edit the description of a pending invoice (owner only).
   updateDescription: (id, body) => data(sellerApi.patch(invoicePath(id), withoutSeller(body))),
@@ -229,6 +261,11 @@ const realInvoiceApi: InvoiceApi = {
 
   verify: (id, txHash, payerInfo) =>
     data(api.post(invoicePath(id, '/verify'), { txHash, ...payerInfo } satisfies Api.VerifyPaymentBody)),
+
+  // Claimable-balance payments (#1244). Sent with the seller session when one
+  // exists, because a seller claim requires it.
+  verifyClaimable: (id, txHash) =>
+    data(sellerApi.post(invoicePath(id, '/claimable/verify'), { txHash })),
 
   // Map transaction hashes to this seller's invoices (#1270).
   lookupInvoices: (_sellerPublicKey, txHashes) =>
@@ -272,6 +309,30 @@ export async function requestTrustlineSponsorship(invoiceId: string, payerAddres
     api.post(invoicePath(invoiceId, '/sponsor-trustline'), { payerAddress } satisfies Api.SponsorTrustlineBody),
   );
   return response.data;
+}
+
+/**
+ * Ask the API to wrap the payer-signed invoice payment in a sponsor-paid fee
+ * bump (#1241). Resolves to undefined when sponsorship declines, so the caller
+ * submits the payment with payer-paid fees instead.
+ */
+export async function requestFeeSponsorship(
+  invoiceId: string,
+  innerTransactionXdr: string,
+  payerAddress: string,
+): Promise<string | undefined> {
+  if (USE_MOCK_API) return undefined;
+  try {
+    const response = await data<Api.SponsorInvoiceFeeResponse>(
+      api.post(
+        invoicePath(invoiceId, '/sponsor-fee'),
+        { innerTransactionXdr, payerAddress } satisfies Api.SponsorInvoiceFeeBody,
+      ),
+    );
+    return typeof response.data?.signedXdr === 'string' ? response.data.signedXdr : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Report the submitted sponsored trustline so the operator can track it. */
