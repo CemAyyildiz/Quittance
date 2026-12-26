@@ -134,6 +134,7 @@ export const StatusHistoryEntry = z
     status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'CLAIMABLE', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
     at: isoDateTime,
     txHash: z.string().optional(),
+    actor: z.string().optional().meta({ description: 'Delegate wallet that made the change while acting for the seller.' }),
   })
   .meta({ id: 'StatusHistoryEntry' });
 

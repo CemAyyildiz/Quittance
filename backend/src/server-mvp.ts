@@ -98,6 +98,9 @@ import {
   authenticateSellerToken, optionalSellerSession, requireSellerSession,
 } from './middleware/seller-session';
 import { getSessionStore, setSessionDatabase } from './storage/session-store';
+import { withSellerDelegation } from './middleware/seller-delegation';
+import { isDelegateRole } from './auth/seller-roles';
+import { MAX_DELEGATES_PER_SELLER, getSellerDelegateStore, setSellerDelegateDatabase } from './storage/seller-delegates';
 import invoiceEvents from './events/invoice-event-bus';
 import { createInvoiceEventRouter } from './events/invoice-event-stream';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
@@ -138,11 +141,17 @@ const config = getConfig();
 const authConfig = loadAuthConfig(process.env, NETWORK_PASSPHRASE);
 setSessionDatabase(pool);
 
+setSellerDelegateDatabase(pool);
+
 // Seller routes take the seller from a verified wallet session (see
-// routes/seller-auth.ts), never from a sellerPublicKey in the request.
-const sellerOnly = requireSellerSession(authConfig);
-// Public routes that show extra fields to the signed-in owner.
-const sellerIfPresent = optionalSellerSession(authConfig);
+// routes/seller-auth.ts), never from a sellerPublicKey in the request. A
+// delegate acts for a seller with X-Acting-For and a role that covers the
+// route (middleware/seller-delegation.ts); req.sellerAccount is then that
+// seller.
+const sellerSessionOnly = requireSellerSession(authConfig);
+const sellerOnly = withSellerDelegation(sellerSessionOnly);
+// Public routes that show extra fields to the signed-in owner (or a delegate).
+const sellerIfPresent = withSellerDelegation(optionalSellerSession(authConfig), { optional: true });
 
 /** The session account itself, or a muxed (M...) address of that account. */
 function isOwnedSellerAddress(address: unknown, account: string | undefined): boolean {
@@ -270,6 +279,81 @@ app.use(requestLogging);
 registerRoute(app, defs.system.getMetrics, metricsHandler);
 
 app.use('/api/auth', createSellerAuthRouter(authConfig));
+
+// Seller delegation (issue #1209): memberships of the session account, and
+// the owner's delegate list. Delegates cannot manage delegates.
+registerRoute(app, defs.delegation.listSellerMemberships, sellerSessionOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const account = req.sellerAccount as string;
+    const delegated = await getSellerDelegateStore().listForDelegate(account);
+    res.json({
+      success: true,
+      data: [
+        { sellerAccount: account, role: 'owner' },
+        ...delegated.map((row) => ({ sellerAccount: row.sellerAccount, role: row.role })),
+      ],
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const delegateDTO = (row: { delegateAccount: string; role: string; createdAt: Date }) => ({
+  account: row.delegateAccount,
+  role: row.role,
+  createdAt: row.createdAt.toISOString(),
+});
+
+registerRoute(app, defs.delegation.listSellerDelegates, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const rows = await getSellerDelegateStore().list(req.sellerAccount as string);
+    res.json({ success: true, data: rows.map(delegateDTO) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+registerRoute(app, defs.delegation.putSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const seller = req.sellerAccount as string;
+    const account = req.body?.account;
+    const role = req.body?.role;
+    if (typeof account !== 'string' || !StrKey.isValidEd25519PublicKey(account) || !isDelegateRole(role)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_DELEGATE',
+        error: 'account must be a Stellar public key and role must be viewer, operator or manager',
+      });
+    }
+    if (account === seller) {
+      return res.status(400).json({ success: false, code: 'INVALID_DELEGATE', error: 'A seller cannot delegate to itself' });
+    }
+    const store = getSellerDelegateStore();
+    if (!(await store.get(seller, account)) && (await store.count(seller)) >= MAX_DELEGATES_PER_SELLER) {
+      return res.status(409).json({ success: false, code: 'TOO_MANY_DELEGATES', error: 'This seller has the maximum number of delegates' });
+    }
+    const row = await store.upsert(seller, account, role);
+    return res.status(201).json({ success: true, data: delegateDTO(row) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+registerRoute(app, defs.delegation.deleteSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const account = req.params.account;
+    if (!StrKey.isValidEd25519PublicKey(account)) {
+      return res.status(400).json({ success: false, code: 'INVALID_DELEGATE', error: 'Invalid delegate account' });
+    }
+    const removed = await getSellerDelegateStore().remove(req.sellerAccount as string, account);
+    if (!removed) {
+      return res.status(404).json({ success: false, code: 'DELEGATE_NOT_FOUND', error: 'Delegate not found' });
+    }
+    return res.json({ success: true, data: { account } });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 // Root endpoint
 registerRoute(app, defs.system.getRoot, (req: Request, res: Response) => {
