@@ -77,6 +77,7 @@ export const CONFIG_KEYS = [
   'WEBHOOK_URL',
   'WEBHOOK_SECRET',
   'WEBHOOK_MAX_PAYLOAD_BYTES',
+  'WEBHOOK_MAX_RESPONSE_BYTES',
   'WEBHOOK_LEASE_MS',
   'WEBHOOK_TIMEOUT_MS',
   'WEBHOOK_MAX_ATTEMPTS',
@@ -147,6 +148,7 @@ export interface EmailConfig {
 
 export interface WebhookRuntimeConfig {
   maxPayloadBytes: number;
+  maxResponseBytes: number;
   leaseMs: number;
   timeoutMs: number;
   maxAttempts: number;
@@ -359,6 +361,7 @@ const rawSchema = z.object({
   WEBHOOK_URL: optionalUrl,
   WEBHOOK_SECRET: optionalString,
   WEBHOOK_MAX_PAYLOAD_BYTES: integerValue(64 * 1024),
+  WEBHOOK_MAX_RESPONSE_BYTES: integerValue(64 * 1024),
   WEBHOOK_LEASE_MS: integerValue(30_000),
   WEBHOOK_TIMEOUT_MS: integerValue(5_000),
   WEBHOOK_MAX_ATTEMPTS: integerValue(20),
@@ -648,6 +651,7 @@ export function loadConfig(
     webhookSecret: data.WEBHOOK_SECRET,
     webhook: Object.freeze({
       maxPayloadBytes: data.WEBHOOK_MAX_PAYLOAD_BYTES,
+      maxResponseBytes: data.WEBHOOK_MAX_RESPONSE_BYTES,
       leaseMs: data.WEBHOOK_LEASE_MS,
       timeoutMs: data.WEBHOOK_TIMEOUT_MS,
       maxAttempts: data.WEBHOOK_MAX_ATTEMPTS,

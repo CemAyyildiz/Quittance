@@ -54,6 +54,10 @@ function timeoutMs(): number {
   return getConfig().webhook.timeoutMs;
 }
 
+function maxResponseBytes(): number {
+  return getConfig().webhook.maxResponseBytes;
+}
+
 function failureThreshold(): number {
   return getConfig().webhook.autoDisableFailures;
 }
@@ -323,6 +327,7 @@ export async function testDestination(
       headers,
       body: payload,
       timeoutMs: timeoutMs(),
+      maxResponseBytes: maxResponseBytes(),
     });
   } catch (error) {
     response = { ok: false, error: error instanceof Error ? error.message : String(error) };

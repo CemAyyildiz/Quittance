@@ -32,7 +32,14 @@ const originalEnv = { ...process.env };
 
 let server: Server;
 let baseUrl: string;
-let outbound: Array<{ url: string; pinnedIp?: string; headers: Record<string, string>; body: string }>;
+let outbound: Array<{
+  url: string;
+  pinnedIp?: string;
+  headers: Record<string, string>;
+  body: string;
+  timeoutMs: number;
+  maxResponseBytes?: number;
+}>;
 let outboundHandler: (req: (typeof outbound)[number]) => { ok: boolean; statusCode?: number; error?: string };
 let memoCounter = 0;
 
@@ -437,7 +444,10 @@ describe('per-seller webhook destinations', () => {
     ).toBe(false);
   });
 
-  it('sends a signed test delivery', async () => {
+  it('sends a signed test delivery with the configured deadline and response cap', async () => {
+    process.env.WEBHOOK_TIMEOUT_MS = '250';
+    process.env.WEBHOOK_MAX_RESPONSE_BYTES = '1024';
+    resetConfigForTests();
     const created = await createDestination();
     const destination = created.body.data;
 
@@ -446,6 +456,8 @@ describe('per-seller webhook destinations', () => {
     expect(tested.body.data.delivered).toBe(true);
     expect(tested.body.data.statusCode).toBe(200);
     expect(outbound).toHaveLength(1);
+    expect(outbound[0].timeoutMs).toBe(250);
+    expect(outbound[0].maxResponseBytes).toBe(1024);
 
     const payload = JSON.parse(outbound[0].body);
     expect(payload).toMatchObject({ type: 'webhook.test', version: 1 });
@@ -573,6 +585,18 @@ describe('per-seller webhook destinations', () => {
     ]);
 
     const globalCall = paidCalls.find((req) => req.url.endsWith('/global'))!;
+    const destinationCall = paidCalls.find((req) => req.url.endsWith('/hook'))!;
+    // The operator webhook keeps the legacy flat fields; seller destinations
+    // receive the versioned envelope only.
+    expect(JSON.parse(globalCall.body)).toMatchObject({
+      invoiceId: invoice.id,
+      amount: 5,
+      asset: 'XLM',
+      memo: invoice.memo,
+      payer: PAYER,
+      txHash: 'd'.repeat(64),
+    });
+    expect(JSON.parse(destinationCall.body).invoiceId).toBeUndefined();
     expect(
       verifyWebhookSignature(
         globalCall.headers['x-quittance-signature-v1'],

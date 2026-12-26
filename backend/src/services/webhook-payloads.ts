@@ -98,6 +98,32 @@ export function buildWebhookPayload(
   };
 }
 
+/**
+ * Legacy flat fields sent to the global operator webhook (`WEBHOOK_URL`) for
+ * `invoice.paid`. Existing receivers that read `invoiceId`, `amount`, `asset`,
+ * `memo`, `payer` and `txHash` keep working; the versioned envelope is still
+ * present alongside them.
+ */
+export interface LegacyOperatorWebhookFields {
+  invoiceId: string;
+  amount: number;
+  asset: string;
+  memo: string;
+  payer: string;
+  txHash: string;
+}
+
+export function buildLegacyOperatorWebhookFields(invoice: any): LegacyOperatorWebhookFields {
+  return {
+    invoiceId: String(invoice.id),
+    amount: Number(invoice.amount),
+    asset: String(invoice.assetCode),
+    memo: String(invoice.memo ?? ''),
+    payer: invoice.payerPublicKey ?? '',
+    txHash: invoice.paymentTxHash ?? '',
+  };
+}
+
 /** Payload for the seller-triggered destination test endpoint. */
 export function buildWebhookTestPayload(eventId: string, createdAt = new Date()) {
   return {

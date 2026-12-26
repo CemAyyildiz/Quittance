@@ -233,6 +233,13 @@ describe('paid-invoice webhook outbox', () => {
     expect(payload).toMatchObject({
       type: 'invoice.paid',
       version: 1,
+      // Legacy operator fields stay at the top level for existing receivers.
+      invoiceId: invoice.id,
+      amount: 1.5,
+      asset: 'XLM',
+      memo: invoice.memo,
+      payer: PAYER,
+      txHash: TX_HASH,
       data: {
         invoice: {
           id: invoice.id,

@@ -9,8 +9,10 @@ import logger, { errorFields } from '../utils/log';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import {
+  buildLegacyOperatorWebhookFields,
   buildWebhookPayload,
   type WebhookEventPayload,
+  type LegacyOperatorWebhookFields,
 } from './webhook-payloads';
 import { sendWebhookRequest } from './webhook-transport';
 import {
@@ -46,6 +48,9 @@ function leaseMs(): number {
 }
 function requestTimeoutMs(): number {
   return getConfig().webhook.timeoutMs;
+}
+function maxResponseBytes(): number {
+  return getConfig().webhook.maxResponseBytes;
 }
 function maxAttempts(): number {
   return getConfig().webhook.maxAttempts;
@@ -225,26 +230,35 @@ export async function prepareWebhookDeliveries(
 
   const eventId = randomUUID();
   const createdAt = new Date();
-  const payload: WebhookEventPayload = buildWebhookPayload(type as any, invoice, eventId, createdAt);
-  const body = JSON.stringify(payload);
-  const oversized = Buffer.byteLength(body, 'utf8') > maxPayloadBytes();
 
-  return targets.map((target) => ({
-    id: randomUUID(),
-    eventId,
-    type,
-    payload: body,
-    version: payload.version,
-    sellerPublicKey: String(invoice.sellerPublicKey),
-    invoiceId: invoice.id ? String(invoice.id) : undefined,
-    destinationId: target.destinationId,
-    status: oversized ? 'dead_letter' : 'pending',
-    attempts: 0,
-    createdAt,
-    nextAttemptAt: createdAt,
-    lastError: oversized ? 'payload_size_exceeded' : undefined,
-    deadLetteredAt: oversized ? createdAt : undefined,
-  }));
+  return targets.map((target) => {
+    const payload: WebhookEventPayload & Partial<LegacyOperatorWebhookFields> =
+      buildWebhookPayload(type as any, invoice, eventId, createdAt);
+    // Keep the legacy operator payload shape working for existing receivers:
+    // the global WEBHOOK_URL webhook gets the flat invoice.paid fields at the
+    // top level next to the versioned envelope.
+    if (target.destinationId === null && type === 'invoice.paid') {
+      Object.assign(payload, buildLegacyOperatorWebhookFields(invoice));
+    }
+    const body = JSON.stringify(payload);
+    const oversized = Buffer.byteLength(body, 'utf8') > maxPayloadBytes();
+    return {
+      id: randomUUID(),
+      eventId,
+      type,
+      payload: body,
+      version: payload.version,
+      sellerPublicKey: String(invoice.sellerPublicKey),
+      invoiceId: invoice.id ? String(invoice.id) : undefined,
+      destinationId: target.destinationId,
+      status: oversized ? 'dead_letter' : 'pending',
+      attempts: 0,
+      createdAt,
+      nextAttemptAt: createdAt,
+      lastError: oversized ? 'payload_size_exceeded' : undefined,
+      deadLetteredAt: oversized ? createdAt : undefined,
+    };
+  });
 }
 
 /** Persist an event's outbox rows. Used for non-payment transitions. */
@@ -407,6 +421,7 @@ async function deliverClaimedRow(
       headers: headersForDelivery(row, secrets, timestamp),
       body: row.payload,
       timeoutMs: requestTimeoutMs(),
+      maxResponseBytes: maxResponseBytes(),
     });
   } catch (error) {
     response = { ok: false, error: error instanceof Error ? error.message : String(error) };

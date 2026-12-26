@@ -37,6 +37,34 @@ holds. When the overlap window (`previousSecretExpiresAt`) passes, only the
 current secret's signature is sent. A helper is exported as
 `verifyWebhookSignature` from `src/services/webhook.service.ts`.
 
+## Global operator webhook (`WEBHOOK_URL`) compatibility
+
+The global operator webhook keeps the legacy `invoice.paid` payload fields so
+existing receivers do not break. For `invoice.paid`, its body contains the
+versioned envelope **and** the legacy flat fields at the top level:
+
+```json
+{
+  "id": "<event uuid>",
+  "type": "invoice.paid",
+  "version": 1,
+  "created_at": "2026-12-23T12:00:00.000Z",
+  "data": { "invoice": { "...": "..." } },
+  "invoiceId": "<invoice id>",
+  "amount": 1.5,
+  "asset": "XLM",
+  "memo": "INV-1",
+  "payer": "<payer public key>",
+  "txHash": "<payment tx hash>"
+}
+```
+
+Existing receivers that read `invoiceId`, `amount`, `asset`, `memo`, `payer` or
+`txHash` continue to work, and the legacy `X-Quittance-Signature: sha256=<hex>`
+value is still computed over the exact raw body. New receivers should read the
+versioned envelope. Other event types sent to `WEBHOOK_URL` use the envelope
+only. Per-seller destinations receive the envelope only.
+
 ## Event payloads (version 1)
 
 Payload envelope:
@@ -98,12 +126,21 @@ additive within a version.
   request.
 - Redirects are never followed; any 3xx response is a failed attempt with
   `redirect_not_followed`.
+- Each request has a hard wall-clock deadline (`WEBHOOK_TIMEOUT_MS`). When it
+  fires, the transport destroys the request and response with error `timeout`,
+  even if the receiver keeps dripping bytes or the socket stays busy. A slow
+  receiver therefore cannot stall the outbox worker for other sellers.
+- Response bodies are read with a strict byte cap
+  (`WEBHOOK_MAX_RESPONSE_BYTES`, default 65536). Exceeding it destroys the
+  connection and fails with `response_too_large`. The same deadline and byte
+  cap apply to `POST /api/webhooks/destinations/:id/test`.
 - The interval worker drains cleanly on `SIGTERM`/`SIGINT`: it stops claiming
   and waits for in-flight deliveries.
 
 Configuration: `WEBHOOK_URL`, `WEBHOOK_SECRET` (global operator webhook),
 `WEBHOOK_POLL_INTERVAL_MS`, `WEBHOOK_BATCH_SIZE`, `WEBHOOK_LEASE_MS`,
-`WEBHOOK_TIMEOUT_MS`, `WEBHOOK_MAX_ATTEMPTS`, `WEBHOOK_RETRY_BASE_MS`,
+`WEBHOOK_TIMEOUT_MS`, `WEBHOOK_MAX_RESPONSE_BYTES`, `WEBHOOK_MAX_ATTEMPTS`,
+`WEBHOOK_RETRY_BASE_MS`,
 `WEBHOOK_MAX_BACKOFF_MS`, `WEBHOOK_RETRY_HORIZON_MS` (default 6 hours),
 `WEBHOOK_MAX_PAYLOAD_BYTES`, `WEBHOOK_AUTO_DISABLE_FAILURES`,
 `WEBHOOK_MAX_DESTINATIONS_PER_SELLER`, `WEBHOOK_SECRET_OVERLAP_SECONDS`.
