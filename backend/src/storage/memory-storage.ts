@@ -523,8 +523,7 @@ export class MemoryStorage {
   }
 
   // Mark expired invoices
-  markExpiredInvoices(): number {
-    const now = new Date();
+  markExpiredInvoices(now = new Date()): number {
     let count = 0;
 
     this.invoices.forEach((invoice) => {

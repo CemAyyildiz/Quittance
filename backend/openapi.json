@@ -4326,6 +4326,12 @@
                     "description": "64-character hex transaction hash.",
                     "example": "3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889"
                   },
+                  "submittedAt": {
+                    "description": "Unix time in milliseconds when the wallet submitted this transaction.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "network": {
                     "description": "TESTNET or PUBLIC as reported by the wallet.",
                     "type": "string"
@@ -4417,6 +4423,35 @@
                     "paidAt": "2026-01-05T10:04:00.000Z"
                   },
                   "message": "Payment verified on Stellar"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The transaction may still be waiting for Horizon ingestion; retry the same hash after Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "code": {
+                      "type": "string",
+                      "const": "TX_PENDING_INGESTION"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "code",
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -5658,6 +5693,42 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "horizonFreshness": {
+            "type": "object",
+            "properties": {
+              "coreLatestLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "historyLatestLedger": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "ledgerGap": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "latestLedgerClosedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "latestLedgerAgeSeconds": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "stale": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "stale"
+            ],
+            "additionalProperties": false
           },
           "sorobanRpc": {
             "type": "object",

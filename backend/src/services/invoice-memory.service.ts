@@ -824,9 +824,9 @@ class InvoiceMemoryService {
   /**
    * Mark expired invoices
    */
-  async markExpiredInvoices(): Promise<number> {
+  async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const storage = await getStorage();
-    return storage.markExpiredInvoices();
+    return storage.markExpiredInvoices(expiredBefore);
   }
 
   /**
