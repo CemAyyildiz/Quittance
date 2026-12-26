@@ -150,8 +150,8 @@ MIT.
   records (including records exactly on the window boundary) so the entry
   cannot grow without bound.
 - `record`, `prune`, `clear` and reads extend TTL through
-  `contracts/storage_ttl::bump_persistent` with `TTL_THRESHOLD = 100` and
-  `TTL_LEDGERS = 120`.
+  `contracts/storage_ttl::bump_persistent` with `TTL_THRESHOLD = 30 * 17_280`
+  (30 days) and `TTL_LEDGERS = 90 * 17_280` (90 days).
 - Events `RecordedEvent`, `PrunedEvent` and `ClearedEvent` now carry the
   `owner` topic. Existing error discriminants are unchanged.
 - Migration note: the old single global instance `DataKey::Records` entry is

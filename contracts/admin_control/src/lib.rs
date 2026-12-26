@@ -25,10 +25,12 @@ use soroban_sdk::{contracterror, contractevent, Address, Bytes, Env};
 pub const ADMIN_KEY_NAMESPACE: &str = "v1:admin";
 /// Namespace for a pending admin proposal.
 pub const PENDING_ADMIN_KEY_NAMESPACE: &str = "v1:pending_admin";
-/// TTL threshold for instance storage bumps.
-pub const TTL_THRESHOLD: u32 = 100;
-/// Ledgers added when instance storage TTL is bumped.
-pub const TTL_LEDGERS: u32 = 120;
+/// TTL threshold for instance storage bumps. 30 days at 5-second ledgers
+/// (17,280 ledgers/day) = 518,400 ledgers.
+pub const TTL_THRESHOLD: u32 = 30 * 17_280;
+/// Ledgers added when instance storage TTL is bumped: 90 days =
+/// 1,555,200 ledgers, inside the network's 6,312,000-ledger `max_entry_ttl`.
+pub const TTL_LEDGERS: u32 = 90 * 17_280;
 
 /// Errors returned by admin control operations.
 #[contracterror]

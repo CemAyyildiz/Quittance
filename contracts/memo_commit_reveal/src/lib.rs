@@ -23,8 +23,13 @@ pub use crate::types::{
 };
 
 /// TTL bump parameters for persistent commitment entries.
-pub const TTL_THRESHOLD: u32 = 100;
-pub const TTL_LEDGERS: u32 = 120;
+///
+/// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+/// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+/// (1,555,200 ledgers), inside the network's 6,312,000-ledger `max_entry_ttl`.
+/// This outlives the 120,960-ledger (7-day) logical commitment expiry.
+pub const TTL_THRESHOLD: u32 = 30 * 17_280;
+pub const TTL_LEDGERS: u32 = 90 * 17_280;
 
 fn digest_of(env: &Env, memo: &String) -> Result<BytesN<32>, Error> {
     if memo.len() > MAX_MEMO_BYTES {

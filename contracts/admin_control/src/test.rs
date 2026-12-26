@@ -175,3 +175,17 @@ fn auth_mocking_covers_privileged_calls() {
     assert!(client.try_privileged().is_err());
     assert!(client.try_propose_admin(&Address::generate(&env)).is_err());
 }
+
+#[test]
+fn ttl_constants_use_production_retention() {
+    use crate::{TTL_LEDGERS, TTL_THRESHOLD};
+
+    // 30-day renew threshold and 90-day extension at 17,280 ledgers/day,
+    // inside the network's 6,312,000-ledger max_entry_ttl.
+    assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(TTL_LEDGERS <= 6_312_000);
+        assert!(TTL_LEDGERS > TTL_THRESHOLD);
+    }
+}

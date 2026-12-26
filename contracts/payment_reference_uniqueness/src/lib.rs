@@ -14,8 +14,12 @@ pub use crate::reference::{has_valid_charset, is_valid_reference, MAX_REFERENCE_
 pub use crate::types::{DataKey, Error, ReferenceClaimedEvent, ReferenceReleasedEvent};
 
 /// TTL bump parameters for persistent claim entries.
-pub const TTL_THRESHOLD: u32 = 100;
-pub const TTL_LEDGERS: u32 = 120;
+///
+/// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+/// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+/// (1,555,200 ledgers), inside the network's 6,312,000-ledger `max_entry_ttl`.
+pub const TTL_THRESHOLD: u32 = 30 * 17_280;
+pub const TTL_LEDGERS: u32 = 90 * 17_280;
 
 fn load_count(env: &Env) -> u32 {
     env.storage().instance().get(&DataKey::Count).unwrap_or(0)

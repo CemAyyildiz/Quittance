@@ -3,7 +3,7 @@
 
 use memo_commit_reveal::{
     memo_hash, DataKey, Error, MemoCommitReveal, MemoCommitRevealClient, COMMITMENT_TTL_LEDGERS,
-    TTL_THRESHOLD,
+    TTL_LEDGERS, TTL_THRESHOLD,
 };
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, Ledger as _, MockAuth, MockAuthInvoke},
@@ -126,6 +126,14 @@ fn clear_expired_refuses_an_active_commitment() {
 
 #[test]
 fn commitment_has_persistent_entry_with_extended_ttl() {
+    // Production retention: 30 days renew threshold, 90 days extension.
+    assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(TTL_LEDGERS <= 6_312_000);
+        assert!(TTL_LEDGERS > COMMITMENT_TTL_LEDGERS);
+    }
+
     let env = Env::default();
     env.mock_all_auths();
     let committer = Address::generate(&env);
@@ -136,6 +144,7 @@ fn commitment_has_persistent_entry_with_extended_ttl() {
     env.as_contract(&contract_id, || {
         let key = DataKey::Commitment(hash.clone());
         assert!(env.storage().persistent().has(&key));
-        assert!(env.storage().persistent().get_ttl(&key) >= TTL_THRESHOLD);
+        let ttl = env.storage().persistent().get_ttl(&key);
+        assert!(ttl >= TTL_LEDGERS);
     });
 }

@@ -4,8 +4,12 @@ use soroban_sdk::{panic_with_error, Address, Env};
 
 use crate::types::{DataKey, DenyError};
 
-pub(crate) const TTL_THRESHOLD: u32 = 100;
-pub(crate) const TTL_LEDGERS: u32 = 120;
+// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+// (1,555,200 ledgers), well inside the network's 6,312,000-ledger
+// max_entry_ttl.
+pub(crate) const TTL_THRESHOLD: u32 = 30 * 17_280;
+pub(crate) const TTL_LEDGERS: u32 = 90 * 17_280;
 
 fn require_current_admin(env: &Env) -> Address {
     match admin_control::require_admin(env) {
@@ -44,3 +48,18 @@ pub(crate) fn is_denied(env: &Env, who: &Address) -> bool {
 
 #[allow(dead_code)]
 fn _admin_error_marker(_: AdminError) {}
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::{TTL_LEDGERS, TTL_THRESHOLD};
+
+    #[test]
+    fn ttl_constants_use_production_retention() {
+        assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+        assert_eq!(TTL_LEDGERS, 90 * 17_280);
+        const {
+            assert!(TTL_LEDGERS <= 6_312_000);
+            assert!(TTL_LEDGERS > TTL_THRESHOLD);
+        }
+    }
+}

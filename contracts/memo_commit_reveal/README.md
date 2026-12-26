@@ -162,8 +162,9 @@ MIT.
   the commitment intact. Anyone may call `clear_expired(hash)` without auth to
   remove an expired commitment; before expiry it returns `false`.
 - Persistent commitment and expiry entries extend TTL via
-  `contracts/storage_ttl::bump_persistent` (`TTL_THRESHOLD = 100`,
-  `TTL_LEDGERS = 120`). Logical expiry is fixed at commit time and is not
+  `contracts/storage_ttl::bump_persistent` (`TTL_THRESHOLD = 30 * 17_280` = 30 days,
+  `TTL_LEDGERS = 90 * 17_280` = 90 days). Persistent retention outlives the
+  logical 7-day commitment expiry. Logical expiry is fixed at commit time and is not
   extended by TTL bumps.
 - Events: `CommittedEvent`, `RevealedEvent`, `CancelledEvent` and
   `ExpiredClearedEvent` include the committer. Existing error discriminant

@@ -83,8 +83,8 @@ MIT — see `LICENSE` at the repository root.
 - Counters live in one **persistent** entry per seller: `DataKey::Counter(seller)`
   (`u64`). The previous instance-storage layout is no longer used.
 - Every mutation and read of an existing entry extends the entry's TTL through
-  `contracts/storage_ttl::bump_persistent` with `TTL_THRESHOLD = 100` and
-  `TTL_LEDGERS = 120`.
+  `contracts/storage_ttl::bump_persistent` with `TTL_THRESHOLD = 30 * 17_280`
+  (30 days) and `TTL_LEDGERS = 90 * 17_280` (90 days).
 - `next_receipt_no` preserves overflow behavior: at `u64::MAX` it returns
   `CounterError::CounterOverflow` (code `1`) and does not wrap. Existing error
   discriminants are unchanged.

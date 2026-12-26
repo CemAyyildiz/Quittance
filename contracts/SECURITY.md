@@ -55,8 +55,13 @@ not bounded by the contract instance size:
 | `admin_control` | — | `prefixed("v1:admin")`, `prefixed("v1:pending_admin")` |
 
 TTL extension goes through `contracts/storage_ttl` (`bump_persistent` /
-`bump_instance`) with threshold 100 ledgers and extension 120 ledgers on
-mutations and reads that are expected to keep records alive. The
+`bump_instance`) with a production retention of 30 days renew threshold
+(`30 * 17_280 = 518_400` ledgers) and 90 days extension
+(`90 * 17_280 = 1_555_200` ledgers), matching the other Quittance contracts
+(`invoice_escrow`, `confirmation_quorum`, `seller_kyc_flag`,
+`invoice_status_history`) and staying inside the network's 6,312,000-ledger
+`max_entry_ttl`. The same constants are used on mutations and reads that are
+expected to keep records alive. The
 `memo_commit_reveal` commitment has a fixed logical expiry of
 `COMMITMENT_TTL_LEDGERS = 120_960` ledgers recorded at commit time; an expired
 commitment is never accepted by `reveal` (returns `Error::Expired = 2`) and can

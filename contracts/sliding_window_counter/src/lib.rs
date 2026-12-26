@@ -14,8 +14,12 @@ pub use crate::types::{ClearedEvent, DataKey, PrunedEvent, RecordedEvent, MAX_RE
 pub use crate::window::{count_in_window, is_in_window, is_prunable, window_start};
 
 /// TTL bump parameters for persistent per-owner record entries.
-pub const TTL_THRESHOLD: u32 = 100;
-pub const TTL_LEDGERS: u32 = 120;
+///
+/// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+/// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+/// (1,555,200 ledgers), inside the network's 6,312,000-ledger `max_entry_ttl`.
+pub const TTL_THRESHOLD: u32 = 30 * 17_280;
+pub const TTL_LEDGERS: u32 = 90 * 17_280;
 
 fn load_records(env: &Env, owner: &Address) -> Vec<u32> {
     let key = DataKey::Records(owner.clone());

@@ -53,7 +53,8 @@ keeps the outer slot present, a later `init` is rejected: renunciation is
 permanent.
 
 Instance TTL is extended with `storage_ttl::bump_instance` using
-`TTL_THRESHOLD = 100` and `TTL_LEDGERS = 120` on reads and writes in this crate.
+`TTL_THRESHOLD = 30 * 17_280` (30 days) and `TTL_LEDGERS = 90 * 17_280`
+(90 days) on reads and writes in this crate.
 Adopting contracts also bump instance TTL on privileged writes.
 
 ## Events

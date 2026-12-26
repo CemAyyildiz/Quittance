@@ -3,7 +3,9 @@
 mod common;
 
 use common::invoice_key;
-use settlement_batch_id::{DataKey, SettlementBatchId, SettlementBatchIdClient, TTL_THRESHOLD};
+use settlement_batch_id::{
+    DataKey, SettlementBatchId, SettlementBatchIdClient, TTL_LEDGERS, TTL_THRESHOLD,
+};
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, MockAuth, MockAuthInvoke},
     vec, Address, Env, IntoVal,
@@ -64,11 +66,7 @@ fn identical_invoice_sets_across_sellers_are_stored_independently() {
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
     let client = register(&env);
-    let invoices = vec![
-        &env,
-        invoice_key(&env, "INV1"),
-        invoice_key(&env, "INV2"),
-    ];
+    let invoices = vec![&env, invoice_key(&env, "INV1"), invoice_key(&env, "INV2")];
 
     let alice_batch = client.start_batch(&alice, &invoices, &5);
     let bob_batch = client.start_batch(&bob, &invoices, &5);
@@ -83,6 +81,13 @@ fn identical_invoice_sets_across_sellers_are_stored_independently() {
 
 #[test]
 fn batch_is_stored_in_its_own_persistent_entry_with_extended_ttl() {
+    // Production retention: 30 days renew threshold, 90 days extension.
+    assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(TTL_LEDGERS <= 6_312_000);
+    }
+
     let env = Env::default();
     env.mock_all_auths();
     let seller = Address::generate(&env);
@@ -101,6 +106,6 @@ fn batch_is_stored_in_its_own_persistent_entry_with_extended_ttl() {
             .get::<_, settlement_batch_id::Batch>(&key)
             .is_none());
         let ttl = env.storage().persistent().get_ttl(&key);
-        assert!(ttl >= TTL_THRESHOLD);
+        assert!(ttl >= TTL_LEDGERS);
     });
 }

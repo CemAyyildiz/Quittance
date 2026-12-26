@@ -2,7 +2,8 @@
 //! assertions (issue #1255).
 
 use payment_reference_uniqueness::{
-    DataKey, PaymentReferenceUniqueness, PaymentReferenceUniquenessClient, TTL_THRESHOLD,
+    DataKey, PaymentReferenceUniqueness, PaymentReferenceUniquenessClient, TTL_LEDGERS,
+    TTL_THRESHOLD,
 };
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, MockAuth, MockAuthInvoke},
@@ -76,6 +77,13 @@ fn claims_are_scoped_per_claimant() {
 
 #[test]
 fn claim_is_persistent_and_ttl_is_extended() {
+    // Production retention: 30 days renew threshold, 90 days extension.
+    assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(TTL_LEDGERS <= 6_312_000);
+    }
+
     let env = Env::default();
     env.mock_all_auths();
     let claimant = Address::generate(&env);
@@ -86,6 +94,7 @@ fn claim_is_persistent_and_ttl_is_extended() {
     env.as_contract(&contract_id, || {
         let key = DataKey::Claim(claimant.clone(), reference.clone());
         assert!(env.storage().persistent().has(&key));
-        assert!(env.storage().persistent().get_ttl(&key) >= TTL_THRESHOLD);
+        let ttl = env.storage().persistent().get_ttl(&key);
+        assert!(ttl >= TTL_LEDGERS);
     });
 }

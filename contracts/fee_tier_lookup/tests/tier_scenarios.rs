@@ -111,3 +111,15 @@ fn two_instances_keep_independent_state() {
     assert_eq!(a.tiers().get_unchecked(0).bps, 11);
     assert_eq!(b.tiers().get_unchecked(0).bps, 22);
 }
+
+#[test]
+fn ttl_constants_use_production_retention() {
+    // 30-day renew threshold and 90-day extension at 17,280 ledgers/day,
+    // inside the network's 6,312,000-ledger max_entry_ttl.
+    assert_eq!(fee_tier_lookup::TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(fee_tier_lookup::TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(fee_tier_lookup::TTL_LEDGERS <= 6_312_000);
+        assert!(fee_tier_lookup::TTL_LEDGERS > fee_tier_lookup::TTL_THRESHOLD);
+    }
+}

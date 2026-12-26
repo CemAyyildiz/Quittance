@@ -22,3 +22,18 @@ pub(crate) fn is_verified(env: &Env, seller: &Address) -> bool {
     }
     verified
 }
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::{BUMP_THRESHOLD, BUMP_TO};
+
+    #[test]
+    fn ttl_constants_use_production_retention() {
+        assert_eq!(BUMP_THRESHOLD, 30 * 17_280);
+        assert_eq!(BUMP_TO, 90 * 17_280);
+        const {
+            assert!(BUMP_TO <= 6_312_000);
+            assert!(BUMP_TO > BUMP_THRESHOLD);
+        }
+    }
+}

@@ -15,8 +15,11 @@ pub use crate::types::{
     CapError, CapUpdatedEvent, DataKey, InitializedEvent, InvoiceRecordedEvent,
 };
 
-const TTL_THRESHOLD: u32 = 100;
-const TTL_LEDGERS: u32 = 120;
+// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+// (1,555,200 ledgers), inside the network's 6,312,000-ledger max_entry_ttl.
+const TTL_THRESHOLD: u32 = 30 * 17_280;
+const TTL_LEDGERS: u32 = 90 * 17_280;
 
 fn map_admin_error(error: AdminError) -> CapError {
     match error {
@@ -212,3 +215,18 @@ impl InvoiceTotalCap {
 
 #[cfg(test)]
 mod test;
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::{TTL_LEDGERS, TTL_THRESHOLD};
+
+    #[test]
+    fn ttl_constants_use_production_retention() {
+        assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+        assert_eq!(TTL_LEDGERS, 90 * 17_280);
+        const {
+            assert!(TTL_LEDGERS <= 6_312_000);
+            assert!(TTL_LEDGERS > TTL_THRESHOLD);
+        }
+    }
+}

@@ -58,6 +58,13 @@ fn next_receipt_no_accepts_the_mocked_seller_authorization() {
 
 #[test]
 fn counter_lives_in_its_own_persistent_entry_and_ttl_is_extended() {
+    // Production retention: 30 days renew threshold, 90 days extension.
+    assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(TTL_LEDGERS <= 6_312_000);
+    }
+
     let env = Env::default();
     env.mock_all_auths();
     let seller = Address::generate(&env);
@@ -70,6 +77,6 @@ fn counter_lives_in_its_own_persistent_entry_and_ttl_is_extended() {
         let stored: u64 = env.storage().persistent().get(&key).unwrap();
         assert_eq!(stored, 1);
         let ttl = env.storage().persistent().get_ttl(&key);
-        assert!(ttl >= TTL_LEDGERS || ttl >= TTL_THRESHOLD);
+        assert!(ttl >= TTL_LEDGERS);
     });
 }

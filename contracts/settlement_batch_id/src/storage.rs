@@ -8,8 +8,11 @@ use crate::types::{Batch, DataKey};
 use quittance_storage_ttl::bump_persistent;
 use soroban_sdk::{Address, Env, Symbol};
 
-pub const TTL_THRESHOLD: u32 = 100;
-pub const TTL_LEDGERS: u32 = 120;
+// Production retention: 17,280 ledgers = 1 day at 5-second ledger close.
+// Renew when 30 days remain (518,400 ledgers) and extend to 90 days
+// (1,555,200 ledgers), inside the network's 6,312,000-ledger max_entry_ttl.
+pub const TTL_THRESHOLD: u32 = 30 * 17_280;
+pub const TTL_LEDGERS: u32 = 90 * 17_280;
 
 /// Read and extend the TTL of the batch stored for `(seller, batch_id)`.
 pub fn batch(env: &Env, seller: &Address, batch_id: &Symbol) -> Option<Batch> {

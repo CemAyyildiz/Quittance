@@ -170,7 +170,8 @@ MIT.
   `ReferenceReleasedEvent`; releasing an unheld reference returns `false`.
 - Persistent claims and the instance `Count` extend TTL through
   `contracts/storage_ttl::bump_persistent` / `bump_instance` with
-  `TTL_THRESHOLD = 100` and `TTL_LEDGERS = 120`. `is_claimed` also bumps the
+  `TTL_THRESHOLD = 30 * 17_280` (30 days) and `TTL_LEDGERS = 90 * 17_280`
+  (90 days). `is_claimed` also bumps the
   claim TTL while held.
 - Events: `ReferenceClaimedEvent` and `ReferenceReleasedEvent` name the
   claimant. Existing `AlreadyClaimed = 1` is unchanged; `NotClaimed = 2` is

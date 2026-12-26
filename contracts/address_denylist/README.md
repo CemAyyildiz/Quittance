@@ -58,7 +58,8 @@ renounce_admin(confirm: bool) -> Result<(), AdminError>
   entry point accepts an explicit admin argument.
 - Every admin transition publishes an actor-named event defined by
   `admin_control`; TTL is extended on privileged writes with
-  `contracts/storage_ttl` (`TTL_THRESHOLD = 100`, `TTL_LEDGERS = 120`).
+  `contracts/storage_ttl` (`TTL_THRESHOLD = 30 * 17_280` = 30 days,
+  `TTL_LEDGERS = 90 * 17_280` = 90 days).
 - Edge-case tests cover accept-after-transfer, a contract-address admin,
   renounce with a pending proposal, and confirmation-required renunciation.
 - Legacy migration note: these contracts previously stored their admin under

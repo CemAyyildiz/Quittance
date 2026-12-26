@@ -2,7 +2,8 @@
 //! bounded pruning, and TTL assertions (issue #1255).
 
 use sliding_window_counter::{
-    DataKey, SlidingWindowCounter, SlidingWindowCounterClient, MAX_RECORDS, TTL_THRESHOLD,
+    DataKey, SlidingWindowCounter, SlidingWindowCounterClient, MAX_RECORDS, TTL_LEDGERS,
+    TTL_THRESHOLD,
 };
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, MockAuth, MockAuthInvoke},
@@ -109,6 +110,14 @@ fn at_bound_window_record_is_kept_not_pruned() {
 
 #[test]
 fn records_are_persistent_and_ttl_is_extended() {
+    // Production retention: 30 days renew threshold, 90 days extension,
+    // inside the network's 6,312,000-ledger max_entry_ttl.
+    assert_eq!(TTL_THRESHOLD, 30 * 17_280);
+    assert_eq!(TTL_LEDGERS, 90 * 17_280);
+    const {
+        assert!(TTL_LEDGERS <= 6_312_000);
+    }
+
     let env = Env::default();
     env.mock_all_auths();
     let owner = Address::generate(&env);
@@ -118,6 +127,7 @@ fn records_are_persistent_and_ttl_is_extended() {
     env.as_contract(&contract_id, || {
         let key = DataKey::Records(owner.clone());
         assert!(env.storage().persistent().has(&key));
-        assert!(env.storage().persistent().get_ttl(&key) >= TTL_THRESHOLD);
+        let ttl = env.storage().persistent().get_ttl(&key);
+        assert!(ttl >= TTL_LEDGERS);
     });
 }

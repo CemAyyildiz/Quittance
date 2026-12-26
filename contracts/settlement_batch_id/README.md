@@ -126,7 +126,8 @@ MIT — see `LICENSE` at the repository root.
   instance storage.
 - Batch entries and the count extend TTL through
   `contracts/storage_ttl::bump_persistent` / `bump_instance` with
-  `TTL_THRESHOLD = 100` and `TTL_LEDGERS = 120`.
+  `TTL_THRESHOLD = 30 * 17_280` (30 days) and `TTL_LEDGERS = 90 * 17_280`
+  (90 days).
 - Existing error discriminants (`EmptyBatch = 1` … `DuplicateInvoice = 5`) are
   unchanged. Negative tests in `tests/auth_ttl.rs` use explicit `MockAuth`
   entries and assert persistent TTL extension.
