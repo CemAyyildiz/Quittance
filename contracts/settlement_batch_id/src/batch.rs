@@ -2,7 +2,7 @@
 //! derivation scoped by seller.
 
 use crate::types::{BatchError, BATCH_ID_HEX_LEN, MAX_BATCH_SIZE};
-use alloc::{string::String, string::ToString, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use soroban_sdk::{Address, Bytes, BytesN, Env, Symbol};
 
 const SEPARATOR: u8 = b'|';

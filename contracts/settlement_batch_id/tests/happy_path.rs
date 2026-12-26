@@ -6,7 +6,7 @@
 mod common;
 
 use common::invoice_key;
-use soroban_sdk::{vec, Address};
+use soroban_sdk::{testutils::Address as _, vec, Address};
 
 #[test]
 fn a_batch_can_be_started() {

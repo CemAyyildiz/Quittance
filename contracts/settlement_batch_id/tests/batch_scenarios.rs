@@ -4,12 +4,12 @@ mod common;
 
 use common::invoice_key;
 use settlement_batch_id::{SettlementBatchId, SettlementBatchIdClient};
-use soroban_sdk::{vec, Env};
+use soroban_sdk::{testutils::Address as _, vec, Address, Env};
 
 #[test]
 fn the_same_invoices_group_under_the_same_batch_id() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let first = invoice_key(&env, "INV1");
     let second = invoice_key(&env, "INV2");
     let ordered = vec![&env, first.clone(), second.clone()];
@@ -24,7 +24,7 @@ fn the_same_invoices_group_under_the_same_batch_id() {
 #[test]
 fn a_repeated_batch_does_not_create_a_second_copy() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let invoices = vec![&env, invoice_key(&env, "INV1"), invoice_key(&env, "INV2")];
 
     let first = client.start_batch(&seller, &invoices, &5);
@@ -38,7 +38,7 @@ fn a_repeated_batch_does_not_create_a_second_copy() {
 #[test]
 fn different_invoice_sets_get_different_batch_ids() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let first = vec![&env, invoice_key(&env, "INV1"), invoice_key(&env, "INV2")];
     let second = vec![&env, invoice_key(&env, "INV1"), invoice_key(&env, "INV3")];
 
@@ -52,7 +52,7 @@ fn different_invoice_sets_get_different_batch_ids() {
 #[test]
 fn several_batches_coexist_without_touching_each_other() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let first = vec![&env, invoice_key(&env, "INV1")];
     let second = vec![&env, invoice_key(&env, "INV2")];
     let third = vec![&env, invoice_key(&env, "INV3"), invoice_key(&env, "INV4")];
@@ -71,7 +71,7 @@ fn several_batches_coexist_without_touching_each_other() {
 #[test]
 fn a_large_batch_is_grouped_as_one_unit() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let mut invoices = soroban_sdk::Vec::new(&env);
     for index in 0..8 {
         invoices.push_back(invoice_key(&env, &format!("INV{index}")));
@@ -95,7 +95,7 @@ fn two_contract_instances_keep_independent_batches() {
     let b_id = env.register(SettlementBatchId, ());
     let a = SettlementBatchIdClient::new(&env, &a_id);
     let b = SettlementBatchIdClient::new(&env, &b_id);
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
 
     let invoices = vec![&env, invoice_key(&env, "INV1")];
     let batch_id = a.start_batch(&seller, &invoices, &5);
@@ -118,7 +118,7 @@ fn case_variant_ids_produce_different_batch_ids() {
         invoice_key(&env, "550E8400-E29B-41D4-A716-446655440000"),
     ];
 
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     assert_ne!(
         client.start_batch(&seller, &lower, &5),
         client.start_batch(&seller, &upper, &5)

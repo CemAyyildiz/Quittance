@@ -4,7 +4,7 @@ mod common;
 
 use common::invoice_key;
 use settlement_batch_id::{sorted, BatchError, MAX_BATCH_SIZE};
-use soroban_sdk::{vec, Address, BytesN, Symbol};
+use soroban_sdk::{testutils::Address as _, vec, Address, BytesN, Symbol};
 
 #[test]
 fn a_single_invoice_batch_is_allowed() {
@@ -20,7 +20,7 @@ fn a_single_invoice_batch_is_allowed() {
 #[test]
 fn a_batch_filled_exactly_to_its_cap_is_allowed() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let invoices = vec![
         &env,
         invoice_key(&env, "INV1"),
@@ -67,7 +67,7 @@ fn the_max_size_limit_is_ten() {
 #[test]
 fn an_unknown_batch_reports_no_invoices() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let unknown = Symbol::new(&env, "B0b0b0b0b0b0b0b0");
 
     assert_eq!(client.batch_size(&seller, &unknown), 0);

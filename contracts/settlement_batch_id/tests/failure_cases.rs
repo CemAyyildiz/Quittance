@@ -4,7 +4,7 @@ mod common;
 
 use common::invoice_key;
 use settlement_batch_id::BatchError;
-use soroban_sdk::{vec, Address};
+use soroban_sdk::{testutils::Address as _, vec, Address};
 
 #[test]
 fn the_error_discriminants_are_stable() {
@@ -47,7 +47,7 @@ fn the_error_messages_are_stable() {
 #[test]
 fn an_empty_batch_is_rejected() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let invoices = vec![&env];
 
     assert_eq!(
@@ -71,7 +71,7 @@ fn a_zero_max_size_is_rejected() {
 #[test]
 fn more_invoices_than_the_cap_are_rejected() {
     let (env, client) = common::setup();
-    let seller = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let seller = Address::generate(&env);
     let invoices = vec![
         &env,
         invoice_key(&env, "INV1"),
