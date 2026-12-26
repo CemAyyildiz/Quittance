@@ -286,6 +286,22 @@ function layout(doc: Doc, m: ProofModel) {
     { label: 'Paid at', value: formatUtc(m.paidAt) },
   ]);
 
+  if (m.escrow) {
+    heading(doc, 'Escrow');
+    rows(doc, [
+      { label: 'Escrow contract', value: m.escrow.contractId, mono: true },
+      m.escrow.tokenContractAddress
+        ? { label: 'Token contract', value: m.escrow.tokenContractAddress, mono: true }
+        : false,
+      m.escrow.fundingTxHash
+        ? { label: 'Funding transaction', value: m.escrow.fundingTxHash, mono: true }
+        : false,
+      m.escrow.releaseTxHash
+        ? { label: 'Release transaction', value: m.escrow.releaseTxHash, mono: true }
+        : false,
+    ]);
+  }
+
   heading(doc, 'Receipt digest');
   rows(doc, [
     { label: 'Scheme', value: m.digest.scheme },

@@ -4,6 +4,7 @@ import { t } from '@/lib/i18n/format';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
+import { submitBatchAnchorTransaction } from '@/lib/anchor';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
@@ -104,6 +105,9 @@ export default function DashboardPage() {
   const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
   const [pageIndex, setPageIndex] = useState(0);
   const [paymentOrigin, setPaymentOrigin] = useState('');
+  const [batchSelection, setBatchSelection] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchRoot, setBatchRoot] = useState<string | null>(null);
 
   useEffect(() => {
     setPaymentOrigin(window.location.origin);
@@ -275,6 +279,48 @@ export default function DashboardPage() {
 
   // Search and status filtering happen on the server, so the page's rows are
   // already the filtered set.
+  const isBatchEligible = (invoice: any) =>
+    invoice?.status === 'PAID' && !invoice.anchoringTxHash && !invoice.batchAnchor;
+  const eligibleBatchInvoices = invoices.filter(isBatchEligible);
+
+  function toggleBatchSelection(invoiceId: string) {
+    setBatchSelection((current) =>
+      current.includes(invoiceId)
+        ? current.filter((id) => id !== invoiceId)
+        : [...current, invoiceId],
+    );
+  }
+
+  async function handleBatchAnchor() {
+    if (!publicKey || batchSelection.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setBatchRoot(null);
+    try {
+      const prepared = await invoiceApi.prepareBatchAnchor(batchSelection, publicKey);
+      const { root, leafCount, contractId } = prepared.data;
+      if (!contractId) throw new Error('Receipt anchoring contract is not configured');
+      setBatchRoot(root);
+      const txHash = await submitBatchAnchorTransaction(contractId, root, leafCount);
+      const recorded = await invoiceApi.anchorBatch({
+        invoiceIds: batchSelection,
+        txHash,
+        sellerPublicKey: publicKey,
+      });
+      // The API answers success:false while the transaction is not final yet.
+      if (!recorded.success) {
+        throw new Error(`${recorded.error} (retry in ${recorded.retryAfterSeconds}s)`);
+      }
+      toast.success(`Anchored ${batchSelection.length} invoices under one Merkle root`);
+      setBatchSelection([]);
+      await invalidateSellerInvoiceQueries(queryClient, publicKey);
+    } catch (error: any) {
+      // A rejected wallet prompt or failed transaction leaves invoices unanchored.
+      toast.error(error?.response?.data?.error || error?.message || 'Batch anchoring failed');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   const filteredInvoices = invoices;
 
   const hasActiveFilters =
@@ -748,6 +794,32 @@ export default function DashboardPage() {
                     Found {invoices.length} invoice{invoices.length !== 1 ? 's' : ''} for “{searchQuery}”
                   </div>
                 )}
+                {eligibleBatchInvoices.length > 0 && (
+                  <div className="card mb-4 flex flex-wrap items-center gap-3" role="region" aria-label={t('dashboard.batchAnchoring')}>
+                    <span className="text-sm text-gray-700">
+                      {t('dashboard.batchSelection', {
+                        selected: batchSelection.length,
+                        eligible: eligibleBatchInvoices.length,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleBatchAnchor()}
+                      disabled={batchBusy || batchSelection.length === 0}
+                      className="btn btn-primary"
+                    >
+                      {batchBusy ? t('dashboard.anchoringBatch') : t('dashboard.anchorSelectedBatch')}
+                    </button>
+                    {batchRoot && (
+                      <code className="text-xs text-gray-600 break-all" title={batchRoot}>
+                        {t('dashboard.batchRoot', {
+                          root: `${batchRoot.slice(0, 16)}…${batchRoot.slice(-8)}`,
+                        })}
+                      </code>
+                    )}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {invoices.map((invoice) => {
                     const reminder = getInvoiceReminder(
@@ -757,6 +829,18 @@ export default function DashboardPage() {
 
                     return (
                       <div key={invoice.id} className="space-y-2">
+                        {isBatchEligible(invoice) && (
+                          <label className="flex items-center gap-2 text-sm text-gray-700">
+                            <input
+                              type="checkbox"
+                              checked={batchSelection.includes(invoice.id)}
+                              onChange={() => toggleBatchSelection(invoice.id)}
+                              disabled={batchBusy}
+                              aria-label={`Include invoice ${invoice.id} in a batch anchor`}
+                            />
+                            {t('dashboard.includeInBatch')}
+                          </label>
+                        )}
                         {reminder.dueSoon && (
                           <div
                             className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950"

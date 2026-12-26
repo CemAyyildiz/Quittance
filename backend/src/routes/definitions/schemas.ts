@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
@@ -70,6 +70,15 @@ export const ReceiptFields = z
 export const Invoice = z
   .object({
     id: z.string(),
+    settlement: z.enum(['classic', 'escrow']).optional(),
+    escrowContractId: z.string().optional(),
+    tokenContractAddress: z.string().optional(),
+    escrowInvoiceKey: z.string().optional(),
+    holdSecs: z.number().int().optional(),
+    releaseAfter: z.number().int().optional(),
+    escrowCreateTxHash: z.string().optional(),
+    fundingTxHash: z.string().optional(),
+    releaseTxHash: z.string().optional(),
     network: z.enum(['TESTNET', 'PUBLIC']),
     invoiceKey: z.string().meta({ description: 'Fixed-width 32-byte invoice key (hex) shared with the contracts.' }),
     invoiceNumber: z.string().optional(),
@@ -202,6 +211,37 @@ export const AnchorDigest = z
   })
   .meta({ id: 'AnchorDigest' });
 
+export const BatchAnchorLeaf = z
+  .object({
+    invoiceId: z.string(),
+    digest: z.string(),
+    index: z.number().int().nonnegative(),
+    proof: z.array(z.string()),
+  })
+  .meta({ id: 'BatchAnchorLeaf' });
+
+export const BatchAnchorPlan = z
+  .object({
+    seller: z.string(),
+    root: z.string(),
+    leafCount: z.number().int().positive(),
+    leaves: z.array(BatchAnchorLeaf),
+    contractId: z.string().nullable(),
+  })
+  .meta({ id: 'BatchAnchorPlan' });
+
+export const BatchAnchorProof = z
+  .object({
+    invoiceId: z.string(),
+    digest: z.string(),
+    root: z.string(),
+    txHash: z.string(),
+    leafIndex: z.number().int().nonnegative(),
+    leafCount: z.number().int().positive(),
+    proof: z.array(z.string()),
+    contractId: z.string().nullable(),
+  })
+  .meta({ id: 'BatchAnchorProof' });
 /** Result of the atomic batch create (#1266): created invoices in input order. */
 export const BatchCreateResult = z
   .object({

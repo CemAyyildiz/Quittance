@@ -131,3 +131,83 @@ export function verifyAnchorTransaction(input: {
     return { ok: false, reason: 'INVALID_ENVELOPE' };
   }
 }
+
+export type BatchAnchorTransactionFailure =
+  | 'TX_FAILED'
+  | 'TX_NOT_FINAL'
+  | 'WRONG_CONTRACT'
+  | 'WRONG_FUNCTION'
+  | 'WRONG_SELLER'
+  | 'WRONG_ROOT'
+  | 'WRONG_LEAF_COUNT'
+  | 'NOT_AUTHORISED'
+  | 'INVALID_ENVELOPE';
+
+export type BatchAnchorTransactionCheck =
+  | { ok: true }
+  | { ok: false; reason: BatchAnchorTransactionFailure };
+
+/**
+ * Validate Soroban RPC's transaction status and signed envelope as the
+ * `anchor_batch(seller, root, leaf_count)` call for this contract. Same model
+ * as `verifyAnchorTransaction`: the envelope is authoritative and Horizon is
+ * not consulted.
+ */
+export function verifyBatchAnchorTransaction(input: {
+  status: 'SUCCESS' | 'FAILED' | 'NOT_FOUND';
+  envelopeXdr?: string;
+  sellerPublicKey: string;
+  contractId: string;
+  root: string;
+  leafCount: number;
+}): BatchAnchorTransactionCheck {
+  if (input.status === 'FAILED') return { ok: false, reason: 'TX_FAILED' };
+  if (input.status === 'NOT_FOUND') return { ok: false, reason: 'TX_NOT_FINAL' };
+  if (!input.envelopeXdr) return { ok: false, reason: 'INVALID_ENVELOPE' };
+
+  try {
+    if (typeof input.root !== 'string' || !DIGEST_HEX.test(input.root.trim())) {
+      throw new Error('Root must be 32 bytes of hexadecimal');
+    }
+    if (!Number.isInteger(input.leafCount) || input.leafCount <= 0) {
+      throw new Error('Leaf count must be a positive integer');
+    }
+    const expected = [
+      new StellarSdk.Address(input.sellerPublicKey).toScVal(),
+      StellarSdk.nativeToScVal(Buffer.from(input.root.trim(), 'hex'), { type: 'bytes' }),
+      StellarSdk.nativeToScVal(input.leafCount, { type: 'u32' }),
+    ].map((argument) => argument.toXDR('base64'));
+    const decoded = StellarSdk.TransactionBuilder.fromXDR(
+      input.envelopeXdr,
+      NETWORK_PASSPHRASE,
+    );
+    const transaction =
+      decoded instanceof StellarSdk.FeeBumpTransaction ? decoded.innerTransaction : decoded;
+    let sawContract = false;
+    for (const operation of transaction.operations) {
+      if (operation.type !== 'invokeHostFunction') continue;
+      if (operation.func.switch().name !== 'hostFunctionTypeInvokeContract') continue;
+      const call = operation.func.invokeContract();
+      if (StellarSdk.Address.fromScAddress(call.contractAddress()).toString() !== input.contractId) {
+        continue;
+      }
+      sawContract = true;
+      if (call.functionName().toString() !== 'anchor_batch') {
+        return { ok: false, reason: 'WRONG_FUNCTION' };
+      }
+      const args = call.args().map((arg) => arg.toXDR('base64'));
+      if (args.length !== 3 || !sameArguments(expected, args)) {
+        if (args[0] !== expected[0]) return { ok: false, reason: 'WRONG_SELLER' };
+        if (args[1] !== expected[1]) return { ok: false, reason: 'WRONG_ROOT' };
+        return { ok: false, reason: 'WRONG_LEAF_COUNT' };
+      }
+      if (!sellerAuthorized(operation, transaction.source, input.sellerPublicKey)) {
+        return { ok: false, reason: 'NOT_AUTHORISED' };
+      }
+      return { ok: true };
+    }
+    return { ok: false, reason: sawContract ? 'WRONG_FUNCTION' : 'WRONG_CONTRACT' };
+  } catch {
+    return { ok: false, reason: 'INVALID_ENVELOPE' };
+  }
+}

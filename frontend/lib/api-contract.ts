@@ -66,6 +66,9 @@ export interface InvoiceApi {
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
   prepareAnchorProof(id: string, digest: string, sellerPublicKey: string, scheme?: string): Promise<Api.PrepareAnchorResponse>;
   anchorProof(id: string, payload: WithSeller<Api.AnchorInvoiceBody>): Promise<Api.AnchorInvoiceResponse>;
+  getAnchorProof(id: string, sellerPublicKey: string): Promise<Api.GetAnchorProofResponse>;
+  prepareBatchAnchor(invoiceIds: string[], sellerPublicKey: string): Promise<Api.PrepareBatchAnchorResponse>;
+  anchorBatch(payload: WithSeller<Api.AnchorBatchBody>): Promise<Api.AnchorBatchResponse>;
   verifyAnchor(id: string, sellerPublicKey: string): Promise<Api.VerifyAnchorResponse>;
   updateDescription(id: string, data: WithSeller<Api.UpdateInvoiceBody>): Promise<Api.UpdateInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;
@@ -73,6 +76,7 @@ export interface InvoiceApi {
   markUncollectible(id: string, sellerPublicKey: string): Promise<Api.MarkUncollectibleResponse>;
   extendExpiry(id: string, data: WithSeller<Api.ExtendInvoiceExpiryBody>): Promise<Api.ExtendInvoiceExpiryResponse>;
   refund(id: string, data: WithSeller<Api.RefundInvoiceBody>): Promise<Api.RefundInvoiceResponse>;
+  confirmEscrow(id: string, data: WithSeller<Api.ConfirmEscrowInvoiceBody>): Promise<Api.ConfirmEscrowInvoiceResponse>;
   /** Server-rendered proof PDF: the owning seller (with their session), or a signed payer token. */
   downloadProofPdf(
     id: string,

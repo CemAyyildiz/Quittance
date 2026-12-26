@@ -48,6 +48,9 @@ export const CONFIG_KEYS = [
   'SOROBAN_RPC_URLS',
   'RECURRING_CONTRACT_ID',
   'RECURRING_SYNC_TOKEN',
+  'ESCROW_CONTRACT_ID',
+  'ESCROW_TOKEN_CONTRACTS',
+  'ESCROW_SYNC_TOKEN',
   'AUTH_SIGNING_SECRET',
   'AUTH_TOKEN_SECRET',
   'AUTH_HOME_DOMAIN',
@@ -246,6 +249,9 @@ export interface AppConfig {
   readonly keeperRunBudgetStroops: number;
   readonly keeperDailyBudgetStroops: number;
   readonly keeperIntervalMs: number;
+  readonly escrowContractId: string | undefined;
+  readonly escrowTokenContracts: string | undefined;
+  readonly escrowSyncToken: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
   readonly invoiceTestDatabaseUrl: string | undefined;
 }
@@ -352,6 +358,9 @@ const rawSchema = z.object({
   SOROBAN_RPC_URLS: optionalString,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
+  ESCROW_CONTRACT_ID: optionalString,
+  ESCROW_TOKEN_CONTRACTS: optionalString,
+  ESCROW_SYNC_TOKEN: optionalString,
   // Seller sign-in; validated by services/auth.service.ts (required in production).
   AUTH_SIGNING_SECRET: optionalString,
   AUTH_TOKEN_SECRET: optionalString,
@@ -715,6 +724,9 @@ export function loadConfig(
     keeperRunBudgetStroops: data.KEEPER_RUN_BUDGET_STROOPS,
     keeperDailyBudgetStroops: data.KEEPER_DAILY_BUDGET_STROOPS,
     keeperIntervalMs: data.KEEPER_INTERVAL_MS,
+    escrowContractId: data.ESCROW_CONTRACT_ID,
+    escrowTokenContracts: data.ESCROW_TOKEN_CONTRACTS,
+    escrowSyncToken: data.ESCROW_SYNC_TOKEN,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,
     invoiceTestDatabaseUrl: data.INVOICE_TEST_DATABASE_URL,
   };

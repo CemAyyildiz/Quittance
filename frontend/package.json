@@ -12,6 +12,9 @@
     "test": "vitest run",
     "test:e2e": "playwright test -c e2e/playwright.config.ts"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@stellar/freighter-api": "^2.0.0",
     "@stellar/stellar-sdk": "^12.1.0",

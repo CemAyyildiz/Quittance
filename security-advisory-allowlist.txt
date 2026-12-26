@@ -1,0 +1,29 @@
+# advisory-id,expiry YYYY-MM-DD,justification
+#
+# Known advisories that cannot be fixed by an in-range upgrade yet. Every entry
+# needs a reason and an expiry date; scripts/ci/check-npm-audit.py and
+# scripts/ci/check-cargo-audit.py fail on an unlisted advisory and on an expired
+# entry. Remove an entry as soon as the upgrade lands; do not extend one without
+# re-checking the advisory.
+GHSA-82x6-q7mm-w9cf,2027-01-25,toml 3.x via @stellar/stellar-sdk; fixed only by the stellar-sdk 17 major upgrade (uncontrolled recursion in toml.parse)
+GHSA-v5mp-jgw5-2x6j,2027-01-25,toml 3.x via @stellar/stellar-sdk; fixed only by the stellar-sdk 17 major upgrade (prototype pollution in toml.parse)
+GHSA-4qx8-w7c3-pj3p,2027-01-25,toml 3.x via @stellar/stellar-sdk; fixed only by the stellar-sdk 17 major upgrade (quadratic DoS in toml.parse)
+GHSA-9j65-hcg3-gc64,2027-01-25,toml 3.x via @stellar/stellar-sdk; fixed only by the stellar-sdk 17 major upgrade (quadratic DoS in toml.parse)
+GHSA-9qmh-m7c6-f92p,2027-01-25,toml 3.x via @stellar/stellar-sdk; fixed only by the stellar-sdk 17 major upgrade (CPU DoS in toml.parse)
+GHSA-h895-cgqg-jf52,2027-01-25,toml 3.x via @stellar/stellar-sdk; fixed only by the stellar-sdk 17 major upgrade (prototype pollution in toml.parse)
+GHSA-h25m-26qc-wcjf,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (RSC deserialization DoS)
+GHSA-q4gf-8mx6-v5v3,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (Server Components DoS)
+GHSA-8h8q-6873-q5fj,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (Server Components DoS)
+GHSA-c4j6-fc7j-m34r,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (SSRF with WebSocket upgrades)
+GHSA-36qx-fr4f-26g5,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (middleware bypass with Pages Router i18n)
+GHSA-m99w-x7hq-7vfj,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (Server Actions DoS)
+GHSA-89xv-2m56-2m9x,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (Server Actions SSRF on custom servers)
+GHSA-p9j2-gv94-2wf4,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (SSRF in rewrites)
+GHSA-p293-qw3h-jr36,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (RCE on Windows-hosted servers)
+GHSA-2xp9-vwfh-vxw4,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (RCE in image optimization with AVIF)
+GHSA-2464-fhr4-w9xw,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (RCE in image optimization with SVG)
+GHSA-p3m5-59mp-jv5r,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (Server Actions DoS)
+GHSA-6g55-p6wh-862q,2027-01-25,postcss bundled inside next 14.2.x; goes away with the next major upgrade (file read via sourceMappingURL)
+GHSA-r28c-9q8g-f849,2027-01-25,postcss bundled inside next 14.2.x; goes away with the next major upgrade (path traversal via sourceMappingURL)
+RUSTSEC-2026-0387,2027-01-25,crypto-bigint 0.5.5 pulled in by the soroban-sdk dependency tree; fix needs crypto-bigint 0.7.6+ which is not semver compatible
+RUSTSEC-2026-0620,2027-01-25,curve25519-dalek 4.1.3 pulled in by the soroban-sdk dependency tree; fix needs curve25519-dalek 5.1+ which is not semver compatible

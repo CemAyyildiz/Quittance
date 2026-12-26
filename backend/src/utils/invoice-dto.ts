@@ -33,6 +33,15 @@ export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
 
 export interface InvoiceDTO {
   id: string;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   /** Stellar network used for payment verification. */
   network: 'TESTNET' | 'PUBLIC';
   /** Fixed-width 32-byte invoice key (hex) derived from domain, network id and id. */
@@ -52,6 +61,7 @@ export interface InvoiceDTO {
   customerEmail?: string;
   status:
     | 'PENDING'
+    | 'ESCROWED'
     | 'PAID'
     | 'CLAIMABLE'
     | 'REFUNDED'
@@ -59,6 +69,13 @@ export interface InvoiceDTO {
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
+  batchAnchor?: {
+    root: string;
+    txHash: string;
+    leafIndex: number;
+    leafCount: number;
+    proof: string[];
+  };
   claimableBalanceId?: string;
   claimTxHash?: string;
   claimableReclaimAt?: string;
@@ -180,6 +197,15 @@ function resolveNetwork(options?: ToInvoiceDTOOptions): 'TESTNET' | 'PUBLIC' {
 export function toInvoiceDTO(
   invoice: {
     id: string;
+    settlement?: 'classic' | 'escrow';
+    escrowContractId?: string;
+    tokenContractAddress?: string;
+    escrowInvoiceKey?: string;
+    holdSecs?: number;
+    releaseAfter?: number;
+    escrowCreateTxHash?: string;
+    fundingTxHash?: string;
+    releaseTxHash?: string;
     invoiceNumber?: string;
     number?: string;
     invoiceNo?: string;
@@ -198,6 +224,7 @@ export function toInvoiceDTO(
     customerEmail?: string;
     status:
       | 'PENDING'
+      | 'ESCROWED'
       | 'PAID'
       | 'CLAIMABLE'
       | 'REFUNDED'
@@ -205,6 +232,13 @@ export function toInvoiceDTO(
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
     paymentTxHash?: string;
+    batchAnchor?: {
+      root: string;
+      txHash: string;
+      leafIndex: number;
+      leafCount: number;
+      proof: string[];
+    };
     claimableBalanceId?: string;
     claimTxHash?: string;
     claimableReclaimAt?: Date;
@@ -239,6 +273,15 @@ export function toInvoiceDTO(
   const network = resolveNetwork(options);
   const dto: InvoiceDTO = {
     id: invoice.id,
+    ...(invoice.settlement === 'escrow' ? { settlement: 'escrow' as const } : {}),
+    ...(invoice.escrowContractId ? { escrowContractId: invoice.escrowContractId } : {}),
+    ...(invoice.tokenContractAddress ? { tokenContractAddress: invoice.tokenContractAddress } : {}),
+    ...(invoice.escrowInvoiceKey ? { escrowInvoiceKey: invoice.escrowInvoiceKey } : {}),
+    ...(invoice.holdSecs !== undefined ? { holdSecs: invoice.holdSecs } : {}),
+    ...(invoice.releaseAfter !== undefined ? { releaseAfter: invoice.releaseAfter } : {}),
+    ...(invoice.escrowCreateTxHash ? { escrowCreateTxHash: invoice.escrowCreateTxHash } : {}),
+    ...(invoice.fundingTxHash ? { fundingTxHash: invoice.fundingTxHash } : {}),
+    ...(invoice.releaseTxHash ? { releaseTxHash: invoice.releaseTxHash } : {}),
     network,
     invoiceKey: invoiceKeyForNetwork(network, invoice.id),
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
@@ -259,6 +302,7 @@ export function toInvoiceDTO(
     customerName: invoice.customerName,
     status: invoice.status,
     paymentTxHash: invoice.paymentTxHash,
+    batchAnchor: invoice.batchAnchor,
     ...(invoice.claimableBalanceId ? { claimableBalanceId: invoice.claimableBalanceId } : {}),
     ...(invoice.claimTxHash ? { claimTxHash: invoice.claimTxHash } : {}),
     ...(invoice.claimableReclaimAt

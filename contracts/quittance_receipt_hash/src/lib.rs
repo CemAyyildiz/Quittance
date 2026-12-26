@@ -28,11 +28,17 @@ mod anchor;
 mod domain;
 mod encoding;
 mod hash;
+/// Domain-separated Merkle tree helpers used by batch anchoring.
+pub mod merkle;
 mod receipt;
 
 pub use crate::anchor::{
-    AnchorError, DataKey, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor, DIGEST_LEN,
-    TTL_EXTEND_TO, TTL_THRESHOLD,
+    AnchorError, BatchAnchor, ContractConfig, ContractVersion, DataKey, LegacyDataKey,
+    MigrationEntry, MigrationStatus, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor,
+    ReceiptProofFields, CODE_VERSION, DIGEST_LEN, MAX_BATCH_LEAVES, MAX_FIELD_LEN,
+    MAX_INVOICE_ID_LEN, MAX_MIGRATION_BATCH, MAX_MIGRATION_ENTRIES, MAX_PROOF_LEN,
+    SCHEMA_VERSION_CURRENT, SCHEMA_VERSION_LEGACY, SCHEMA_VERSION_MIGRATING, TTL_EXTEND_TO,
+    TTL_THRESHOLD,
 };
 pub use crate::domain::{DomainSeparator, RECEIPT_DIGEST_SCHEME};
 pub use crate::hash::{compute, compute_hex, ReceiptHash};

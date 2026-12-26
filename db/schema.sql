@@ -56,11 +56,33 @@ CREATE TABLE IF NOT EXISTS invoices (
   expiry_extended BOOLEAN NOT NULL DEFAULT false,
   fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false,
   anchoring_tx_hash VARCHAR(64),
+  batch_anchor JSONB,
   payees JSONB,
-  metadata JSONB
+  metadata JSONB,
+  settlement VARCHAR(16) NOT NULL DEFAULT 'classic',
+  escrow_contract_id TEXT,
+  token_contract_address TEXT,
+  escrow_invoice_key VARCHAR(64),
+  hold_secs BIGINT,
+  release_after BIGINT,
+  escrow_create_tx_hash VARCHAR(64),
+  funding_tx_hash VARCHAR(64),
+  release_tx_hash VARCHAR(64),
+  refund_tx_hash VARCHAR(64),
+  refunded_at TIMESTAMP,
+  refund_ledger BIGINT
 );
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS seller_muxed_address VARCHAR(69);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS settlement VARCHAR(16) NOT NULL DEFAULT 'classic';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS escrow_contract_id TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS token_contract_address TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS escrow_invoice_key VARCHAR(64);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS hold_secs BIGINT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS release_after BIGINT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS escrow_create_tx_hash VARCHAR(64);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS funding_tx_hash VARCHAR(64);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS release_tx_hash VARCHAR(64);
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
 

@@ -13,6 +13,32 @@ export type AnchorDigest = {
   contractId: string | null;
 };
 
+export type BatchAnchorLeaf = {
+  invoiceId: string;
+  digest: string;
+  index: number;
+  proof: string[];
+};
+
+export type BatchAnchorPlan = {
+  seller: string;
+  root: string;
+  leafCount: number;
+  leaves: BatchAnchorLeaf[];
+  contractId: string | null;
+};
+
+export type BatchAnchorProof = {
+  invoiceId: string;
+  digest: string;
+  root: string;
+  txHash: string;
+  leafIndex: number;
+  leafCount: number;
+  proof: string[];
+  contractId: string | null;
+};
+
 export type BatchCreateResult = {
   count: number;
   invoices: Array<{
@@ -29,6 +55,10 @@ export type BatchCreateResult = {
 
 export type CreateInvoiceRequest = {
   amount: string | number;
+  settlement?: "classic" | "escrow";
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  escrowCreateTxHash?: string;
   lineItems?: Array<{
     label: string;
     quantity: number;
@@ -155,6 +185,15 @@ export type ImportResult = {
 
 export type Invoice = {
   id: string;
+  settlement?: "classic" | "escrow";
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   network: "TESTNET" | "PUBLIC";
   /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
   invoiceKey: string;
@@ -260,6 +299,15 @@ export type InvoiceBackupImportRow = {
 /** Invoice as saved in a backup. customerEmail is present only with includeCustomerEmail=true. */
 export type InvoiceBackupRecord = {
   id: string;
+  settlement?: "classic" | "escrow";
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   network: "TESTNET" | "PUBLIC";
   /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
   invoiceKey: string;
@@ -326,7 +374,7 @@ export type InvoiceStats = {
   asset_code: string;
 };
 
-export type InvoiceStatus = "PENDING" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+export type InvoiceStatus = "PENDING" | "ESCROWED" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
 
 export type JobStatus = {
   name: string;
@@ -378,6 +426,15 @@ export type Pagination = {
 /** Public invoice fields with only the payments made by the session account. */
 export type PayerReceipt = {
   id: string;
+  settlement?: "classic" | "escrow";
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   network: "TESTNET" | "PUBLIC";
   /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
   invoiceKey: string;
@@ -640,6 +697,82 @@ export interface GetRootOperation {
       documentation: string;
       smtp: boolean;
     };
+  };
+}
+
+export type AnchorBatchBody = {
+  invoiceIds: string[];
+  txHash: string;
+};
+/** POST /api/anchors/batch: Record a confirmed anchor_batch transaction */
+export type AnchorBatchResponse = {
+  success: true;
+  data: {
+    root: string;
+    leafCount: number;
+    txHash: string;
+    invoices: Invoice[];
+  };
+} | {
+  success: false;
+  code: string;
+  error: string;
+  retryAfterSeconds: number;
+};
+export interface AnchorBatchOperation {
+  method: "post";
+  path: "/api/anchors/batch";
+  body: AnchorBatchBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        root: string;
+        leafCount: number;
+        txHash: string;
+        invoices: Invoice[];
+      };
+    };
+    202: {
+      success: false;
+      code: string;
+      error: string;
+      retryAfterSeconds: number;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type PrepareBatchAnchorBody = {
+  invoiceIds: string[];
+};
+/** POST /api/anchors/batch/prepare: Build the Merkle root and proofs for a seller batch */
+export type PrepareBatchAnchorResponse = {
+  success: true;
+  data: BatchAnchorPlan;
+};
+export interface PrepareBatchAnchorOperation {
+  method: "post";
+  path: "/api/anchors/batch/prepare";
+  body: PrepareBatchAnchorBody;
+  responses: {
+    200: {
+      success: true;
+      data: BatchAnchorPlan;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -915,6 +1048,41 @@ export interface ExchangeAuthTokenOperation {
     400: ErrorEnvelope;
     401: ErrorEnvelope;
     429: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type SyncEscrowEventsBody = {
+  /** First ledger to read (positive integer). */
+  startLedger?: unknown;
+  /** Events per page, 1 to 200 (default 100). */
+  limit?: unknown;
+};
+/** POST /api/escrow/sync: Index escrow contract events from Soroban RPC (operator only) */
+export type SyncEscrowEventsResponse = {
+  success: true;
+  data: {
+    fetched: number;
+    changed: number;
+    skipped: number;
+  };
+};
+export interface SyncEscrowEventsOperation {
+  method: "post";
+  path: "/api/escrow/sync";
+  body: SyncEscrowEventsBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        fetched: number;
+        changed: number;
+        skipped: number;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1296,6 +1464,33 @@ export interface AnchorInvoiceOperation {
   };
 }
 
+export type GetAnchorProofParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** GET /api/invoices/{id}/anchor-proof: Merkle inclusion proof for a batch-anchored invoice (owner only) */
+export type GetAnchorProofResponse = {
+  success: true;
+  data: BatchAnchorProof;
+};
+export interface GetAnchorProofOperation {
+  method: "get";
+  path: "/api/invoices/{id}/anchor-proof";
+  params: GetAnchorProofParams;
+  responses: {
+    200: {
+      success: true;
+      data: BatchAnchorProof;
+    };
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type PrepareAnchorParams = {
   /** Invoice id. */
   id: string;
@@ -1464,6 +1659,38 @@ export interface DuplicateInvoiceOperation {
     401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ConfirmEscrowInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type ConfirmEscrowInvoiceBody = {
+  /** Escrow create transaction hash. */
+  txHash: string;
+};
+/** POST /api/invoices/{id}/escrow/confirm: Record a verified escrow contract create call (owner only) */
+export type ConfirmEscrowInvoiceResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface ConfirmEscrowInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/escrow/confirm";
+  params: ConfirmEscrowInvoiceParams;
+  body: ConfirmEscrowInvoiceBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -2683,6 +2910,8 @@ export interface GetMetricsOperation {
 /** Every operation by operationId. */
 export interface Operations {
   getRoot: GetRootOperation;
+  anchorBatch: AnchorBatchOperation;
+  prepareBatchAnchor: PrepareBatchAnchorOperation;
   restoreAnchor: RestoreAnchorOperation;
   getIssuerDomain: GetIssuerDomainOperation;
   getAuthChallenge: GetAuthChallengeOperation;
@@ -2693,6 +2922,7 @@ export interface Operations {
   getAuthSession: GetAuthSessionOperation;
   listAuthSessions: ListAuthSessionsOperation;
   exchangeAuthToken: ExchangeAuthTokenOperation;
+  syncEscrowEvents: SyncEscrowEventsOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;
   getHealthLive: GetHealthLiveOperation;
@@ -2709,11 +2939,13 @@ export interface Operations {
   getInvoice: GetInvoiceOperation;
   updateInvoice: UpdateInvoiceOperation;
   anchorInvoice: AnchorInvoiceOperation;
+  getAnchorProof: GetAnchorProofOperation;
   prepareAnchor: PrepareAnchorOperation;
   verifyAnchor: VerifyAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;
   verifyClaimable: VerifyClaimableOperation;
   duplicateInvoice: DuplicateInvoiceOperation;
+  confirmEscrowInvoice: ConfirmEscrowInvoiceOperation;
   extendInvoiceExpiry: ExtendInvoiceExpiryOperation;
   getInvoiceHistory: GetInvoiceHistoryOperation;
   recordPartialPayment: RecordPartialPaymentOperation;

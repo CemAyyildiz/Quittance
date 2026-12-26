@@ -398,6 +398,50 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice };
   },
 
+  getAnchorProof: async (id: string) => {
+    await delay(200);
+    return {
+      success: true as const,
+      data: {
+        invoiceId: id,
+        digest: '',
+        root: '',
+        txHash: '',
+        leafIndex: 0,
+        leafCount: 1,
+        proof: [],
+        contractId: null,
+      },
+    };
+  },
+
+  prepareBatchAnchor: async (invoiceIds: string[]) => {
+    await delay(200);
+    return {
+      success: true as const,
+      data: {
+        seller: '',
+        root: '',
+        leafCount: invoiceIds.length,
+        leaves: invoiceIds.map((invoiceId, index) => ({ invoiceId, digest: '', index, proof: [] })),
+        contractId: null,
+      },
+    };
+  },
+
+  anchorBatch: async (payload) => {
+    await delay(200);
+    return {
+      success: true as const,
+      data: {
+        root: '',
+        leafCount: payload.invoiceIds.length,
+        txHash: payload.txHash,
+        invoices: mockInvoices.filter((inv) => payload.invoiceIds.includes(inv.id)),
+      },
+    };
+  },
+
   verifyAnchor: async (id: string, _sellerPublicKey: string) => {
     await delay(200);
     const invoice = mockInvoices.find((inv) => inv.id === id);
@@ -552,13 +596,30 @@ export const mockInvoiceApi: MockInvoiceApi = {
   refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
-    if (!invoice || invoice.status !== 'PAID' || invoice.sellerPublicKey !== data.sellerPublicKey) {
+    const refundable =
+      invoice &&
+      invoice.sellerPublicKey === data.sellerPublicKey &&
+      (invoice.status === 'PAID' ||
+        (invoice.settlement === 'escrow' && invoice.status === 'ESCROWED'));
+    if (!refundable) {
       throw new Error('Invoice cannot be refunded');
     }
     invoice.status = 'REFUNDED';
     invoice.refundTxHash = data.refundTxHash;
     invoice.refundedAt = new Date().toISOString();
     return { success: true as const, data: invoice, message: 'Refund verified on Stellar' };
+  },
+
+  confirmEscrow: async (id: string, data: { sellerPublicKey: string; txHash: string }) => {
+    await delay(300);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice) notFound();
+    if (invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Only the owning seller can confirm escrow creation');
+    }
+    invoice.settlement = 'escrow';
+    invoice.escrowCreateTxHash = data.txHash;
+    return { success: true as const, data: invoice };
   },
 
   verify: async (id: string, txHash: string) => {
