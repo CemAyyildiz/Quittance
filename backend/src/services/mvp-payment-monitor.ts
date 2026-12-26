@@ -1,9 +1,9 @@
-import { assertInvoiceSettleable, runExpirySweep } from '../utils/invoice-expiry';
-import { verifyInvoicePayment } from '../utils/verify-invoice-payment';
+import { assertInvoiceSettleable, EXPIRY_LEDGER_SAFETY_MARGIN_MS, runExpirySweep } from '../utils/invoice-expiry';
+import { paymentAssetMatchesInvoice, verifyInvoicePayment } from '../utils/verify-invoice-payment';
 import { amountsMatch } from '../utils/amount-compare';
 import { compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
 import { textMemoMatchesInvoice } from '../utils/memo-normalize';
-import type { PaymentRecord } from './stellar.service';
+import type { HorizonHealthResult, PaymentRecord } from './stellar.service';
 import logger, { runWithLogContext } from '../utils/log';
 import { metrics, secondsSince } from '../utils/metrics';
 
@@ -27,6 +27,7 @@ export interface MvpPaymentStore {
 
 export interface MvpPaymentFeed {
   getRecentPayments(publicKey: string, limit?: number): Promise<PaymentRecord[]>;
+  checkHorizonHealth?(): Promise<HorizonHealthResult>;
 }
 
 export const MVP_PAYMENT_POLL_INTERVAL_MS = 5_000;
@@ -63,7 +64,21 @@ async function monitorPass(
   now: number,
   limit: number,
 ): Promise<void> {
-  await runExpirySweep(store);
+  let expiredBefore: Date | undefined;
+  if (feed.checkHorizonHealth) {
+    const horizon = await feed.checkHorizonHealth();
+    const closedAt = horizon.latestLedgerClosedAt ? Date.parse(horizon.latestLedgerClosedAt) : NaN;
+    if (!horizon.reachable || horizon.stale || !Number.isFinite(closedAt)) {
+      log.warn('Skipping settlement while Horizon ledger freshness is unknown or stale', {
+        reachable: horizon.reachable,
+        ledgerAgeSeconds: horizon.latestLedgerAgeSeconds,
+        ledgerGap: horizon.ledgerGap,
+      });
+      return;
+    }
+    expiredBefore = new Date(closedAt - EXPIRY_LEDGER_SAFETY_MARGIN_MS);
+  }
+  await runExpirySweep(store, expiredBefore);
 
   const pending = await store.getPendingInvoices();
   metrics.monitorPending.set({ monitor: MONITOR }, pending.length);
@@ -111,7 +126,14 @@ async function monitorPass(
           paymentAmount: payment.amount, invoiceAmount: open.amount, paymentAsset, invoiceAssetCode: open.assetCode,
           paymentAssetIssuer: payment.assetIssuer, invoiceAssetIssuer: open.assetIssuer, paymentIsNative,
         }) : undefined;
-        if (open && candidateResult && !candidateResult.ok && candidateResult.code === 'ASSET_MISMATCH') {
+        // verifyInvoicePayment reports AMOUNT_MISMATCH before it looks at the
+        // asset, so an overpayment in the wrong asset must be caught here.
+        const openAssetMatches = open ? paymentAssetMatchesInvoice({
+          paymentAsset, invoiceAssetCode: open.assetCode, paymentAssetIssuer: payment.assetIssuer,
+          invoiceAssetIssuer: open.assetIssuer, paymentIsNative,
+        }) : undefined;
+        if (open && candidateResult && !candidateResult.ok &&
+          (candidateResult.code === 'ASSET_MISMATCH' || (candidateResult.code === 'AMOUNT_MISMATCH' && !openAssetMatches))) {
           await store.recordUnmatchedPayment({ ...common, invoiceId: open.id, reason: 'wrong-asset' });
           continue;
         }
@@ -149,6 +171,17 @@ async function monitorPass(
           paymentIsNative: payment.assetCode === 'XLM' && !payment.assetIssuer,
         });
 
+        // AMOUNT_MISMATCH is returned before the asset is checked, so the
+        // overpaid path must verify the asset itself: a larger amount of a
+        // different asset never settles an invoice.
+        const assetMatches = paymentAssetMatchesInvoice({
+          paymentAsset: payment.assetCode,
+          invoiceAssetCode: invoice.assetCode,
+          paymentAssetIssuer: payment.assetIssuer,
+          invoiceAssetIssuer: invoice.assetIssuer,
+          paymentIsNative: payment.assetCode === 'XLM' && !payment.assetIssuer,
+        });
+        if (!assetMatches) continue;
         if (!result.ok && !(overpaid && result.code === 'AMOUNT_MISMATCH')) continue;
         if (!Number.isFinite(payment.ledger) || payment.ledger <= 0) continue;
 

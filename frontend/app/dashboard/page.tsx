@@ -7,11 +7,13 @@ import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
+import BatchInvoiceUpload from '@/components/BatchInvoiceUpload';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
 import { useWalletStore } from '@/lib/store';
 import { useSellerSession } from '@/lib/seller-session';
+import { roleAllows, useSellerDelegation } from '@/lib/seller-delegation';
 import SellerSignIn from '@/components/SellerSignIn';
 import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import NetworkBadge from '@/components/NetworkBadge';
@@ -34,6 +36,13 @@ import { getInvoiceReminder } from '@/lib/mailtoProof';
 const PAGE_SIZE = 50;
 const STATUS_FILTERS = ['all', 'pending', 'claimable', 'paid', 'expired', 'cancelled', 'uncollectible'];
 
+const ROLE_LABELS = {
+  owner: 'delegation.role.owner',
+  manager: 'delegation.role.manager',
+  operator: 'delegation.role.operator',
+  viewer: 'delegation.role.viewer',
+} as const;
+
 export default function DashboardPage() {
   const { publicKey, connected } = useWalletStore();
   // Seller routes need a signed-in wallet session (the backend rejects
@@ -41,6 +50,11 @@ export default function DashboardPage() {
   const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
     connected ? publicKey : null,
   );
+  // A delegate can act for a seller that granted it a role (issue #1209);
+  // `seller` is the account whose invoices are shown.
+  const delegation = useSellerDelegation(connected ? publicKey : null, signedIn);
+  const seller = delegation.actingFor ?? publicKey;
+  const canManage = roleAllows(delegation.role, 'manager');
   const [invoices, setInvoices] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -87,7 +101,7 @@ export default function DashboardPage() {
   const [paymentOrigin, setPaymentOrigin] = useState('');
   // The wallet whose invoices the dashboard is currently allowed to show.
   // In-flight responses for a previous Freighter account are dropped.
-  const activeSeller = useRef<string | null>(publicKey ?? null);
+  const activeSeller = useRef<string | null>(seller ?? null);
 
   useEffect(() => {
     setPaymentOrigin(window.location.origin);
@@ -98,8 +112,8 @@ export default function DashboardPage() {
   }, [publicKey]);
 
   const loadPage = useCallback(async (cursor?: string, silent = false) => {
-    if (!publicKey || !signedIn) return;
-    const sellerPublicKey = publicKey;
+    if (!seller || !signedIn) return;
+    const sellerPublicKey = seller;
     const requestId = ++loadRequestId.current;
     try {
       // Keep the invoice cards mounted during a live refresh so a
@@ -115,11 +129,11 @@ export default function DashboardPage() {
           createdFrom: createdFrom || undefined,
           createdTo: createdTo || undefined,
           limit: PAGE_SIZE,
-          sellerPublicKey: publicKey,
+          sellerPublicKey,
           cursor,
           search: searchQuery || undefined,
         }),
-        invoiceApi.getStats(publicKey),
+        invoiceApi.getStats(sellerPublicKey),
       ]);
       if (
         requestId === loadRequestId.current &&
@@ -146,12 +160,12 @@ export default function DashboardPage() {
         setLoading(false);
       }
     }
-  }, [assetCode, createdFrom, createdTo, filter, publicKey, searchQuery, signedIn]);
+  }, [assetCode, createdFrom, createdTo, filter, seller, searchQuery, signedIn]);
 
   useEffect(() => {
-    activeSeller.current = publicKey;
+    activeSeller.current = seller;
 
-    if (!connected || !publicKey || !signedIn) {
+    if (!connected || !seller || !signedIn) {
       loadRequestId.current += 1;
       setInvoices([]);
       setStats(null);
@@ -174,7 +188,7 @@ export default function DashboardPage() {
     setPageIndex(0);
     setNextCursor(undefined);
     loadPage(undefined);
-  }, [connected, publicKey, signedIn, filter, loadPage]);
+  }, [connected, seller, signedIn, filter, loadPage]);
 
   // Live updates for every invoice of this seller. A change reloads the page
   // being viewed (and the stats) once, coalescing bursts such as an expiry
@@ -197,8 +211,10 @@ export default function DashboardPage() {
     [loadPage],
   );
 
+  // The seller stream follows the session account only; acting for another
+  // seller falls back to polling.
   useInvoiceEvents({
-    url: signedIn ? sellerEventsUrl(publicKey) : null,
+    url: signedIn && !delegation.actingFor ? sellerEventsUrl(publicKey) : null,
     enabled: connected && Boolean(publicKey) && signedIn,
     // Also on (re)connect: anything that changed while disconnected is caught.
     onSnapshot: scheduleRefresh,
@@ -235,7 +251,7 @@ export default function DashboardPage() {
   };
 
   const loadInvoicesForExport = async (status?: string) => {
-    if (!publicKey) return [];
+    if (!seller) return [];
 
     const exported: any[] = [];
     const seenCursors = new Set<string>();
@@ -245,7 +261,7 @@ export default function DashboardPage() {
       const result = await invoiceApi.getAll({
         status,
         limit: PAGE_SIZE,
-        sellerPublicKey: publicKey,
+        sellerPublicKey: seller,
         cursor,
       });
 
@@ -254,7 +270,7 @@ export default function DashboardPage() {
       }
 
       exported.push(
-        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === publicKey),
+        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === seller),
       );
 
       cursor = result.pagination?.nextCursor;
@@ -268,14 +284,14 @@ export default function DashboardPage() {
   };
 
   const handleExportCSV = async (type: 'paid' | 'all') => {
-    if (!publicKey || exporting !== null) return;
+    if (!seller || exporting !== null) return;
 
     const includeCustomerEmail = includeCustomerEmailInCsv;
     setExporting(type);
     try {
       const status = type === 'paid' ? 'PAID' : undefined;
       const exported = await loadInvoicesForExport(status);
-      const downloadOptions = { sellerPublicKey: publicKey, includeCustomerEmail };
+      const downloadOptions = { sellerPublicKey: seller, includeCustomerEmail };
 
       if (type === 'paid') {
         const paid = exported.filter((invoice) => invoice.status === 'PAID');
@@ -315,20 +331,20 @@ export default function DashboardPage() {
   };
 
   const handleExportJSON = async () => {
-    if (!publicKey) return;
+    if (!seller) return;
     setExporting('json');
     try {
       const backup: any[] = [];
       let cursor: string | undefined;
       do {
-        const result = await invoiceApi.getAll({ sellerPublicKey: publicKey, limit: 100, cursor });
+        const result = await invoiceApi.getAll({ sellerPublicKey: seller, limit: 100, cursor });
         backup.push(...result.data);
         cursor = result.pagination?.nextCursor;
       } while (cursor);
       const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `quittance-invoices-${publicKey.slice(0, 8)}.json`;
+      link.download = `quittance-invoices-${seller.slice(0, 8)}.json`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -342,11 +358,11 @@ export default function DashboardPage() {
   };
 
   const handleImportJSON = async (file?: File) => {
-    if (!file || !publicKey) return;
+    if (!file || !seller || !canManage) return;
     setImporting(true);
     try {
       const backup = JSON.parse(await file.text());
-      const result = await importInvoiceBackup(publicKey, backup);
+      const result = await importInvoiceBackup(seller, backup);
       const skipped = result.data.skippedIds.length;
       toast.success(`Imported ${result.data.imported} invoices; skipped ${skipped} existing IDs`);
       setCursorStack([undefined]);
@@ -386,14 +402,16 @@ export default function DashboardPage() {
             >
               {t('recurring.nav')}
             </Link>
-            <Link
-              href="/"
-              className="btn btn-primary flex items-center gap-2"
-              aria-label={t('ui.new.invoice.878bae')}
-            >
-              <Plus className="w-5 h-5" aria-hidden="true" />
-              <span className="hidden sm:inline">{t('ui.new.invoice.878bae')}</span>
-            </Link>
+            {!delegation.actingFor && (
+              <Link
+                href="/"
+                className="btn btn-primary flex items-center gap-2"
+                aria-label={t('ui.new.invoice.878bae')}
+              >
+                <Plus className="w-5 h-5" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('ui.new.invoice.878bae')}</span>
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -419,6 +437,29 @@ export default function DashboardPage() {
           />
         ) : (
           <>
+        {delegation.memberships.length > 1 && (
+          <div className="card mb-6">
+            <label htmlFor="acting-for" className="label">{t('delegation.actingFor')}</label>
+            <select
+              id="acting-for"
+              className="input w-full"
+              value={delegation.actingFor ?? ''}
+              onChange={(event) => delegation.choose(event.target.value || null)}
+            >
+              <option value="">{t('delegation.ownAccount')}</option>
+              {delegation.memberships
+                .filter((row) => row.sellerAccount !== publicKey)
+                .map((row) => (
+                  <option key={row.sellerAccount} value={row.sellerAccount}>
+                    {t('delegation.option', {
+                      account: `${row.sellerAccount.slice(0, 6)}…${row.sellerAccount.slice(-4)}`,
+                      role: t(ROLE_LABELS[row.role]),
+                    })}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
         {connected && publicKey && (
           <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2">
             <button
@@ -517,7 +558,13 @@ export default function DashboardPage() {
           </div>
             )}
 
-            <InvoiceBackupExport key={publicKey} sellerPublicKey={publicKey!} />
+            <InvoiceBackupExport key={seller} sellerPublicKey={seller!} />
+
+            <BatchInvoiceUpload
+              key={`batch-${publicKey}`}
+              sellerPublicKey={publicKey!}
+              onCreated={() => void loadPage(cursorStack[pageIndex], true)}
+            />
 
             <div className="flex gap-3 mb-4">
               <div className="card flex-1 mb-0">
@@ -576,23 +623,27 @@ export default function DashboardPage() {
               >
                 {exporting === 'json' ? 'Exporting...' : 'Back up JSON'}
               </button>
-              <input
-                ref={importInput}
-                type="file"
-                accept=".json,application/json"
-                aria-label={t('ui.import.invoice.json.backup.1a8eea')}
-                disabled={importing}
-                onChange={(event) => handleImportJSON(event.target.files?.[0])}
-                className="sr-only"
-              />
-              <button
-                type="button"
-                onClick={() => importInput.current?.click()}
-                disabled={importing}
-                className="btn btn-primary whitespace-nowrap"
-              >
-                {importing ? 'Importing...' : 'Import JSON'}
-              </button>
+              {canManage && (
+                <>
+                  <input
+                    ref={importInput}
+                    type="file"
+                    accept=".json,application/json"
+                    aria-label={t('ui.import.invoice.json.backup.1a8eea')}
+                    disabled={importing}
+                    onChange={(event) => handleImportJSON(event.target.files?.[0])}
+                    className="sr-only"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => importInput.current?.click()}
+                    disabled={importing}
+                    className="btn btn-primary whitespace-nowrap"
+                  >
+                    {importing ? 'Importing...' : 'Import JSON'}
+                  </button>
+                </>
+              )}
             </div>
 
             <div className="bg-white rounded-lg border border-gray-200 mb-6 p-2 flex gap-2 flex-wrap">

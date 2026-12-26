@@ -46,8 +46,31 @@ describe('GET /health/detail', () => {
     checkHorizonHealth.mockResolvedValue({
       reachable: true,
       latestLedger: 5_432_100,
+      coreLatestLedger: 5_432_102,
+      historyLatestLedger: 5_432_100,
+      ledgerGap: 2,
+      latestLedgerClosedAt: new Date().toISOString(),
+      latestLedgerAgeSeconds: 0,
+      stale: false,
     });
     checkSorobanRpcHealth.mockResolvedValue({ configured: true, reachable: true, latestLedger: 7_654_321 });
+  });
+
+  it('returns 503 and explains the observed ledger lag when Horizon is stale', async () => {
+    checkHorizonHealth.mockResolvedValue({
+      reachable: true,
+      latestLedger: 5_432_100,
+      coreLatestLedger: 5_432_120,
+      historyLatestLedger: 5_432_100,
+      ledgerGap: 20,
+      latestLedgerClosedAt: new Date(Date.now() - 120_000).toISOString(),
+      latestLedgerAgeSeconds: 120,
+      stale: true,
+    });
+    const { status, body } = await request();
+    expect(status).toBe(503);
+    expect(body.message).toBe('Horizon ledger is stale');
+    expect(body.horizonFreshness).toMatchObject({ ledgerGap: 20, latestLedgerAgeSeconds: 120, stale: true });
   });
 
   afterEach(async () => {

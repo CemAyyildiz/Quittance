@@ -17,6 +17,12 @@ export interface InvoiceStore {
   resolveUnmatchedPayment?(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<UnmatchedPayment | undefined> | UnmatchedPayment | undefined;
   applyUnmatchedPayment?(id: string, sellerPublicKey: string): Promise<{ invoice: any; unmatchedPayment: UnmatchedPayment } | undefined> | { invoice: any; unmatchedPayment: UnmatchedPayment } | undefined;
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
+  /**
+   * Insert every row or none (#1266): one transaction on Postgres, a
+   * synchronous insert with rollback in memory. Returns the created
+   * invoices in input order.
+   */
+  createInvoicesBatch?(data: Record<string, unknown>[]): Promise<any[]> | any[];
   getInvoiceById(id: string): Promise<any> | any;
   getInvoiceByMemo(memo: string): Promise<any> | any;
   getInvoiceByTxHash(txHash: string): Promise<any> | any;
@@ -68,7 +74,7 @@ export interface InvoiceStore {
   ): Promise<any> | any;
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
   getStats(sellerPublicKey: string): Promise<any> | any;
-  markExpiredInvoices(): Promise<number> | number;
+  markExpiredInvoices(expiredBefore?: Date): Promise<number> | number;
   /** Expire one invoice if it is still pending and past due; returns it either way. */
   expireInvoice(id: string): Promise<any> | any;
   /**

@@ -9,10 +9,11 @@ import * as auth from './auth';
 import * as invoices from './invoices';
 import * as recurring from './recurring';
 import * as seller from './seller';
+import * as delegation from './seller-delegation';
 import * as unmatchedPayments from './unmatched-payments';
 import * as system from './system';
 
-export { assets, auth, invoices, recurring, seller, system, unmatchedPayments };
+export { assets, auth, delegation, invoices, recurring, seller, system, unmatchedPayments };
 
 function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
   return Object.values(module).filter(
@@ -29,4 +30,5 @@ export const allRouteDefinitions: readonly RouteDefinition[] = [
   ...definitionsOf(recurring),
   ...definitionsOf(seller),
   ...definitionsOf(unmatchedPayments),
+  ...definitionsOf(delegation),
 ];

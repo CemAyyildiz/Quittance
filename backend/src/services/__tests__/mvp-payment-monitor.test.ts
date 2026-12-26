@@ -84,6 +84,23 @@ describe('MVP payment monitor', () => {
     expect(store.recordUnmatchedPayment).toHaveBeenCalledWith(expect.objectContaining({ reason: 'wrong-asset', invoiceId: 'invoice-1' }));
   });
 
+  it('does not settle an invoice with a larger amount of a different asset', async () => {
+    const { map, store } = createHarness([invoice({ amount: 100, assetCode: 'USDC', assetIssuer: PAYER })]);
+    await runMvpPaymentMonitorPass(store, { getRecentPayments: vi.fn(async () => [payment({ amount: '100.0000001' })]) });
+    expect(map.get('invoice-1')?.status).toBe('PENDING');
+    expect(store.markAsPaid).not.toHaveBeenCalled();
+    expect(store.recordUnmatchedPayment).toHaveBeenCalledTimes(1);
+    expect(store.recordUnmatchedPayment).toHaveBeenCalledWith(expect.objectContaining({ reason: 'wrong-asset', invoiceId: 'invoice-1', assetCode: 'XLM', amount: '100.0000001' }));
+  });
+
+  it('does not settle a wrong-asset overpayment when the store keeps no unmatched payments', async () => {
+    const { map, store } = createHarness([invoice({ amount: 100, assetCode: 'USDC', assetIssuer: PAYER })]);
+    const { recordUnmatchedPayment: _unused, ...plainStore } = store;
+    await runMvpPaymentMonitorPass(plainStore, { getRecentPayments: vi.fn(async () => [payment({ amount: '100.0000001' })]) });
+    expect(map.get('invoice-1')?.status).toBe('PENDING');
+    expect(store.markAsPaid).not.toHaveBeenCalled();
+  });
+
   it('records an expired invoice payment as late and does not settle it', async () => {
     const { map, store } = createHarness([invoice({ status: 'EXPIRED' })]);
     await runMvpPaymentMonitorPass(store, { getRecentPayments: vi.fn(async () => [payment()]) });
