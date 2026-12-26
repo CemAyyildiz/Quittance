@@ -1165,6 +1165,7 @@ export interface VerifyAnchorOperation {
       retryAfterSeconds: number;
     };
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     503: ErrorEnvelope;
