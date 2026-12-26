@@ -4,7 +4,27 @@ import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import type { HealthCheck, Invoice, InvoiceApi, InvoiceStats, ListInvoicesParams, StellarApi } from '@/lib/api-contract';
 import type { CreateInvoiceBatchResponse, ListInvoicesResponse } from '@/lib/generated/api-types';
 
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/**
+ * Simulated latency that honours the query cache's AbortSignal (#1265):
+ * a superseded mock request rejects instead of resolving late, exactly
+ * like the real API client.
+ */
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 
 // The mock is typed against the generated backend contract (InvoiceApi), so
 // any drift from the real API's shapes fails `tsc` (issue #1280).
@@ -105,7 +125,8 @@ const mockInvoices: MockInvoice[] = [
  */
 type MockInvoiceApi = Omit<InvoiceApi, 'getAll'> & {
   getAll(
-    params?: ListInvoicesParams,
+    _params?: ListInvoicesParams,
+    _options?: { signal?: AbortSignal },
   ): Promise<ListInvoicesResponse & { pagination: ListInvoicesResponse['pagination'] & { total: number } }>;
 };
 
@@ -292,14 +313,14 @@ export const mockInvoiceApi: MockInvoiceApi = {
   },
 
 
-  getById: async (id: string) => {
-    await delay(500);
+  getById: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
     return { success: true as const, data: invoice };
   },
 
-  getAll: async (params) => {
-    await delay(700);
+  getAll: async (params, options) => {
+    await delay(700, options?.signal);
     let filtered = [...mockInvoices];
 
     if (params?.status && params.status !== 'ALL') {
@@ -325,8 +346,8 @@ export const mockInvoiceApi: MockInvoiceApi = {
     };
   },
 
-  getHistory: async (id: string, _sellerPublicKey?: string) => {
-    await delay(200);
+  getHistory: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(200, options?.signal);
     const invoice = mockInvoices.find((inv) => inv.id === id);
     return {
       success: true as const,
@@ -384,8 +405,8 @@ export const mockInvoiceApi: MockInvoiceApi = {
     };
   },
 
-  getPaymentInfo: async (id: string) => {
-    await delay(500);
+  getPaymentInfo: async (id: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
 
     const paymentUrl = `${window.location.origin}/pay/${invoice.id}`;
@@ -552,8 +573,8 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice, message: 'Claimable state recorded' };
   },
 
-  getStats: async () => {
-    await delay(500);
+  getStats: async (_sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     
     const stats: InvoiceStats = {
       total_invoices: mockInvoices.length,

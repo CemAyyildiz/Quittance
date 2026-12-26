@@ -353,7 +353,6 @@ export const en = {
   "ui.opens.email.if.configured.or.a.github.issue.a.co.12d336": "Opens email (if configured) or a GitHub issue. A copy is also saved in this browser for the owner to summarize in EVIDENCE.md.",
   "ui.opens.the.quittance.pay.page.in.a.browser.share.fe1fa5": "Opens the Quittance pay page in a browser. Share this URL with your client.",
   "ui.original.expiry.9ccce4": "Original Expiry",
-  "ui.paid.at.55c62e": "Paid At",
   "ui.paid.by.70c115": "Paid by",
   "ui.paid.dc9d45": "Paid",
   "ui.paid.to.91219d": "Paid to",

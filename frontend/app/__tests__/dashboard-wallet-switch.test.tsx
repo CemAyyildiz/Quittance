@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
 import { useWalletAddress, useWalletStatus } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
 
 const FIRST_WALLET = 'GFIRSTWALLET';
 const SECOND_WALLET = 'GSECONDWALLET';
@@ -25,6 +26,8 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/store', () => ({
   useWalletAddress: vi.fn(),
   useWalletStatus: vi.fn(),
+  // The query cache only checks for `subscribe` on the store (#1265).
+  useWalletStore: vi.fn(),
 }));
 
 // The wallet session the dashboard needs before it calls any seller route.
@@ -109,27 +112,27 @@ describe('dashboard wallet switching', () => {
 
   it('restores the selected status across reloads and ignores invalid filters for another wallet', async () => {
     connectWallet(FIRST_WALLET);
-    const initial = render(<DashboardPage />);
+    const initial = renderWithTestCache(<DashboardPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Paid' }));
     initial.unmount();
-    const view = render(<DashboardPage />);
+    const view = renderWithTestCache(<DashboardPage />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Paid' })).toHaveAttribute('aria-pressed', 'true'));
-    expect(invoiceApi.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'PAID' }));
+    expect(invoiceApi.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'PAID' }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     localStorage.setItem(`quittance:dashboard:status:${SECOND_WALLET}`, 'retired');
     connectWallet(SECOND_WALLET);
-    view.rerender(<DashboardPage />);
+    view.rerenderWithTestCache(<DashboardPage />);
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
-    expect(invoiceApi.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined }));
+    expect(invoiceApi.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ status: undefined }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it('removes the previous wallet invoice after Freighter switches accounts', async () => {
     connectWallet(FIRST_WALLET);
-    const view = render(<DashboardPage />);
+    const view = renderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('first-wallet-invoice')).toBeInTheDocument();
 
     connectWallet(SECOND_WALLET);
-    view.rerender(<DashboardPage />);
+    view.rerenderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('second-wallet-invoice')).toBeInTheDocument();
     await waitFor(() =>
@@ -140,7 +143,7 @@ describe('dashboard wallet switching', () => {
   it('asks a connected wallet without a session to sign in before loading invoices', async () => {
     sellerSession.signedIn = false;
     connectWallet(FIRST_WALLET);
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with wallet' }));
     expect(sellerSession.signIn).toHaveBeenCalledTimes(1);
@@ -151,7 +154,7 @@ describe('dashboard wallet switching', () => {
   it('shows a neutral checking state, not a connect prompt or invoices, while the wallet is unknown', async () => {
     vi.mocked(useWalletAddress).mockReturnValue(null);
     vi.mocked(useWalletStatus).mockReturnValue('unknown');
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText(/checking wallet/i)).toBeInTheDocument();
     expect(screen.queryByText('Connect your wallet')).not.toBeInTheDocument();
@@ -160,12 +163,12 @@ describe('dashboard wallet switching', () => {
 
   it('clears the list when the wallet disconnects', async () => {
     connectWallet(FIRST_WALLET);
-    const view = render(<DashboardPage />);
+    const view = renderWithTestCache(<DashboardPage />);
 
     expect(await screen.findByText('first-wallet-invoice')).toBeInTheDocument();
 
     connectWallet(null);
-    view.rerender(<DashboardPage />);
+    view.rerenderWithTestCache(<DashboardPage />);
 
     await waitFor(() =>
       expect(screen.queryByText('first-wallet-invoice')).not.toBeInTheDocument(),
