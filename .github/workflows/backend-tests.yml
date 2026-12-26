@@ -1,7 +1,10 @@
 # Backend test suite -- runs the Vitest suite on every PR touching backend/.
 name: Backend Tests
 
+permissions:
+  contents: read
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'backend/**'
@@ -20,17 +23,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Run tests
         run: npm test
@@ -51,17 +55,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 20
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Start local Stellar Quickstart service
         working-directory: .
@@ -85,7 +90,7 @@ jobs:
 
       - name: Upload Quickstart logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: stellar-quickstart-logs
           path: backend/stellar-quickstart.log
@@ -101,10 +106,14 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        postgres: [13, 16]
+        include:
+          - postgres: 13
+            image: postgres@sha256:4689940c683801b4ab839ab3b0a0a3555a5fe425371422310944e89eca7d8068
+          - postgres: 16
+            image: postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     services:
       postgres:
-        image: postgres:${{ matrix.postgres }}
+        image: ${{ matrix.image }}
         env:
           POSTGRES_USER: invoice_test
           POSTGRES_PASSWORD: invoice_test
@@ -123,11 +132,13 @@ jobs:
       INVOICE_TEST_DATABASE_URL: postgresql://invoice_test:invoice_test@127.0.0.1:5432/invoice_test
       REQUIRE_INVOICE_TEST_DATABASE: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test -- src/storage/__tests__/invoice-store-contract.test.ts src/storage/__tests__/session-store-contract.test.ts tests/fee-sponsor.postgres.test.ts

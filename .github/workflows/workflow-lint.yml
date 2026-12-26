@@ -1,0 +1,31 @@
+name: Workflow lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run actionlint (pinned release, checksum verified)
+        run: |
+          scripts/ci/fetch-tool.sh \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz \
+            "$RUNNER_TEMP/actionlint.tar.gz" \
+            actionlint-1.7.7-linux-amd64
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          # Style-level shellcheck findings in existing step scripts are not gated here.
+          "$RUNNER_TEMP/actionlint" -color \
+            -ignore 'SC2155' -ignore 'SC2034' -ignore 'SC2129' -ignore 'SC2005'
+      - name: Check action pins and restricted workflow features
+        run: bash scripts/ci/check-action-pins.sh
