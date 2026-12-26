@@ -17,6 +17,7 @@ Quittance helps freelancers create an invoice, accept payment via link or QR on 
 | Optional client email + Send invoice / Email proof (`mailto:`) | Done |
 | Horizon-backed payment verify | Done (memo, amount, destination, asset) |
 | Dashboard scoped to connected wallet | Done |
+| Unmatched payment review | Done — seller scoped, paginated, with verified refunds, dismissals, and late-payment apply |
 | Primary **Download Proof** CTA after paid | Done (PDF rendered by the API, deterministic, cached by digest) |
 | Simulate-payment UI | Removed from demo UI (`ALLOW_SIMULATE=true` only on API) |
 | Public hosted frontend | Live — see [`EVIDENCE.md`](./EVIDENCE.md) |
@@ -37,6 +38,8 @@ Ship plan: [`PLAN.md`](./PLAN.md).
 5. **Download Proof** (primary) or **Email Proof** (if client email exists)  
 
 Identity is the **wallet**. Email is an **optional delivery channel**, not a login gate.
+
+Payments that reach a seller but cannot settle an invoice appear in the seller dashboard with their reason and Stellar Explorer link. Entries are deduplicated by transaction hash and only visible to the receiving seller. No-memo payments are listed only when amount and asset identify exactly one pending invoice. Sellers can verify an on-chain refund, dismiss an entry with a note, or apply a recorded late payment when it exactly matches an eligible invoice balance.
 
 ### Payment QR and copy behavior
 
@@ -183,6 +186,7 @@ Templates: [`deploy/vps/quittance-api.service`](./deploy/vps/quittance-api.servi
 | `PORT` | `3001` (behind nginx) |
 | `STELLAR_NETWORK` | `TESTNET` |
 | `STELLAR_HORIZON_URL` | `https://horizon-testnet.stellar.org` |
+| `HORIZON_MAX_LEDGER_AGE_SECONDS` | `60` (allowed: 5–3600) |
 | `FRONTEND_URL` | `https://YOUR-APP.vercel.app` (exact frontend origin) |
 | `SEP7_SIGNING_SECRET` | Stellar secret seed for SEP-7 URI signing (optional) |
 | `SEP7_ORIGIN_DOMAIN` | `YOUR-APP.vercel.app` (optional; defaults to `FRONTEND_URL` host) |
@@ -195,6 +199,8 @@ Templates: [`deploy/vps/quittance-api.service`](./deploy/vps/quittance-api.servi
 3. Confirm CORS: browser call from the Vercel origin to the API succeeds.
 
 **Note:** In-memory means process restarts clear all invoices. Fine for a short demo; document this for reviewers.
+
+`GET /api/health/detail` includes Horizon ledger sequences, their gap, close time, and age. It returns HTTP 503 when ledger age exceeds `HORIZON_MAX_LEDGER_AGE_SECONDS` (default 60 seconds). Invoice expiry and payment settlement pause when Horizon freshness is stale or unknown. A recently submitted transaction can return HTTP 202 with `Retry-After: 2` while Horizon ingests it; the payment page retries verification for up to 30 seconds.
 
 Legacy [`backend/render.yaml`](./backend/render.yaml) is unused for this path.
 

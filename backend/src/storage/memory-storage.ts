@@ -1,8 +1,10 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { addDecimalAmounts, compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
+import { currentSellerActor, currentActingSeller } from '../auth/seller-actor';
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -77,7 +79,30 @@ export interface StatusEvent {
   at: Date;
   txHash?: string;
   /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  /** Delegate wallet that made the change while acting for the seller. */
+  actor?: string;
   detail?: string;
+}
+
+export type UnmatchedPaymentReason = 'overpaid' | 'wrong-asset' | 'late' | 'invoice-closed' | 'unknown-memo';
+export type UnmatchedPaymentStatus = 'open' | 'refunded' | 'dismissed' | 'applied';
+export interface UnmatchedPayment {
+  id: string;
+  sellerPublicKey: string;
+  txHash: string;
+  ledger: number;
+  payerPublicKey: string;
+  assetCode: string;
+  assetIssuer?: string;
+  amount: string;
+  memo?: string;
+  invoiceId?: string;
+  reason: UnmatchedPaymentReason;
+  status: UnmatchedPaymentStatus;
+  resolutionNote?: string;
+  refundTxHash?: string;
+  createdAt: Date;
+  resolvedAt?: Date;
 }
 
 function statusEventFor(
@@ -101,11 +126,69 @@ function statusEventFor(
   }
 }
 
+/** The delegate wallet of the current request, when it acts for another seller. */
+function delegateActor(): string | undefined {
+  const actor = currentSellerActor();
+  return actor && actor !== currentActingSeller() ? actor : undefined;
+}
+
 export class MemoryStorage {
   private invoices: Map<string, Invoice> = new Map();
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
   private statusHistory: Map<string, StatusEvent[]> = new Map();
+  private unmatchedPayments = new Map<string, UnmatchedPayment>();
+  private unmatchedPaymentsByHash = new Map<string, string>();
+
+  recordUnmatchedPayment(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): UnmatchedPayment {
+    const existingId = this.unmatchedPaymentsByHash.get(data.txHash);
+    if (existingId) return this.unmatchedPayments.get(existingId)!;
+    const record: UnmatchedPayment = { ...data, id: uuidv4(), status: 'open', createdAt: new Date() };
+    this.unmatchedPayments.set(record.id, record);
+    this.unmatchedPaymentsByHash.set(record.txHash, record.id);
+    return record;
+  }
+
+  listUnmatchedPayments(sellerPublicKey: string, limit = 50, offset = 0, invoiceId?: string): UnmatchedPayment[] {
+    return [...this.unmatchedPayments.values()]
+      .filter((entry) => entry.sellerPublicKey === sellerPublicKey && (!invoiceId || entry.invoiceId === invoiceId))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+      .slice(Math.max(0, offset), Math.max(0, offset) + Math.min(101, Math.max(1, limit)))
+      .map((entry) => ({ ...entry, createdAt: new Date(entry.createdAt), ...(entry.resolvedAt ? { resolvedAt: new Date(entry.resolvedAt) } : {}) }));
+  }
+
+  countUnmatchedPayments(sellerPublicKey: string, invoiceId?: string): { total: number; open: number } {
+    const entries = [...this.unmatchedPayments.values()].filter((entry) => entry.sellerPublicKey === sellerPublicKey && (!invoiceId || entry.invoiceId === invoiceId));
+    return { total: entries.length, open: entries.filter((entry) => entry.status === 'open').length };
+  }
+
+  resolveUnmatchedPayment(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): UnmatchedPayment | undefined {
+    const entry = this.unmatchedPayments.get(id);
+    if (!entry || entry.sellerPublicKey !== sellerPublicKey || entry.status !== 'open') return undefined;
+    if (resolution.refundTxHash && [...this.unmatchedPayments.values()].some((existing) => existing.refundTxHash === resolution.refundTxHash)) return undefined;
+    const updated = { ...entry, status: resolution.status, ...(resolution.note ? { resolutionNote: resolution.note } : {}), ...(resolution.refundTxHash ? { refundTxHash: resolution.refundTxHash } : {}), resolvedAt: new Date() };
+    this.unmatchedPayments.set(id, updated);
+    return { ...updated };
+  }
+
+  getUnmatchedPayment(id: string, sellerPublicKey: string): UnmatchedPayment | undefined {
+    const entry = this.unmatchedPayments.get(id);
+    return entry?.sellerPublicKey === sellerPublicKey ? { ...entry } : undefined;
+  }
+
+  applyUnmatchedPayment(id: string, sellerPublicKey: string): { invoice: Invoice; unmatchedPayment: UnmatchedPayment } | undefined {
+    const entry = this.getUnmatchedPayment(id, sellerPublicKey);
+    if (!entry || entry.status !== 'open' || entry.reason !== 'late' || !entry.invoiceId) return undefined;
+    const invoice = this.invoices.get(entry.invoiceId);
+    if (!invoice || invoice.sellerPublicKey !== sellerPublicKey || !['PENDING', 'EXPIRED'].includes(invoice.status)) return undefined;
+    const remaining = subtractDecimalAmounts(String(invoice.amount), String(invoice.receivedAmount));
+    if (compareDecimals(entry.amount, remaining) !== 0 || invoice.assetCode !== entry.assetCode || (invoice.assetIssuer ?? '') !== (entry.assetIssuer ?? '') || this.invoicesByTxHash.has(entry.txHash)) return undefined;
+    const receivedAmount = addDecimalAmounts(String(invoice.receivedAmount), entry.amount);
+    const updated = this.recordPayment(invoice.id, { txHash: entry.txHash, amount: entry.amount, payerPublicKey: entry.payerPublicKey, ledger: entry.ledger, paidAt: entry.createdAt }, receivedAmount, true);
+    if (!updated) return undefined;
+    const unmatchedPayment = this.resolveUnmatchedPayment(id, sellerPublicKey, { status: 'applied' });
+    return unmatchedPayment ? { invoice: updated, unmatchedPayment } : undefined;
+  }
 
   // Create invoice
   createInvoice(data: Partial<Invoice>): Invoice {
@@ -149,6 +232,40 @@ export class MemoryStorage {
 
     logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
+  }
+
+  /**
+   * Insert a whole batch or none of it (#1266). Memo collisions are
+   * checked before the first insert; the loop is synchronous, so no other
+   * request can observe a partial batch, and if a row still throws, the
+   * rows already inserted are removed from every index.
+   */
+  createInvoicesBatch(data: Partial<Invoice>[]): Invoice[] {
+    const claimed = new Set<string>();
+    for (const row of data) {
+      if (row.memo) {
+        if (claimed.has(row.memo) || this.getInvoiceByMemo(row.memo)?.status === 'PENDING') {
+          throw new Error('An invoice with that memo already exists');
+        }
+        claimed.add(row.memo);
+      }
+    }
+    const created: Invoice[] = [];
+    try {
+      for (const row of data) {
+        created.push(this.createInvoice(row));
+      }
+      return created;
+    } catch (error) {
+      for (const invoice of created) {
+        this.invoices.delete(invoice.id);
+        if (this.invoicesByMemo.get(invoice.memo) === invoice.id) {
+          this.invoicesByMemo.delete(invoice.memo);
+        }
+        this.statusHistory.delete(invoice.id);
+      }
+      throw error;
+    }
   }
 
   // Called only after the complete backup has been validated. Keep both
@@ -219,6 +336,7 @@ export class MemoryStorage {
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
       (last.detail ?? undefined) === (detail ?? undefined) &&
+      (last.actor ?? undefined) === (delegateActor() ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -228,6 +346,7 @@ export class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(delegateActor() ? { actor: delegateActor() } : {}),
       ...(detail ? { detail } : {}),
     };
     events.push(event);
@@ -489,8 +608,7 @@ export class MemoryStorage {
   }
 
   // Mark expired invoices
-  markExpiredInvoices(): number {
-    const now = new Date();
+  markExpiredInvoices(now = new Date()): number {
     let count = 0;
 
     this.invoices.forEach((invoice) => {
@@ -515,6 +633,8 @@ export class MemoryStorage {
     this.invoicesByMemo.clear();
     this.invoicesByTxHash.clear();
     this.statusHistory.clear();
+    this.unmatchedPayments.clear();
+    this.unmatchedPaymentsByHash.clear();
     logger.debug('Memory storage cleared');
   }
 

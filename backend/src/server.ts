@@ -28,10 +28,11 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     : async () => undefined;
 
   getEmailOutbox().start(config.email.workerIntervalMs);
+  const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
   startServer(app, {
     port: config.port,
     jobs: [
-      createExpirySweepJob(invoiceService),
+      createExpirySweepJob(invoiceService, undefined, () => stellarService.checkHorizonHealth()),
       createPaymentMonitorJob(invoiceService, stellarService),
       createSessionSweepJob(getSessionStore),
     ],
@@ -43,7 +44,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
       frontend: config.frontendUrl,
     }),
     preDrainHooks: [() => invoiceEventHub.closeAll()],
-    shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
+    shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout()],
   });
   }).catch((error: unknown) => {
     logger.error('Soroban RPC startup network validation failed', errorFields(error));

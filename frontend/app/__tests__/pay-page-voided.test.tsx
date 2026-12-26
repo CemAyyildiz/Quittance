@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'inv_1' }),
@@ -65,7 +66,7 @@ describe('PaymentPage voided invoice', () => {
 
   it('explains that the seller voided the invoice and offers no pay action', async () => {
     mockInvoice({ status: 'CANCELLED' });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(await screen.findByText(VOIDED_MESSAGE)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Invoice Voided' })).toBeInTheDocument();
@@ -76,7 +77,7 @@ describe('PaymentPage voided invoice', () => {
 
   it('leaves a pending invoice payable with no voided message', async () => {
     mockInvoice();
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(await screen.findByRole('button', { name: /pay with freighter/i })).toBeInTheDocument();
     expect(screen.queryByText(VOIDED_MESSAGE)).not.toBeInTheDocument();
@@ -88,7 +89,7 @@ describe('PaymentPage voided invoice', () => {
       paidAt: '2024-06-16T09:30:00.000Z',
       paymentTxHash: 'a'.repeat(64),
     });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     await screen.findAllByText('Paid');
     expect(screen.queryByText(VOIDED_MESSAGE)).not.toBeInTheDocument();
@@ -97,7 +98,7 @@ describe('PaymentPage voided invoice', () => {
   it('still says an unknown invoice was not found', async () => {
     vi.mocked(invoiceApi.getById).mockRejectedValue({ response: { status: 404 } });
     vi.mocked(invoiceApi.getPaymentInfo).mockRejectedValue({ response: { status: 404 } });
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     expect(await screen.findByText('Invoice Not Found')).toBeInTheDocument();
     expect(screen.queryByText(VOIDED_MESSAGE)).not.toBeInTheDocument();

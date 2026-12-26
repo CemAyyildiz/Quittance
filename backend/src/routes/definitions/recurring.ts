@@ -42,7 +42,7 @@ export const listRecurringSubscriptions = defineRoute({
   },
   responses: {
     200: { description: 'Subscriptions with their charges.', schema: success(z.array(SubscriptionSummary)) },
-    ...errors(401, 500, 503),
+    ...errors(401, 403, 500, 503),
   },
 });
 

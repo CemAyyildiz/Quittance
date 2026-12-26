@@ -10,6 +10,7 @@ import { CreateInvoiceInput } from '../utils/validation';
 import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
+import type { UnmatchedPayment } from '../storage/memory-storage';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
@@ -22,6 +23,14 @@ import { queueInvoicePaidWebhook } from './webhook.service';
 import logger, { errorFields } from '../utils/log';
 import { recordSettlement } from '../utils/metrics';
 import { getEmailOutbox } from '../email';
+
+export interface BatchRowError { index: number; fields: Record<string, string[]> }
+export class BatchInvoiceError extends Error {
+  constructor(message: string, public readonly code: string, public readonly status: number, public readonly rowErrors: BatchRowError[]) {
+    super(message);
+    this.name = 'BatchInvoiceError';
+  }
+}
 
 /**
  * Tell the email outbox about a lifecycle change without ever letting email
@@ -46,6 +55,73 @@ export class InvoiceService {
   createInvoice(input: CreateInvoiceInput): Promise<any> {
     const result = this.createQueue.then(() => this.createInvoiceUnlocked(input));
     this.createQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  createInvoiceBatch(inputs: CreateInvoiceInput[]): Promise<any[]> {
+    const result = this.createQueue.then(async () => {
+      const storage = await this.storageProvider();
+      const reserved = new Set((await storage.getAllInvoices({ status: 'PENDING' })).map((invoice: any) => invoice.memo));
+      const claimed = new Set<string>();
+      const memos: string[] = [];
+      const rowErrors: BatchRowError[] = [];
+      inputs.forEach((input, index) => {
+        if (input.memo) {
+          const valid = validateMemoByteLength(input.memo);
+          if (!valid.valid) rowErrors.push({ index, fields: { memo: [valid.error ?? 'Invalid memo'] } });
+          else if (claimed.has(input.memo) || reserved.has(input.memo)) rowErrors.push({ index, fields: { memo: [claimed.has(input.memo) ? 'This memo is used by another row in this batch.' : 'This memo is already used by a pending invoice.'] } });
+          claimed.add(input.memo);
+          memos.push(input.memo);
+        } else {
+          let memo = '';
+          for (let attempt = 0; attempt < MAX_MEMO_GENERATION_ATTEMPTS; attempt++) {
+            const candidate = generateInvoiceMemo();
+            if (!reserved.has(candidate) && !claimed.has(candidate)) { memo = candidate; break; }
+          }
+          if (!memo) throw new MemoError('Could not generate a unique memo. Please try again.', 'MEMO_GENERATION_FAILED', 503);
+          claimed.add(memo); memos.push(memo);
+        }
+      });
+      if (rowErrors.length) throw new BatchInvoiceError('Batch contains memo collisions; no invoices were created.', 'MEMO_IN_USE', 409, rowErrors);
+      if (!storage.createInvoicesBatch) throw new BatchInvoiceError('This storage backend does not support atomic batch creation.', 'BATCH_NOT_SUPPORTED', 501, []);
+      const records = inputs.map((input, index) => {
+        const expiresAt = input.expiresAt ? new Date(input.expiresAt) : new Date(Date.now() + (input.expiresInDays || 7) * 86_400_000);
+        const muxed = StrKey.isValidMed25519PublicKey(input.sellerPublicKey) ? input.sellerPublicKey : undefined;
+        const assetCode = normalizeAssetCode(input.assetCode);
+        return { sellerPublicKey: muxed ? extractBaseAddress(muxed) : input.sellerPublicKey, sellerMuxedAddress: muxed, sellerName: input.sellerName, sellerEmail: input.sellerEmail, amount: input.amount, lineItems: input.lineItems, assetCode, assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer, sponsorshipEnabled: assetCode !== NATIVE_ASSET_CODE && input.sponsorshipEnabled === true, ...(input.feeSponsorshipEnabled ? { feeSponsorshipEnabled: true } : {}), memo: memos[index], description: input.description, customerName: input.customerName, customerEmail: input.customerEmail, expiresAt, ...(input.payees?.length ? { payees: input.payees } : {}) };
+      });
+      return storage.createInvoicesBatch(records);
+    });
+    this.createQueue = result.catch(() => undefined);
+    return result;
+  }
+  createInvoicesBatch(inputs: CreateInvoiceInput[]): Promise<any[]> { return this.createInvoiceBatch(inputs); }
+
+  listUnmatchedPayments(seller: string, limit = 50, offset = 0, invoiceId?: string): Promise<UnmatchedPayment[]> {
+    return Promise.resolve(this.storageProvider()).then(async (storage) => storage.listUnmatchedPayments?.(seller, limit, offset, invoiceId) ?? []);
+  }
+  async recordUnmatchedPayment(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> {
+    const storage = await this.storageProvider();
+    if (!storage.recordUnmatchedPayment) throw new Error('Unmatched payment storage is unavailable');
+    return storage.recordUnmatchedPayment(data);
+  }
+  countUnmatchedPayments(seller: string, invoiceId?: string): Promise<{ total: number; open: number }> {
+    return Promise.resolve(this.storageProvider()).then(async (storage) => storage.countUnmatchedPayments?.(seller, invoiceId) ?? { total: 0, open: 0 });
+  }
+  getUnmatchedPayment(id: string, seller: string): Promise<UnmatchedPayment | undefined> {
+    return Promise.resolve(this.storageProvider()).then(async (storage) => storage.getUnmatchedPayment?.(id, seller));
+  }
+  resolveUnmatchedPayment(id: string, seller: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<UnmatchedPayment | undefined> {
+    return Promise.resolve(this.storageProvider()).then(async (storage) => storage.resolveUnmatchedPayment?.(id, seller, resolution));
+  }
+  async applyUnmatchedPayment(id: string, seller: string): Promise<{ invoice: any; unmatchedPayment: UnmatchedPayment } | undefined> {
+    const storage = await this.storageProvider();
+    const result = await storage.applyUnmatchedPayment?.(id, seller);
+    if (result) {
+      recordSettlement();
+      queueInvoicePaidWebhook(result.invoice);
+      emailHook('paid', () => getEmailOutbox().onInvoicePaid(result.invoice));
+    }
     return result;
   }
 
@@ -664,9 +740,9 @@ export class InvoiceService {
   /**
    * Mark expired invoices
    */
-  async markExpiredInvoices(): Promise<number> {
+  async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const storage = await this.storageProvider();
-    return storage.markExpiredInvoices();
+    return storage.markExpiredInvoices(expiredBefore);
   }
 
   /**

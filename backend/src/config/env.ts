@@ -26,6 +26,9 @@ export const CONFIG_KEYS = [
   'REDIS_PORT',
   'STELLAR_NETWORK',
   'STELLAR_HORIZON_URL',
+  'HORIZON_MAX_LEDGER_AGE_SECONDS',
+  'SELLER_PUBLIC_KEY',
+  'SELLER_SECRET_KEY',
   'ALLOW_SIMULATE',
   'FEE_SPONSOR_SECRET_KEY',
   'FEE_SPONSOR_SELLER_ALLOWLIST',
@@ -41,7 +44,6 @@ export const CONFIG_KEYS = [
   'SELLER_RATE_LIMIT_WINDOW_MS',
   'SELLER_RATE_LIMIT_MAX',
   'RATE_LIMIT_MAX_KEYS',
-  'SELLER_PUBLIC_KEY',
   'SOROBAN_RPC_URL',
   'SOROBAN_RPC_URLS',
   'RECURRING_CONTRACT_ID',
@@ -54,6 +56,9 @@ export const CONFIG_KEYS = [
   'SPONSORED_TRUSTLINE_SEED',
   'SPONSORED_TRUSTLINE_SELLERS',
   'IDEMPOTENCY_MAX_KEYS',
+  'INVOICE_BATCH_MAX_COUNT',
+  'INVOICE_BATCH_MAX_TOTAL_STROOPS',
+  'INVOICE_BATCH_MAX_BODY_BYTES',
   'SMTP_HOST',
   'SMTP_PORT',
   'SMTP_SECURE',
@@ -147,6 +152,7 @@ export interface AppConfig {
   readonly stellarNetwork: string;
   readonly stellarHorizonUrl: string;
   readonly stellarHorizonUrlExplicit: boolean;
+  readonly horizonMaxLedgerAgeSeconds: number;
   readonly allowSimulate: boolean;
   /** Signing seed of the fee-bump sponsor account; unset disables fee sponsorship. */
   readonly feeSponsorSecretKey: string | undefined;
@@ -172,6 +178,11 @@ export interface AppConfig {
   readonly rateLimitMaxKeys: number;
   /** Most completed idempotency keys kept in memory. */
   readonly idempotencyMaxKeys: number;
+  /** CSV batch invoice limits (#1266). Total is a decimal string: stroop
+   * totals can exceed Number.MAX_SAFE_INTEGER, so it stays unparsed here. */
+  readonly invoiceBatchMaxCount: number;
+  readonly invoiceBatchMaxTotalStroops: string | undefined;
+  readonly invoiceBatchMaxBodyBytes: number;
   readonly smtp: Readonly<SmtpConfig> | null;
   readonly emailLinkSecret: string | undefined;
   readonly apiPublicUrl: string;
@@ -268,6 +279,7 @@ const rawSchema = z.object({
   REDIS_PORT: integerValue(6379, 1, 65535),
   STELLAR_NETWORK: z.string().min(1, 'must not be empty').default('TESTNET'),
   STELLAR_HORIZON_URL: optionalUrl,
+  HORIZON_MAX_LEDGER_AGE_SECONDS: integerValue(60, 5, 3600),
   ALLOW_SIMULATE: booleanFlag(false),
   FEE_SPONSOR_SECRET_KEY: optionalString,
   FEE_SPONSOR_SELLER_ALLOWLIST: optionalString,
@@ -299,6 +311,9 @@ const rawSchema = z.object({
   SPONSORED_TRUSTLINE_SEED: optionalString,
   SPONSORED_TRUSTLINE_SELLERS: optionalString,
   IDEMPOTENCY_MAX_KEYS: integerValue(50_000, 1),
+  INVOICE_BATCH_MAX_COUNT: integerValue(100, 1),
+  INVOICE_BATCH_MAX_TOTAL_STROOPS: optionalString,
+  INVOICE_BATCH_MAX_BODY_BYTES: integerValue(512 * 1024, 1),
   SMTP_HOST: optionalString,
   SMTP_PORT: integerValue(587, 1, 65535).optional(),
   SMTP_SECURE: booleanFlag(false),
@@ -572,6 +587,7 @@ export function loadConfig(
     stellarNetwork,
     stellarHorizonUrl,
     stellarHorizonUrlExplicit,
+    horizonMaxLedgerAgeSeconds: data.HORIZON_MAX_LEDGER_AGE_SECONDS,
     allowSimulate: data.ALLOW_SIMULATE,
     feeSponsorSecretKey: data.FEE_SPONSOR_SECRET_KEY,
     feeSponsorSellerAllowlist: Object.freeze(feeSponsorSellers),
@@ -587,6 +603,9 @@ export function loadConfig(
     sellerRateLimitMax: data.SELLER_RATE_LIMIT_MAX,
     rateLimitMaxKeys: data.RATE_LIMIT_MAX_KEYS,
     idempotencyMaxKeys: data.IDEMPOTENCY_MAX_KEYS,
+    invoiceBatchMaxCount: data.INVOICE_BATCH_MAX_COUNT,
+    invoiceBatchMaxTotalStroops: data.INVOICE_BATCH_MAX_TOTAL_STROOPS,
+    invoiceBatchMaxBodyBytes: data.INVOICE_BATCH_MAX_BODY_BYTES,
     smtp: smtp ? Object.freeze(smtp) : null,
     emailLinkSecret: data.EMAIL_LINK_SECRET,
     apiPublicUrl: data.API_PUBLIC_URL ?? `http://localhost:${data.PORT}`,
