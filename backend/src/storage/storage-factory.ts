@@ -17,6 +17,12 @@ import type {
 
 export interface InvoiceStore {
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
+  /**
+   * Insert every row or none (#1266): one transaction on Postgres, a
+   * synchronous insert with rollback in memory. Returns the created
+   * invoices in input order.
+   */
+  createInvoicesBatch?(data: Record<string, unknown>[]): Promise<any[]> | any[];
   getInvoiceById(id: string): Promise<any> | any;
   getInvoiceByMemo(memo: string): Promise<any> | any;
   getInvoiceByTxHash(txHash: string): Promise<any> | any;

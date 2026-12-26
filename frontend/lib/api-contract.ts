@@ -43,14 +43,25 @@ export type ListInvoicesParams = Partial<Omit<Api.ListInvoicesQuery, 'limit' | '
 export type WithSeller<T> = Omit<T, 'sellerPublicKey'> & { sellerPublicKey: string };
 
 export interface InvoiceApi {
-  create(data: CreateInvoiceInput, options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
-  getById(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceResponse>;
+  create(_data: CreateInvoiceInput, _options?: { idempotencyKey?: string }): Promise<Api.CreateInvoiceResponse>;
+  /**
+   * Atomic batch create (#1266): every row or none, in input order.
+   * `sellerPublicKey` scopes the mock API; the real API takes the seller
+   * from the session and every row must belong to that account.
+   */
+  createBatch(
+    _sellerPublicKey: string,
+    _invoices: CreateInvoiceInput[],
+    _options?: { idempotencyKey?: string },
+  ): Promise<Api.CreateInvoiceBatchResponse>;
+  getById(_id: string, _sellerPublicKey?: string): Promise<Api.GetInvoiceResponse>;
   getAll(params?: ListInvoicesParams): Promise<Api.ListInvoicesResponse>;
   getPaymentInfo(id: string): Promise<Api.GetPaymentInfoResponse>;
   getHistory(id: string, sellerPublicKey?: string): Promise<Api.GetInvoiceHistoryResponse>;
   getProofDigest(id: string, sellerPublicKey: string): Promise<Api.GetProofDigestResponse>;
   prepareAnchorProof(id: string, digest: string, sellerPublicKey: string, scheme?: string): Promise<Api.PrepareAnchorResponse>;
   anchorProof(id: string, payload: WithSeller<Api.AnchorInvoiceBody>): Promise<Api.AnchorInvoiceResponse>;
+  verifyAnchor(id: string, sellerPublicKey: string): Promise<Api.VerifyAnchorResponse>;
   updateDescription(id: string, data: WithSeller<Api.UpdateInvoiceBody>): Promise<Api.UpdateInvoiceResponse>;
   cancel(id: string, sellerPublicKey: string): Promise<Api.CancelInvoiceResponse>;
   duplicate(id: string, data: WithSeller<Api.DuplicateInvoiceBody>): Promise<Api.DuplicateInvoiceResponse>;
