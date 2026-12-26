@@ -15,6 +15,10 @@ vi.mock('@/lib/api', () => ({
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({
+      success: true,
+      data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 },
+    }),
   },
 }));
 

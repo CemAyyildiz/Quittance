@@ -1975,6 +1975,209 @@ export interface GetStellarAccountOperation {
   };
 }
 
+export type ListUnmatchedPaymentsQuery = {
+  limit?: number;
+  offset?: number;
+  invoiceId?: string;
+};
+/** GET /api/unmatched-payments: List the session seller's unmatched payments */
+export type ListUnmatchedPaymentsResponse = {
+  success: true;
+  data: {
+    items: Array<{
+      id: string;
+      sellerPublicKey: string;
+      txHash: string;
+      ledger: number;
+      payerPublicKey: string;
+      assetCode: string;
+      assetIssuer?: string;
+      amount: string;
+      memo?: string;
+      invoiceId?: string;
+      reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+      status: "open" | "refunded" | "dismissed" | "applied";
+      resolutionNote?: string;
+      refundTxHash?: string;
+      createdAt: string;
+      resolvedAt?: string;
+    }>;
+    total: number;
+    openCount: number;
+    limit: number;
+    offset: number;
+    nextOffset?: number;
+  };
+};
+export interface ListUnmatchedPaymentsOperation {
+  method: "get";
+  path: "/api/unmatched-payments";
+  query: ListUnmatchedPaymentsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        items: Array<{
+          id: string;
+          sellerPublicKey: string;
+          txHash: string;
+          ledger: number;
+          payerPublicKey: string;
+          assetCode: string;
+          assetIssuer?: string;
+          amount: string;
+          memo?: string;
+          invoiceId?: string;
+          reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+          status: "open" | "refunded" | "dismissed" | "applied";
+          resolutionNote?: string;
+          refundTxHash?: string;
+          createdAt: string;
+          resolvedAt?: string;
+        }>;
+        total: number;
+        openCount: number;
+        limit: number;
+        offset: number;
+        nextOffset?: number;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ApplyUnmatchedPaymentParams = {
+  id: string;
+};
+/** POST /api/unmatched-payments/{id}/apply: Apply a recorded late payment to its expired invoice */
+export type ApplyUnmatchedPaymentResponse = {
+  success: true;
+  data: {
+    unmatchedPayment: {
+      id: string;
+      sellerPublicKey: string;
+      txHash: string;
+      ledger: number;
+      payerPublicKey: string;
+      assetCode: string;
+      assetIssuer?: string;
+      amount: string;
+      memo?: string;
+      invoiceId?: string;
+      reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+      status: "open" | "refunded" | "dismissed" | "applied";
+      resolutionNote?: string;
+      refundTxHash?: string;
+      createdAt: string;
+      resolvedAt?: string;
+    };
+    invoice: unknown;
+  };
+};
+export interface ApplyUnmatchedPaymentOperation {
+  method: "post";
+  path: "/api/unmatched-payments/{id}/apply";
+  params: ApplyUnmatchedPaymentParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        unmatchedPayment: {
+          id: string;
+          sellerPublicKey: string;
+          txHash: string;
+          ledger: number;
+          payerPublicKey: string;
+          assetCode: string;
+          assetIssuer?: string;
+          amount: string;
+          memo?: string;
+          invoiceId?: string;
+          reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+          status: "open" | "refunded" | "dismissed" | "applied";
+          resolutionNote?: string;
+          refundTxHash?: string;
+          createdAt: string;
+          resolvedAt?: string;
+        };
+        invoice: unknown;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ResolveUnmatchedPaymentParams = {
+  id: string;
+};
+export type ResolveUnmatchedPaymentBody = {
+  action: "refund" | "dismiss";
+  refundTxHash?: string;
+  note?: string;
+};
+/** POST /api/unmatched-payments/{id}/resolve: Dismiss or verify a refund for an unmatched payment */
+export type ResolveUnmatchedPaymentResponse = {
+  success: true;
+  data: {
+    id: string;
+    sellerPublicKey: string;
+    txHash: string;
+    ledger: number;
+    payerPublicKey: string;
+    assetCode: string;
+    assetIssuer?: string;
+    amount: string;
+    memo?: string;
+    invoiceId?: string;
+    reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+    status: "open" | "refunded" | "dismissed" | "applied";
+    resolutionNote?: string;
+    refundTxHash?: string;
+    createdAt: string;
+    resolvedAt?: string;
+  };
+};
+export interface ResolveUnmatchedPaymentOperation {
+  method: "post";
+  path: "/api/unmatched-payments/{id}/resolve";
+  params: ResolveUnmatchedPaymentParams;
+  body: ResolveUnmatchedPaymentBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        id: string;
+        sellerPublicKey: string;
+        txHash: string;
+        ledger: number;
+        payerPublicKey: string;
+        assetCode: string;
+        assetIssuer?: string;
+        amount: string;
+        memo?: string;
+        invoiceId?: string;
+        reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+        status: "open" | "refunded" | "dismissed" | "applied";
+        resolutionNote?: string;
+        refundTxHash?: string;
+        createdAt: string;
+        resolvedAt?: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /metrics: Prometheus metrics (bearer METRICS_TOKEN) */
 export type GetMetricsResponse = string;
 export interface GetMetricsOperation {
@@ -2043,5 +2246,8 @@ export interface Operations {
   updateSellerProfile: UpdateSellerProfileOperation;
   sep7Callback: Sep7CallbackOperation;
   getStellarAccount: GetStellarAccountOperation;
+  listUnmatchedPayments: ListUnmatchedPaymentsOperation;
+  applyUnmatchedPayment: ApplyUnmatchedPaymentOperation;
+  resolveUnmatchedPayment: ResolveUnmatchedPaymentOperation;
   getMetrics: GetMetricsOperation;
 }

@@ -30,6 +30,7 @@ import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
 import SellerSignIn from '@/components/SellerSignIn';
+import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import { useSellerSession } from '@/lib/seller-session';
 import { useWalletAddress } from '@/lib/store';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
@@ -782,6 +783,7 @@ export default function InvoiceDetailPage() {
               )}
             </div>
           </div>
+          {isSeller && <UnmatchedPaymentsPanel invoiceId={invoice.id} />}
         </main>
       </div>
     </div>

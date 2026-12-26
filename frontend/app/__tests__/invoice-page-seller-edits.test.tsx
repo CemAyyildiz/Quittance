@@ -44,6 +44,7 @@ vi.mock('@/lib/api', () => ({
     cancel: vi.fn(),
     markUncollectible: vi.fn(),
     updateDescription: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
   },
 }));
 

@@ -2,7 +2,7 @@
  * Storage factory - Returns Postgres or memory storage based on DATABASE_URL
  */
 import memoryStorage from './memory-storage';
-import type { StatusEvent, StatusEventStatus } from './memory-storage';
+import type { StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
 import { getConfig } from '../config/env';
@@ -10,6 +10,12 @@ import logger from '../utils/log';
 import { instrumentStore } from '../utils/metrics';
 
 export interface InvoiceStore {
+  recordUnmatchedPayment?(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> | UnmatchedPayment;
+  listUnmatchedPayments?(sellerPublicKey: string, limit?: number, offset?: number, invoiceId?: string): Promise<UnmatchedPayment[]> | UnmatchedPayment[];
+  countUnmatchedPayments?(sellerPublicKey: string, invoiceId?: string): Promise<{ total: number; open: number }> | { total: number; open: number };
+  getUnmatchedPayment?(id: string, sellerPublicKey: string): Promise<UnmatchedPayment | undefined> | UnmatchedPayment | undefined;
+  resolveUnmatchedPayment?(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<UnmatchedPayment | undefined> | UnmatchedPayment | undefined;
+  applyUnmatchedPayment?(id: string, sellerPublicKey: string): Promise<{ invoice: any; unmatchedPayment: UnmatchedPayment } | undefined> | { invoice: any; unmatchedPayment: UnmatchedPayment } | undefined;
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
   /**
    * Insert every row or none (#1266): one transaction on Postgres, a

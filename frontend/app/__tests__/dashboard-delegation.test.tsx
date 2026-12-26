@@ -14,7 +14,11 @@ vi.mock('@/lib/api', () => ({
   sellerEventsUrl: () => null,
   getSellerMemberships: vi.fn(),
   importInvoiceBackup: vi.fn(),
-  invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
+  invoiceApi: {
+    getAll: vi.fn(),
+    getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
+  },
 }));
 
 vi.mock('@/lib/store', () => ({ useWalletAddress: vi.fn(), useWalletStatus: vi.fn(), useWalletStore: vi.fn() }));

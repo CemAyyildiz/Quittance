@@ -62,7 +62,9 @@ async function api(path, body) {
   });
   const data = await response.json();
   if (!response.ok || data.success === false) {
-    throw new Error(`${path}: HTTP ${response.status} ${data.code ?? data.error ?? ""}`);
+    const error = new Error(`${path}: HTTP ${response.status} ${data.code ?? data.error ?? ""}`);
+    error.code = data.code;
+    throw error;
   }
   return data.data?.invoice ?? data.data ?? data;
 }
@@ -97,7 +99,13 @@ const payment = (invoice, amount = "10") => submit(payer,
   Operation.payment({ destination: sellerPublicKey, asset, amount }), invoice.memo);
 const markPaid = async (invoice) => {
   const txHash = await payment(invoice);
-  await api(`/invoices/${invoice.id}/verify`, { txHash });
+  try {
+    await api(`/invoices/${invoice.id}/verify`, { txHash });
+  } catch (error) {
+    if (error?.code !== "INVOICE_ALREADY_PAID") throw error;
+    const settled = await api(`/invoices/${invoice.id}`);
+    if (settled.paymentTxHash !== txHash) throw error;
+  }
   return invoice;
 };
 const show = async (label, invoice, expected) => {
