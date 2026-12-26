@@ -7,6 +7,7 @@ import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
+import BatchInvoiceUpload from '@/components/BatchInvoiceUpload';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
@@ -515,6 +516,12 @@ export default function DashboardPage() {
             )}
 
             <InvoiceBackupExport key={publicKey} sellerPublicKey={publicKey!} />
+
+            <BatchInvoiceUpload
+              key={`batch-${publicKey}`}
+              sellerPublicKey={publicKey!}
+              onCreated={() => void loadPage(cursorStack[pageIndex], true)}
+            />
 
             <div className="flex gap-3 mb-4">
               <div className="card flex-1 mb-0">

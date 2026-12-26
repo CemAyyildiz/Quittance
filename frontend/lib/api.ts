@@ -128,6 +128,16 @@ const realInvoiceApi: InvoiceApi = {
         : undefined,
     })),
 
+  // Atomic batch create (#1266): every row or none, weighted rate-limit
+  // cost and idempotent under the same key, like the single create. The
+  // seller session identifies the seller; rows name it as the payee.
+  createBatch: (_sellerPublicKey, invoices, options) =>
+    data(sellerApi.post('/invoices/batch', { invoices }, {
+      headers: options?.idempotencyKey
+        ? { 'Idempotency-Key': options.idempotencyKey }
+        : undefined,
+    })),
+
   // Public read. The seller view sends the session (when there is one) so
   // the owner also receives the private contact fields.
   getById: (id, sellerPublicKey) =>

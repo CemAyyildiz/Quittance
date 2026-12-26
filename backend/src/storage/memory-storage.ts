@@ -151,6 +151,40 @@ export class MemoryStorage {
     return invoice;
   }
 
+  /**
+   * Insert a whole batch or none of it (#1266). Memo collisions are
+   * checked before the first insert; the loop is synchronous, so no other
+   * request can observe a partial batch, and if a row still throws, the
+   * rows already inserted are removed from every index.
+   */
+  createInvoicesBatch(data: Partial<Invoice>[]): Invoice[] {
+    const claimed = new Set<string>();
+    for (const row of data) {
+      if (row.memo) {
+        if (claimed.has(row.memo) || this.getInvoiceByMemo(row.memo)?.status === 'PENDING') {
+          throw new Error('An invoice with that memo already exists');
+        }
+        claimed.add(row.memo);
+      }
+    }
+    const created: Invoice[] = [];
+    try {
+      for (const row of data) {
+        created.push(this.createInvoice(row));
+      }
+      return created;
+    } catch (error) {
+      for (const invoice of created) {
+        this.invoices.delete(invoice.id);
+        if (this.invoicesByMemo.get(invoice.memo) === invoice.id) {
+          this.invoicesByMemo.delete(invoice.memo);
+        }
+        this.statusHistory.delete(invoice.id);
+      }
+      throw error;
+    }
+  }
+
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
