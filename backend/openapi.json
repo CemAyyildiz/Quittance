@@ -1250,6 +1250,15 @@
             }
           },
           {
+            "name": "X-Acting-For",
+            "in": "header",
+            "required": false,
+            "description": "Optional seller account (G...) that delegated a role to the session account; the call then acts for that seller.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -2724,6 +2733,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Acting-For",
+            "in": "header",
+            "required": false,
+            "description": "Optional seller account (G...) that delegated a role to the session account; the call then acts for that seller.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2801,6 +2819,16 @@
           },
           "401": {
             "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not the owning seller.",
             "content": {
               "application/json": {
                 "schema": {

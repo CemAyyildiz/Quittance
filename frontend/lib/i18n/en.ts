@@ -147,7 +147,6 @@ export const en = {
   "ui.64.character.transaction.hash.92872f": "64-character transaction hash",
   "ui.a.network.error.stopped.this.payment.page.from.l.c9f35b": "A network error stopped this payment page from loading. Try again.",
   "ui.access.denied.64343a": "Access denied",
-  "ui.account.needs.funding.b95f83": "Account needs funding",
   "ui.after.you.create.an.invoice.the.qr.and.url.show.6df80e": "After you create an invoice, the QR and URL show up for sharing.",
   "ui.all.assets.9d7596": "All assets",
   "ui.amount.43dc85": "Amount",
