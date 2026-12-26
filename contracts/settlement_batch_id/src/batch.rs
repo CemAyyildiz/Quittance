@@ -1,16 +1,11 @@
 //! Pure batch logic: validation, ordering, and deterministic batch-id
-//! derivation.
-//!
-//! Invoice ids are supplied as 32-byte keys (see `contracts/invoice_key`).
+//! derivation scoped by seller.
 
 use crate::types::{BatchError, BATCH_ID_HEX_LEN, MAX_BATCH_SIZE};
 use alloc::{string::String, vec::Vec};
-use soroban_sdk::{Bytes, BytesN, Env, Symbol};
+use soroban_sdk::{Address, Bytes, BytesN, Env, Symbol};
 
-/// The separator placed between invoice keys before hashing.
 const SEPARATOR: u8 = b'|';
-
-/// The prefix every batch id carries.
 const BATCH_ID_PREFIX: &str = "B";
 
 /// Validate a batch definition.
@@ -62,10 +57,14 @@ pub fn sorted(invoices: &[BytesN<32>]) -> Vec<BytesN<32>> {
 
 /// Build the byte string that is hashed to derive a batch id.
 ///
-/// The sorted 32-byte keys are written in full, each followed by a `|`
-/// separator. Ordering is the raw-byte order defined by [`sorted`].
-pub fn id_preimage(invoices: &[BytesN<32>]) -> Vec<u8> {
+/// The seller address is included in the preimage so two sellers using the
+/// exact same invoice key set get distinct batch ids.
+pub fn id_preimage(seller: &Address, invoices: &[BytesN<32>]) -> Vec<u8> {
     let mut data: Vec<u8> = Vec::new();
+    for byte in seller.to_string().to_bytes().iter() {
+        data.push(byte);
+    }
+    data.push(SEPARATOR);
     for invoice in sorted(invoices) {
         data.extend_from_slice(&invoice.to_array());
         data.push(SEPARATOR);
@@ -73,13 +72,9 @@ pub fn id_preimage(invoices: &[BytesN<32>]) -> Vec<u8> {
     data
 }
 
-/// Derive the batch id for a set of invoice keys.
-///
-/// The id is `B` followed by the first 16 hex characters of the SHA-256
-/// digest of the sorted, separator-joined 32-byte keys. It is stable across
-/// runs and machines, so the same invoices always group under the same batch.
-pub fn derive_batch_id(env: &Env, invoices: &[BytesN<32>]) -> Symbol {
-    let data = id_preimage(invoices);
+/// Derive the batch id for `seller` and a set of invoice ids.
+pub fn derive_batch_id(env: &Env, seller: &Address, invoices: &[BytesN<32>]) -> Symbol {
+    let data = id_preimage(seller, invoices);
     let digest = env.crypto().sha256(&Bytes::from_slice(env, &data));
     let bytes = digest.to_array();
 
@@ -92,7 +87,6 @@ pub fn derive_batch_id(env: &Env, invoices: &[BytesN<32>]) -> Symbol {
     Symbol::new(env, &id)
 }
 
-/// The hex digit for a nibble.
 fn hex_digit(nibble: u8) -> char {
     match nibble {
         0..=9 => (b'0' + nibble) as char,

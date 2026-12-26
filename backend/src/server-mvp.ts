@@ -44,6 +44,11 @@ import {
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
+import webhookRouter from './routes/webhooks';
+import {
+  startWebhookOutboxWorker,
+  stopWebhookOutboxWorker,
+} from './services/webhook.service';
 import {
   toInvoiceDTO as mapInvoiceDTO,
   toStatusHistoryDTO,
@@ -399,6 +404,9 @@ const { router: invoiceEventRouter, hub: invoiceEventHub } = createInvoiceEventR
 });
 app.use('/api', invoiceEventRouter);
 export { invoiceEventHub };
+
+// Webhook deliveries and per-seller destinations
+app.use('/api/webhooks', sellerOnly, webhookRouter);
 
 // Health detail router (mounted before the simple health check)
 app.use('/api', healthDetailRouter);
@@ -2903,32 +2911,38 @@ if (!config.testMode && config.nodeEnv !== 'test') {
         })
       : async () => undefined;
 
-  // The outbox worker sends queued email in the background.
-  getEmailOutbox().start(config.email.workerIntervalMs);
-  const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
+    // The outbox worker sends queued email in the background.
+    getEmailOutbox().start(config.email.workerIntervalMs);
+    startWebhookOutboxWorker();
+    const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
 
-  startServer(app, {
-    port: PORT,
-    jobs: [
-      createExpirySweepJob(invoiceService, undefined, () => stellarService.checkHorizonHealth()),
-      createPaymentMonitorJob(invoiceService, stellarService),
-      createSessionSweepJob(getSessionStore),
-    ],
-    onListening: (port) => {
-      logger.info('Quittance backend (MVP mode) listening', {
-        port,
-        api: `http://localhost:${port}/api`,
-        health: `http://localhost:${port}/api/health`,
-        storage: 'in-memory',
-        frontend: FRONTEND_URL,
-      });
-    },
-    // Event streams never end on their own, so the HTTP server would wait on
-    // them until the drain deadline: end them first (browsers reconnect, to
-    // another instance if there is one).
-    preDrainHooks: [() => invoiceEventHub.closeAll()],
-    shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout()],
-  });
+    startServer(app, {
+      port: PORT,
+      jobs: [
+        createExpirySweepJob(invoiceService, undefined, () => stellarService.checkHorizonHealth()),
+        createPaymentMonitorJob(invoiceService, stellarService),
+        createSessionSweepJob(getSessionStore),
+      ],
+      onListening: (port) => {
+        logger.info('Quittance backend (MVP mode) listening', {
+          port,
+          api: `http://localhost:${port}/api`,
+          health: `http://localhost:${port}/api/health`,
+          storage: 'in-memory',
+          frontend: FRONTEND_URL,
+        });
+      },
+      // Event streams never end on their own, so the HTTP server would wait on
+      // them until the drain deadline: end them first (browsers reconnect, to
+      // another instance if there is one).
+      preDrainHooks: [() => invoiceEventHub.closeAll()],
+      shutdownHooks: [
+        () => stopHorizonFreshnessTracker(),
+        () => getEmailOutbox().stop(),
+        () => stopFanout(),
+        () => stopWebhookOutboxWorker(),
+      ],
+    });
   }).catch((error: unknown) => {
     logger.error('Soroban RPC startup network validation failed', errorFields(error));
     process.exitCode = 1;

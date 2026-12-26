@@ -13,7 +13,7 @@ fn a_denied_address_is_blocked_as_issuer_and_payer() {
     let api = crate::AddressDenylistClient::new(&env, &contract_id);
     env.mock_all_auths();
 
-    api.deny(&admin, &who);
+    api.deny(&who);
 
     assert!(!api.role_allowed(&who, &Role::Issuer));
     assert!(!api.role_allowed(&who, &Role::Payer));

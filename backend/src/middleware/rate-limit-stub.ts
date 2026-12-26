@@ -260,6 +260,26 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
   };
 }
 
+/**
+ * Rate-limits authenticated seller administration by account, regardless of
+ * which endpoint or client IP is used.
+ */
+export function sellerSessionRateLimit(scope: string, options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const sellerAccount = req.sellerAccount;
+    if (!sellerAccount) {
+      next();
+      return;
+    }
+
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    if (!consumeRateLimit(`seller-session|${scope}|${sellerAccount}`, windowMs, maxRequests, res)) {
+      return;
+    }
+    next();
+  };
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function setHeaders(

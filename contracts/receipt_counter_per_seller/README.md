@@ -74,3 +74,22 @@ cargo clippy --all-targets -- -D warnings
 ## License
 
 MIT — see `LICENSE` at the repository root.
+
+## Authorization and Storage
+
+- `next_receipt_no(seller)` requires `seller.require_auth()`; a caller without
+  the seller's authorization is rejected and the counter is unchanged.
+  `last_receipt_no` and `peek_next_receipt_no` are read-only and need no auth.
+- Counters live in one **persistent** entry per seller: `DataKey::Counter(seller)`
+  (`u64`). The previous instance-storage layout is no longer used.
+- Every mutation and read of an existing entry extends the entry's TTL through
+  `contracts/storage_ttl::bump_persistent` with `TTL_THRESHOLD = 30 * 17_280`
+  (30 days) and `TTL_LEDGERS = 90 * 17_280` (90 days).
+- `next_receipt_no` preserves overflow behavior: at `u64::MAX` it returns
+  `CounterError::CounterOverflow` (code `1`) and does not wrap. Existing error
+  discriminants are unchanged.
+- Migration note: deployments that stored counters in instance storage must
+  migrate each seller's last receipt number into
+  `DataKey::Counter(seller)` persistent entries before switching code.
+- Negative tests in `tests/auth_ttl.rs` use explicit `MockAuth` entries and
+  assert both rejected authorization and persistent TTL extension.
