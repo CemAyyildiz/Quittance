@@ -13,6 +13,20 @@ export type AnchorDigest = {
   contractId: string | null;
 };
 
+export type BatchCreateResult = {
+  count: number;
+  invoices: Array<{
+    invoice: Invoice;
+    paymentUrl: string;
+    stellarPaymentUri: string;
+    /** Escrow payee split, present when the row created an escrow invoice. */
+    payees?: Array<{
+      address: string;
+      bps: number;
+    }>;
+  }>;
+};
+
 export type CreateInvoiceRequest = {
   amount: string | number;
   lineItems?: Array<{
@@ -72,6 +86,12 @@ export type ErrorEnvelope = {
   /** Per-field messages, present when code is VALIDATION_FAILED. */
   fields?: Record<string, string[]>;
   reason?: string;
+  /** Per-row field errors, present on batch-create rejections (#1266); nothing was created. */
+  rowErrors?: Array<{
+    /** Zero-based index of the rejected row in the submitted batch. */
+    index: number;
+    fields: Record<string, string[]>;
+  }>;
   /** Seconds to wait, present on 429. */
   retryAfter?: number;
   [key: string]: unknown;
@@ -98,6 +118,14 @@ export type HealthDetail = {
     ready: string;
   };
   latestLedger?: number;
+  horizonFreshness?: {
+    coreLatestLedger?: number;
+    historyLatestLedger?: number;
+    ledgerGap?: number;
+    latestLedgerClosedAt?: string;
+    latestLedgerAgeSeconds?: number;
+    stale: boolean;
+  };
   sorobanRpc: {
     configured: boolean;
     reachable: boolean;
@@ -385,6 +413,16 @@ export type RecurringSubscription = {
   charges: RecurringCharge[];
 };
 
+export type SellerDelegate = {
+  /** Delegate wallet (G...). */
+  account: string;
+  role: SellerDelegateRole;
+  /** ISO 8601 time the delegation was first granted. */
+  createdAt: string;
+};
+
+export type SellerDelegateRole = "manager" | "operator" | "viewer";
+
 export type SellerProfile = {
   displayName: string;
   contactEmail: string | null;
@@ -400,6 +438,8 @@ export type SellerProfile = {
   receiptEmail: boolean;
   preferredMuxedAddress: string | null;
 };
+
+export type SellerRole = "owner" | "manager" | "operator" | "viewer";
 
 export type SellerSettings = {
   profile: SellerProfile;
@@ -424,6 +464,8 @@ export type StatusHistoryEntry = {
   status: "CREATED" | "PARTIALLY_PAID" | "PAID" | "CLAIMABLE" | "EXTENDED" | "VOIDED" | "REFUNDED" | "EXPIRED" | "UNCOLLECTIBLE";
   at: string;
   txHash?: string;
+  /** Delegate wallet that made the change while acting for the seller. */
+  actor?: string;
 };
 
 export type StellarAccount = {
@@ -755,6 +797,7 @@ export interface ListInvoicesOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -784,6 +827,38 @@ export interface CreateInvoiceOperation {
   };
 }
 
+export type CreateInvoiceBatchBody = {
+  /** Optional; when present it must be the session seller account (or a muxed address of it). The session, not this field, identifies the seller. */
+  sellerPublicKey?: string;
+  /** Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row and then inherits the session account. */
+  invoices?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+};
+/** POST /api/invoices/batch: Create a batch of invoices atomically (all rows or none) */
+export type CreateInvoiceBatchResponse = {
+  success: true;
+  data: BatchCreateResult;
+};
+export interface CreateInvoiceBatchOperation {
+  method: "post";
+  path: "/api/invoices/batch";
+  body: CreateInvoiceBatchBody;
+  responses: {
+    201: {
+      success: true;
+      data: BatchCreateResult;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    409: ErrorEnvelope;
+    413: ErrorEnvelope;
+    429: ErrorEnvelope;
+    501: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type ExportInvoicesCsvAliasQuery = {
   /** "paid" (default) or "all", case-insensitive. */
   status?: string;
@@ -798,6 +873,7 @@ export interface ExportInvoicesCsvAliasOperation {
     200: string;
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -816,6 +892,7 @@ export interface ExportInvoicesOperation {
     200: InvoiceBackupRecord[];
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -835,6 +912,7 @@ export interface ExportInvoicesCsvOperation {
     200: string;
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -888,6 +966,7 @@ export interface LookupInvoicesOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -908,6 +987,7 @@ export interface GetInvoiceStatsOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -960,6 +1040,7 @@ export interface UpdateInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -979,6 +1060,11 @@ export type AnchorInvoiceBody = {
 export type AnchorInvoiceResponse = {
   success: true;
   data: Invoice;
+} | {
+  success: false;
+  code: string;
+  error: string;
+  retryAfterSeconds: number;
 };
 export interface AnchorInvoiceOperation {
   method: "post";
@@ -990,8 +1076,15 @@ export interface AnchorInvoiceOperation {
       success: true;
       data: Invoice;
     };
+    202: {
+      success: false;
+      code: string;
+      error: string;
+      retryAfterSeconds: number;
+    };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
@@ -1026,9 +1119,54 @@ export interface PrepareAnchorOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type VerifyAnchorParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/invoices/{id}/anchor/verify: Recheck a recorded receipt anchor against Soroban RPC */
+export type VerifyAnchorResponse = {
+  success: true;
+  data: {
+    verified: boolean;
+    txHash: string;
+    reason?: string;
+  };
+} | {
+  success: false;
+  code: string;
+  error: string;
+  retryAfterSeconds: number;
+};
+export interface VerifyAnchorOperation {
+  method: "post";
+  path: "/api/invoices/{id}/anchor/verify";
+  params: VerifyAnchorParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        verified: boolean;
+        txHash: string;
+        reason?: string;
+      };
+    };
+    202: {
+      success: false;
+      code: string;
+      error: string;
+      retryAfterSeconds: number;
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1176,6 +1314,7 @@ export interface GetInvoiceHistoryOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1207,6 +1346,7 @@ export interface RecordPartialPaymentOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1256,6 +1396,7 @@ export interface GetProofDigestOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1288,6 +1429,7 @@ export interface RefundInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1324,6 +1466,7 @@ export interface SendInvoiceOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     429: ErrorEnvelope;
@@ -1504,6 +1647,8 @@ export type VerifyPaymentParams = {
 export type VerifyPaymentBody = {
   /** 64-character hex transaction hash. */
   txHash: string;
+  /** Unix time in milliseconds when the wallet submitted this transaction. */
+  submittedAt?: number;
   /** TESTNET or PUBLIC as reported by the wallet. */
   network?: string;
   networkPassphrase?: string;
@@ -1515,6 +1660,10 @@ export type VerifyPaymentResponse = {
   success: true;
   data: Invoice;
   message: string;
+} | {
+  success: false;
+  code: "TX_PENDING_INGESTION";
+  error: string;
 };
 export interface VerifyPaymentOperation {
   method: "post";
@@ -1526,6 +1675,11 @@ export interface VerifyPaymentOperation {
       success: true;
       data: Invoice;
       message: string;
+    };
+    202: {
+      success: false;
+      code: "TX_PENDING_INGESTION";
+      error: string;
     };
     400: ErrorEnvelope;
     404: ErrorEnvelope;
@@ -1568,6 +1722,7 @@ export interface ListRecurringSubscriptionsOperation {
       data: RecurringSubscription[];
     };
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -1608,6 +1763,107 @@ export interface SyncRecurringChargesOperation {
   };
 }
 
+/** GET /api/seller/delegates: List the session seller's delegates */
+export type ListSellerDelegatesResponse = {
+  success: true;
+  data: SellerDelegate[];
+};
+export interface ListSellerDelegatesOperation {
+  method: "get";
+  path: "/api/seller/delegates";
+  responses: {
+    200: {
+      success: true;
+      data: SellerDelegate[];
+    };
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type PutSellerDelegateBody = {
+  /** Delegate wallet (G...). */
+  account?: unknown;
+  /** viewer, operator or manager. */
+  role?: unknown;
+};
+/** POST /api/seller/delegates: Grant or change a delegate role */
+export type PutSellerDelegateResponse = {
+  success: true;
+  data: SellerDelegate;
+};
+export interface PutSellerDelegateOperation {
+  method: "post";
+  path: "/api/seller/delegates";
+  body: PutSellerDelegateBody;
+  responses: {
+    201: {
+      success: true;
+      data: SellerDelegate;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    409: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type DeleteSellerDelegateParams = {
+  /** Delegate wallet (G...). */
+  account: string;
+};
+/** DELETE /api/seller/delegates/{account}: Revoke a delegate */
+export type DeleteSellerDelegateResponse = {
+  success: true;
+  data: {
+    account: string;
+  };
+};
+export interface DeleteSellerDelegateOperation {
+  method: "delete";
+  path: "/api/seller/delegates/{account}";
+  params: DeleteSellerDelegateParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        account: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+/** GET /api/seller/memberships: Sellers the session account can act for */
+export type ListSellerMembershipsResponse = {
+  success: true;
+  data: Array<{
+    sellerAccount: string;
+    role: SellerRole;
+  }>;
+};
+export interface ListSellerMembershipsOperation {
+  method: "get";
+  path: "/api/seller/memberships";
+  responses: {
+    200: {
+      success: true;
+      data: Array<{
+        sellerAccount: string;
+        role: SellerRole;
+      }>;
+    };
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/seller/profile: The session seller's settings and invoice defaults */
 export type GetSellerProfileResponse = {
   success: true;
@@ -1622,6 +1878,7 @@ export interface GetSellerProfileOperation {
       data: SellerSettings;
     };
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1657,6 +1914,7 @@ export interface UpdateSellerProfileOperation {
     };
     400: ErrorEnvelope;
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1745,6 +2003,7 @@ export interface Operations {
   getHealthReady: GetHealthReadyOperation;
   listInvoices: ListInvoicesOperation;
   createInvoice: CreateInvoiceOperation;
+  createInvoiceBatch: CreateInvoiceBatchOperation;
   exportInvoicesCsvAlias: ExportInvoicesCsvAliasOperation;
   exportInvoices: ExportInvoicesOperation;
   exportInvoicesCsv: ExportInvoicesCsvOperation;
@@ -1755,6 +2014,7 @@ export interface Operations {
   updateInvoice: UpdateInvoiceOperation;
   anchorInvoice: AnchorInvoiceOperation;
   prepareAnchor: PrepareAnchorOperation;
+  verifyAnchor: VerifyAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;
   verifyClaimable: VerifyClaimableOperation;
   duplicateInvoice: DuplicateInvoiceOperation;
@@ -1774,6 +2034,10 @@ export interface Operations {
   getOpenApiDocument: GetOpenApiDocumentOperation;
   listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
   syncRecurringCharges: SyncRecurringChargesOperation;
+  listSellerDelegates: ListSellerDelegatesOperation;
+  putSellerDelegate: PutSellerDelegateOperation;
+  deleteSellerDelegate: DeleteSellerDelegateOperation;
+  listSellerMemberships: ListSellerMembershipsOperation;
   getSellerProfile: GetSellerProfileOperation;
   updateSellerProfile: UpdateSellerProfileOperation;
   sep7Callback: Sep7CallbackOperation;

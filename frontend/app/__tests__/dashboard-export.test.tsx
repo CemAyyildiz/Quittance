@@ -22,6 +22,12 @@ vi.mock('@/lib/store', () => ({
   useWalletStatus: vi.fn(),
 }));
 
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
+}));
+
 vi.mock('@/lib/export', () => ({
   downloadAllInvoicesCSV: vi.fn(),
   downloadPaidInvoiceCSV: vi.fn(),

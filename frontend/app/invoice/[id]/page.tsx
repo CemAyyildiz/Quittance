@@ -46,6 +46,7 @@ export default function InvoiceDetailPage() {
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
+  const [unrecordedAnchorTxHash, setUnrecordedAnchorTxHash] = useState<string | null>(null);
   // The connected wallet comes from the single wallet store (#1264), not
   // local page state, so an extension account switch is seen here too.
   const userWallet = useWalletAddress();
@@ -275,14 +276,21 @@ export default function InvoiceDetailPage() {
         throw new Error('Receipt anchoring contract is not configured');
       }
 
-      const txHash = await submitAnchorTransaction(contractId, id, digest);
+      const txHash =
+        unrecordedAnchorTxHash ??
+        (await submitAnchorTransaction(contractId, id, digest));
+      if (!unrecordedAnchorTxHash) setUnrecordedAnchorTxHash(txHash);
       const result = await invoiceApi.anchorProof(id, {
         digest,
         scheme,
         txHash,
         sellerPublicKey: userWallet,
       });
+      if (!result.success) {
+        throw new Error(`${result.error} (retry in ${result.retryAfterSeconds}s)`);
+      }
       setInvoice(result.data);
+      setUnrecordedAnchorTxHash(null);
       toast.success(t('ui.proof.anchored.on.chain.8bd05c'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? error.message ?? 'Could not anchor proof');
@@ -542,22 +550,29 @@ export default function InvoiceDetailPage() {
                 )}
 
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
-                  <button
-                    type="button"
-                    onClick={handleAnchorProof}
-                    disabled={anchoring}
-                    className="btn btn-outline w-full flex items-center justify-center gap-2"
-                    aria-label={t('ui.anchor.proof.8c673b')}
-                  >
-                    {anchoring ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                        {t('ui.anchoring.3baf2b')}
-                      </>
-                    ) : (
-                      'Anchor Proof On Chain'
+                  <>
+                    {unrecordedAnchorTxHash && (
+                      <p className="font-mono text-xs break-all" role="status" aria-live="polite">
+                        Confirmed transaction; retry saving this hash: {unrecordedAnchorTxHash}
+                      </p>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleAnchorProof}
+                      disabled={anchoring}
+                      className="btn btn-outline w-full flex items-center justify-center gap-2"
+                      aria-label={t('ui.anchor.proof.8c673b')}
+                    >
+                      {anchoring ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                          {t('ui.anchoring.3baf2b')}
+                        </>
+                      ) : (
+                        unrecordedAnchorTxHash ? 'Retry saving confirmed anchor' : 'Anchor Proof On Chain'
+                      )}
+                    </button>
+                  </>
                 )}
 
                 {invoice.anchoringTxHash && (

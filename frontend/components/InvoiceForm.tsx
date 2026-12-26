@@ -2,7 +2,7 @@
 
 import { t } from '@/lib/i18n/format';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { invoiceApi } from '@/lib/api';
 import {
   loadSellerSettings,
@@ -11,7 +11,7 @@ import {
   type SellerAsset,
   type SellerProfile,
 } from '@/lib/sellerSettings';
-import { useSellerSession } from '@/lib/seller-session';
+import { getActingFor, subscribeSellerSession, useSellerSession } from '@/lib/seller-session';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { STELLAR_ASSETS, getAssetByCode } from '@/lib/assets';
@@ -157,6 +157,10 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
   // Saved seller settings need the seller session; reload them when it changes.
   const { session: sellerSession } = useSellerSession(userWallet);
   const sellerSessionToken = sellerSession?.token;
+  // A delegate acting for a seller (issue #1209) creates the invoice for that
+  // seller; the backend checks the delegate's role.
+  const actingFor = useSyncExternalStore(subscribeSellerSession, getActingFor, () => null);
+  const payee = actingFor ?? userWallet;
   const [sponsorshipEnabled, setSponsorshipEnabled] = useState(false);
   const [description, setDescription] = useState('');
   const [memo, setMemo] = useState('');
@@ -196,9 +200,9 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
       setAssetCode((old) => (old === sellerAssetId(previous.defaultAsset) ? (readRememberedAsset() ?? 'XLM') : old));
       appliedSellerProfile.current = null;
     }
-    if (!userWallet) return;
+    if (!payee) return;
     let current = true;
-    void loadSellerSettings(userWallet).then(async (result) => {
+    void loadSellerSettings(payee).then(async (result) => {
       if (!result || !current) return;
       let profile = result.profile;
       if (!result.hasProfile) {
@@ -206,8 +210,9 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         // keep the form's usual behaviour.
         const remembered = configuredNetwork === 'TESTNET' ? readRememberedAsset() : null;
         const legacy = remembered ? getAssetByCode(remembered) : undefined;
-        if (!legacy) return;
-        const migrated = await saveSellerSettings(userWallet, {
+        // Only the owner saves settings, never a delegate.
+        if (!legacy || actingFor) return;
+        const migrated = await saveSellerSettings(payee, {
           ...profile,
           defaultAsset: { code: legacy.code, issuer: legacy.issuer },
         });
@@ -225,7 +230,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
     return () => {
       current = false;
     };
-  }, [userWallet, configuredNetwork, sellerSessionToken]);
+  }, [payee, actingFor, configuredNetwork, sellerSessionToken]);
 
   const assetOptions: SellerAsset[] = sellerSettings
     ? (sellerSettings.acceptedAssets.length
@@ -339,9 +344,9 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
     setServerWarning(null);
     setAcknowledgedWarning(false);
     const asset = selectedAsset;
-    if (!userWallet || !asset?.issuer) return;
+    if (!payee || !asset?.issuer) return;
     let cancelled = false;
-    checkAssetReadiness(userWallet, asset.code, asset.issuer)
+    checkAssetReadiness(payee, asset.code, asset.issuer)
       .then((readiness) => {
         if (!cancelled && readiness === 'no-trustline') {
           setTrustlineWarning(
@@ -353,7 +358,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
     return () => {
       cancelled = true;
     };
-  }, [userWallet, selectedAsset?.code, selectedAsset?.issuer]);
+  }, [payee, selectedAsset?.code, selectedAsset?.issuer]);
 
   const handleAmountChange = (value: string) => {
     setAmount(value);
@@ -443,7 +448,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         setMuxedAddressError('Enter a valid Stellar muxed address');
         return;
       }
-      if (extractBaseAddress(enteredMuxedAddress) !== userWallet) {
+      if (extractBaseAddress(enteredMuxedAddress) !== payee) {
         setMuxedAddressError('The muxed address must belong to your connected wallet');
         return;
       }
@@ -495,7 +500,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
     if (
       muxedDestination &&
       (!StrKey.isValidMed25519PublicKey(muxedDestination) ||
-        extractBaseAddress(muxedDestination) !== userWallet)
+        extractBaseAddress(muxedDestination) !== payee)
     ) {
       setMuxedAddressError('Enter a valid M address for your connected wallet');
       return;
@@ -521,7 +526,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         ...(expiryMs !== undefined && expiryValue
           ? { expiresAt: new Date(expiryMs).toISOString() }
           : {}),
-        sellerPublicKey: enteredMuxedAddress || userWallet,
+        sellerPublicKey: enteredMuxedAddress || payee!,
         sellerName: sellerName.trim() || undefined,
         description: description || undefined,
         memo: memo || undefined,
@@ -605,6 +610,11 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
         </p>
       )}
       {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
+      {actingFor && (
+        <p className="text-sm text-gray-700" data-testid="acting-for-notice">
+          {t('delegation.creatingFor', { account: `${actingFor.slice(0, 6)}…${actingFor.slice(-4)}` })}
+        </p>
+      )}
       <div>
         <label className="label" htmlFor="invoice-amount">{t('ui.invoice.amount.000471')}</label>
         <div className="flex gap-3 flex-col sm:flex-row sm:items-end">

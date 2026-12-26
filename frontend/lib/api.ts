@@ -2,7 +2,7 @@ import axios from 'axios';
 import { mockInvoiceApi, mockStellarApi, mockHealthCheck } from './mock-api';
 import { isMockEnabled } from './api-config';
 import { getPublicConfig } from './config';
-import { clearSellerSession, getSellerToken, isSellerSessionError, readSellerSession } from './seller-session';
+import { clearSellerSession, getActingFor, getSellerToken, isSellerSessionError, readSellerSession } from './seller-session';
 import type * as Api from './generated/api-types';
 import type {
   HealthCheck,
@@ -42,8 +42,23 @@ export const sellerApi = axios.create({
 sellerApi.interceptors.request.use((config) => {
   const token = getSellerToken();
   if (token) config.headers.set('Authorization', `Bearer ${token}`);
+  // A delegate acting for a seller (issue #1209); the backend checks the role.
+  const actingFor = token ? getActingFor() : null;
+  if (actingFor) config.headers.set('X-Acting-For', actingFor);
   return config;
 });
+
+export type SellerRole = 'owner' | 'manager' | 'operator' | 'viewer';
+export interface SellerMembership {
+  sellerAccount: string;
+  role: SellerRole;
+}
+
+/** Sellers the signed-in account can act for, itself (owner) first. */
+export async function getSellerMemberships(): Promise<SellerMembership[]> {
+  const body = await data<{ data: SellerMembership[] }>(sellerApi.get('/seller/memberships'));
+  return body.data;
+}
 
 /**
  * The response body for a successful call. Non-2xx responses reject (axios
@@ -128,6 +143,16 @@ const realInvoiceApi: InvoiceApi = {
         : undefined,
     })),
 
+  // Atomic batch create (#1266): every row or none, weighted rate-limit
+  // cost and idempotent under the same key, like the single create. The
+  // seller session identifies the seller; rows name it as the payee.
+  createBatch: (_sellerPublicKey, invoices, options) =>
+    data(sellerApi.post('/invoices/batch', { invoices }, {
+      headers: options?.idempotencyKey
+        ? { 'Idempotency-Key': options.idempotencyKey }
+        : undefined,
+    })),
+
   // Public read. The seller view sends the session (when there is one) so
   // the owner also receives the private contact fields.
   getById: (id, sellerPublicKey) =>
@@ -173,6 +198,8 @@ const realInvoiceApi: InvoiceApi = {
     data(sellerApi.post(invoicePath(id, '/anchor/prepare'), { digest, scheme })),
 
   anchorProof: (id, payload) => data(sellerApi.post(invoicePath(id, '/anchor'), withoutSeller(payload))),
+  verifyAnchor: (id, sellerPublicKey) =>
+    data(sellerApi.post(invoicePath(id, '/anchor/verify'))),
 
   // Edit the description of a pending invoice (owner only).
   updateDescription: (id, body) => data(sellerApi.patch(invoicePath(id), withoutSeller(body))),
