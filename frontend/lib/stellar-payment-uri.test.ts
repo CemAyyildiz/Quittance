@@ -1,8 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
 import { buildStellarPaymentUri } from './stellar-payment-uri';
-import { buildStellarPaymentUri as buildBackendStellarPaymentUri } from '../../backend/src/utils/qrcode';
+import { buildSep7PayUri } from '../../backend/src/utils/sep7-params';
 import { parseSep7Uri } from './generated/sep7-params';
+
+// The backend builder delegates to the dependency-free SEP-7 parameter builder
+// when no signing config is set. Import that module directly so the frontend
+// test runner does not need backend-only packages or node_modules.
+const buildBackendStellarPaymentUri = (
+  destination: string,
+  amount: string,
+  assetCode = 'XLM',
+  memo?: string,
+  assetIssuer?: string,
+): string => buildSep7PayUri({ destination, amount, assetCode, memo, assetIssuer });
 
 const DESTINATION = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';

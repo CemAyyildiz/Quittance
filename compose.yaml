@@ -87,7 +87,7 @@ services:
       NEXT_PUBLIC_HORIZON_URL: http://localhost:${QUITTANCE_STELLAR_PORT:-8000}
       NEXT_PUBLIC_DEV_WALLET: "true"
       WATCHPACK_POLLING: "true"
-    command: ["sh", "-ec", "npm ci && npm run dev -- --hostname 0.0.0.0"]
+    command: ["sh", "-ec", "npm ci || (npm cache clean --force && npm ci) && npm run dev -- --hostname 0.0.0.0"]
     volumes:
       - ./:/app
       - frontend_modules:/app/frontend/node_modules
