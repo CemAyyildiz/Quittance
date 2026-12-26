@@ -55,21 +55,21 @@ export interface EscrowCallResult {
 }
 
 export interface EscrowRpc {
-  simulateTransaction: (transaction: any) => Promise<any>;
-  sendTransaction: (transaction: any) => Promise<any>;
-  getTransaction: (hash: string) => Promise<any>;
+  simulateTransaction: (_transaction: any) => Promise<any>;
+  sendTransaction: (_transaction: any) => Promise<any>;
+  getTransaction: (_hash: string) => Promise<any>;
 }
 
 export interface EscrowDeps {
   rpc?: EscrowRpc;
   /** Defaults to `rpc.assembleTransaction`; injectable for tests. */
-  assemble?: (transaction: StellarSdk.Transaction, simulation: any) => any;
+  assemble?: (_transaction: StellarSdk.Transaction, _simulation: any) => any;
   signTransaction?: typeof signTransaction;
-  loadAccount?: (publicKey: string) => Promise<any>;
+  loadAccount?: (_publicKey: string) => Promise<any>;
   getUserPublicKey?: () => Promise<string | null>;
   networkPassphrase?: string;
   baseFee?: string;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (_ms: number) => Promise<void>;
 }
 
 function configuredNetwork(): 'TESTNET' | 'PUBLIC' {
@@ -445,7 +445,7 @@ export async function pollEscrowTransaction(
   attempts = 30,
   delayMs = 1000,
   rpc: EscrowRpc = getEscrowRpcServer(),
-  sleep: (ms: number) => Promise<void> = defaultSleep,
+  sleep: (_ms: number) => Promise<void> = defaultSleep,
 ): Promise<any> {
   const statuses = StellarSdk.rpc.Api.GetTransactionStatus;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -469,7 +469,7 @@ export interface SubmitEscrowOptions {
   networkPassphrase?: string;
   attempts?: number;
   delayMs?: number;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (_ms: number) => Promise<void>;
 }
 
 /** Sign the assembled transaction with Freighter and submit it through RPC. */

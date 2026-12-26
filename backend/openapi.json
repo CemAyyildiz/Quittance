@@ -7078,7 +7078,6 @@
             "type": "string",
             "enum": [
               "CREATED",
-              "ESCROWED",
               "PARTIALLY_PAID",
               "PAID",
               "CLAIMABLE",

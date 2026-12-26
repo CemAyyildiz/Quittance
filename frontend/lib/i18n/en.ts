@@ -455,7 +455,6 @@ export const en = {
   'ui.escrow.actions.release': 'Release escrow',
   'ui.escrow.actions.refund': 'Refund escrow',
   'ui.escrow.actions.submitting': 'Submitting…',
-  'ui.escrow.status.inEscrow': 'In escrow',
   'ui.escrow.setup.pendingTitle': 'Escrow setup is still being confirmed',
   'ui.escrow.setup.pendingDetail': "This invoice becomes payable after the seller's escrow creation transaction is confirmed on-chain.",
   'ui.escrow.status.heldTitle': 'Funds are held in escrow',

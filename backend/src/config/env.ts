@@ -188,6 +188,9 @@ export interface AppConfig {
   readonly sorobanRpcUrls: readonly string[];
   readonly webhookSecret: string | undefined;
   readonly anchorContractId: string | undefined;
+  readonly escrowContractId: string | undefined;
+  readonly escrowTokenContracts: string | undefined;
+  readonly escrowSyncToken: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
   readonly invoiceTestDatabaseUrl: string | undefined;
 }
@@ -600,6 +603,9 @@ export function loadConfig(
     sorobanRpcUrls: Object.freeze(sorobanRpcUrls),
     webhookSecret: data.WEBHOOK_SECRET,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
+    escrowContractId: data.ESCROW_CONTRACT_ID,
+    escrowTokenContracts: data.ESCROW_TOKEN_CONTRACTS,
+    escrowSyncToken: data.ESCROW_SYNC_TOKEN,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,
     invoiceTestDatabaseUrl: data.INVOICE_TEST_DATABASE_URL,
   };

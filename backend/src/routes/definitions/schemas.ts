@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z

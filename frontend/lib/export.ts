@@ -360,7 +360,7 @@ export function generatePDFContent(
 /**
  * Download PDF directly
  */
-export function downloadPDF(transactions: Transaction[], publicKey: string, filename?: string) {
+export function downloadPDF(transactions: Transaction[], publicKey: string, _filename?: string) {
   const pdfContent = generatePDFContent(transactions, publicKey);
   
   // Open in new window for PDF printing

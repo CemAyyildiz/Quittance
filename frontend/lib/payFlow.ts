@@ -37,7 +37,7 @@ export const PAY_FLOW_STATES = [
 export type PayFlowState = (typeof PAY_FLOW_STATES)[number];
 
 export type PayFlowEvent =
-  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
+  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'ESCROWED' | 'PAID' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
   | { type: 'INVOICE_NOT_FOUND' }
   | { type: 'LOAD_FAILED'; recoverable: boolean; message: string }
   | { type: 'RETRY_LOAD' }

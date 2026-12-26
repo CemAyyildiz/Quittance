@@ -55,11 +55,11 @@ interface PaymentButtonProps {
    * While true the pay control is not clickable.
    */
   disabled?: boolean;
-  onSuccess?: (txHash: string) => void;
-  onError?: (error: unknown) => void;
+  onSuccess?: (_txHash: string) => void;
+  onError?: (_error: unknown) => void;
   /** Controlled pay-flow machine owned by the page (#1271). */
   flow?: PayFlowMachine;
-  dispatchFlow?: (event: PayFlowEvent) => void;
+  dispatchFlow?: (_event: PayFlowEvent) => void;
   /** Explorer base URL for the recoverable-verification retry link. */
   explorerBaseUrl?: string;
 }
