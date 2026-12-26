@@ -49,7 +49,7 @@ import type { QueryKey } from './keys';
 import { errorStatus, isNotFoundError } from './types';
 
 export type QueryStatus = 'pending' | 'success' | 'error';
-export type Fetcher<T> = (signal: AbortSignal) => Promise<T>;
+export type Fetcher<T> = (_signal: AbortSignal) => Promise<T>;
 
 export interface QuerySnapshot<T> {
   data: T | undefined;
@@ -66,7 +66,7 @@ export interface FetchOptions {
   /** Abort and replace an in-flight request instead of deduping onto it. */
   supersede?: boolean;
   retry?: number;
-  retryDelay?: (attempt: number) => number;
+  retryDelay?: (_attempt: number) => number;
   /** How long a cached error (e.g. pay-page 404) is served as-is. */
   errorStaleTime?: number;
 }
@@ -75,7 +75,7 @@ export interface QueryClientOptions {
   staleTime?: number;
   gcTime?: number;
   retry?: number;
-  retryDelay?: (attempt: number) => number;
+  retryDelay?: (_attempt: number) => number;
   errorStaleTime?: number;
 }
 
@@ -334,7 +334,7 @@ export class QueryClient {
   }
 
   /** All cached keys matching a predicate (for scoped invalidation). */
-  findKeys(predicate: (key: QueryKey) => boolean): QueryKey[] {
+  findKeys(predicate: (_key: QueryKey) => boolean): QueryKey[] {
     return [...this.entries.values()]
       .filter((entry) => predicate(entry.key))
       .map((entry) => entry.key);
@@ -460,7 +460,7 @@ export class QueryClient {
     this.publish(entry);
   }
 
-  cancelQueries(predicate: (key: QueryKey) => boolean): void {
+  cancelQueries(predicate: (_key: QueryKey) => boolean): void {
     for (const entry of this.entries.values()) {
       if (entry.isFetching && predicate(entry.key)) {
         this.cancelEntry(entry);
@@ -470,11 +470,11 @@ export class QueryClient {
 
   /* ── Writing ─────────────────────────────────────────────────────── */
 
-  setQueryData<T>(key: QueryKey, updater: T | ((previous: T | undefined) => T)): T {
+  setQueryData<T>(key: QueryKey, updater: T | ((_previous: T | undefined) => T)): T {
     const entry = this.ensureEntry<T>(key);
     const data =
       typeof updater === 'function'
-        ? (updater as (previous: T | undefined) => T)(entry.data)
+        ? (updater as (_previous: T | undefined) => T)(entry.data)
         : updater;
     entry.data = data;
     entry.error = null;
@@ -490,8 +490,8 @@ export class QueryClient {
    * data. Returns snapshots for rollback if the mutation fails.
    */
   updateWhere<T>(
-    predicate: (key: QueryKey) => boolean,
-    updater: (previous: T, key: QueryKey) => T,
+    predicate: (_key: QueryKey) => boolean,
+    updater: (_previous: T, _key: QueryKey) => T,
   ): EntrySnapshot[] {
     const snapshots: EntrySnapshot[] = [];
     for (const entry of this.entries.values()) {
@@ -530,7 +530,7 @@ export class QueryClient {
    * inactive ones revalidate on next mount. Resolves once the active
    * refetches settle, successfully or not.
    */
-  async invalidateWhere(predicate: (key: QueryKey) => boolean): Promise<void> {
+  async invalidateWhere(predicate: (_key: QueryKey) => boolean): Promise<void> {
     const refetches: Promise<unknown>[] = [];
     for (const entry of [...this.entries.values()]) {
       if (!predicate(entry.key)) continue;
@@ -578,7 +578,7 @@ export interface UseQueryOptions<T> {
   enabled?: boolean;
   staleTime?: number;
   retry?: number;
-  retryDelay?: (attempt: number) => number;
+  retryDelay?: (_attempt: number) => number;
   errorStaleTime?: number;
   /**
    * Background revalidation cadence (replaces per-page reload timers).
@@ -586,7 +586,7 @@ export interface UseQueryOptions<T> {
    * poll only while an invoice is PENDING. Ticks are skipped while the
    * tab is hidden.
    */
-  refetchInterval?: number | false | ((data: T | undefined) => number | false);
+  refetchInterval?: number | false | ((_data: T | undefined) => number | false);
 }
 
 export interface UseQueryResult<T> {
@@ -679,25 +679,25 @@ export function useQuery<T>(options: UseQueryOptions<T>): UseQueryResult<T> {
 }
 
 export interface UseMutationOptions<TData, TVariables, TContext> {
-  mutationFn: (variables: TVariables) => Promise<TData>;
-  onMutate?: (variables: TVariables) => Promise<TContext> | TContext;
-  onSuccess?: (data: TData, variables: TVariables, context: TContext) => Promise<void> | void;
+  mutationFn: (_variables: TVariables) => Promise<TData>;
+  onMutate?: (_variables: TVariables) => Promise<TContext> | TContext;
+  onSuccess?: (_data: TData, _variables: TVariables, _context: TContext) => Promise<void> | void;
   onError?: (
-    error: unknown,
-    variables: TVariables,
-    context: TContext | undefined,
+    _error: unknown,
+    _variables: TVariables,
+    _context: TContext | undefined,
   ) => Promise<void> | void;
   onSettled?: (
-    data: TData | undefined,
-    error: unknown,
-    variables: TVariables,
-    context: TContext | undefined,
+    _data: TData | undefined,
+    _error: unknown,
+    _variables: TVariables,
+    _context: TContext | undefined,
   ) => Promise<void> | void;
 }
 
 export interface UseMutationResult<TData, TVariables> {
-  mutateAsync: (variables: TVariables) => Promise<TData>;
-  mutate: (variables: TVariables) => void;
+  mutateAsync: (_variables: TVariables) => Promise<TData>;
+  mutate: (_variables: TVariables) => void;
   isPending: boolean;
   error: unknown;
   data: TData | undefined;

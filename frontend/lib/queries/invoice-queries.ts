@@ -55,7 +55,7 @@ import type {
 export interface InvoiceQueryOptions<T> {
   enabled?: boolean;
   staleTime?: number;
-  refetchInterval?: number | false | ((data: T | undefined) => number | false);
+  refetchInterval?: number | false | ((_data: T | undefined) => number | false);
 }
 
 /**
@@ -412,8 +412,15 @@ export interface AnchorInvoiceVariables extends InvoiceMutationVariables {
 export function useAnchorInvoice(): UseMutationResult<Invoice, AnchorInvoiceVariables> {
   const client = useQueryClient();
   return useMutation<Invoice, AnchorInvoiceVariables>({
-    mutationFn: async ({ id, sellerPublicKey, digest, scheme, txHash }) =>
-      (await invoiceApi.anchorProof(id, { digest, scheme, txHash, sellerPublicKey })).data,
+    mutationFn: async ({ id, sellerPublicKey, digest, scheme, txHash }) => {
+      const result = await invoiceApi.anchorProof(id, { digest, scheme, txHash, sellerPublicKey });
+      // The anchor route can answer 200 with success:false while the
+      // transaction is not ingested yet; surface it as a retryable failure.
+      if (!result.success) {
+        throw new Error(`${result.error} (retry in ${result.retryAfterSeconds}s)`);
+      }
+      return result.data;
+    },
     // Anchoring changes only the detail (anchoringTxHash); status,
     // lists and stats are unaffected.
     onSuccess: async (invoice, { id, sellerPublicKey }) =>

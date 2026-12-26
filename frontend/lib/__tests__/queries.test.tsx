@@ -65,8 +65,8 @@ function makeInvoice(overrides: Partial<Invoice> = {}): Invoice {
 }
 
 function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
+  let resolve!: (_value: T) => void;
+  let reject!: (_error: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;

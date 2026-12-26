@@ -11,8 +11,8 @@ const log = logger.child({ component: 'stellar' });
 
 /**
  * Time one Horizon request. `operation` names the Horizon endpoint, never an
- * account or hash, so the metric labels stay bounded. (This codebase makes no
- * Soroban RPC calls yet; `observeUpstream('soroban_rpc', ...)` is ready for them.)
+ * account or hash, so the metric labels stay bounded. Soroban RPC calls use
+ * the separate `SorobanRpcClient`.
  */
 const horizon = <T>(operation: string, fn: () => Promise<T>): Promise<T> =>
   observeUpstream('horizon', operation, fn);

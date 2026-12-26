@@ -98,12 +98,47 @@ export class PostgresStorage {
   // Create invoice
   async createInvoice(data: Partial<Invoice>): Promise<Invoice> {
     await this.ensureSchema();
+    return this.insertInvoice(this.db, data);
+  }
+
+  /**
+   * Insert a whole batch in one transaction (#1266): every row lands or
+   * the transaction rolls back and none does. Rows return in input order.
+   * Created events publish only after COMMIT, never for a rolled-back row.
+   */
+  async createInvoicesBatch(data: Partial<Invoice>[]): Promise<Invoice[]> {
+    await this.ensureSchema();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const created: Invoice[] = [];
+      for (const row of data) {
+        created.push(await this.insertInvoice(client, row, false));
+      }
+      await client.query('COMMIT');
+      for (const invoice of created) {
+        invoiceEvents.publish('created', invoice);
+      }
+      return created;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async insertInvoice(
+    executor: { query: (text: string, values?: any[]) => Promise<any> },
+    data: Partial<Invoice>,
+    publish = true,
+  ): Promise<Invoice> {
     const id = data.id || uuidv4();
     const createdAt = new Date();
     const expiresAt = data.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const originalExpiresAt = data.originalExpiresAt || expiresAt;
 
-    const result = await this.db.query(
+    const result = await executor.query(
       `INSERT INTO invoices (
         id, seller_public_key, seller_muxed_address, seller_email, amount, asset_code, asset_issuer,
         memo, description, customer_name, customer_email, 
@@ -136,7 +171,9 @@ export class PostgresStorage {
 
     logger.info('Invoice created in Postgres', { invoiceId: id });
     const created = this.mapRow(result.rows[0]);
-    invoiceEvents.publish('created', created);
+    if (publish) {
+      invoiceEvents.publish('created', created);
+    }
     return created;
   }
 

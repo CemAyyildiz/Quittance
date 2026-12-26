@@ -3,6 +3,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { resetWalletStoreForTests } from '@/lib/store';
 import { renderWithTestCache } from './test-query-provider';
 
 vi.mock('next/navigation', () => ({
@@ -11,6 +12,32 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), loading: vi.fn() },
+}));
+
+
+// The wallet store watcher probes through these helpers (#1264): the site
+// is allowed for the account, but nothing auto-connects until the user
+// connects (intent), so the connect button stays visible.
+vi.mock('@/lib/stellar', () => ({
+  checkWalletConnection: vi.fn().mockResolvedValue(true),
+  isWalletAllowed: vi.fn().mockResolvedValue(true),
+  getUserPublicKey: vi.fn().mockResolvedValue('GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL'),
+  getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  getConfiguredNetwork: () => 'TESTNET',
+  getNetworkMismatch: (wallet: string, configured: string) =>
+    wallet !== 'UNKNOWN' && wallet !== configured,
+  getAccountBalance: vi
+    .fn()
+    .mockResolvedValue([{ assetCode: 'XLM', balance: '10.0000000' }]),
+  requestWalletAccess: vi.fn().mockResolvedValue(true),
+  getAccountStreams: () => ({ subscribe: () => () => undefined }),
+  server: {
+    payments: () => ({
+      forAccount: () => ({
+        cursor: () => ({ stream: () => () => undefined }),
+      }),
+    }),
+  },
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -28,17 +55,32 @@ vi.mock('@/lib/export', () => ({
   shareInvoiceByEmail: vi.fn(),
 }));
 
-vi.mock('@/components/WalletConnect', () => ({
-  default: ({ onConnect }: { onConnect?: (publicKey: string) => void }) => (
-    <button
-      type="button"
-      aria-label="connect-wallet"
-      onClick={() => onConnect?.(DESTINATION)}
-    >
-      connect-wallet
-    </button>
-  ),
-}));
+// WalletConnect adopts the wallet into the single wallet store; the page
+// reads the address from there (#1264), so the stand-in does the same.
+vi.mock('@/components/WalletConnect', async () => {
+  const { useWalletStore } = await import('@/lib/store');
+  return {
+    default: ({ onConnect }: { onConnect?: (publicKey: string) => void }) => (
+      <button
+        type="button"
+        aria-label="connect-wallet"
+        onClick={() => {
+          const address = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
+          useWalletStore.setState({
+            status: 'connected',
+            address,
+            publicKey: address,
+            connected: true,
+            intentToStayConnected: true,
+          });
+          onConnect?.(address);
+        }}
+      >
+        connect-wallet
+      </button>
+    ),
+  };
+});
 vi.mock('@/components/UserProfile', () => ({ default: () => null }));
 vi.mock('@/components/PaymentButton', () => ({
   default: () => <div data-testid="freighter-pay" />,
@@ -89,6 +131,8 @@ const mockInvoice = (overrides: Record<string, unknown>) => {
 describe('PaymentPage SEP-7 handoff', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWalletStoreForTests();
+    window.localStorage.clear();
   });
 
   it('does not expose invoice contact emails or email actions on the public pay page', async () => {
@@ -229,6 +273,8 @@ describe('PaymentPage SEP-7 handoff', () => {
 describe('PaymentPage manual payment', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWalletStoreForTests();
+    window.localStorage.clear();
     writeText.mockReset().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,

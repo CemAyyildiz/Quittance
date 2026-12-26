@@ -16,7 +16,7 @@ import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { invoiceApi } from '@/lib/api';
 import { useMarkUncollectible } from '@/lib/queries/invoice-queries';
 import { checkAssetReadiness, claimClaimableBalance } from '@/lib/stellar';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress } from '@/lib/store';
 import {
   describeEmailDelivery,
   emailErrorMessage,
@@ -56,7 +56,7 @@ interface InvoiceCardProps {
 }
 
 export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
-  const { publicKey } = useWalletStore();
+  const publicKey = useWalletAddress();
   const [confirmUncollectible, setConfirmUncollectible] = useState(false);
   // Optimistic mutation (#1265): the dashboard list/stats update
   // immediately and roll back if the server rejects the change.

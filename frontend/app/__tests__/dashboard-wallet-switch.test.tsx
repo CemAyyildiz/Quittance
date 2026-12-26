@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import { renderWithTestCache } from './test-query-provider';
 
 const FIRST_WALLET = 'GFIRSTWALLET';
@@ -20,6 +20,9 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/lib/store', () => ({
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+  // The query cache only checks for `subscribe` on the store (#1265).
   useWalletStore: vi.fn(),
 }));
 
@@ -43,6 +46,11 @@ vi.mock('@/lib/export', () => ({
   downloadPaidInvoiceCSV: vi.fn(),
 }));
 
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
+}));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -70,10 +78,10 @@ function invoice(id: string, sellerPublicKey: string) {
 }
 
 function connectWallet(publicKey: string | null) {
-  vi.mocked(useWalletStore).mockReturnValue({
-    connected: publicKey !== null,
-    publicKey,
-  } as never);
+  vi.mocked(useWalletAddress).mockReturnValue(publicKey);
+  vi.mocked(useWalletStatus).mockReturnValue(
+    publicKey !== null ? 'connected' : 'disconnected',
+  );
 }
 
 afterEach(() => {
@@ -137,6 +145,16 @@ describe('dashboard wallet switching', () => {
     expect(sellerSession.signIn).toHaveBeenCalledTimes(1);
     expect(invoiceApi.getAll).not.toHaveBeenCalled();
     expect(invoiceApi.getStats).not.toHaveBeenCalled();
+  });
+
+  it('shows a neutral checking state, not a connect prompt or invoices, while the wallet is unknown', async () => {
+    vi.mocked(useWalletAddress).mockReturnValue(null);
+    vi.mocked(useWalletStatus).mockReturnValue('unknown');
+    renderWithTestCache(<DashboardPage />);
+
+    expect(await screen.findByText(/checking wallet/i)).toBeInTheDocument();
+    expect(screen.queryByText('Connect your wallet')).not.toBeInTheDocument();
+    expect(invoiceApi.getAll).not.toHaveBeenCalled();
   });
 
   it('clears the list when the wallet disconnects', async () => {
