@@ -501,7 +501,7 @@ export type RestoreAnchorParams = {
   /** Invoice id. */
   id: string;
 };
-/** POST /api/anchors/{id}/restore: Restore an archived on-chain receipt anchor (public, rate-limited) */
+/** POST /api/anchors/{id}/restore: Restore an archived on-chain receipt anchor (owner only, rate-limited) */
 export type RestoreAnchorResponse = {
   success: true;
   data: {
@@ -532,6 +532,7 @@ export interface RestoreAnchorOperation {
       };
     };
     400: ErrorEnvelope;
+    401: ErrorEnvelope;
     404: ErrorEnvelope;
     429: ErrorEnvelope;
     500: ErrorEnvelope;

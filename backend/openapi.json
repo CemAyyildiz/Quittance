@@ -65,8 +65,8 @@
     "/api/anchors/{id}/restore": {
       "post": {
         "operationId": "restoreAnchor",
-        "summary": "Restore an archived on-chain receipt anchor (public, rate-limited)",
-        "description": "Used by the public verify flow when a receipt anchor entry has been archived on Soroban. Restores and extends the entry using the backend keeper account. Rate-limited per invoice and client.",
+        "summary": "Restore an archived on-chain receipt anchor (owner only, rate-limited)",
+        "description": "Restores and extends an archived receipt anchor entry on Soroban using the backend keeper account. Requires the owning seller session and is rate-limited per invoice and caller.",
         "tags": [
           "Anchoring"
         ],
@@ -80,6 +80,15 @@
             "schema": {
               "type": "string",
               "minLength": 1
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer <seller session token> from POST /api/auth/token.",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -148,6 +157,16 @@
           },
           "400": {
             "description": "Invalid request or a business rule rejected it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
             "content": {
               "application/json": {
                 "schema": {

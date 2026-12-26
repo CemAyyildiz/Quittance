@@ -15,6 +15,8 @@ import healthDetailRouter from '../health-detail';
 import stellarService from '../../services/stellar.service';
 import { setConfigForTests } from '../../config/env';
 import sorobanRpcService from '../../services/soroban-rpc.service';
+import ttlKeeper from '../../services/ttl-keeper.service';
+import memoryStorage from '../../storage/memory-storage';
 
 const checkHorizonHealth = vi.mocked(stellarService.checkHorizonHealth);
 const checkSorobanRpcHealth = vi.mocked(sorobanRpcService.checkHealth);
@@ -53,6 +55,7 @@ describe('GET /health/detail', () => {
   afterEach(async () => {
     vi.unstubAllEnvs();
     setConfigForTests({});
+    ttlKeeper.clearHealthCache();
     checkHorizonHealth.mockReset();
     checkSorobanRpcHealth.mockReset();
     if (server) {
@@ -180,5 +183,29 @@ describe('GET /health/detail', () => {
       live: '/api/health/live',
       ready: '/api/health/ready',
     });
+  });
+
+  it('caches the keeper invoice scan across repeated /health/detail requests', async () => {
+    ttlKeeper.clearHealthCache();
+    const scanSpy = vi.spyOn(memoryStorage, 'getAllInvoices');
+
+    const app: Express = express();
+    app.use(healthDetailRouter);
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, () => resolve());
+    });
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    const [r1, r2, r3] = await Promise.all([
+      fetch(`http://127.0.0.1:${port}/health/detail`),
+      fetch(`http://127.0.0.1:${port}/health/detail`),
+      fetch(`http://127.0.0.1:${port}/health/detail`),
+    ]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(r3.status).toBe(200);
+    expect(scanSpy).toHaveBeenCalledTimes(1);
+    scanSpy.mockRestore();
   });
 });

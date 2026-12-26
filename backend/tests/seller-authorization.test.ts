@@ -158,4 +158,29 @@ describe('other seller routes', () => {
     expect(invalid.status).toBe(401);
     expect(sellerToken(seller)).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
   });
+
+  it('POST /api/anchors/:id/restore needs the owning seller session', async () => {
+    const url = `/api/anchors/${id}/restore`;
+    const anonymous = await request(app).post(url);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.body.code).toBe('SESSION_REQUIRED');
+
+    const invalid = await request(app).post(url).set('Authorization', 'Bearer not.a.token');
+    expect(invalid.status).toBe(401);
+    expect(invalid.body.code).toBe('INVALID_SESSION');
+
+    const foreign = await request(app).post(url).set('Authorization', sellerAuthorization(other));
+    expect(foreign.status).toBe(404);
+    expect(foreign.body.code).toBe('INVOICE_NOT_FOUND');
+
+    const missing = await request(app)
+      .post('/api/anchors/missing-invoice/restore')
+      .set('Authorization', sellerAuthorization(seller));
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe('INVOICE_NOT_FOUND');
+
+    const owner = await request(app).post(url).set('Authorization', sellerAuthorization(seller));
+    expect(owner.status).toBe(400);
+    expect(owner.body.code).toBe('INVOICE_NOT_ANCHORED');
+  });
 });

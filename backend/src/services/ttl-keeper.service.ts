@@ -33,6 +33,27 @@ const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
 const DEFAULT_BASE_FEE_STROOPS = 100n;
+export const DEFAULT_HEALTH_CACHE_TTL_MS = 60_000;
+const MAX_CHARGED_TX_HASHES = 2_000;
+
+export type LedgerEntryState = 'missing' | 'archived' | 'live';
+
+/**
+ * Classify a persistent Soroban ledger entry returned by `getLedgerEntries`:
+ * - `missing`: RPC did not return the key (entry never existed on chain).
+ * - `archived`: RPC returned the entry, and its TTL is absent or <= latestLedger.
+ * - `live`: RPC returned the entry with `liveUntilLedgerSeq > latestLedger`.
+ */
+export function classifyLedgerEntry(
+  entry: LedgerEntryInfo | undefined,
+  latestLedger: number,
+): LedgerEntryState {
+  if (!entry) return 'missing';
+  if (entry.liveUntilLedgerSeq === undefined || entry.liveUntilLedgerSeq <= latestLedger) {
+    return 'archived';
+  }
+  return 'live';
+}
 
 export type KeeperStopReason =
   | 'completed'
@@ -125,6 +146,7 @@ export interface KeeperPassResult {
   restored: number;
   extended: number;
   skippedThirdParty: number;
+  skippedMissing: number;
   failedBatches: number;
   spentStroops: string;
   submissions: KeeperSubmissionRecord[];
@@ -174,6 +196,8 @@ export interface TtlKeeperOptions {
   batchSize?: number;
   runBudgetStroops?: bigint;
   dailyBudgetStroops?: bigint;
+  onDemandWindowMs?: number;
+  healthCacheTtlMs?: number;
   maxRetries?: number;
   retryBaseDelayMs?: number;
   pollAttempts?: number;
@@ -389,6 +413,15 @@ interface TrackedAnchor {
   liveUntilLedger?: number;
 }
 
+interface CachedHealthData {
+  cachedAtMs: number;
+  enabled: boolean;
+  accountPublicKey: string | null;
+  balanceXlm: string | null;
+  nextExpiryLedger: number | null;
+  nextExpiryApproximateAt: string | null;
+}
+
 export class TtlKeeper {
   private readonly rpc: TtlKeeperRpcClient;
   private readonly storeProvider: () => TtlKeeperInvoiceStore;
@@ -400,6 +433,8 @@ export class TtlKeeper {
   private readonly explicitBatchSize?: number;
   private readonly explicitRunBudgetStroops?: bigint;
   private readonly explicitDailyBudgetStroops?: bigint;
+  private readonly explicitOnDemandWindowMs?: number;
+  private readonly healthCacheTtlMs: number;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
   private readonly pollAttempts: number;
@@ -410,6 +445,14 @@ export class TtlKeeper {
   private inFlight = false;
   private dailySpentDay = '';
   private dailySpentStroops = 0n;
+  private readonly chargedTxHashes = new Set<string>();
+  private onDemandWindowStartMs = 0;
+  private readonly onDemandRunSpent = { value: 0n };
+  private healthCache: CachedHealthData | null = null;
+  private healthRefreshInFlight: {
+    key: string;
+    promise: Promise<CachedHealthData>;
+  } | null = null;
   private lastRunAt: string | null = null;
   private lastStopReason: KeeperStopReason | null = null;
   private readonly submissions: KeeperSubmissionRecord[] = [];
@@ -437,6 +480,8 @@ export class TtlKeeper {
     this.explicitBatchSize = options.batchSize;
     this.explicitRunBudgetStroops = options.runBudgetStroops;
     this.explicitDailyBudgetStroops = options.dailyBudgetStroops;
+    this.explicitOnDemandWindowMs = options.onDemandWindowMs;
+    this.healthCacheTtlMs = options.healthCacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
     this.pollAttempts = options.pollAttempts ?? DEFAULT_POLL_ATTEMPTS;
@@ -473,6 +518,16 @@ export class TtlKeeper {
     return this.explicitDailyBudgetStroops ?? BigInt(getConfig().keeperDailyBudgetStroops);
   }
 
+  private onDemandWindowMs(): number {
+    return this.explicitOnDemandWindowMs ?? getConfig().keeperIntervalMs;
+  }
+
+  /** Clear cached keeper health snapshot (used after mutations and in tests). */
+  clearHealthCache(): void {
+    this.healthCache = null;
+    this.healthRefreshInFlight = null;
+  }
+
   isEnabled(): boolean {
     return Boolean(this.secretKey() && this.contractId());
   }
@@ -496,6 +551,28 @@ export class TtlKeeper {
     if (this.dailySpentDay !== today) {
       this.dailySpentDay = today;
       this.dailySpentStroops = 0n;
+      this.chargedTxHashes.clear();
+    }
+  }
+
+  private resetOnDemandWindowIfExpired(): void {
+    const now = this.nowFn();
+    if (
+      this.onDemandWindowStartMs === 0 ||
+      now - this.onDemandWindowStartMs >= this.onDemandWindowMs()
+    ) {
+      this.onDemandWindowStartMs = now;
+      this.onDemandRunSpent.value = 0n;
+    }
+  }
+
+  private rememberChargedTxHash(txHash: string): void {
+    this.chargedTxHashes.add(txHash);
+    if (this.chargedTxHashes.size > MAX_CHARGED_TX_HASHES) {
+      const oldest = this.chargedTxHashes.values().next().value;
+      if (oldest !== undefined) {
+        this.chargedTxHashes.delete(oldest);
+      }
     }
   }
 
@@ -647,6 +724,19 @@ export class TtlKeeper {
       );
       preparedTx.sign(signer);
 
+      // Reserve budget before submitting so concurrent calls cannot race past
+      // caps and submitted transactions that later fail or time out on chain
+      // still count against both per-run and daily budgets.
+      const preparedTxHash = preparedTx.hash().toString('hex');
+      const chargedThisAttempt = !this.chargedTxHashes.has(preparedTxHash);
+      if (chargedThisAttempt) {
+        runSpent.value += totalFee;
+        this.dailySpentStroops += totalFee;
+        availableBalance.value =
+          availableBalance.value > totalFee ? availableBalance.value - totalFee : 0n;
+        this.rememberChargedTxHash(preparedTxHash);
+      }
+
       let sendRes: SendTxResult;
       try {
         sendRes = await this.rpc.sendTransaction(preparedTx);
@@ -660,8 +750,16 @@ export class TtlKeeper {
         continue;
       }
 
-      const txHash = sendRes.hash || preparedTx.hash().toString('hex');
+      const txHash = sendRes.hash || preparedTxHash;
       if (sendRes.status === 'ERROR' || sendRes.status === 'TRY_AGAIN_LATER') {
+        // RPC rejected the transaction before consensus submission (0 fee charged).
+        if (chargedThisAttempt) {
+          runSpent.value = runSpent.value > totalFee ? runSpent.value - totalFee : 0n;
+          this.dailySpentStroops =
+            this.dailySpentStroops > totalFee ? this.dailySpentStroops - totalFee : 0n;
+          availableBalance.value += totalFee;
+          this.chargedTxHashes.delete(preparedTxHash);
+        }
         lastError = `RPC sendTransaction returned ${sendRes.status}`;
         lastRecord = {
           txHash,
@@ -703,10 +801,6 @@ export class TtlKeeper {
       }
 
       if (txOutcome === 'SUCCESS') {
-        runSpent.value += totalFee;
-        this.dailySpentStroops += totalFee;
-        availableBalance.value =
-          availableBalance.value > totalFee ? availableBalance.value - totalFee : 0n;
         const record: KeeperSubmissionRecord = {
           txHash,
           operation,
@@ -764,6 +858,7 @@ export class TtlKeeper {
       restored: 0,
       extended: 0,
       skippedThirdParty: 0,
+      skippedMissing: 0,
       failedBatches: 0,
       spentStroops: '0',
       submissions: [],
@@ -784,6 +879,7 @@ export class TtlKeeper {
     let restoredCount = 0;
     let extendedCount = 0;
     let skippedThirdParty = 0;
+    let skippedMissing = 0;
     let failedBatches = 0;
     let stopReason: KeeperStopReason = 'completed';
     let latestLedger = 0;
@@ -821,14 +917,17 @@ export class TtlKeeper {
       const scan = await this.fetchEntriesMap(allKeyXdrs);
       latestLedger = scan.latestLedger;
 
-      // Determine instance entry state
+      // Determine instance entry state (distinguishing missing from archived)
       const instanceEntry = scan.entriesByKey.get(instanceKeyXdr);
-      const instanceArchived =
-        !instanceEntry ||
-        instanceEntry.liveUntilLedgerSeq === undefined ||
-        instanceEntry.liveUntilLedgerSeq <= latestLedger;
+      const instanceState = classifyLedgerEntry(instanceEntry, latestLedger);
+      if (instanceState === 'missing') {
+        logger.warn('TTL keeper scan: contract instance entry missing on chain; skipping instance restore', {
+          contractId,
+        });
+      }
+      const instanceArchived = instanceState === 'archived';
       const instanceExpiring =
-        !instanceArchived &&
+        instanceState === 'live' &&
         instanceEntry!.liveUntilLedgerSeq! - latestLedger <= this.marginLedgers();
 
       const archivedItems: TrackedAnchor[] = [];
@@ -836,8 +935,17 @@ export class TtlKeeper {
 
       for (const item of tracked) {
         const entry = scan.entriesByKey.get(item.ledgerKeyXdr);
+        const state = classifyLedgerEntry(entry, latestLedger);
+        if (state === 'missing') {
+          skippedMissing += 1;
+          logger.warn('TTL keeper scan: anchor entry missing on chain; skipping restore', {
+            invoiceId: item.invoice.id,
+            ledgerKey: item.ledgerKeyXdr,
+          });
+          continue;
+        }
         const liveUntil = entry?.liveUntilLedgerSeq;
-        if (!entry || liveUntil === undefined || liveUntil <= latestLedger) {
+        if (state === 'archived') {
           archivedItems.push(item);
           await store.updateAnchorTtl(item.invoice.id, {
             anchorLedgerKey: item.ledgerKeyXdr,
@@ -849,13 +957,13 @@ export class TtlKeeper {
               : {}),
           });
         } else {
-          item.liveUntilLedger = liveUntil;
+          item.liveUntilLedger = liveUntil!;
           await store.updateAnchorTtl(item.invoice.id, {
             anchorLedgerKey: item.ledgerKeyXdr,
-            anchorLiveUntilLedger: liveUntil,
-            anchorExpiresAt: estimateExpiryDate(liveUntil, latestLedger, this.nowFn()),
+            anchorLiveUntilLedger: liveUntil!,
+            anchorExpiresAt: estimateExpiryDate(liveUntil!, latestLedger, this.nowFn()),
           });
-          if (liveUntil - latestLedger <= this.marginLedgers()) {
+          if (liveUntil! - latestLedger <= this.marginLedgers()) {
             expiringItems.push(item);
           }
         }
@@ -876,6 +984,7 @@ export class TtlKeeper {
           restored: 0,
           extended: 0,
           skippedThirdParty: 0,
+          skippedMissing,
           failedBatches: 0,
           spentStroops: '0',
           submissions: [],
@@ -898,6 +1007,7 @@ export class TtlKeeper {
           restored: 0,
           extended: 0,
           skippedThirdParty: 0,
+          skippedMissing,
           failedBatches: 0,
           spentStroops: '0',
           submissions: [],
@@ -925,6 +1035,7 @@ export class TtlKeeper {
           restored: 0,
           extended: 0,
           skippedThirdParty: 0,
+          skippedMissing,
           failedBatches: 0,
           spentStroops: '0',
           submissions: [],
@@ -959,6 +1070,7 @@ export class TtlKeeper {
               restored: restoredCount,
               extended: extendedCount,
               skippedThirdParty,
+              skippedMissing,
               failedBatches,
               spentStroops: runSpent.value.toString(),
               submissions: runSubmissions,
@@ -1113,6 +1225,7 @@ export class TtlKeeper {
         restored: restoredCount,
         extended: extendedCount,
         skippedThirdParty,
+        skippedMissing,
         failedBatches,
         spentStroops: runSpent.value.toString(),
         submissions: runSubmissions,
@@ -1123,6 +1236,7 @@ export class TtlKeeper {
       throw error;
     } finally {
       this.inFlight = false;
+      this.clearHealthCache();
     }
   }
 
@@ -1163,16 +1277,25 @@ export class TtlKeeper {
     const instanceEntry = scan.entriesByKey.get(instanceKeyXdr);
     const anchorEntry = scan.entriesByKey.get(anchorKeyXdr);
 
-    const instanceArchived =
-      !instanceEntry ||
-      instanceEntry.liveUntilLedgerSeq === undefined ||
-      instanceEntry.liveUntilLedgerSeq <= latestLedger;
-    const anchorArchived =
-      !anchorEntry ||
-      anchorEntry.liveUntilLedgerSeq === undefined ||
-      anchorEntry.liveUntilLedgerSeq <= latestLedger;
+    const instanceState = classifyLedgerEntry(instanceEntry, latestLedger);
+    const anchorState = classifyLedgerEntry(anchorEntry, latestLedger);
 
-    if (!instanceArchived && !anchorArchived) {
+    if (instanceState === 'missing') {
+      throw new TtlKeeperError(
+        404,
+        'ANCHOR_CONTRACT_NOT_FOUND',
+        'Receipt anchoring contract was not found on chain',
+      );
+    }
+    if (anchorState === 'missing') {
+      throw new TtlKeeperError(
+        404,
+        'ANCHOR_NOT_FOUND',
+        'Receipt anchor entry was not found on chain',
+      );
+    }
+
+    if (instanceState === 'live' && anchorState === 'live') {
       const liveUntil = anchorEntry!.liveUntilLedgerSeq!;
       const approx = estimateExpiryDate(liveUntil, latestLedger, this.nowFn());
       await store.updateAnchorTtl(invoice.id, {
@@ -1180,6 +1303,7 @@ export class TtlKeeper {
         anchorLiveUntilLedger: liveUntil,
         anchorExpiresAt: approx,
       });
+      this.clearHealthCache();
       return {
         status: 'already_live',
         invoiceId: invoice.id,
@@ -1199,76 +1323,78 @@ export class TtlKeeper {
           ? account.balanceStroops - KEEPER_MIN_BALANCE_STROOPS
           : 0n,
     };
-    const runSpent = { value: 0n };
+    this.resetOnDemandWindowIfExpired();
 
     const keysToRestore: StellarSdk.xdr.LedgerKey[] = [];
-    if (instanceArchived) keysToRestore.push(instanceKey);
-    if (anchorArchived) keysToRestore.push(anchorKey);
+    if (instanceState === 'archived') keysToRestore.push(instanceKey);
+    if (anchorState === 'archived') keysToRestore.push(anchorKey);
 
-    const restoreRes = await this.submitWithRetry({
-      signer,
-      operation: 'restore',
-      keys: keysToRestore,
-      invoiceIds: [invoice.id],
-      runSpent,
-      availableBalance,
-    });
-    if (!restoreRes.ok) {
-      const status =
-        restoreRes.stopReason === 'daily_budget_reached' || restoreRes.stopReason === 'run_budget_reached'
-          ? 429
-          : 503;
-      throw new TtlKeeperError(
-        status,
-        restoreRes.stopReason ? restoreRes.stopReason.toUpperCase() : 'RESTORE_FAILED',
-        'Could not restore the archived anchor right now',
-      );
+    try {
+      const restoreRes = await this.submitWithRetry({
+        signer,
+        operation: 'restore',
+        keys: keysToRestore,
+        invoiceIds: [invoice.id],
+        runSpent: this.onDemandRunSpent,
+        availableBalance,
+      });
+      if (!restoreRes.ok) {
+        const status =
+          restoreRes.stopReason === 'daily_budget_reached' || restoreRes.stopReason === 'run_budget_reached'
+            ? 429
+            : 503;
+        throw new TtlKeeperError(
+          status,
+          restoreRes.stopReason ? restoreRes.stopReason.toUpperCase() : 'RESTORE_FAILED',
+          'Could not restore the archived anchor right now',
+        );
+      }
+
+      const extendRes = await this.submitWithRetry({
+        signer,
+        operation: 'extend',
+        keys: keysToRestore,
+        invoiceIds: [invoice.id],
+        runSpent: this.onDemandRunSpent,
+        availableBalance,
+      });
+
+      const refLatest = extendRes.ok
+        ? (extendRes.ledger ?? restoreRes.ledger ?? latestLedger)
+        : (restoreRes.ledger ?? latestLedger);
+      const refreshed = await this.fetchEntriesMap([anchorKeyXdr]).catch(() => ({
+        latestLedger: refLatest,
+        entriesByKey: new Map<string, LedgerEntryInfo>(),
+      }));
+      const observed = refreshed.entriesByKey.get(anchorKeyXdr)?.liveUntilLedgerSeq;
+      const finalLatest = refreshed.latestLedger || refLatest;
+      const liveUntil = observed ?? finalLatest + this.extendToLedgers();
+      const approx = estimateExpiryDate(liveUntil, finalLatest, this.nowFn());
+
+      await store.updateAnchorTtl(invoice.id, {
+        anchorLedgerKey: anchorKeyXdr,
+        anchorLiveUntilLedger: liveUntil,
+        anchorExpiresAt: approx,
+      });
+
+      return {
+        status: 'restored',
+        invoiceId: invoice.id,
+        ledgerKey: anchorKeyXdr,
+        liveUntilLedger: liveUntil,
+        approximateExpiresAt: approx.toISOString(),
+        restoreTxHash: restoreRes.txHash,
+        ...(extendRes.ok ? { extendTxHash: extendRes.txHash } : {}),
+      };
+    } finally {
+      this.clearHealthCache();
     }
-
-    const extendRes = await this.submitWithRetry({
-      signer,
-      operation: 'extend',
-      keys: keysToRestore,
-      invoiceIds: [invoice.id],
-      runSpent,
-      availableBalance,
-    });
-
-    const refLatest = extendRes.ok
-      ? (extendRes.ledger ?? restoreRes.ledger ?? latestLedger)
-      : (restoreRes.ledger ?? latestLedger);
-    const refreshed = await this.fetchEntriesMap([anchorKeyXdr]).catch(() => ({
-      latestLedger: refLatest,
-      entriesByKey: new Map<string, LedgerEntryInfo>(),
-    }));
-    const observed = refreshed.entriesByKey.get(anchorKeyXdr)?.liveUntilLedgerSeq;
-    const finalLatest = refreshed.latestLedger || refLatest;
-    const liveUntil = observed ?? finalLatest + this.extendToLedgers();
-    const approx = estimateExpiryDate(liveUntil, finalLatest, this.nowFn());
-
-    await store.updateAnchorTtl(invoice.id, {
-      anchorLedgerKey: anchorKeyXdr,
-      anchorLiveUntilLedger: liveUntil,
-      anchorExpiresAt: approx,
-    });
-
-    return {
-      status: 'restored',
-      invoiceId: invoice.id,
-      ledgerKey: anchorKeyXdr,
-      liveUntilLedger: liveUntil,
-      approximateExpiresAt: approx.toISOString(),
-      restoreTxHash: restoreRes.txHash,
-      ...(extendRes.ok ? { extendTxHash: extendRes.txHash } : {}),
-    };
   }
 
-  /** Public health detail snapshot (never exposes any secret). */
-  async getHealthSnapshot(): Promise<KeeperHealthSnapshot> {
-    this.resetDailyIfRolledOver();
-    const enabled = this.isEnabled();
-    const accountPublicKey = this.getKeeperPublicKey();
-
+  private async fetchHealthData(
+    enabled: boolean,
+    accountPublicKey: string | null,
+  ): Promise<CachedHealthData> {
     let balanceXlm: string | null = null;
     if (enabled && accountPublicKey) {
       try {
@@ -1300,11 +1426,54 @@ export class TtlKeeper {
     }
 
     return {
+      cachedAtMs: this.nowFn(),
       enabled,
       accountPublicKey,
       balanceXlm,
       nextExpiryLedger,
       nextExpiryApproximateAt,
+    };
+  }
+
+  /** Public health detail snapshot (cached to avoid scanning invoices on every request; never exposes any secret). */
+  async getHealthSnapshot(): Promise<KeeperHealthSnapshot> {
+    this.resetDailyIfRolledOver();
+    const enabled = this.isEnabled();
+    const accountPublicKey = this.getKeeperPublicKey();
+    const now = this.nowFn();
+    const cacheKey = `${enabled ? '1' : '0'}:${accountPublicKey ?? ''}`;
+
+    let data: CachedHealthData;
+    if (
+      this.healthCache &&
+      this.healthCache.enabled === enabled &&
+      this.healthCache.accountPublicKey === accountPublicKey &&
+      now - this.healthCache.cachedAtMs < this.healthCacheTtlMs
+    ) {
+      data = this.healthCache;
+    } else if (this.healthRefreshInFlight && this.healthRefreshInFlight.key === cacheKey) {
+      data = await this.healthRefreshInFlight.promise;
+    } else {
+      const refreshPromise = this.fetchHealthData(enabled, accountPublicKey);
+      this.healthRefreshInFlight = { key: cacheKey, promise: refreshPromise };
+      try {
+        data = await refreshPromise;
+        if (this.healthRefreshInFlight?.promise === refreshPromise) {
+          this.healthCache = data;
+        }
+      } finally {
+        if (this.healthRefreshInFlight?.promise === refreshPromise) {
+          this.healthRefreshInFlight = null;
+        }
+      }
+    }
+
+    return {
+      enabled,
+      accountPublicKey,
+      balanceXlm: data.balanceXlm,
+      nextExpiryLedger: data.nextExpiryLedger,
+      nextExpiryApproximateAt: data.nextExpiryApproximateAt,
       dailySpentStroops: this.dailySpentStroops.toString(),
       dailyBudgetStroops: this.dailyBudgetStroops().toString(),
       lastRunAt: this.lastRunAt,

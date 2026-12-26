@@ -542,6 +542,8 @@ export const en = {
   "verify.anchor.archived.restoring": "Restoring anchor…",
   "verify.anchor.archived.restoreFailed": "Could not restore the archived anchor right now.",
   "verify.anchor.archived.rateLimited": "Too many restore requests. Please wait a moment and try again.",
+  "verify.anchor.archived.sellerSignInRequired": "Sign in as the invoice seller on the dashboard to restore this archived anchor.",
+  "verify.anchor.archived.sessionExpired": "Your seller session expired. Sign in again to restore the archived anchor.",
   "verify.anchor.unconfigured": "No Soroban RPC is configured for this network, so the anchor could not be read.",
   "verify.anchor.unavailable": "The Soroban RPC could not be reached to read the anchor.",
   "verify.json.title": "Verify a proof JSON without the Quittance API",

@@ -506,11 +506,12 @@ export const restoreAnchor = defineRoute({
   method: 'post',
   path: '/api/anchors/:id/restore',
   operationId: 'restoreAnchor',
-  summary: 'Restore an archived on-chain receipt anchor (public, rate-limited)',
+  summary: 'Restore an archived on-chain receipt anchor (owner only, rate-limited)',
   description:
-    'Used by the public verify flow when a receipt anchor entry has been archived on Soroban. ' +
-    'Restores and extends the entry using the backend keeper account. Rate-limited per invoice and client.',
+    'Restores and extends an archived receipt anchor entry on Soroban using the backend keeper account. ' +
+    'Requires the owning seller session and is rate-limited per invoice and caller.',
   tags: ['Anchoring'],
+  headers: sellerSession,
   params: invoiceIdParams,
   responses: {
     200: {
@@ -527,7 +528,8 @@ export const restoreAnchor = defineRoute({
         }),
       ),
     },
-    ...errors(400, 404, 429, 500, 503),
+    ...errors(400, 404, 429, 500),
+    ...sessionErrors(),
   },
 });
 

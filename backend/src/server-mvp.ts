@@ -1207,36 +1207,41 @@ registerRoute(app, defs.invoices.anchorInvoice, sellerOnly, ownedInvoice, async 
   }
 });
 
-// On-demand restore of an archived receipt anchor for the public verify flow (#1238).
-// Rate-limited because restoring submits a fee-paying keeper transaction.
-registerRoute(app, defs.invoices.restoreAnchor, anchorRestoreRateLimit(), async (req: Request, res: Response) => {
-  try {
-    const invoice = await invoiceService.getInvoiceById(req.params.id);
-    if (!invoice) {
-      return res.status(404).json(INVOICE_NOT_FOUND_BODY);
-    }
-    const result = await ttlKeeper.restoreInvoiceAnchor(invoice);
-    return res.json({ success: true, data: result });
-  } catch (error: any) {
-    if (error instanceof TtlKeeperError) {
-      return res.status(error.status).json({
+// On-demand restore of an archived receipt anchor for the owning seller (#1238).
+// Requires the owning seller's session and is rate-limited because restoring
+// submits a fee-paying keeper transaction.
+registerRoute(
+  app,
+  defs.invoices.restoreAnchor,
+  sellerOnly,
+  ownedInvoice,
+  anchorRestoreRateLimit(),
+  async (req: Request, res: Response) => {
+    try {
+      const invoice = res.locals.invoice as Invoice;
+      const result = await ttlKeeper.restoreInvoiceAnchor(invoice);
+      return res.json({ success: true, data: result });
+    } catch (error: any) {
+      if (error instanceof TtlKeeperError) {
+        return res.status(error.status).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      logger.error('Restore anchor error', {
+        requestId: req.requestId,
+        invoiceId: req.params.id,
+        ...errorFields(error),
+      });
+      return res.status(500).json({
         success: false,
-        code: error.code,
-        error: error.message,
+        code: 'ANCHOR_RESTORE_FAILED',
+        error: 'Failed to restore archived anchor',
       });
     }
-    logger.error('Restore anchor error', {
-      requestId: req.requestId,
-      invoiceId: req.params.id,
-      ...errorFields(error),
-    });
-    return res.status(500).json({
-      success: false,
-      code: 'ANCHOR_RESTORE_FAILED',
-      error: 'Failed to restore archived anchor',
-    });
-  }
-});
+  },
+);
 
 // Recurring subscriptions: seller-scoped list of subscriptions and their
 // indexed charge history (each charge is a paid invoice linked to the sub).

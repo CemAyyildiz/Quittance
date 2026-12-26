@@ -44,8 +44,10 @@ vi.mock('@stellar/stellar-sdk', async () => {
 });
 
 const mockGetById = vi.fn();
+const mockRestoreArchivedAnchor = vi.fn();
 vi.mock('@/lib/api', () => ({
   invoiceApi: { getById: (...args: unknown[]) => mockGetById(...args) },
+  restoreArchivedAnchor: (...args: unknown[]) => mockRestoreArchivedAnchor(...args),
 }));
 
 const mockGetTransaction = vi.fn();
@@ -66,6 +68,7 @@ import VerifyReceiptPage from '../verify/[id]/page';
 import { generateMetadata } from '../verify/[id]/layout';
 import { buildGetAnchorTransaction, hexToBytes, SIMULATION_SOURCE_ACCOUNT } from '@/lib/anchor';
 import { computeReceiptDigest } from '@/lib/receiptDigest';
+import { clearSellerSession, saveSellerSession } from '@/lib/seller-session';
 
 const SELLER = 'GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR';
 const PAYER = 'GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U';
@@ -343,7 +346,8 @@ describe('/verify/[id] receipt verification page', () => {
     expect(mockSimulateTransaction).not.toHaveBeenCalled();
   });
 
-  it('surfaces an archived anchor entry', async () => {
+  it('surfaces an archived anchor entry and only shows restore to the signed-in owning seller', async () => {
+    clearSellerSession();
     const digest = await expectedDigest();
     mockGetById.mockResolvedValue({ success: true, data: basePaidInvoice });
     mockHorizon(digest);
@@ -353,10 +357,40 @@ describe('/verify/[id] receipt verification page', () => {
       }),
     );
 
-    render(<VerifyReceiptPage params={{ id: INVOICE_ID }} />);
+    const { unmount } = render(<VerifyReceiptPage params={{ id: INVOICE_ID }} />);
     await outcome('verified_not_anchored');
 
     expect(screen.getByTestId('anchor-archived-notice')).toHaveTextContent(/Anchor entry is archived/i);
+    expect(screen.queryByTestId('restore-anchor-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('anchor-archived-notice')).toHaveTextContent(/Sign in as the invoice seller/i);
+    unmount();
+
+    // When the owning seller has an active session, the restore action is shown and invokes the API
+    saveSellerSession({
+      account: SELLER,
+      token: 'seller-session-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    });
+    mockRestoreArchivedAnchor.mockResolvedValue({
+      success: true,
+      data: {
+        status: 'restored',
+        invoiceId: INVOICE_ID,
+        ledgerKey: 'key',
+        liveUntilLedger: 500_000,
+        approximateExpiresAt: '2026-09-01T00:00:00.000Z',
+      },
+    });
+    try {
+      render(<VerifyReceiptPage params={{ id: INVOICE_ID }} />);
+      await outcome('verified_not_anchored');
+      const button = screen.getByTestId('restore-anchor-button');
+      fireEvent.click(button);
+      await waitFor(() => expect(mockRestoreArchivedAnchor).toHaveBeenCalledWith(INVOICE_ID));
+    } finally {
+      clearSellerSession();
+      mockRestoreArchivedAnchor.mockReset();
+    }
   });
 
   it('verifies a pasted proof JSON without calling the Quittance API and catches the wrong network', async () => {

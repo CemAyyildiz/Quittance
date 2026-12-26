@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
   type ReactNode,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { invoiceApi, restoreArchivedAnchor } from '@/lib/api';
 import { explorerTxUrl } from '@/lib/explorerUrl';
+import { isSellerSessionError, readSellerSession, subscribeSellerSession } from '@/lib/seller-session';
 import { t } from '@/lib/i18n/format';
 import type { MessageKey } from '@/lib/i18n/en';
 import CopyButton from '@/components/CopyButton';
@@ -197,6 +199,12 @@ function AnchorSection({
   const { anchor } = report;
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const sellerPublicKey = report.receipt.sellerPublicKey;
+  const hasOwnerSession = useSyncExternalStore(
+    subscribeSellerSession,
+    () => Boolean(sellerPublicKey && readSellerSession(sellerPublicKey)),
+    () => false,
+  );
   if (!anchor) return null;
 
   const handleRestore = async () => {
@@ -212,7 +220,9 @@ function AnchorSection({
       setRestoreError(
         status === 429
           ? t('verify.anchor.archived.rateLimited')
-          : error?.response?.data?.error || t('verify.anchor.archived.restoreFailed'),
+          : isSellerSessionError(error)
+            ? t('verify.anchor.archived.sessionExpired')
+            : error?.response?.data?.error || t('verify.anchor.archived.restoreFailed'),
       );
     } finally {
       setRestoring(false);
@@ -271,22 +281,26 @@ function AnchorSection({
           <p className="font-semibold">{t('verify.anchor.archived.title')}</p>
           <p className="mt-0.5">{t('verify.anchor.archived.body')}</p>
           {report.source === 'api' && report.receipt.id && (
-            <div className="mt-3 space-y-2">
-              <button
-                type="button"
-                onClick={() => void handleRestore()}
-                disabled={restoring}
-                className="btn btn-outline text-xs"
-                data-testid="restore-anchor-button"
-              >
-                {restoring ? t('verify.anchor.archived.restoring') : t('verify.anchor.archived.restore')}
-              </button>
-              {restoreError && (
-                <p role="alert" className="text-xs text-red-700">
-                  {restoreError}
-                </p>
-              )}
-            </div>
+            hasOwnerSession ? (
+              <div className="mt-3 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => void handleRestore()}
+                  disabled={restoring}
+                  className="btn btn-outline text-xs"
+                  data-testid="restore-anchor-button"
+                >
+                  {restoring ? t('verify.anchor.archived.restoring') : t('verify.anchor.archived.restore')}
+                </button>
+                {restoreError && (
+                  <p role="alert" className="text-xs text-red-700">
+                    {restoreError}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs">{t('verify.anchor.archived.sellerSignInRequired')}</p>
+            )
           )}
         </Notice>
       )}
