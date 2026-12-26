@@ -9,11 +9,11 @@
  */
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import axios from 'axios';
-import { signTransaction } from '@stellar/freighter-api';
 import { Networks, Transaction, TransactionBuilder } from '@stellar/stellar-sdk';
 import { getPublicConfig } from './config';
 import { isMockEnabled } from './api-config';
 import { readLocalWallet } from './dev-wallet';
+import { getActiveWalletAdapter } from './wallet/registry';
 
 export interface SellerSession {
   /** The seller account (G...) the token was issued for. */
@@ -167,7 +167,7 @@ export async function signInSeller(account: string): Promise<SellerSession> {
   }
   assertChallenge(transaction, passphrase, account);
 
-  // The Compose development wallet (lib/dev-wallet.ts) signs locally; otherwise Freighter.
+  // The local development wallet is isolated from browser wallet adapters.
   const local = readLocalWallet();
   let signed: string;
   if (local) {
@@ -176,7 +176,10 @@ export async function signInSeller(account: string): Promise<SellerSession> {
     challengeTx.sign(local);
     signed = challengeTx.toXDR();
   } else {
-    signed = await signTransaction(transaction, { networkPassphrase: passphrase, accountToSign: account });
+    signed = await (await getActiveWalletAdapter()).signTransaction(transaction, {
+      networkPassphrase: passphrase,
+      address: account,
+    });
   }
   const exchanged = await client.post<{ token: string; expiresAt: number }>('/auth/token', {
     transaction: signed,

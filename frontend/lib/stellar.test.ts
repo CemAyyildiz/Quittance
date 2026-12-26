@@ -1,15 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock freighter-api — it targets a browser extension and is not
-// available in the Vitest Node environment.  The mock only needs to
-// cover the top-level named imports that stellar.ts re-exports.
-vi.mock('@stellar/freighter-api', () => ({
-  isConnected: vi.fn(),
-  getPublicKey: vi.fn(),
-  signTransaction: vi.fn(),
-  isAllowed: vi.fn(),
-  setAllowed: vi.fn(),
-  getNetworkDetails: vi.fn(),
+// Wallet access goes through an adapter (#1246), so these tests drive the
+// active adapter instead of the Freighter module. The Freighter module itself
+// is covered by lib/__tests__/walletAdapter.test.ts.
+const activeAdapter = vi.hoisted(() => ({
+  connect: vi.fn(),
+  getAddress: vi.fn(),
+  getNetwork: vi.fn(),
+}));
+vi.mock('./wallet/registry', () => ({
+  getActiveWalletAdapter: async () => activeAdapter,
 }));
 
 import {
@@ -28,13 +28,6 @@ import {
   getNetworkMismatch,
 } from './stellar';
 
-import {
-  isConnected,
-  getPublicKey,
-  isAllowed,
-  setAllowed,
-  getNetworkDetails,
-} from '@stellar/freighter-api';
 import * as StellarSdk from '@stellar/stellar-sdk';
 
 // A well-known, valid Stellar Ed25519 public key (56 chars, starts with G,
@@ -125,23 +118,17 @@ describe('Freighter network checks', () => {
   });
 
   it('recognizes the exact Testnet passphrase', async () => {
-    (getNetworkDetails as any).mockResolvedValue({
-      networkPassphrase: StellarSdk.Networks.TESTNET,
-    });
+    activeAdapter.getNetwork.mockResolvedValue(StellarSdk.Networks.TESTNET);
     await expect(getWalletNetwork()).resolves.toBe('TESTNET');
   });
 
   it('recognizes the exact Public passphrase', async () => {
-    (getNetworkDetails as any).mockResolvedValue({
-      networkPassphrase: StellarSdk.Networks.PUBLIC,
-    });
+    activeAdapter.getNetwork.mockResolvedValue(StellarSdk.Networks.PUBLIC);
     await expect(getWalletNetwork()).resolves.toBe('PUBLIC');
   });
 
   it('does not infer a match from an unknown passphrase', async () => {
-    (getNetworkDetails as any).mockResolvedValue({
-      networkPassphrase: 'FUTURENET',
-    });
+    activeAdapter.getNetwork.mockResolvedValue('FUTURENET');
     await expect(getWalletNetwork()).resolves.toBe('UNKNOWN');
   });
 
@@ -157,18 +144,18 @@ describe('checkWalletConnection', () => {
     vi.clearAllMocks();
   });
 
-  it('returns true when isConnected resolves true', async () => {
-    (isConnected as any).mockResolvedValue(true);
+  it('returns true when the active adapter reports an address', async () => {
+    activeAdapter.getAddress.mockResolvedValue(VALID_KEY);
     const result = await checkWalletConnection();
     expect(result).toBe(true);
-    expect(isConnected).toHaveBeenCalledTimes(1);
+    expect(activeAdapter.getAddress).toHaveBeenCalledTimes(1);
   });
 
-  it('returns false when isConnected throws', async () => {
-    (isConnected as any).mockRejectedValue(new Error('Wallet not installed'));
+  it('returns false when the adapter throws', async () => {
+    activeAdapter.getAddress.mockRejectedValue(new Error('Wallet not installed'));
     const result = await checkWalletConnection();
     expect(result).toBe(false);
-    expect(isConnected).toHaveBeenCalledTimes(1);
+    expect(activeAdapter.getAddress).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -177,29 +164,18 @@ describe('requestWalletAccess', () => {
     vi.clearAllMocks();
   });
 
-  it('returns true when setAllowed and isAllowed succeed', async () => {
-    (setAllowed as any).mockResolvedValue(undefined);
-    (isAllowed as any).mockResolvedValue(true);
+  it('connects through the active adapter', async () => {
+    activeAdapter.connect.mockResolvedValue(VALID_KEY);
     const result = await requestWalletAccess();
     expect(result).toBe(true);
-    expect(setAllowed).toHaveBeenCalledTimes(1);
-    expect(isAllowed).toHaveBeenCalledTimes(1);
+    expect(activeAdapter.connect).toHaveBeenCalledTimes(1);
   });
 
-  it('returns false when setAllowed throws', async () => {
-    (setAllowed as any).mockRejectedValue(new Error('User denied access'));
+  it('returns false when the adapter rejects the request', async () => {
+    activeAdapter.connect.mockRejectedValue(new Error('User denied access'));
     const result = await requestWalletAccess();
     expect(result).toBe(false);
-    expect(setAllowed).toHaveBeenCalledTimes(1);
-  });
-
-  it('returns false when isAllowed throws', async () => {
-    (setAllowed as any).mockResolvedValue(undefined);
-    (isAllowed as any).mockRejectedValue(new Error('Permission check failed'));
-    const result = await requestWalletAccess();
-    expect(result).toBe(false);
-    expect(setAllowed).toHaveBeenCalledTimes(1);
-    expect(isAllowed).toHaveBeenCalledTimes(1);
+    expect(activeAdapter.connect).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -208,19 +184,18 @@ describe('getUserPublicKey', () => {
     vi.clearAllMocks();
   });
 
-  it('returns the resolved public key when getPublicKey succeeds', async () => {
-    const publicKey = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-    (getPublicKey as any).mockResolvedValue(publicKey);
+  it('returns the address the active adapter reports', async () => {
+    activeAdapter.getAddress.mockResolvedValue(VALID_KEY);
     const result = await getUserPublicKey();
-    expect(result).toBe(publicKey);
-    expect(getPublicKey).toHaveBeenCalledTimes(1);
+    expect(result).toBe(VALID_KEY);
+    expect(activeAdapter.getAddress).toHaveBeenCalledTimes(1);
   });
 
-  it('returns null when getPublicKey throws', async () => {
-    (getPublicKey as any).mockRejectedValue(new Error('No account selected'));
+  it('returns null when the adapter throws', async () => {
+    activeAdapter.getAddress.mockRejectedValue(new Error('No account selected'));
     const result = await getUserPublicKey();
     expect(result).toBeNull();
-    expect(getPublicKey).toHaveBeenCalledTimes(1);
+    expect(activeAdapter.getAddress).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -24,10 +24,9 @@ import {
   scValToNative,
   type xdr,
 } from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
-
 import { getPublicConfig } from './config';
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE, server } from './stellar';
+import { getActiveWalletAdapter } from './wallet/registry';
 
 const HORIZON_POLL_ATTEMPTS = 20;
 const HORIZON_POLL_INTERVAL_MS = 1_000;
@@ -89,7 +88,7 @@ function sorobanServer(): rpc.Server {
 
 /**
  * Simulate the anchor call through Soroban RPC (footprint, resource fee and
- * the seller's authorization entry), ask Freighter to sign it, submit it, and
+ * the seller's authorization entry), ask the selected wallet to sign it, submit it, and
  * wait until Horizon has indexed it so the API can verify the receipt.
  * Returns the transaction hash.
  */
@@ -110,8 +109,9 @@ export async function submitAnchorTransaction(
     buildAnchorTransaction(account, contractId, invoiceId, digestHex),
   );
 
-  const signedXdr = await signTransaction(prepared.toXDR(), {
+  const signedXdr = await (await getActiveWalletAdapter()).signTransaction(prepared.toXDR(), {
     networkPassphrase: NETWORK_PASSPHRASE,
+    address: publicKey,
   });
   const signed = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
   if (!(signed instanceof Transaction)) {
