@@ -2,6 +2,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/database';
 import { normalizeAssetCode } from '../utils/asset-helpers';
+import { isSimulatedPayer } from '../utils/payer-lookup';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 
@@ -96,6 +97,8 @@ export class PostgresStorage {
         END
         $$;
         CREATE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash);
+        CREATE INDEX IF NOT EXISTS idx_invoices_payer_public_key ON invoices(payer_public_key);
+        CREATE INDEX IF NOT EXISTS idx_invoices_payments_gin ON invoices USING GIN (payments jsonb_path_ops);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_claim_tx_hash ON invoices(claim_tx_hash) WHERE claim_tx_hash IS NOT NULL;
       `).then(() => undefined).catch((error) => {
@@ -645,6 +648,31 @@ export class PostgresStorage {
 
     const result = await this.db.query(query, values);
     return result.rows.map(row => this.mapRow(row));
+  }
+
+  /** Invoices this account paid, newest payment first, one page of them. */
+  async getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ): Promise<{ invoices: Invoice[]; total: number }> {
+    await this.ensureSchema();
+    if (!payerPublicKey.trim() || isSimulatedPayer(payerPublicKey)) return { invoices: [], total: 0 };
+
+    const where = 'payer_public_key = $1 OR payments @> $2::jsonb';
+    const params = [payerPublicKey, JSON.stringify([{ payerPublicKey }])];
+    const [count, page] = await Promise.all([
+      this.db.query(`SELECT COUNT(*)::int AS total FROM invoices WHERE ${where}`, params),
+      this.db.query(
+        `SELECT * FROM invoices WHERE ${where}
+         ORDER BY COALESCE(paid_at, created_at) DESC, id DESC
+         LIMIT $3 OFFSET $4`,
+        [...params, pagination.limit, pagination.offset],
+      ),
+    ]);
+    return {
+      invoices: page.rows.map((row) => this.mapRow(row)),
+      total: count.rows[0]?.total ?? 0,
+    };
   }
 
   // Get stats

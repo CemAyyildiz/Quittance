@@ -183,10 +183,10 @@ function assertChallenge(xdr: string, passphrase: string, account: string) {
 }
 
 /**
- * Sign in `account`: fetch a challenge, have the wallet sign it, and keep
- * the session token the backend returns.
+ * Fetch a challenge for `account` and have the wallet sign it. The signed
+ * envelope is exchanged once, for a seller session or a payer token.
  */
-export async function signInSeller(account: string): Promise<SellerSession> {
+export async function signAuthChallenge(account: string): Promise<string> {
   const client = axios.create({ baseURL: getPublicConfig().apiUrl });
   const passphrase = configuredPassphrase();
   const challenge = await client.get<{ transaction: string; network_passphrase: string }>(
@@ -210,6 +210,16 @@ export async function signInSeller(account: string): Promise<SellerSession> {
   } else {
     signed = await signTransaction(transaction, { networkPassphrase: passphrase, accountToSign: account });
   }
+  return signed;
+}
+
+/**
+ * Sign in `account`: fetch a challenge, have the wallet sign it, and keep
+ * the session token the backend returns.
+ */
+export async function signInSeller(account: string): Promise<SellerSession> {
+  const signed = await signAuthChallenge(account);
+  const client = axios.create({ baseURL: getPublicConfig().apiUrl });
   const exchanged = await client.post<{ token: string; expiresAt: number }>('/auth/token', {
     transaction: signed,
   });

@@ -337,9 +337,71 @@ export type LineItem = {
   unitPrice: number;
 };
 
+export type OffsetPagination = {
+  limit: number;
+  offset: number;
+  total: number;
+};
+
 export type Pagination = {
   limit: number;
   nextCursor?: string;
+};
+
+/** Public invoice fields with only the payments made by the session account. */
+export type PayerReceipt = {
+  id: string;
+  network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
+  invoiceNumber?: string;
+  sellerPublicKey: string;
+  sellerMuxedAddress?: string;
+  sellerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  sellerEmail?: string;
+  amount: number;
+  lineItems?: LineItem[];
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  description?: string;
+  customerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  customerEmail?: string;
+  status: InvoiceStatus;
+  paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
+  payerPublicKey?: string;
+  ledger?: number;
+  createdAt: string;
+  paidAt?: string;
+  refundTxHash?: string;
+  refundedAt?: string;
+  refundLedger?: number;
+  expiresAt: string;
+  originalExpiresAt: string;
+  expiryExtended: boolean;
+  /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
+  sponsorshipEnabled?: boolean;
+  /** Present when this deployment can sponsor the network fee of this invoice's payment. */
+  feeSponsorshipEnabled?: boolean;
+  payments: InvoicePayment[];
+  receivedAmount: string;
+  remainingAmount: string;
+  /** Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment. */
+  receiptDigest?: ReceiptDigest;
+  /** Inputs of receiptDigest, published so clients can recompute it. */
+  receiptFields?: ReceiptFields;
+  /** Deprecated legacy string digest, kept one release; not what anchoring writes. */
+  deprecatedLegacyProofDigest?: string;
+  /** Canonical string of deprecatedLegacyProofDigest. */
+  deprecatedLegacyProofCanonical?: string;
+  /** Sum this account paid towards the invoice, as a decimal string. */
+  payerContribution: string;
 };
 
 export type PaymentInfo = {
@@ -598,6 +660,35 @@ export interface LogoutAllAuthSessionsOperation {
       revoked: number;
     };
     401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ExchangePayerTokenBody = {
+  /** The challenge transaction signed by the paying account (base64 XDR). */
+  transaction?: unknown;
+};
+/** POST /api/auth/payer-token: Exchange a signed challenge for a payer token */
+export type ExchangePayerTokenResponse = {
+  /** Token for `Authorization: Bearer` on /api/payer/receipts. */
+  token: string;
+  /** Expiry as Unix seconds. */
+  expiresAt: number;
+};
+export interface ExchangePayerTokenOperation {
+  method: "post";
+  path: "/api/auth/payer-token";
+  body: ExchangePayerTokenBody;
+  responses: {
+    200: {
+      /** Token for `Authorization: Bearer` on /api/payer/receipts. */
+      token: string;
+      /** Expiry as Unix seconds. */
+      expiresAt: number;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1709,6 +1800,59 @@ export interface GetOpenApiDocumentOperation {
   };
 }
 
+export type ListPayerReceiptsQuery = {
+  /** Page size (default 50, at most 100). */
+  limit?: string;
+  /** Rows to skip. */
+  offset?: string;
+};
+/** GET /api/payer/receipts: List the invoices the session account paid, newest first */
+export type ListPayerReceiptsResponse = {
+  success: true;
+  data: PayerReceipt[];
+  pagination: OffsetPagination;
+};
+export interface ListPayerReceiptsOperation {
+  method: "get";
+  path: "/api/payer/receipts";
+  query: ListPayerReceiptsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: PayerReceipt[];
+      pagination: OffsetPagination;
+    };
+    401: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type GetPayerReceiptParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** GET /api/payer/receipts/{id}: Get one receipt of the session account */
+export type GetPayerReceiptResponse = {
+  success: true;
+  data: PayerReceipt;
+};
+export interface GetPayerReceiptOperation {
+  method: "get";
+  path: "/api/payer/receipts/{id}";
+  params: GetPayerReceiptParams;
+  responses: {
+    200: {
+      success: true;
+      data: PayerReceipt;
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/recurring/subscriptions: List the session seller's recurring subscriptions and their indexed charges */
 export type ListRecurringSubscriptionsResponse = {
   success: true;
@@ -2197,6 +2341,7 @@ export interface Operations {
   getAuthChallenge: GetAuthChallengeOperation;
   logoutAuthSession: LogoutAuthSessionOperation;
   logoutAllAuthSessions: LogoutAllAuthSessionsOperation;
+  exchangePayerToken: ExchangePayerTokenOperation;
   refreshAuthSession: RefreshAuthSessionOperation;
   getAuthSession: GetAuthSessionOperation;
   listAuthSessions: ListAuthSessionsOperation;
@@ -2236,6 +2381,8 @@ export interface Operations {
   markUncollectible: MarkUncollectibleOperation;
   verifyPayment: VerifyPaymentOperation;
   getOpenApiDocument: GetOpenApiDocumentOperation;
+  listPayerReceipts: ListPayerReceiptsOperation;
+  getPayerReceipt: GetPayerReceiptOperation;
   listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
   syncRecurringCharges: SyncRecurringChargesOperation;
   listSellerDelegates: ListSellerDelegatesOperation;

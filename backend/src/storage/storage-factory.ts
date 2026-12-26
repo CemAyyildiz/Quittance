@@ -73,6 +73,16 @@ export interface InvoiceStore {
     paid: boolean,
   ): Promise<any> | any;
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
+  /**
+   * Invoices this account paid, matching `payerPublicKey` and every entry of
+   * `payments`. Results are newest first and already sliced for pagination.
+   */
+  getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ):
+    | Promise<{ invoices: any[]; total: number }>
+    | { invoices: any[]; total: number };
   getStats(sellerPublicKey: string): Promise<any> | any;
   markExpiredInvoices(expiredBefore?: Date): Promise<number> | number;
   /** Expire one invoice if it is still pending and past due; returns it either way. */

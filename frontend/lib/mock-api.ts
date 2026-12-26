@@ -2,7 +2,13 @@
 
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import type { HealthCheck, Invoice, InvoiceApi, InvoiceStats, ListInvoicesParams, StellarApi } from '@/lib/api-contract';
-import type { CreateInvoiceBatchResponse, ListInvoicesResponse } from '@/lib/generated/api-types';
+import type {
+  CreateInvoiceBatchResponse,
+  GetPayerReceiptResponse,
+  ListInvoicesResponse,
+  ListPayerReceiptsResponse,
+  PayerReceipt,
+} from '@/lib/generated/api-types';
 
 /**
  * Simulated latency that honours the query cache's AbortSignal (#1265):
@@ -643,6 +649,29 @@ export const mockStellarApi: StellarApi = {
         amount,
       },
     };
+  },
+};
+
+/** Receipts of the demo wallet: every paid or refunded mock invoice. */
+function mockReceipt(invoice: MockInvoice): PayerReceipt {
+  return { ...invoice, customerEmail: undefined, sellerEmail: undefined, payerContribution: String(invoice.amount) };
+}
+
+export const mockPayerApi = {
+  list: async (params?: { limit?: number; offset?: number }): Promise<ListPayerReceiptsResponse> => {
+    await delay(300);
+    const paid = mockInvoices.filter((invoice) => invoice.status === 'PAID' || invoice.status === 'REFUNDED');
+    const offset = params?.offset ?? 0;
+    const limit = params?.limit ?? 50;
+    return {
+      success: true,
+      data: paid.slice(offset, offset + limit).map(mockReceipt),
+      pagination: { limit, offset, total: paid.length },
+    };
+  },
+  getById: async (id: string): Promise<GetPayerReceiptResponse> => {
+    await delay(200);
+    return { success: true, data: mockReceipt(mockInvoices.find((invoice) => invoice.id === id) ?? notFound()) };
   },
 };
 
