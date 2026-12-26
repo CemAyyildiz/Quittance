@@ -114,6 +114,15 @@ export const Invoice = z
     receiptFields: ReceiptFields.optional().meta({ description: 'Inputs of receiptDigest, published so clients can recompute it.' }),
     deprecatedLegacyProofDigest: z.string().optional().meta({ description: 'Deprecated legacy string digest, kept one release; not what anchoring writes.' }),
     deprecatedLegacyProofCanonical: z.string().optional().meta({ description: 'Canonical string of deprecatedLegacyProofDigest.' }),
+    anchor: z
+      .object({
+        txHash: z.string().optional(),
+        ledgerKey: z.string().optional(),
+        liveUntilLedger: z.number().int().optional(),
+        approximateExpiresAt: isoDateTime.optional(),
+      })
+      .optional()
+      .meta({ description: 'On-chain receipt anchor metadata and TTL tracking (#1238).' }),
   })
   .meta({ id: 'Invoice' });
 

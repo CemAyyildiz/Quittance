@@ -579,6 +579,37 @@ export const verifyAnchor = defineRoute({
   },
 });
 
+export const restoreAnchor = defineRoute({
+  method: 'post',
+  path: '/api/anchors/:id/restore',
+  operationId: 'restoreAnchor',
+  summary: 'Restore an archived on-chain receipt anchor (seller session, rate-limited)',
+  description:
+    'Used by the invoice seller when a receipt anchor entry has been archived on Soroban. ' +
+    'Restores and extends the entry using the backend keeper account. Rate-limited per invoice and client.',
+  tags: ['Anchoring'],
+  params: invoiceIdParams,
+  headers: sellerSession,
+  responses: {
+    200: {
+      description: 'Anchor restored or already live.',
+      schema: success(
+        z.object({
+          status: z.enum(['restored', 'already_live']),
+          invoiceId: z.string(),
+          ledgerKey: z.string(),
+          liveUntilLedger: z.number().int(),
+          approximateExpiresAt: isoDateTime,
+          restoreTxHash: z.string().optional(),
+          extendTxHash: z.string().optional(),
+        }),
+      ),
+    },
+    ...errors(400, 404, 429, 500, 503),
+    ...sessionErrors(),
+  },
+});
+
 export const getPaymentInfo = defineRoute({
   method: 'get',
   path: '/api/invoices/:id/payment-info',

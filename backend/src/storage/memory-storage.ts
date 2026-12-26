@@ -48,6 +48,12 @@ export interface Invoice {
   claimableReclaimAt?: Date;
   claimableReclaimedAt?: Date;
   anchoringTxHash?: string;
+  /** Base64 XDR of the Soroban persistent LedgerKey for this invoice's anchor. */
+  anchorLedgerKey?: string;
+  /** Last observed liveUntilLedgerSeq for the anchor persistent entry. */
+  anchorLiveUntilLedger?: number;
+  /** Approximate expiry timestamp derived from anchorLiveUntilLedger. */
+  anchorExpiresAt?: Date;
   paymentLedger?: number;
   payerPublicKey?: string;
   ledger?: number;

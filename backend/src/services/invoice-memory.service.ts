@@ -16,7 +16,8 @@ import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
-import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { AnchorError, AnchorErrorCode, canonicalDigestMatches, getAnchorContractId } from '../utils/canonical-proof';
+import { buildAnchorLedgerKeyXdr } from './ttl-keeper.service';
 import { STELLAR_NETWORK } from '../config/stellar';
 import { readSellerProfile } from '../storage/seller-profile-storage';
 import { enqueueWebhookEvent, prepareWebhookDeliveries, queueInvoicePaidWebhook } from './webhook.service';
@@ -870,13 +871,46 @@ class InvoiceMemoryService {
       throw new AnchorError(AnchorErrorCode.INVALID_TX_HASH, 'Invalid anchoring transaction hash');
     }
 
-    const updated = await storage.updateInvoice(invoiceId, { anchoringTxHash: txHash });
+    let anchorLedgerKey: string | undefined;
+    const contractId = getAnchorContractId();
+    if (contractId) {
+      try {
+        anchorLedgerKey = buildAnchorLedgerKeyXdr(contractId, invoice.sellerPublicKey, invoice.id);
+      } catch {
+        // Non-standard test keys skip automatic ledger-key derivation.
+      }
+    }
+
+    const updated = await storage.updateInvoice(invoiceId, {
+      anchoringTxHash: txHash,
+      ...(anchorLedgerKey ? { anchorLedgerKey } : {}),
+    });
     if (!updated) {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
     // A cached proof no longer shows the anchor.
     invalidateProofPdf(invoiceId);
     return updated;
+  }
+
+  /** Return all invoices that have been anchored on chain. */
+  async getAnchoredInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    const invoices = await storage.getAllInvoices();
+    return invoices.filter((invoice) => Boolean(invoice.anchoringTxHash));
+  }
+
+  /** Store the observed Soroban ledger key and TTL for an anchored invoice. */
+  async updateAnchorTtl(
+    invoiceId: string,
+    ttl: {
+      anchorLedgerKey?: string;
+      anchorLiveUntilLedger?: number;
+      anchorExpiresAt?: Date;
+    },
+  ): Promise<any> {
+    const storage = await getStorage();
+    return storage.updateInvoice(invoiceId, ttl);
   }
 
   /**
