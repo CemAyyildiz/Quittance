@@ -1,3 +1,4 @@
+/* eslint-disable no-unused-vars -- public interface parameter names document the request contract. */
 /**
  * The client surface shared by lib/api.ts (real backend) and lib/mock-api.ts
  * (local demo). Every request and response type comes from
@@ -68,7 +69,7 @@ export interface InvoiceApi {
   verify(
     id: string,
     txHash: string,
-    payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail'>,
+    payerInfo?: Pick<Api.VerifyPaymentBody, 'payerName' | 'payerEmail' | 'submittedAt'>,
   ): Promise<Api.VerifyPaymentResponse>;
   /** Record a claimable-balance creation, seller claim or payer reclaim (#1244). */
   verifyClaimable(id: string, txHash: string): Promise<Api.VerifyClaimableResponse>;

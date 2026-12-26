@@ -1,7 +1,7 @@
-import { assertInvoiceSettleable, runExpirySweep } from '../utils/invoice-expiry';
+import { assertInvoiceSettleable, EXPIRY_LEDGER_SAFETY_MARGIN_MS, runExpirySweep } from '../utils/invoice-expiry';
 import { verifyInvoicePayment } from '../utils/verify-invoice-payment';
 import { amountsMatch } from '../utils/amount-compare';
-import type { PaymentRecord } from './stellar.service';
+import type { HorizonHealthResult, PaymentRecord } from './stellar.service';
 import logger, { runWithLogContext } from '../utils/log';
 import { metrics, secondsSince } from '../utils/metrics';
 
@@ -23,6 +23,7 @@ export interface MvpPaymentStore {
 
 export interface MvpPaymentFeed {
   getRecentPayments(publicKey: string, limit?: number): Promise<PaymentRecord[]>;
+  checkHorizonHealth?(): Promise<HorizonHealthResult>;
 }
 
 export const MVP_PAYMENT_POLL_INTERVAL_MS = 5_000;
@@ -59,7 +60,21 @@ async function monitorPass(
   now: number,
   limit: number,
 ): Promise<void> {
-  await runExpirySweep(store);
+  let expiredBefore: Date | undefined;
+  if (feed.checkHorizonHealth) {
+    const horizon = await feed.checkHorizonHealth();
+    const closedAt = horizon.latestLedgerClosedAt ? Date.parse(horizon.latestLedgerClosedAt) : NaN;
+    if (!horizon.reachable || horizon.stale || !Number.isFinite(closedAt)) {
+      log.warn('Skipping settlement while Horizon ledger freshness is unknown or stale', {
+        reachable: horizon.reachable,
+        ledgerAgeSeconds: horizon.latestLedgerAgeSeconds,
+        ledgerGap: horizon.ledgerGap,
+      });
+      return;
+    }
+    expiredBefore = new Date(closedAt - EXPIRY_LEDGER_SAFETY_MARGIN_MS);
+  }
+  await runExpirySweep(store, expiredBefore);
 
   const pending = store.getPendingInvoices();
   metrics.monitorPending.set({ monitor: MONITOR }, pending.length);

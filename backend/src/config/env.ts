@@ -26,6 +26,7 @@ export const CONFIG_KEYS = [
   'REDIS_PORT',
   'STELLAR_NETWORK',
   'STELLAR_HORIZON_URL',
+  'HORIZON_MAX_LEDGER_AGE_SECONDS',
   'SELLER_PUBLIC_KEY',
   'SELLER_SECRET_KEY',
   'ALLOW_SIMULATE',
@@ -148,6 +149,7 @@ export interface AppConfig {
   readonly stellarNetwork: string;
   readonly stellarHorizonUrl: string;
   readonly stellarHorizonUrlExplicit: boolean;
+  readonly horizonMaxLedgerAgeSeconds: number;
   readonly sellerPublicKey: string;
   readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
@@ -269,6 +271,7 @@ const rawSchema = z.object({
   REDIS_PORT: integerValue(6379, 1, 65535),
   STELLAR_NETWORK: z.string().min(1, 'must not be empty').default('TESTNET'),
   STELLAR_HORIZON_URL: optionalUrl,
+  HORIZON_MAX_LEDGER_AGE_SECONDS: integerValue(60, 5, 3600),
   SELLER_PUBLIC_KEY: optionalString,
   SELLER_SECRET_KEY: optionalString,
   ALLOW_SIMULATE: booleanFlag(false),
@@ -568,6 +571,7 @@ export function loadConfig(
     stellarNetwork,
     stellarHorizonUrl,
     stellarHorizonUrlExplicit,
+    horizonMaxLedgerAgeSeconds: data.HORIZON_MAX_LEDGER_AGE_SECONDS,
     sellerPublicKey: data.SELLER_PUBLIC_KEY ?? '',
     sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,

@@ -692,6 +692,7 @@ export const verifyPayment = defineRoute({
   params: invoiceIdParams,
   body: z.object({
     txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
+    submittedAt: z.number().int().nonnegative().optional().meta({ description: 'Unix time in milliseconds when the wallet submitted this transaction.' }),
     network: z.string().optional().meta({ description: 'TESTNET or PUBLIC as reported by the wallet.' }),
     networkPassphrase: z.string().optional(),
     payerName: z.string().optional(),
@@ -709,6 +710,10 @@ export const verifyPayment = defineRoute({
     },
   ],
   responses: {
+    202: {
+      description: 'The transaction may still be waiting for Horizon ingestion; retry the same hash after Retry-After.',
+      schema: z.object({ success: z.literal(false), code: z.literal(VerifyErrorCode.TX_PENDING_INGESTION), error: z.string() }),
+    },
     200: {
       description: 'Payment recorded.',
       schema: success(Invoice, { message: z.string() }),

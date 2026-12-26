@@ -47,6 +47,8 @@ export enum VerifyErrorCode {
    * pending, so the invoice is left untouched and the caller can retry.
    */
   TX_NOT_FOUND = 'TX_NOT_FOUND',
+  /** Horizon may not have ingested a recently submitted transaction yet. */
+  TX_PENDING_INGESTION = 'TX_PENDING_INGESTION',
   /** Horizon knows the transaction but it failed (`successful` is not true). */
   TX_FAILED = 'TX_FAILED',
   /** The matched transaction contained no payment operation. */
@@ -140,6 +142,7 @@ export const VerifyErrorMessages: Readonly<Record<VerifyErrorCode, string>> = Ob
     'Transaction hash must be 64 hexadecimal characters.',
   [VerifyErrorCode.INVOICE_NOT_FOUND]: 'Invoice not found',
   [VerifyErrorCode.TX_NOT_FOUND]: 'Transaction not found on Stellar',
+  [VerifyErrorCode.TX_PENDING_INGESTION]: 'Payment submitted; waiting for Horizon to ingest the transaction.',
   [VerifyErrorCode.TX_FAILED]: 'Transaction failed on Stellar',
   [VerifyErrorCode.NO_PAYMENT_OPERATION]: 'No payment operation found',
   [VerifyErrorCode.MISSING_LEDGER_SEQUENCE]: 'Transaction is missing a ledger sequence',

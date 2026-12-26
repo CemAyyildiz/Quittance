@@ -434,11 +434,16 @@ export function useVerifyInvoicePayment(
   const client = useQueryClient();
   const scope = accountScope(viewerAddress);
   return useMutation<Invoice, VerifyPaymentVariables>({
-    mutationFn: async ({ id, txHash, payerInfo }) =>
-      (payerInfo
+    mutationFn: async ({ id, txHash, payerInfo }) => {
+      const result = payerInfo
         ? await invoiceApi.verify(id, txHash, payerInfo)
-        : await invoiceApi.verify(id, txHash)
-      ).data,
+        : await invoiceApi.verify(id, txHash);
+      // Main's Horizon-freshness gate can answer 200 with success:false
+      // (TX_PENDING_INGESTION); surface it as a failure so nothing is
+      // folded into the cache and the page shows the verify error.
+      if (result.success === false) throw new Error(result.error);
+      return result.data;
+    },
     onSuccess: async (invoice, { id }) => {
       client.setQueryData(invoiceKeys.detail(scope, id), invoice);
       await client.invalidateWhere(

@@ -18,6 +18,7 @@ import logger from './log';
 
 /** How often the MVP sweep runs, mirroring `payment-monitor.service.ts`. */
 export const EXPIRY_SWEEP_INTERVAL_MS = 60_000;
+export const EXPIRY_LEDGER_SAFETY_MARGIN_MS = 15_000;
 
 /** The invoice fields expiry cares about. */
 export interface ExpirableInvoice {
@@ -31,7 +32,7 @@ export type SettleabilityResult =
 
 /** Anything exposing the storage sweep; narrowed so tests need no service. */
 export interface ExpirySweeper {
-  markExpiredInvoices(): Promise<number> | number;
+  markExpiredInvoices(expiredBefore?: Date): Promise<number> | number;
 }
 
 function expiresAtMs(invoice: ExpirableInvoice): number {
@@ -118,9 +119,9 @@ export function startExpirySweep(
 }
 
 /** Runs one sweep, swallowing and logging failures. Returns the count swept. */
-export async function runExpirySweep(sweeper: ExpirySweeper): Promise<number> {
+export async function runExpirySweep(sweeper: ExpirySweeper, expiredBefore?: Date): Promise<number> {
   try {
-    return await sweeper.markExpiredInvoices();
+    return await sweeper.markExpiredInvoices(expiredBefore);
   } catch (error) {
     logger.error('Invoice expiry sweep failed', { err: error });
     return 0;
