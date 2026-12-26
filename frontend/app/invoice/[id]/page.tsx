@@ -6,6 +6,8 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
+import { sendPayment, sendRefundClaimableBalance } from '@/lib/stellar';
+import { amountToStroops } from '@/lib/formatStroops';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
@@ -25,6 +27,12 @@ import { useSellerSession } from '@/lib/seller-session';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
+
+function formatRefundAmount(stroops: bigint): string {
+  const whole = stroops / 10_000_000n;
+  const fraction = (stroops % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
 
 export default function InvoiceDetailPage() {
   const params = useParams();
@@ -49,6 +57,9 @@ export default function InvoiceDetailPage() {
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
+  const [refundPaymentTxHash, setRefundPaymentTxHash] = useState('');
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundClaimableOffer, setRefundClaimableOffer] = useState(false);
   // Seller actions call seller routes, which need the wallet's session.
   const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
   const isOwnerWallet =
@@ -57,6 +68,22 @@ export default function InvoiceDetailPage() {
     userWallet!.toLowerCase() === String(invoice?.sellerPublicKey ?? '').toLowerCase();
   const isSeller = isOwnerWallet && signedIn;
   const sessionToken = session?.token;
+  const refundPayments = invoice
+    ? (invoice.payments?.length
+      ? invoice.payments
+      : invoice.paymentTxHash && invoice.payerPublicKey
+        ? [{ txHash: invoice.paymentTxHash, payerPublicKey: invoice.payerPublicKey, amount: String(invoice.amount) }]
+        : [])
+    : [];
+  const selectedRefundPayment = refundPayments.find(
+    (payment: any) => payment.txHash === refundPaymentTxHash,
+  ) ?? refundPayments[0];
+  const selectedRefundedAmount = (invoice?.refunds ?? [])
+    .filter((refund: any) => refund.paymentTxHash === selectedRefundPayment?.txHash)
+    .reduce((sum: bigint, refund: any) => sum + BigInt(amountToStroops(refund.amount) ?? '0'), 0n);
+  const selectedRefundableAmount = selectedRefundPayment
+    ? formatRefundAmount(BigInt(amountToStroops(selectedRefundPayment.amount) ?? '0') - selectedRefundedAmount)
+    : '0';
 
   // Reloaded after sign-in so the owner also receives the private fields.
   useEffect(() => {
@@ -147,21 +174,73 @@ export default function InvoiceDetailPage() {
   };
 
   const handleRefund = async () => {
-    if (!userWallet || userWallet !== invoice.sellerPublicKey || !refundTxHash.trim()) return;
+    if (!userWallet || !isSeller || !selectedRefundPayment || !invoice.refundReference) return;
+    const amountToRefund = refundAmount || selectedRefundableAmount;
+    const amount = amountToStroops(amountToRefund);
+    const maximum = amountToStroops(selectedRefundableAmount);
+    if (!amount || !maximum || BigInt(amount) <= 0n || BigInt(amount) > BigInt(maximum)) {
+      toast.error('Enter a positive refund no greater than the selected payment balance');
+      return;
+    }
     setRefunding(true);
     try {
+      const txHash = await sendPayment(
+        selectedRefundPayment.payerPublicKey,
+        amountToRefund,
+        invoice.refundReference,
+        invoice.assetCode,
+        invoice.assetIssuer,
+      );
+      setRefundTxHash(txHash);
       const result = await invoiceApi.refund(id, {
         sellerPublicKey: userWallet,
-        refundTxHash: refundTxHash.trim(),
+        refundTxHash: txHash,
+        paymentTxHash: selectedRefundPayment.txHash,
+        refundAmount: amountToRefund,
       });
       setInvoice(result.data);
-      setRefundTxHash('');
-      setRefundError(null);
+      setRefundAmount('');
+      setRefundClaimableOffer(false);
       toast.success(t('ui.refund.verified.on.stellar.2e5283'));
     } catch (error: any) {
-      const message = error.response?.data?.error ?? 'Refund could not be verified';
+      if (error?.code === 'DESTINATION_CANNOT_RECEIVE') {
+        setRefundClaimableOffer(true);
+        toast.warning('The payer cannot receive this asset directly. You can refund to a claimable balance instead.');
+        return;
+      }
+      const message = error.response?.data?.error ?? error.message ?? 'Refund could not be verified';
       setRefundError(message);
       toast.error(message);
+    } finally {
+      setRefunding(false);
+    }
+  };
+
+  const handleClaimableRefund = async () => {
+    if (!userWallet || !isSeller || !selectedRefundPayment || !invoice.refundReference) return;
+    const amountToRefund = refundAmount || selectedRefundableAmount;
+    setRefunding(true);
+    try {
+      const txHash = await sendRefundClaimableBalance(
+        selectedRefundPayment.payerPublicKey,
+        amountToRefund,
+        invoice.refundReference,
+        invoice.assetCode,
+        invoice.assetIssuer,
+      );
+      setRefundTxHash(txHash);
+      const result = await invoiceApi.refund(id, {
+        sellerPublicKey: userWallet,
+        refundTxHash: txHash,
+        paymentTxHash: selectedRefundPayment.txHash,
+        refundAmount: amountToRefund,
+      });
+      setInvoice(result.data);
+      setRefundClaimableOffer(false);
+      setRefundAmount('');
+      toast.success('Claimable-balance refund submitted and verified');
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? 'Claimable-balance refund could not be verified');
     } finally {
       setRefunding(false);
     }
@@ -685,35 +764,90 @@ export default function InvoiceDetailPage() {
               )}
 
               {invoice.status !== 'PAID' && (
-                <PaymentStatus status={invoice.status} txHash={invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash} />
+                <PaymentStatus
+                  status={invoice.status}
+                  txHash={invoice.status === 'REFUNDED' || invoice.status === 'PARTIALLY_REFUNDED'
+                    ? invoice.refundTxHash
+                    : invoice.paymentTxHash}
+                />
               )}
 
               {invoice.status === 'PAID' && (
                 <PaymentReceipt invoice={invoice} userWallet={userWallet} />
               )}
 
-              {invoice.status === 'PAID' && isSeller && (
+              {(invoice.status === 'PAID' || invoice.status === 'PARTIALLY_REFUNDED') && isSeller && (
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-2">{t('ui.record.a.refund.68f6f7')}</h3>
-                  <p id="refund-hash-help" className="text-sm text-gray-600 mb-4">
-                    Submit the Stellar transaction hash after returning the full amount to {invoice.payerPublicKey} with memo {invoice.memo}.
+                  <p className="text-sm text-gray-600 mb-4">
+                    Send a refund from this seller wallet. Refund reference: <code>{invoice.refundReference}</code>.
                   </p>
-                  <label htmlFor="refund-hash" className="block text-sm font-medium text-gray-700 mb-1">{t('ui.refund.transaction.hash.e563ba')}</label>
+                  {refundPayments.length > 1 && (
+                    <label className="block text-sm font-medium text-gray-700 mb-3">
+                      Payment to refund
+                      <select
+                        className="input w-full mt-1"
+                        value={selectedRefundPayment?.txHash ?? ''}
+                        onChange={(event) => {
+                          const payment = refundPayments.find((entry: any) => entry.txHash === event.target.value);
+                          setRefundPaymentTxHash(event.target.value);
+                          if (payment) {
+                            const already = (invoice.refunds ?? [])
+                              .filter((refund: any) => refund.paymentTxHash === payment.txHash)
+                              .reduce((sum: bigint, refund: any) => sum + BigInt(amountToStroops(refund.amount) ?? '0'), 0n);
+                            setRefundAmount(formatRefundAmount(BigInt(amountToStroops(payment.amount) ?? '0') - already));
+                          }
+                        }}
+                      >
+                        {refundPayments.map((payment: any) => (
+                          <option key={payment.txHash} value={payment.txHash}>
+                            {payment.amount} {invoice.assetCode} · {payment.payerPublicKey}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {selectedRefundPayment && (
+                    <p className="text-xs text-gray-600 mb-2">
+                      Refunding {selectedRefundPayment.payerPublicKey}; up to {selectedRefundableAmount} {invoice.assetCode} remains for this payment.
+                    </p>
+                  )}
+                  <label htmlFor="refund-amount" className="block text-sm font-medium text-gray-700 mb-1">
+                    Refund amount
+                  </label>
                   <input
-                    id="refund-hash"
-                    value={refundTxHash}
-                    onChange={(event) => setRefundTxHash(event.target.value)}
-                    className="input w-full font-mono"
-                    placeholder={t('ui.64.character.transaction.hash.92872f')}
-                    aria-describedby={refundError ? 'refund-hash-help refund-hash-error' : 'refund-hash-help'}
-                    aria-invalid={refundError ? true : undefined}
+                    id="refund-amount"
+                    type="number"
+                    min="0.0000001"
+                    max={selectedRefundableAmount}
+                    step="0.0000001"
+                    value={refundAmount || selectedRefundableAmount}
+                    onChange={(event) => setRefundAmount(event.target.value)}
+                    className="input w-full"
+                    aria-label="Refund amount"
                   />
                   {refundError && (
-                    <p id="refund-hash-error" role="alert" className="mt-2 text-sm text-red-700">{refundError}</p>
+                    <p role="alert" className="mt-2 text-sm text-red-700">{refundError}</p>
                   )}
-                  <button type="button" aria-busy={refunding} onClick={() => void handleRefund()} disabled={refunding || !refundTxHash.trim()} className="btn btn-primary w-full mt-3">
-                    {refunding ? 'Verifying refund…' : 'Verify refund'}
+                  <button type="button" onClick={() => void handleRefund()} disabled={refunding || !selectedRefundPayment || selectedRefundableAmount === '0'} className="btn btn-primary w-full mt-3">
+                    {refunding ? 'Building and submitting refund…' : 'Build, sign, and verify refund'}
                   </button>
+                  {refundTxHash && <p className="mt-2 text-xs font-mono break-all">Submitted transaction: {refundTxHash}</p>}
+                  {refundClaimableOffer && (
+                    <div className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3">
+                      <p className="text-sm text-cyan-900">
+                        This records the refund as funds claimable by the original payer, even if their account is currently unfunded.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleClaimableRefund()}
+                        disabled={refunding}
+                        className="btn btn-primary w-full mt-2"
+                      >
+                        Build, sign, and verify claimable refund
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

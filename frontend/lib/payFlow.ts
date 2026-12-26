@@ -160,7 +160,7 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
     if (submitted && (state === 'confirming' || state === 'verifying')) return machine;
     return withState(machine, 'voided', { error: null, manualVerification: false });
   }
-  if (event.type === 'INVOICE_LOADED' && event.status === 'REFUNDED') {
+  if (event.type === 'INVOICE_LOADED' && (event.status === 'REFUNDED' || event.status === 'PARTIALLY_REFUNDED')) {
     return withState(machine, 'settled', { error: null, manualVerification: false });
   }
   // A claimable balance is already funded: the payer has nothing left to do,

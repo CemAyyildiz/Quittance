@@ -68,6 +68,7 @@ export const en = {
   'status.paid': 'Paid',
   'status.claimable': 'Claimable',
   'status.refunded': 'Refunded',
+  'status.partially_refunded': 'Partially refunded',
   'status.expired': 'Expired',
   'status.cancelled': 'Cancelled',
   'status.uncollectible': 'Uncollectible',

@@ -35,6 +35,15 @@ const styles: Record<
       'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/40 dark:bg-emerald-950/30 dark:text-emerald-200',
     dot: 'bg-emerald-500',
   },
+  PARTIALLY_REFUNDED: {
+    container:
+      'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-950/30 dark:text-blue-200',
+    dot: 'bg-blue-500',
+  },
+  REFUNDED: {
+    container:
+      'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-950/30 dark:text-blue-200',
+    dot: 'bg-blue-500',
   CLAIMABLE: {
     container:
       'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800/40 dark:bg-sky-950/30 dark:text-sky-200',

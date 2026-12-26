@@ -56,6 +56,7 @@ import {
   subtractDecimalAmounts,
 } from './utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from './utils/verify-errors';
+import { getRefundReference } from './utils/refund-reference';
 import {
   assertInvoiceSettleable,
   runExpirySweep,
@@ -816,12 +817,22 @@ registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res:
       }
       hashes.add(row.paymentTxHash);
     }
+    for (const refund of row.refunds ?? []) {
+      if (hashes.has(refund.txHash) || memoryStorage.getInvoiceByTxHash(refund.txHash)) {
+        return res.status(400).json({ success: false, error: 'Backup contains a refund hash already in use' });
+      }
+      hashes.add(refund.txHash);
+    }
     const expiresAt = new Date(row.expiresAt);
     newRows.push({
       ...row,
       createdAt: new Date(row.createdAt),
       paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
       refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
+      refunds: row.refunds?.map((refund) => ({
+        ...refund,
+        refundedAt: new Date(refund.refundedAt),
+      })),
       claimableReclaimAt: row.claimableReclaimAt ? new Date(row.claimableReclaimAt) : undefined,
       claimableReclaimedAt: row.claimableReclaimedAt
         ? new Date(row.claimableReclaimedAt)
@@ -1042,8 +1053,11 @@ registerRoute(app, defs.invoices.listInvoices, sellerOnly, async (req: Request, 
     const validStatuses = new Set([
       'PENDING',
       'PAID',
+      'REFUNDED',
+      'PARTIALLY_REFUNDED',
       'EXPIRED',
       'CANCELLED',
+      'UNCOLLECTIBLE',
     ]);
     if (
       status !== undefined &&
@@ -1052,7 +1066,7 @@ registerRoute(app, defs.invoices.listInvoices, sellerOnly, async (req: Request, 
     ) {
       return res.status(400).json({
         success: false,
-        error: 'status must be PENDING, PAID, EXPIRED, or CANCELLED',
+        error: 'status must be PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED, or UNCOLLECTIBLE',
       });
     }
     if (
@@ -2400,49 +2414,149 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
   }
 });
 
-// Record an on-chain reversal by the session seller. Every payment field is
-// independently checked against the original paid invoice before its status
-// changes.
+// Record an on-chain reversal by the session seller. Every field is
+// independently checked against the original payment before its status
+// changes. Partial refunds accumulate until the full amount is returned.
 registerRoute(app, defs.invoices.refundInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { refundTxHash } = req.body ?? {};
-    if (!refundTxHash) {
-      return res.status(400).json({ success: false, code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash is required' });
+    const { refundTxHash, paymentTxHash, refundAmount } = req.body ?? {};
+    if (
+      typeof refundTxHash !== 'string' ||
+      typeof paymentTxHash !== 'string' ||
+      (typeof refundAmount !== 'string' && typeof refundAmount !== 'number')
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 'REFUND_FIELDS_REQUIRED',
+        error: 'refundTxHash, paymentTxHash and refundAmount are required',
+      });
+    }
+    if (!verifyTxHashSchema.safeParse(refundTxHash).success ||
+        !verifyTxHashSchema.safeParse(paymentTxHash).success) {
+      return res.status(400).json({ success: false, code: 'INVALID_TX_HASH', error: 'Transaction hash is invalid' });
+    }
+    let refundStroops: bigint;
+    try {
+      refundStroops = amountToStroops(refundAmount);
+    } catch {
+      return res.status(400).json({ success: false, code: 'INVALID_REFUND_AMOUNT', error: 'Refund amount must be a positive amount with at most seven decimal places' });
+    }
+    if (refundStroops <= 0n) {
+      return res.status(400).json({ success: false, code: 'INVALID_REFUND_AMOUNT', error: 'Refund amount must be positive' });
     }
 
     const invoice = res.locals.invoice as Invoice;
+    const refundAmountString = String(refundAmount);
+    const refundOwner = await invoiceService.getInvoiceByTxHash(refundTxHash);
+    const priorRefund = (refundOwner?.refunds ?? []).find((refund: any) => refund.txHash === refundTxHash);
+    if (refundOwner) {
+      if (
+        refundOwner.id === invoice.id &&
+        priorRefund &&
+        priorRefund.paymentTxHash === paymentTxHash &&
+        isDecimalEqual(priorRefund.amount, refundAmountString)
+      ) {
+        return res.json({ success: true, data: toInvoiceDTO(refundOwner), message: 'Refund already verified on Stellar' });
+      }
+      return res.status(400).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Transaction hash has already been used' });
+    }
     if (invoice.status === 'REFUNDED') {
       return res.status(400).json({ success: false, code: 'ALREADY_REFUNDED', error: 'Invoice has already been refunded' });
     }
-    if (invoice.status !== 'PAID' || !invoice.payerPublicKey) {
+    if (invoice.status !== 'PAID' && invoice.status !== 'PARTIALLY_REFUNDED') {
       return res.status(400).json({ success: false, code: 'INVOICE_NOT_PAID', error: 'Only a paid invoice can be refunded' });
     }
-    if (await invoiceService.getInvoiceByTxHash(refundTxHash)) {
-      return res.status(400).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Transaction hash has already been used' });
+    const selectedPayment = (invoice.payments ?? []).find((payment: any) => payment.txHash === paymentTxHash) ??
+      (invoice.paymentTxHash === paymentTxHash && invoice.payerPublicKey
+        ? {
+            txHash: invoice.paymentTxHash,
+            payerPublicKey: invoice.payerPublicKey,
+            amount: String(invoice.amount),
+          }
+        : undefined);
+    if (!selectedPayment) {
+      return res.status(400).json({ success: false, code: 'PAYMENT_NOT_FOUND', error: 'Choose a payment recorded on this invoice' });
     }
 
     const { transaction, operations } = await stellarService.getTransaction(refundTxHash);
-    const paymentOp = operations.find((op: any) => op.type === 'payment');
-    if (!paymentOp) {
-      return res.status(400).json({ success: false, code: 'NO_PAYMENT_OPERATION', error: 'Refund transaction has no payment operation' });
+    if (transaction?.successful !== true) {
+      return res.status(400).json({ success: false, code: 'REFUND_FAILED', error: 'Refund transaction was not successful on Stellar' });
     }
-    const refundSource = paymentOp.source_account ?? paymentOp.from;
-    const opIsNative = paymentOp.asset_type === 'native';
-    const opAsset = opIsNative ? 'XLM' : paymentOp.asset_code;
+    if (
+      !Array.isArray(operations) ||
+      operations.length !== 1 ||
+      !['payment', 'create_claimable_balance'].includes(operations[0]?.type)
+    ) {
+      return res.status(400).json({ success: false, code: 'NO_PAYMENT_OPERATION', error: 'Refund transaction must contain exactly one payment or claimable-balance operation' });
+    }
+    const paymentOp = operations[0];
+    const isClaimableRefund = paymentOp.type === 'create_claimable_balance';
+    const rawSource = paymentOp.source_account ?? paymentOp.from ?? transaction.source_account;
+    const refundSourceBase = typeof rawSource === 'string' && StrKey.isValidMed25519PublicKey(rawSource)
+      ? extractBaseAddress(rawSource)
+      : rawSource;
+    let refundDestination: string | undefined;
+    if (isClaimableRefund) {
+      const claimant = paymentOp.claimants;
+      refundDestination = Array.isArray(claimant) &&
+        claimant.length === 1 &&
+        claimant[0]?.predicate?.unconditional === true &&
+        typeof claimant[0]?.destination === 'string'
+        ? (StrKey.isValidMed25519PublicKey(claimant[0].destination)
+            ? extractBaseAddress(claimant[0].destination)
+            : claimant[0].destination)
+        : undefined;
+    } else {
+      refundDestination = typeof paymentOp.to === 'string' && StrKey.isValidMed25519PublicKey(paymentOp.to)
+        ? extractBaseAddress(paymentOp.to)
+        : paymentOp.to;
+    }
+    let opIsNative: boolean;
+    let opAsset: string;
+    let opAssetIssuer: string | undefined;
+    if (isClaimableRefund) {
+      const assetString = typeof paymentOp.asset === 'string' ? paymentOp.asset : '';
+      const [code, issuer] = assetString.includes(':') ? assetString.split(':') : [assetString, undefined];
+      opIsNative = assetString === 'native';
+      opAsset = opIsNative ? 'XLM' : code;
+      opAssetIssuer = opIsNative ? undefined : issuer;
+    } else {
+      opIsNative = paymentOp.asset_type === 'native';
+      opAsset = opIsNative ? 'XLM' : paymentOp.asset_code;
+      opAssetIssuer = paymentOp.asset_issuer;
+    }
     const ledger = Number(
       transaction?.ledger_sequence ?? transaction?.ledger_attr ?? transaction?.ledger,
     );
+    const transactionAt = new Date(transaction?.created_at);
+    if (Number.isNaN(transactionAt.getTime())) {
+      return res.status(400).json({ success: false, code: 'MISSING_LEDGER_TIME', error: 'Transaction is missing its ledger time' });
+    }
+    const previouslyRefunded = (invoice.refunds ?? [])
+      .filter((refund: any) => refund.paymentTxHash === paymentTxHash)
+      .reduce((sum: string, refund: any) => addDecimalAmounts(sum, refund.amount), '0');
+    const remainingForPayment = subtractDecimalAmounts(selectedPayment.amount, previouslyRefunded);
+    const payerBase = StrKey.isValidMed25519PublicKey(selectedPayment.payerPublicKey)
+      ? extractBaseAddress(selectedPayment.payerPublicKey)
+      : selectedPayment.payerPublicKey;
+    const sellerMuxedBase = invoice.sellerMuxedAddress
+      ? extractBaseAddress(invoice.sellerMuxedAddress)
+      : undefined;
     const valid =
-      transaction.memo === invoice.memo &&
-      refundSource === invoice.sellerPublicKey &&
-      paymentOp.to === invoice.payerPublicKey &&
-      isDecimalEqual(paymentOp.amount, String(invoice.amount)) &&
-      Number.isFinite(ledger) && ledger > 0 &&
+      transaction.memo_type === 'text' &&
+      transaction.memo === getRefundReference(invoice.id) &&
+      (refundSourceBase === invoice.sellerPublicKey ||
+        (sellerMuxedBase !== undefined && refundSourceBase === sellerMuxedBase)) &&
+      refundDestination === payerBase &&
+      isDecimalEqual(String(paymentOp.amount), refundAmountString) &&
+      compareDecimals(refundAmountString, '0') > 0 &&
+      compareDecimals(refundAmountString, remainingForPayment) <= 0 &&
+      Number.isSafeInteger(ledger) && ledger > 0 &&
       paymentAssetMatchesInvoice({
         paymentAsset: opAsset,
         invoiceAssetCode: invoice.assetCode,
-        paymentAssetIssuer: paymentOp.asset_issuer,
+        paymentAssetIssuer: opAssetIssuer,
         invoiceAssetIssuer: invoice.assetIssuer,
         paymentIsNative: opIsNative,
       });
@@ -2451,12 +2565,13 @@ registerRoute(app, defs.invoices.refundInvoice, sellerOnly, ownedInvoice, async 
       return res.status(400).json({ success: false, code: 'REFUND_MISMATCH', error: 'Refund payment does not reverse this invoice' });
     }
 
-    const updated = await invoiceService.markAsRefunded(
-      id,
-      refundTxHash,
+    const updated = await invoiceService.recordRefund(id, {
+      txHash: refundTxHash,
+      paymentTxHash,
+      amount: refundAmountString,
       ledger,
-      transaction.created_at ? new Date(transaction.created_at) : undefined,
-    );
+      refundedAt: transactionAt,
+    });
     return res.json({ success: true, data: toInvoiceDTO(updated), message: 'Refund verified on Stellar' });
   } catch (error: any) {
     logger.error('Refund verification error', { err: error });

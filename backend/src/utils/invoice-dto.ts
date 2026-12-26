@@ -7,6 +7,7 @@ import {
 } from './canonical-proof';
 import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
+import { getRefundReference } from './refund-reference';
 
 export type { ReceiptDigest, ReceiptFields };
 
@@ -55,6 +56,7 @@ export interface InvoiceDTO {
     | 'PAID'
     | 'CLAIMABLE'
     | 'REFUNDED'
+    | 'PARTIALLY_REFUNDED'
     | 'EXPIRED'
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
@@ -70,6 +72,15 @@ export interface InvoiceDTO {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -194,6 +205,7 @@ export function toInvoiceDTO(
       | 'PAID'
       | 'CLAIMABLE'
       | 'REFUNDED'
+      | 'PARTIALLY_REFUNDED'
       | 'EXPIRED'
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
@@ -210,6 +222,14 @@ export function toInvoiceDTO(
     refundTxHash?: string;
     refundedAt?: Date;
     refundLedger?: number;
+    refunds?: Array<{
+      txHash: string;
+      paymentTxHash: string;
+      amount: string;
+      ledger: number;
+      refundedAt: Date;
+    }>;
+    refundedAmount?: string;
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
@@ -263,6 +283,12 @@ export function toInvoiceDTO(
     refundTxHash: invoice.refundTxHash,
     refundedAt: invoice.refundedAt?.toISOString(),
     refundLedger: invoice.refundLedger,
+    refunds: (invoice.refunds ?? []).map((refund) => ({
+      ...refund,
+      refundedAt: refund.refundedAt.toISOString(),
+    })),
+    refundedAmount: invoice.refundedAmount ?? '0',
+    refundReference: getRefundReference(invoice.id),
     expiresAt: invoice.expiresAt.toISOString(),
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,

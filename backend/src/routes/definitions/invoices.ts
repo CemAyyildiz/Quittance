@@ -123,6 +123,14 @@ export const backupInvoice = z.object({
   refundTxHash: z.string().min(1).optional(),
   refundedAt: backupDate.optional(),
   refundLedger: z.number().int().positive().optional(),
+  refunds: z.array(z.object({
+    txHash: z.string().min(1),
+    paymentTxHash: z.string().min(1),
+    amount: z.string(),
+    ledger: z.number().int().positive(),
+    refundedAt: backupDate,
+  })).optional(),
+  refundedAmount: z.string().optional(),
   anchoringTxHash: z.string().min(1).optional(),
   payments: z.array(z.object({
     txHash: z.string().min(1),
@@ -398,9 +406,9 @@ export const listInvoices = defineRoute({
   query: z.object({
     status: z
       .string()
-      .regex(/^(pending|paid|expired|cancelled)$/i)
+      .regex(/^(pending|paid|refunded|partially_refunded|expired|cancelled|uncollectible)$/i)
       .optional()
-      .meta({ description: 'PENDING, PAID, EXPIRED or CANCELLED (case-insensitive).' }),
+      .meta({ description: 'PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED or UNCOLLECTIBLE (case-insensitive).' }),
     assetCode: z.string().trim().min(1).optional(),
     createdFrom: z
       .union([z.iso.date(), z.iso.datetime({ offset: true })])
@@ -416,7 +424,7 @@ export const listInvoices = defineRoute({
     offset: z.string().optional().meta({ description: 'Ignored by cursor pagination; accepted for compatibility.' }),
   }),
   inputErrors: [
-    { in: 'query', field: 'status', code: 'INVALID_STATUS_FILTER', error: 'status must be PENDING, PAID, EXPIRED, or CANCELLED' },
+    { in: 'query', field: 'status', code: 'INVALID_STATUS_FILTER', error: 'status must be PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED, or UNCOLLECTIBLE' },
     { in: 'query', field: 'assetCode', code: 'INVALID_ASSET_CODE', error: 'assetCode must be a non-empty string' },
     { in: 'query', field: 'createdFrom', code: 'INVALID_DATE_FILTER', error: 'Date filters must be valid date strings' },
     { in: 'query', field: 'createdTo', code: 'INVALID_DATE_FILTER', error: 'Date filters must be valid date strings' },
@@ -881,16 +889,22 @@ export const refundInvoice = defineRoute({
   path: '/api/invoices/:id/refund',
   operationId: 'refundInvoice',
   summary: 'Record an on-chain refund of a paid invoice (owner only)',
+  description:
+    'Verifies one successful Stellar payment or claimable-balance refund from the seller to the recorded payer, with the invoice refund reference as a text memo. Supports partial refunds up to the remaining refundable amount of the chosen payment; repeating the same transaction hash is idempotent.',
   tags: TAGS,
   headers: sellerSession,
   params: invoiceIdParams,
-  body: z.object({ refundTxHash: z.string().min(1) }),
+  body: z.object({
+    refundTxHash: z.string().min(1),
+    paymentTxHash: z.string().min(1).meta({ description: 'Original payment being refunded.' }),
+    refundAmount: z.union([z.string(), z.number()]).meta({ description: 'Positive amount, at most the remaining refundable amount of that payment.' }),
+  }),
   inputErrors: [
-    { in: 'body', code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash is required' },
+    { in: 'body', code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash, paymentTxHash and refundAmount are required' },
   ],
   responses: {
-    200: { description: 'Refunded invoice.', schema: success(Invoice, { message: z.string() }) },
-    ...errors(400, 404, 500),
+    200: { description: 'Refund recorded; status is PARTIALLY_REFUNDED until the full amount is returned.', schema: success(Invoice, { message: z.string() }) },
+    ...errors(400, 404, 409, 500),
     ...sessionErrors(),
   },
 });

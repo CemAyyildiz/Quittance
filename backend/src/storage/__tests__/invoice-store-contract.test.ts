@@ -37,6 +37,8 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         expiryExtended: false,
         payments: [],
         receivedAmount: '0',
+        refunds: [],
+        refundedAmount: '0',
       });
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await store.getInvoiceById(created.id)).toEqual(created);
