@@ -23,6 +23,7 @@ export type InvoiceStatus =
   | 'PAID'
   | 'CLAIMABLE'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'
   | 'UNCOLLECTIBLE';
@@ -77,6 +78,9 @@ export interface Invoice {
   refundTxHash?: string;
   refundedAt?: Date;
   refundLedger?: number;
+  refunds?: InvoiceRefund[];
+  /** Refunded amount in stroops. */
+  refundedAmount?: bigint;
   expiresAt: Date;
   /** Expiry at creation (or before the one allowed extension). */
   originalExpiresAt: Date;
@@ -95,6 +99,20 @@ export interface Invoice {
   feeSponsorshipEnabled?: boolean;
 }
 
+export interface InvoiceRefund {
+  txHash: string;
+  paymentTxHash: string;
+  /** Refunded amount in stroops. */
+  amount: bigint;
+  ledger: number;
+  refundedAt: Date;
+}
+
+export type InvoiceRefundInput = Omit<InvoiceRefund, 'amount' | 'refundedAt'> & {
+  amount: bigint | string | number;
+  refundedAt: Date | string;
+};
+
 export type StatusEventStatus =
   | 'CREATED'
   | 'ESCROWED'
@@ -104,6 +122,7 @@ export type StatusEventStatus =
   | 'EXTENDED'
   | 'VOIDED'
   | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
   | 'EXPIRED'
   | 'UNCOLLECTIBLE'
   | 'EMAIL_SENT';
@@ -153,6 +172,8 @@ function statusEventFor(
       return 'CLAIMABLE';
     case 'REFUNDED':
       return 'REFUNDED';
+    case 'PARTIALLY_REFUNDED':
+      return 'PARTIALLY_REFUNDED';
     case 'EXPIRED':
       return 'EXPIRED';
     case 'CANCELLED':
@@ -367,6 +388,12 @@ export class MemoryStorage {
       expiryExtended: data.expiryExtended ?? false,
       payments: data.payments ? this.normalizePayments(data.payments) : [],
       receivedAmount: normalizeStroops(data.receivedAmount),
+      refunds: (data.refunds ?? []).map((refund) => ({
+        ...refund,
+        amount: normalizeStroops(refund.amount),
+        refundedAt: new Date(refund.refundedAt),
+      })),
+      refundedAmount: normalizeStroops(data.refundedAmount ?? 0n),
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
@@ -425,6 +452,12 @@ export class MemoryStorage {
       lineItems: this.normalizeLineItems(invoice.lineItems),
       payments: this.normalizePayments(invoice.payments ?? []),
       receivedAmount: normalizeStroops(invoice.receivedAmount),
+      refunds: (invoice.refunds ?? []).map((refund) => ({
+        ...refund,
+        amount: normalizeStroops(refund.amount),
+        refundedAt: new Date(refund.refundedAt),
+      })),
+      refundedAmount: normalizeStroops(invoice.refundedAmount ?? 0n),
     }));
     const pendingMemos = new Set([...this.invoices.values()].filter(invoice => invoice.status === 'PENDING').map(invoice => invoice.memo));
     const imported = new Set(this.invoices.keys());
@@ -539,6 +572,16 @@ export class MemoryStorage {
       ...(updates.amount !== undefined ? { amount: normalizeStroops(updates.amount) } : {}),
       ...(updates.receivedAmount !== undefined
         ? { receivedAmount: normalizeStroops(updates.receivedAmount) }
+        : {}),
+      ...(updates.refunds !== undefined
+        ? { refunds: updates.refunds.map((refund) => ({
+            ...refund,
+            amount: normalizeStroops(refund.amount),
+            refundedAt: new Date(refund.refundedAt),
+          })) }
+        : {}),
+      ...(updates.refundedAmount !== undefined
+        ? { refundedAmount: normalizeStroops(updates.refundedAmount) }
         : {}),
     };
     if (extending) updated.status = 'PENDING';
@@ -731,11 +774,23 @@ export class MemoryStorage {
     if (!existing) return undefined;
     // A settled refund is final; keep the first refund transaction and time.
     if (existing.status === 'REFUNDED') return existing;
+    const refundedAt = meta?.refundedAt ?? new Date();
+    const refunds = existing.refunds ?? [];
+    const already = refunds.find((item) => item.txHash === refundTxHash);
+    const refundedAmount = normalizeStroops(existing.amount);
     const invoice = this.updateInvoice(id, {
       status: 'REFUNDED',
       refundTxHash,
-      refundedAt: meta?.refundedAt ?? new Date(),
+      refundedAt,
       refundLedger: meta?.ledger,
+      refundedAmount,
+      refunds: already ? refunds : [...refunds, {
+        txHash: refundTxHash,
+        paymentTxHash: existing.paymentTxHash ?? '',
+        amount: refundedAmount,
+        ledger: meta?.ledger ?? existing.ledger ?? 0,
+        refundedAt,
+      }],
     });
     if (invoice) {
       this.invoicesByTxHash.set(refundTxHash, id);
@@ -744,6 +799,57 @@ export class MemoryStorage {
       }
     }
     return invoice;
+  }
+
+  /**
+   * Record one refund against a payment. Idempotent per transaction hash and
+   * atomic: concurrent calls cannot push the refunded total past the payment
+   * or the invoice amount.
+   */
+  recordRefund(
+    id: string,
+    refund: InvoiceRefundInput,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice) return undefined;
+    const amount = normalizeStroops(refund.amount);
+    const refundedAt = new Date(refund.refundedAt);
+
+    const recorded = (invoice.refunds ?? []).find((item) => item.txHash === refund.txHash);
+    if (recorded) {
+      return recorded.paymentTxHash === refund.paymentTxHash && recorded.amount === amount
+        ? invoice
+        : undefined;
+    }
+    if (this.invoicesByTxHash.has(refund.txHash)) return undefined;
+    if (invoice.status !== 'PAID' && invoice.status !== 'PARTIALLY_REFUNDED') return undefined;
+
+    const payment = (invoice.payments ?? []).find((item) => item.txHash === refund.paymentTxHash);
+    const paymentAmount = payment?.amount ??
+      (invoice.paymentTxHash === refund.paymentTxHash ? normalizeStroops(invoice.amount) : undefined);
+    if (paymentAmount === undefined || amount <= 0n) return undefined;
+
+    const alreadyRefundedForPayment = (invoice.refunds ?? [])
+      .filter((item) => item.paymentTxHash === refund.paymentTxHash)
+      .reduce((sum, item) => sum + item.amount, 0n);
+    if (amount > paymentAmount - alreadyRefundedForPayment) return undefined;
+
+    const invoiceAmount = normalizeStroops(invoice.amount);
+    const nextRefundedAmount = normalizeStroops(invoice.refundedAmount ?? 0n) + amount;
+    if (nextRefundedAmount > invoiceAmount) return undefined;
+    const refunds = [...(invoice.refunds ?? []), { ...refund, amount, refundedAt }];
+    const updated = this.updateInvoice(id, {
+      refunds,
+      refundedAmount: nextRefundedAmount,
+      refundTxHash: refund.txHash,
+      refundLedger: refund.ledger,
+      refundedAt,
+      status: nextRefundedAmount === invoiceAmount ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+    });
+    if (updated) {
+      this.invoicesByTxHash.set(refund.txHash, id);
+    }
+    return updated;
   }
 
   /**

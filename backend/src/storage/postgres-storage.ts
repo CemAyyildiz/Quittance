@@ -13,10 +13,10 @@ import type {
   WebhookOutboxRow,
 } from '../services/webhook-types';
 
-import type { Invoice, StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
+import type { Invoice, InvoiceRefund, StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
 
 /** Last migration this build expects to be applied. */
-export const EXPECTED_SCHEMA_VERSION = '0006_main_store_parity';
+export const EXPECTED_SCHEMA_VERSION = '0007_partial_refunds';
 
 /**
  * Verify the database has been migrated by the versioned runner. Throws an
@@ -75,11 +75,11 @@ export class PostgresStorage {
           IF EXISTS (
             SELECT 1 FROM pg_constraint
             WHERE conrelid = 'invoices'::regclass AND conname = 'invoices_status_check'
-              AND pg_get_constraintdef(oid) NOT LIKE '%ESCROWED%'
+              AND pg_get_constraintdef(oid) NOT LIKE '%PARTIALLY_REFUNDED%'
           ) THEN
             ALTER TABLE invoices DROP CONSTRAINT invoices_status_check;
             ALTER TABLE invoices ADD CONSTRAINT invoices_status_check
-              CHECK (status IN ('PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE', 'ESCROWED'));
+              CHECK (status IN ('PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'PARTIALLY_REFUNDED', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'));
           END IF;
         END
         $$;
@@ -92,6 +92,8 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refund_ledger BIGINT;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunds JSONB NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE invoices ADD COLUMN IF NOT EXISTS refunded_amount NUMERIC(20, 0) NOT NULL DEFAULT 0;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_balance_id TEXT;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claim_tx_hash VARCHAR(64);
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS claimable_reclaim_at TIMESTAMPTZ;
@@ -111,6 +113,16 @@ export class PostgresStorage {
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS received_amount NUMERIC NOT NULL DEFAULT 0;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fee_sponsorship_enabled BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payees JSONB;
+        CREATE TABLE IF NOT EXISTS invoice_refunds (
+          tx_hash VARCHAR(64) PRIMARY KEY,
+          invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+          payment_tx_hash VARCHAR(64) NOT NULL,
+          amount NUMERIC(20, 0) NOT NULL CHECK (amount > 0),
+          ledger BIGINT NOT NULL,
+          refunded_at TIMESTAMPTZ NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice
+          ON invoice_refunds(invoice_id, payment_tx_hash);
         CREATE TABLE IF NOT EXISTS unmatched_payments (
           id UUID PRIMARY KEY, seller_public_key TEXT NOT NULL, tx_hash VARCHAR(64) NOT NULL UNIQUE,
           ledger BIGINT NOT NULL, payer_public_key TEXT NOT NULL, asset_code TEXT NOT NULL, asset_issuer TEXT,
@@ -810,6 +822,96 @@ export class PostgresStorage {
     return updated;
   }
 
+  async recordRefund(
+    id: string,
+    refund: Omit<InvoiceRefund, 'amount' | 'refundedAt'> & {
+      amount: bigint | string | number;
+      refundedAt: Date | string;
+    },
+  ): Promise<Invoice | undefined> {
+    await this.ensureSchema();
+    const amount = normalizeStroops(refund.amount);
+    const refundedAt = new Date(refund.refundedAt);
+    const refundRecord = { ...refund, amount: amount.toString(), refundedAt: refundedAt.toISOString() };
+    const result = await this.db.query(
+      `WITH current_invoice AS MATERIALIZED (
+         SELECT i.*,
+           COALESCE(
+             (SELECT payment->>'amount'
+              FROM jsonb_array_elements(COALESCE(i.payments, '[]'::jsonb)) payment
+              WHERE payment->>'txHash' = $3::text
+              LIMIT 1),
+             CASE WHEN i.payment_tx_hash = $3::text THEN i.amount::text END
+           ) AS selected_payment_amount,
+           COALESCE((
+             SELECT SUM(r.amount)
+             FROM invoice_refunds r
+             WHERE r.invoice_id = i.id AND r.payment_tx_hash = $3::text
+           ), 0) AS payment_refunded_amount
+         FROM invoices i
+         WHERE i.id = $1 AND i.status IN ('PAID', 'PARTIALLY_REFUNDED')
+         FOR UPDATE
+       ),
+       inserted AS (
+         INSERT INTO invoice_refunds (tx_hash, invoice_id, payment_tx_hash, amount, ledger, refunded_at)
+         SELECT $2::text, id, $3::text, $4::numeric, $5::bigint, $6::timestamptz
+         FROM current_invoice
+         WHERE selected_payment_amount IS NOT NULL
+           AND $4::numeric > 0
+           AND payment_refunded_amount + $4::numeric <= selected_payment_amount::numeric
+           AND COALESCE(refunded_amount, 0) + $4::numeric <= amount
+           AND NOT EXISTS (SELECT 1 FROM invoices WHERE payment_tx_hash = $2::text)
+         ON CONFLICT (tx_hash) DO NOTHING
+         RETURNING invoice_id, tx_hash
+       )
+       UPDATE invoices i
+       SET refunds = COALESCE(i.refunds, '[]'::jsonb) || jsonb_build_array($7::jsonb),
+           refunded_amount = COALESCE(i.refunded_amount, 0) + $4::numeric,
+           refund_tx_hash = $2::text,
+           refund_ledger = $5::bigint,
+           refunded_at = $6::timestamptz,
+           status = CASE WHEN COALESCE(i.refunded_amount, 0) + $4::numeric = i.amount
+                         THEN 'REFUNDED' ELSE 'PARTIALLY_REFUNDED' END
+       FROM inserted
+       WHERE i.id = inserted.invoice_id
+       RETURNING i.*`,
+      [
+        id,
+        refund.txHash,
+        refund.paymentTxHash,
+        amount.toString(),
+        refund.ledger,
+        refundedAt,
+        JSON.stringify(refundRecord),
+      ],
+    );
+    if (result.rows[0]) {
+      const updated = this.mapRow(result.rows[0]);
+      invoiceEvents.publishChange({ ...updated, status: 'PAID' }, updated);
+      return updated;
+    }
+    // A repeat of the same refund hash is idempotent; a different payload or
+    // an over-refund is not recorded.
+    const existing = await this.db.query(
+      `SELECT i.*, r.payment_tx_hash AS refund_payment_tx_hash, r.amount AS refund_amount
+       FROM invoice_refunds r
+       JOIN invoices i ON i.id = r.invoice_id
+       WHERE r.tx_hash = $1 AND r.invoice_id = $2`,
+      [refund.txHash, id],
+    );
+    const row = existing.rows[0];
+    if (
+      row &&
+      row.refund_payment_tx_hash === refund.paymentTxHash &&
+      row.refund_amount !== undefined &&
+      row.refund_amount !== null &&
+      dbStroops(row.refund_amount) === amount
+    ) {
+      return this.mapRow(row);
+    }
+    return undefined;
+  }
+
   async recordPayment(
     id: string,
     payment: Invoice['payments'][number],
@@ -1427,6 +1529,14 @@ export class PostgresStorage {
       refundTxHash: row.refund_tx_hash || undefined,
       refundedAt: row.refunded_at ? new Date(row.refunded_at) : undefined,
       refundLedger: row.refund_ledger === null || row.refund_ledger === undefined ? undefined : Number(row.refund_ledger),
+      refunds: Array.isArray(row.refunds)
+        ? row.refunds.map((refund: any) => ({
+            ...refund,
+            amount: normalizeStroops(refund.amount),
+            refundedAt: new Date(refund.refundedAt),
+          }))
+        : [],
+      refundedAmount: dbStroops(row.refunded_amount ?? 0),
       expiresAt: new Date(row.expires_at),
       originalExpiresAt: row.original_expires_at ? new Date(row.original_expires_at) : new Date(row.expires_at),
       expiryExtended: Boolean(row.expiry_extended),

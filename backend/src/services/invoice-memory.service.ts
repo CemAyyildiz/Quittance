@@ -852,22 +852,22 @@ class InvoiceMemoryService {
     return invoice;
   }
 
-  /** Record a refund of a previously paid invoice. */
-  async recordRefund(invoiceId: string, txHash?: string): Promise<any> {
+  /** Record one refund against a payment of a paid invoice. */
+  async recordRefund(
+    invoiceId: string,
+    refund: { txHash: string; paymentTxHash: string; amount: bigint | string | number; ledger: number; refundedAt: Date | string },
+  ): Promise<any> {
     const storage = await getStorage();
-    const invoice = await storage.getInvoiceById(invoiceId);
-    if (!invoice || invoice.status !== 'PAID') {
-      throw new Error('Invoice not found or not paid');
+    const updated = await storage.recordRefund(invoiceId, refund);
+    if (!updated) {
+      throw Object.assign(new Error('Refund could not be recorded'), { code: 'REFUND_CONFLICT', status: 409 });
     }
-
-    const history = await this.historyStore();
-    await history.appendStatusEvent(invoiceId, 'REFUNDED', txHash);
-    await enqueueWebhookEvent('invoice.refunded', {
-      ...invoice,
-      status: 'REFUNDED',
-      refundTxHash: txHash ?? invoice.refundTxHash,
-    });
-    return invoice;
+    invalidateProofPdf(invoiceId);
+    // The webhook goes out once, when the refund that completes the invoice is recorded.
+    if (updated.status === 'REFUNDED' && updated.refundTxHash === refund.txHash) {
+      await enqueueWebhookEvent('invoice.refunded', updated);
+    }
+    return updated;
   }
 
   /**

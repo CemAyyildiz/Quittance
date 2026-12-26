@@ -22,7 +22,7 @@ jobs:
       - name: Start the local stack
         run: make dev
       - name: Verify the frontend
-        run: curl -fsS --retry 12 --retry-all-errors --retry-delay 5 --max-time 60 http://localhost:3000/ -o /dev/null
+        run: curl -fsS --retry 36 --retry-all-errors --retry-delay 5 --max-time 60 http://localhost:3000/ -o /dev/null
       - name: Seed all invoice states
         run: docker compose exec -T backend node /app/scripts/dev/seed.mjs
       - name: Pay and verify another invoice

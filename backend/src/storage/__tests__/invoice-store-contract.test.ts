@@ -37,6 +37,8 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         expiryExtended: false,
         payments: [],
         receivedAmount: 0n,
+        refunds: [],
+        refundedAmount: 0n,
       });
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await store.getInvoiceById(created.id)).toEqual(created);
@@ -71,6 +73,30 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       expect(refunded).toMatchObject({ status: 'REFUNDED', refundTxHash: 'refund', refundLedger: 125, refundedAt: paidAt });
       expect(await store.getInvoiceByTxHash('refund')).toEqual(refunded);
       expect((await store.getStatusHistory!(invoice.id)).map(event => event.status)).toEqual(['CREATED', 'PAID', 'REFUNDED']);
+    });
+
+    it('records partial refunds once each and never past the payment', async () => {
+      const { store } = fixture;
+      const invoice = await store.createInvoice({ ...input, memo: 'refunds', expiresAt });
+      const paid = await store.markAsPaid(invoice.id, 'pay-r', payer, { ledger: 123, paidAt });
+      const first = { txHash: 'refund-1', paymentTxHash: 'pay-r', amount: '0.2345678', ledger: 130, refundedAt: paidAt };
+
+      const partial = await store.recordRefund(invoice.id, first);
+      expect(partial).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundTxHash: 'refund-1', refundLedger: 130, refundedAmount: 2_345_678n });
+      expect(partial!.refunds ?? []).toHaveLength(1);
+
+      // The same hash again changes nothing; the same hash with other values is refused.
+      expect((await store.recordRefund(invoice.id, first))!.refunds ?? []).toHaveLength(1);
+      expect(await store.recordRefund(invoice.id, { ...first, amount: '0.1' })).toBeUndefined();
+      // More than what is left of the payment, an unknown payment, and a payment hash are refused.
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: 'refund-2', amount: '1.1' })).toBeUndefined();
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: 'refund-2', paymentTxHash: 'other' })).toBeUndefined();
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: paid!.paymentTxHash! })).toBeUndefined();
+
+      const full = await store.recordRefund(invoice.id, { ...first, txHash: 'refund-3', amount: '1', ledger: 131 });
+      expect(full).toMatchObject({ status: 'REFUNDED', refundTxHash: 'refund-3', refundLedger: 131, refundedAmount: 12_345_678n });
+      expect(full!.refunds!.map((refund: { txHash: string }) => refund.txHash)).toEqual(['refund-1', 'refund-3']);
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: 'refund-4', amount: '0.0000001' })).toBeUndefined();
     });
 
     it('lists and counts expired and pending invoices for the seller', async () => {
@@ -143,6 +169,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         lineItems: [{ label: 'Service', quantity: 1, unitPrice: input.amount }],
         paymentTxHash: 'imported-payment', refundTxHash: 'imported-refund',
         refundedAt: paidAt, refundLedger: 123,
+        refunds: [], refundedAmount: 0n,
       };
       await store.importInvoices([invoice]);
       await store.importInvoices([invoice]);

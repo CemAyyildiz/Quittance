@@ -1,7 +1,6 @@
 import { assertInvoiceSettleable, EXPIRY_LEDGER_SAFETY_MARGIN_MS, runExpirySweep } from '../utils/invoice-expiry';
 import { paymentAssetMatchesInvoice, verifyInvoicePayment } from '../utils/verify-invoice-payment';
-import { amountsMatch } from '../utils/amount-compare';
-import { compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
+import { amountsMatch, formatStroopsDecimal, normalizeStroops } from '../utils/amount-compare';
 import { textMemoMatchesInvoice } from '../utils/memo-normalize';
 import type { HorizonHealthResult, PaymentRecord } from './stellar.service';
 import logger, { runWithLogContext } from '../utils/log';
@@ -149,8 +148,13 @@ async function monitorPass(
         if (invoice.status !== 'PENDING') continue;
         if (!assertInvoiceSettleable(invoice, now).ok) continue;
         if (await store.getInvoiceByTxHash(payment.txHash)) continue;
-        const remaining = subtractDecimalAmounts(String(invoice.amount), String(invoice.receivedAmount ?? '0'));
-        const overpaid = compareDecimals(payment.amount, remaining) > 0;
+        const invoiceAmountStroops = normalizeStroops(invoice.amount);
+        const receivedStroops = normalizeStroops(invoice.receivedAmount ?? 0n);
+        const remainingStroops = invoiceAmountStroops > receivedStroops
+          ? invoiceAmountStroops - receivedStroops
+          : 0n;
+        const paymentStroops = normalizeStroops(payment.amount);
+        const overpaid = paymentStroops > remainingStroops;
         if (!amountsMatch(payment.amount, invoice.amount) && !overpaid) continue;
 
         const result = verifyInvoicePayment({
@@ -193,7 +197,7 @@ async function monitorPass(
           payment.createdAt ? new Date(payment.createdAt) : undefined,
         );
         if (overpaid && store.recordUnmatchedPayment) {
-          await store.recordUnmatchedPayment({ sellerPublicKey, txHash: payment.txHash, ledger: payment.ledger, payerPublicKey: payment.from, assetCode: payment.assetCode, ...(payment.assetIssuer ? { assetIssuer: payment.assetIssuer } : {}), amount: subtractDecimalAmounts(payment.amount, remaining), ...(payment.memo ? { memo: payment.memo } : {}), invoiceId: invoice.id, reason: 'overpaid' });
+          await store.recordUnmatchedPayment({ sellerPublicKey, txHash: payment.txHash, ledger: payment.ledger, payerPublicKey: payment.from, assetCode: payment.assetCode, ...(payment.assetIssuer ? { assetIssuer: payment.assetIssuer } : {}), amount: formatStroopsDecimal(paymentStroops - remainingStroops), ...(payment.memo ? { memo: payment.memo } : {}), invoiceId: invoice.id, reason: 'overpaid' });
         }
         // Lag = time from the payment landing on-chain to this confirmation.
         const createdAtMs = payment.createdAt ? Date.parse(payment.createdAt) : NaN;

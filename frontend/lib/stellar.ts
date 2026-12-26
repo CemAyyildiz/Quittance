@@ -498,6 +498,44 @@ export const sendPayment = async (
   }
 };
 
+export async function sendRefundClaimableBalance(
+  destination: string,
+  amount: string,
+  memo: string,
+  assetCode: string,
+  assetIssuer?: string,
+): Promise<string> {
+  const connected = await checkWalletConnection();
+  if (!connected) throw new Error('Wallet not connected');
+  const seller = await getUserPublicKey();
+  if (!seller) throw new Error('Could not get user public key');
+  const account = await loadAccount(seller);
+  const asset = assetCode === 'XLM'
+    ? StellarSdk.Asset.native()
+    : new StellarSdk.Asset(assetCode, assetIssuer!);
+  const baseDestination = StellarSdk.StrKey.isValidMed25519PublicKey(destination)
+    ? StellarSdk.extractBaseAddress(destination)
+    : destination;
+  const claimants = [
+    new StellarSdk.Claimant(baseDestination, StellarSdk.Claimant.predicateUnconditional()),
+  ];
+  const transaction = new StellarSdk.TransactionBuilder(account, {
+    fee: StellarSdk.BASE_FEE,
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(StellarSdk.Operation.createClaimableBalance({ asset, amount, claimants }))
+    .addMemo(StellarSdk.Memo.text(memo))
+    .setTimeout(180)
+    .build();
+  const signedXdr = await signWalletTransaction(transaction.toXDR(), {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    accountToSign: seller,
+  });
+  const signed = StellarSdk.TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  const result = await server.submitTransaction(signed as StellarSdk.Transaction);
+  return result.hash;
+}
+
 /**
  * Fund a claimable balance for an invoice whose seller cannot receive the
  * asset yet (#1244). The payer signs and submits; the memo and the invoice

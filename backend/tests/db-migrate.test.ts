@@ -30,6 +30,7 @@ describe('versioned SQL migrations (issue #1211)', () => {
       '0004_stroop_amounts',
       '0005_invoice_timestamps_utc',
       '0006_main_store_parity',
+      '0007_partial_refunds',
       '001_webhook_outbox_and_destinations',
       '20261222_seller_profiles',
     ]);
@@ -68,7 +69,7 @@ describe('versioned SQL migrations (issue #1211)', () => {
       applied_at: new Date(),
     })));
     expect(status.map((row) => row.state)).toEqual([
-      'applied', 'applied', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending',
+      'applied', 'applied', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending',
     ]);
   });
 

@@ -6,7 +6,7 @@ import { CheckCircle, XCircle, Clock } from 'lucide-react';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 
 interface PaymentStatusProps {
-  status: 'PENDING' | 'ESCROWED' | 'PAID' | 'CLAIMABLE' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED' | 'UNCOLLECTIBLE';
+  status: 'PENDING' | 'ESCROWED' | 'PAID' | 'CLAIMABLE' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED' | 'UNCOLLECTIBLE';
   txHash?: string;
 }
 
@@ -22,6 +22,7 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
       case 'ESCROWED':
         return <Clock aria-hidden="true" className="w-16 h-16 text-cyan-500" />;
       case 'REFUNDED':
+      case 'PARTIALLY_REFUNDED':
         return <CheckCircle aria-hidden="true" className="w-16 h-16 text-blue-500" />;
       case 'CLAIMABLE':
         return <Clock aria-hidden="true" className="w-16 h-16 text-sky-500" />;
@@ -74,6 +75,12 @@ export default function PaymentStatus({ status, txHash }: PaymentStatusProps) {
         return {
           title: 'Payment Refunded',
           description: 'The seller returned this payment on Stellar.',
+          color: 'text-blue-600',
+        };
+      case 'PARTIALLY_REFUNDED':
+        return {
+          title: 'Partially Refunded',
+          description: 'The seller returned part of this payment on Stellar.',
           color: 'text-blue-600',
         };
       default:

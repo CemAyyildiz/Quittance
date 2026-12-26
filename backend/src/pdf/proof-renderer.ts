@@ -244,7 +244,8 @@ function qr(doc: Doc, text: string, x: number, y: number, size: number) {
 function layout(doc: Doc, m: ProofModel) {
   const width = contentWidth(doc);
   const asset = m.assetIssuer ? `${m.assetCode}:${m.assetIssuer}` : `${m.assetCode}${m.assetCode === 'XLM' ? ' (native)' : ''}`;
-  const statusColor = m.status === 'REFUNDED' ? COLOR.refunded : COLOR.paid;
+  const refundedStatus = m.status === 'REFUNDED' || m.status === 'PARTIALLY_REFUNDED';
+  const statusColor = refundedStatus ? COLOR.refunded : COLOR.paid;
 
   // Header
   doc.font(FONT_BOLD).fontSize(20).fillColor(COLOR.accent).text('Quittance', MARGIN, MARGIN);
@@ -260,7 +261,15 @@ function layout(doc: Doc, m: ProofModel) {
 
   // Amount
   const amountTop = doc.y;
-  doc.font(FONT_REGULAR).fontSize(9).fillColor(COLOR.muted).text(m.status === 'REFUNDED' ? 'Amount paid (refunded)' : 'Amount paid', MARGIN, amountTop);
+  doc.font(FONT_REGULAR).fontSize(9).fillColor(COLOR.muted).text(
+    m.status === 'REFUNDED'
+      ? 'Amount paid (refunded)'
+      : m.status === 'PARTIALLY_REFUNDED'
+        ? 'Amount paid (partially refunded)'
+        : 'Amount paid',
+    MARGIN,
+    amountTop,
+  );
   doc.font(FONT_BOLD).fontSize(24).fillColor(COLOR.text).text(`${m.amount} ${m.assetCode}`, MARGIN, amountTop + 12, { width: width - 120 });
   doc.font(FONT_REGULAR).fontSize(9).fillColor(COLOR.muted).text(`Paid at ${formatUtc(m.paidAt)}`, MARGIN, doc.y + 2);
 
@@ -363,7 +372,17 @@ function layout(doc: Doc, m: ProofModel) {
     );
   }
 
-  if (m.refund) {
+  if (m.refunds && m.refunds.length > 0) {
+    heading(doc, m.refunds.length > 1 ? `Refunds (${m.refunds.length})` : 'Refund');
+    for (const refund of m.refunds) {
+      rows(doc, [
+        { label: 'Refund transaction', value: refund.txHash, mono: true, link: refund.explorerUrl },
+        { label: 'Refund amount', value: `${refund.amount} ${m.assetCode}` },
+        refund.ledger !== undefined ? { label: 'Ledger', value: String(refund.ledger) } : false,
+        refund.refundedAt ? { label: 'Refunded at', value: formatUtc(refund.refundedAt) } : false,
+      ]);
+    }
+  } else if (m.refund) {
     heading(doc, 'Refund');
     rows(doc, [
       { label: 'Refund transaction', value: m.refund.txHash, mono: true, link: m.refund.explorerUrl },

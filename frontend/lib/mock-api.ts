@@ -55,10 +55,10 @@ function trimmedAmount(value: string | number | undefined): string {
 
 /** Fills the server-computed DTO fields the demo rows do not spell out. */
 function mockInvoice(
-  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount' | 'amountStroops' | 'amountNumeric'> &
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount' | 'amountStroops' | 'amountNumeric' | 'refunds' | 'refundedAmount' | 'refundReference'> &
     Partial<Invoice>,
 ): MockInvoice {
-  const paid = fields.status === 'PAID';
+  const paid = fields.status === 'PAID' || fields.status === 'PARTIALLY_REFUNDED' || fields.status === 'REFUNDED';
   const amount = canonicalAmount(fields.amount);
   return {
     network: 'TESTNET',
@@ -67,6 +67,9 @@ function mockInvoice(
     originalExpiresAt: fields.expiresAt,
     expiryExtended: false,
     payments: [],
+    refunds: [],
+    refundedAmount: '0',
+    refundReference: `QRF-MOCK-${fields.id}`,
     ...fields,
     amount,
     amountStroops: amountToStroops(amount) ?? '0',
@@ -622,20 +625,59 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice };
   },
 
-  refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
+  refund: async (id, data) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
-    const refundable =
+    if (
       invoice &&
       invoice.sellerPublicKey === data.sellerPublicKey &&
-      (invoice.status === 'PAID' ||
-        (invoice.settlement === 'escrow' && invoice.status === 'ESCROWED'));
-    if (!refundable) {
+      invoice.settlement === 'escrow' &&
+      invoice.status === 'ESCROWED'
+    ) {
+      // An escrow refund returns the whole escrowed amount in one contract call.
+      invoice.status = 'REFUNDED';
+      invoice.refundTxHash = data.refundTxHash;
+      invoice.refundedAt = new Date().toISOString();
+      return { success: true as const, data: invoice, message: 'Escrow refund verified on Soroban' };
+    }
+    const paymentTxHash = data.paymentTxHash;
+    const payment = invoice?.payments?.find((item) => item.txHash === paymentTxHash) ??
+      (invoice && invoice.paymentTxHash === paymentTxHash && invoice.payerPublicKey
+        ? { txHash: invoice.paymentTxHash, payerPublicKey: invoice.payerPublicKey, amount: String(invoice.amount) }
+        : undefined);
+    if (!invoice || !paymentTxHash || !payment || !['PAID', 'PARTIALLY_REFUNDED'].includes(invoice.status) || invoice.sellerPublicKey !== data.sellerPublicKey) {
       throw new Error('Invoice cannot be refunded');
     }
-    invoice.status = 'REFUNDED';
+    const amountStroops = amountToStroops(String(data.refundAmount));
+    if (!amountStroops || BigInt(amountStroops) <= 0n) {
+      throw new Error('Refund amount exceeds the selected payment');
+    }
+    const refundedForPayment = invoice.refunds
+      .filter((item) => item.paymentTxHash === paymentTxHash)
+      .reduce((sum, item) => sum + BigInt(amountToStroops(String(item.amount)) ?? '0'), 0n);
+    const paymentStroops = BigInt(amountToStroops(String(payment.amount)) ?? '0');
+    if (refundedForPayment + BigInt(amountStroops) > paymentStroops) {
+      throw new Error('Refund amount exceeds the selected payment');
+    }
+    const refundedAt = new Date().toISOString();
+    const amount = trimmedAmount(data.refundAmount);
+    invoice.refunds = [...invoice.refunds, {
+      txHash: data.refundTxHash,
+      paymentTxHash: paymentTxHash,
+      amount,
+      ledger: 1,
+      refundedAt,
+    }];
+    const totalRefunded = invoice.refunds.reduce(
+      (sum, item) => sum + BigInt(amountToStroops(String(item.amount)) ?? '0'),
+      0n,
+    );
+    invoice.refundedAmount = trimmedAmount(String(Number(totalRefunded) / 1e7));
     invoice.refundTxHash = data.refundTxHash;
-    invoice.refundedAt = new Date().toISOString();
+    invoice.refundedAt = refundedAt;
+    invoice.status = totalRefunded === BigInt(amountToStroops(String(invoice.amount)) ?? '0')
+      ? 'REFUNDED'
+      : 'PARTIALLY_REFUNDED';
     return { success: true as const, data: invoice, message: 'Refund verified on Stellar' };
   },
 

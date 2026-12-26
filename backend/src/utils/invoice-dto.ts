@@ -12,6 +12,7 @@ import {
   normalizeStroops,
 } from './amount-compare';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
+import { getRefundReference } from './refund-reference';
 
 export type { ReceiptDigest, ReceiptFields };
 
@@ -75,6 +76,7 @@ export interface InvoiceDTO {
     | 'PAID'
     | 'CLAIMABLE'
     | 'REFUNDED'
+    | 'PARTIALLY_REFUNDED'
     | 'EXPIRED'
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
@@ -97,6 +99,15 @@ export interface InvoiceDTO {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -233,6 +244,7 @@ export function toInvoiceDTO(
       | 'PAID'
       | 'CLAIMABLE'
       | 'REFUNDED'
+      | 'PARTIALLY_REFUNDED'
       | 'EXPIRED'
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
@@ -256,6 +268,14 @@ export function toInvoiceDTO(
     refundTxHash?: string;
     refundedAt?: Date;
     refundLedger?: number;
+    refunds?: Array<{
+      txHash: string;
+      paymentTxHash: string;
+      amount: bigint | string | number;
+      ledger: number;
+      refundedAt: Date | string;
+    }>;
+    refundedAmount?: bigint | string | number;
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
@@ -336,6 +356,16 @@ export function toInvoiceDTO(
     refundTxHash: invoice.refundTxHash,
     refundedAt: invoice.refundedAt?.toISOString(),
     refundLedger: invoice.refundLedger,
+    refunds: (invoice.refunds ?? []).map((refund) => {
+      const amount = normalizeStroops(refund.amount);
+      return {
+        ...refund,
+        amount: formatStroopsDecimal(amount),
+        refundedAt: new Date(refund.refundedAt).toISOString(),
+      };
+    }),
+    refundedAmount: formatStroopsDecimal(normalizeStroops(invoice.refundedAmount ?? 0n)),
+    refundReference: getRefundReference(invoice.id),
     expiresAt: invoice.expiresAt.toISOString(),
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,

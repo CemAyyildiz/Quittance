@@ -40,10 +40,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   description TEXT,
   customer_name VARCHAR(255),
   customer_email VARCHAR(255),
-  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN (
-    'PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED',
-    'CANCELLED', 'UNCOLLECTIBLE', 'ESCROWED'
-  )),
+  status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ESCROWED', 'PAID', 'CLAIMABLE', 'PARTIALLY_REFUNDED', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE')),
   payment_tx_hash VARCHAR(64),
   claimable_balance_id TEXT,
   claim_tx_hash VARCHAR(64),
@@ -73,6 +70,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   refund_tx_hash VARCHAR(64),
   refunded_at TIMESTAMPTZ,
   refund_ledger BIGINT,
+  refunds JSONB NOT NULL DEFAULT '[]'::jsonb,
+  refunded_amount NUMERIC(20, 0) NOT NULL DEFAULT 0,
   payments JSONB NOT NULL DEFAULT '[]'::jsonb,
   received_amount NUMERIC(20, 0) NOT NULL DEFAULT 0,
   payees JSONB,
@@ -112,6 +111,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_pending_memo ON invoices(memo) WH
 CREATE INDEX IF NOT EXISTS idx_invoices_created_at ON invoices(created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_payment_tx_hash ON invoices(payment_tx_hash) WHERE payment_tx_hash IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_refund_tx_hash ON invoices(refund_tx_hash) WHERE refund_tx_hash IS NOT NULL;
+
+-- One row per refund transaction against a payment (amounts are stroops)
+CREATE TABLE IF NOT EXISTS invoice_refunds (
+  tx_hash VARCHAR(64) PRIMARY KEY,
+  invoice_id UUID NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  payment_tx_hash VARCHAR(64) NOT NULL,
+  amount NUMERIC(20, 0) NOT NULL CHECK (amount > 0),
+  ledger BIGINT NOT NULL,
+  refunded_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_refunds_invoice ON invoice_refunds(invoice_id, payment_tx_hash);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_claim_tx_hash ON invoices(claim_tx_hash) WHERE claim_tx_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_invoices_payer_public_key ON invoices(payer_public_key);
 CREATE INDEX IF NOT EXISTS idx_invoices_payments_gin ON invoices USING GIN (payments jsonb_path_ops);

@@ -68,6 +68,10 @@ export interface InvoiceStore {
     meta?: { ledger?: number; refundedAt?: Date },
     outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
+  recordRefund(
+    id: string,
+    refund: { txHash: string; paymentTxHash: string; amount: bigint | string | number; ledger: number; refundedAt: Date | string }
+  ): Promise<any> | any;
   recordPayment(
     invoiceId: string,
     payment: {

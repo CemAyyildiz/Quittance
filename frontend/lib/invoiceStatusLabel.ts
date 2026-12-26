@@ -41,6 +41,7 @@ const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
   paid: 'status.paid',
   claimable: 'status.claimable',
   refunded: 'status.refunded',
+  partially_refunded: 'status.partially_refunded',
   expired: 'status.expired',
   cancelled: 'status.cancelled',
   uncollectible: 'status.uncollectible',
