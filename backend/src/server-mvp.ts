@@ -1756,6 +1756,15 @@ registerRoute(app, defs.invoices.verifyPayment, invoiceVerifyRateLimit(), async 
     } catch (error: any) {
       const status = error?.response?.status ?? error?.status;
       if (status === 404 || error?.code === 'TX_NOT_FOUND') {
+        const submittedAt = Number(req.body?.submittedAt);
+        const withinIngestionGrace = Number.isFinite(submittedAt) && submittedAt <= Date.now() && Date.now() - submittedAt <= 30_000;
+        if (withinIngestionGrace) {
+          return res.setHeader('Retry-After', '2').status(202).json({
+            success: false,
+            code: VerifyErrorCode.TX_PENDING_INGESTION,
+            error: VerifyErrorMessages[VerifyErrorCode.TX_PENDING_INGESTION],
+          });
+        }
         return res.status(404).json({
           success: false,
           code: VerifyErrorCode.TX_NOT_FOUND,
@@ -2349,28 +2358,32 @@ if (!config.testMode && config.nodeEnv !== 'test') {
         })
       : async () => undefined;
 
-    // The outbox worker sends queued email in the background.
-    getEmailOutbox().start(config.email.workerIntervalMs);
+  // The outbox worker sends queued email in the background.
+  getEmailOutbox().start(config.email.workerIntervalMs);
+  const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
 
-    startServer(app, {
-      port: PORT,
-      jobs: [
-        createExpirySweepJob(invoiceService),
-        createPaymentMonitorJob(invoiceService, stellarService),
-        createSessionSweepJob(getSessionStore),
-      ],
-      onListening: (port) => {
-        logger.info('Quittance backend (MVP mode) listening', {
-          port,
-          api: `http://localhost:${port}/api`,
-          health: `http://localhost:${port}/api/health`,
-          storage: 'in-memory',
-          frontend: FRONTEND_URL,
-        });
-      },
-      preDrainHooks: [() => invoiceEventHub.closeAll()],
-      shutdownHooks: [() => getEmailOutbox().stop(), () => stopFanout()],
-    });
+  startServer(app, {
+    port: PORT,
+    jobs: [
+      createExpirySweepJob(invoiceService, undefined, () => stellarService.checkHorizonHealth()),
+      createPaymentMonitorJob(invoiceService, stellarService),
+      createSessionSweepJob(getSessionStore),
+    ],
+    onListening: (port) => {
+      logger.info('Quittance backend (MVP mode) listening', {
+        port,
+        api: `http://localhost:${port}/api`,
+        health: `http://localhost:${port}/api/health`,
+        storage: 'in-memory',
+        frontend: FRONTEND_URL,
+      });
+    },
+    // Event streams never end on their own, so the HTTP server would wait on
+    // them until the drain deadline: end them first (browsers reconnect, to
+    // another instance if there is one).
+    preDrainHooks: [() => invoiceEventHub.closeAll()],
+    shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout()],
+  });
   }).catch((error: unknown) => {
     logger.error('Soroban RPC startup network validation failed', errorFields(error));
     process.exitCode = 1;

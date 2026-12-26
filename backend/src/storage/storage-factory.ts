@@ -62,7 +62,7 @@ export interface InvoiceStore {
   ): Promise<any> | any;
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
   getStats(sellerPublicKey: string): Promise<any> | any;
-  markExpiredInvoices(): Promise<number> | number;
+  markExpiredInvoices(expiredBefore?: Date): Promise<number> | number;
   /** Expire one invoice if it is still pending and past due; returns it either way. */
   expireInvoice(id: string): Promise<any> | any;
   /**
