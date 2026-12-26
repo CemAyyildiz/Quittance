@@ -12,8 +12,9 @@ use soroban_sdk::vec;
 #[test]
 fn bracket_ceiling_is_inclusive_on_both_sides() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &100, &10);
-    client.set_tier(&admin, &200, &20);
+    let _ = &admin;
+    client.set_tier(&100, &10);
+    client.set_tier(&200, &20);
 
     // Exactly on the lower bracket's ceiling -> lower fee.
     assert_eq!(client.fee_bps_for(&100), 10);
@@ -26,8 +27,9 @@ fn bracket_ceiling_is_inclusive_on_both_sides() {
 #[test]
 fn single_unit_bracket() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1, &10);
-    client.set_tier(&admin, &1_000, &20);
+    let _ = &admin;
+    client.set_tier(&1, &10);
+    client.set_tier(&1_000, &20);
 
     assert_eq!(client.fee_bps_for(&1), 10);
     assert_eq!(client.fee_bps_for(&2), 20);
@@ -36,7 +38,8 @@ fn single_unit_bracket() {
 #[test]
 fn amount_of_exactly_one_resolves_to_first_bracket() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &50);
+    let _ = &admin;
+    client.set_tier(&1_000, &50);
 
     assert_eq!(client.fee_bps_for(&1), 50);
 }
@@ -44,7 +47,8 @@ fn amount_of_exactly_one_resolves_to_first_bracket() {
 #[test]
 fn very_large_amount_uses_top_bracket() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &(i128::MAX - 1), &100);
+    let _ = &admin;
+    client.set_tier(&(i128::MAX - 1), &100);
 
     assert_eq!(client.fee_bps_for(&i128::MAX), 100);
 }
@@ -52,8 +56,9 @@ fn very_large_amount_uses_top_bracket() {
 #[test]
 fn very_large_bounds_are_accepted() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &10);
-    client.set_tier(&admin, &i128::MAX, &20);
+    let _ = &admin;
+    client.set_tier(&1_000, &10);
+    client.set_tier(&i128::MAX, &20);
 
     assert_eq!(client.tiers().len(), 2);
     assert_eq!(client.fee_bps_for(&i128::MAX), 20);
@@ -62,7 +67,8 @@ fn very_large_bounds_are_accepted() {
 #[test]
 fn minimum_basis_points_boundary() {
     let (_env, admin, client) = common::setup();
-    client.set_tier(&admin, &1_000, &0);
+    let _ = &admin;
+    client.set_tier(&1_000, &0);
 
     assert_eq!(client.fee_bps_for(&1), 0);
     assert_eq!(client.fee_bps_for(&1_000), 0);
@@ -71,25 +77,24 @@ fn minimum_basis_points_boundary() {
 #[test]
 fn maximum_basis_points_boundary_matches_the_constant() {
     let (_env, admin, client) = common::setup();
+    let _ = &admin;
     assert_eq!(MAX_BPS, 10_000);
 
-    client.set_tier(&admin, &1_000, &MAX_BPS);
+    client.set_tier(&1_000, &MAX_BPS);
     assert_eq!(client.fee_bps_for(&500), MAX_BPS);
 }
 
 #[test]
 fn set_tiers_accepts_a_single_bracket() {
     let (env, admin, client) = common::setup();
-    client.set_tiers(
-        &admin,
-        &vec![
-            &env,
-            Tier {
-                upto_amount: 500,
-                bps: 33,
-            },
-        ],
-    );
+    let _ = &admin;
+    client.set_tiers(&vec![
+        &env,
+        Tier {
+            upto_amount: 500,
+            bps: 33,
+        },
+    ]);
 
     assert_eq!(client.fee_bps_for(&500), 33);
     assert_eq!(client.fee_bps_for(&501), 33);
@@ -98,32 +103,30 @@ fn set_tiers_accepts_a_single_bracket() {
 #[test]
 fn many_tiers_all_resolve_correctly() {
     let (env, admin, client) = common::setup();
-    client.set_tiers(
-        &admin,
-        &vec![
-            &env,
-            Tier {
-                upto_amount: 100,
-                bps: 1,
-            },
-            Tier {
-                upto_amount: 1_000,
-                bps: 2,
-            },
-            Tier {
-                upto_amount: 10_000,
-                bps: 3,
-            },
-            Tier {
-                upto_amount: 100_000,
-                bps: 4,
-            },
-            Tier {
-                upto_amount: 1_000_000,
-                bps: 5,
-            },
-        ],
-    );
+    let _ = &admin;
+    client.set_tiers(&vec![
+        &env,
+        Tier {
+            upto_amount: 100,
+            bps: 1,
+        },
+        Tier {
+            upto_amount: 1_000,
+            bps: 2,
+        },
+        Tier {
+            upto_amount: 10_000,
+            bps: 3,
+        },
+        Tier {
+            upto_amount: 100_000,
+            bps: 4,
+        },
+        Tier {
+            upto_amount: 1_000_000,
+            bps: 5,
+        },
+    ]);
 
     assert_eq!(client.fee_bps_for(&100), 1);
     assert_eq!(client.fee_bps_for(&101), 2);

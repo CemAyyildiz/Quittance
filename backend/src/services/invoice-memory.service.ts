@@ -19,7 +19,7 @@ import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
 import { STELLAR_NETWORK } from '../config/stellar';
 import { readSellerProfile } from '../storage/seller-profile-storage';
-import { queueInvoicePaidWebhook } from './webhook.service';
+import { enqueueWebhookEvent, prepareWebhookDeliveries, queueInvoicePaidWebhook } from './webhook.service';
 import logger, { errorFields } from '../utils/log';
 import { recordSettlement } from '../utils/metrics';
 import { getEmailOutbox } from '../email';
@@ -120,6 +120,7 @@ class InvoiceMemoryService {
     const invoice = await storage.createInvoice(this.buildInvoiceRecord(input, memo));
 
     logger.info('Invoice created', { invoiceId: invoice.id });
+    await enqueueWebhookEvent('invoice.created', invoice);
     return invoice;
   }
 
@@ -249,6 +250,9 @@ class InvoiceMemoryService {
     }
     const invoices = await storage.createInvoicesBatch(records);
     logger.info('Invoice batch created', { count: invoices.length });
+    for (const invoice of invoices) {
+      await enqueueWebhookEvent('invoice.created', invoice);
+    }
     return invoices;
   }
 
@@ -327,10 +331,24 @@ class InvoiceMemoryService {
       throw new Error('Ledger sequence is required to mark invoice as paid');
     }
 
-    const invoice = await storage.markAsPaid(invoiceId, txHash, payerPublicKey, {
+    const paidAtDate = paidAt ?? new Date();
+    const projected = {
+      ...existingInvoice,
+      status: 'PAID',
+      paymentTxHash: txHash,
+      payerPublicKey,
+      paidAt: paidAtDate,
       ledger: ledgerSeq,
-      paidAt,
-    });
+    };
+    const outboxEvents = await prepareWebhookDeliveries('invoice.paid', projected);
+
+    const invoice = await storage.markAsPaid(
+      invoiceId,
+      txHash,
+      payerPublicKey,
+      { ledger: ledgerSeq, paidAt },
+      outboxEvents,
+    );
 
     if (!invoice) {
       throw new Error('Invoice not found');
@@ -340,9 +358,7 @@ class InvoiceMemoryService {
     // Source (monitor / verify / simulate) comes from the async scope.
     recordSettlement();
 
-    queueInvoicePaidWebhook(invoice);
     emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
-
     return invoice;
   }
 
@@ -355,11 +371,35 @@ class InvoiceMemoryService {
     const storage = await getStorage();
     const existing = await storage.getInvoiceById(invoiceId);
     if (!existing) throw new Error('Invoice not found');
-    const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
+    const projected = {
+      ...existing,
+      payments: [...(Array.isArray(existing.payments) ? existing.payments : []), payment],
+      receivedAmount,
+      status: paid ? 'PAID' : existing.status,
+      paymentTxHash: paid ? payment.txHash : existing.paymentTxHash,
+      payerPublicKey: paid ? payment.payerPublicKey : existing.payerPublicKey,
+      paidAt: paid ? payment.paidAt : existing.paidAt,
+      ledger: paid ? payment.ledger : existing.ledger,
+    };
+    let eventType: 'invoice.paid' | 'invoice.partially_paid' | null = null;
+    if (paid && existing.status !== 'PAID') {
+      eventType = 'invoice.paid';
+    } else if (!paid && existing.status !== 'PAID') {
+      eventType = 'invoice.partially_paid';
+    }
+    const outboxEvents = eventType
+      ? await prepareWebhookDeliveries(eventType, projected)
+      : [];
+    const invoice = await storage.recordPayment(
+      invoiceId,
+      payment,
+      receivedAmount,
+      paid,
+      outboxEvents,
+    );
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
       recordSettlement();
-      queueInvoicePaidWebhook(invoice);
       emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
     }
     return invoice;
@@ -448,7 +488,21 @@ class InvoiceMemoryService {
     if (!invoice || invoice.status !== 'PAID') {
       throw Object.assign(new Error('Only a paid invoice can be refunded'), { code: 'INVOICE_NOT_PAID', status: 400 });
     }
-    const updated = await storage.markAsRefunded(invoiceId, refundTxHash, { ledger, refundedAt });
+    const refundedAtDate = refundedAt ?? new Date();
+    const projected = {
+      ...invoice,
+      status: 'REFUNDED',
+      refundTxHash,
+      refundedAt: refundedAtDate,
+      refundLedger: ledger,
+    };
+    const outboxEvents = await prepareWebhookDeliveries('invoice.refunded', projected);
+    const updated = await storage.markAsRefunded(
+      invoiceId,
+      refundTxHash,
+      { ledger, refundedAt },
+      outboxEvents,
+    );
     if (!updated) throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
     // A cached proof no longer shows the refund.
     invalidateProofPdf(invoiceId);
@@ -593,6 +647,7 @@ class InvoiceMemoryService {
     }
 
     const voided = await storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    if (voided) await enqueueWebhookEvent('invoice.voided', voided);
     emailHook('voided', () => getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-voided'));
     return voided;
   }
@@ -644,6 +699,7 @@ class InvoiceMemoryService {
     }
 
     const closed = await storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    if (closed) await enqueueWebhookEvent('invoice.uncollectible', closed);
     emailHook('uncollectible', () =>
       getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-uncollectible'),
     );
@@ -762,6 +818,11 @@ class InvoiceMemoryService {
 
     const history = await this.historyStore();
     await history.appendStatusEvent(invoiceId, 'PARTIALLY_PAID', txHash);
+    await enqueueWebhookEvent('invoice.partially_paid', {
+      ...invoice,
+      status: 'PARTIALLY_PAID',
+      paymentTxHash: txHash ?? invoice.paymentTxHash,
+    });
     return invoice;
   }
 
@@ -775,6 +836,11 @@ class InvoiceMemoryService {
 
     const history = await this.historyStore();
     await history.appendStatusEvent(invoiceId, 'REFUNDED', txHash);
+    await enqueueWebhookEvent('invoice.refunded', {
+      ...invoice,
+      status: 'REFUNDED',
+      refundTxHash: txHash ?? invoice.refundTxHash,
+    });
     return invoice;
   }
 
@@ -833,7 +899,24 @@ class InvoiceMemoryService {
    */
   async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const storage = await getStorage();
-    return storage.markExpiredInvoices(expiredBefore);
+    const cutoff = (expiredBefore ?? new Date()).getTime();
+    const expiringBefore = (await storage.getAllInvoices({ status: 'PENDING' })).filter(
+      (invoice: any) => {
+        const expiresAt = new Date(invoice.expiresAt).getTime();
+        return Number.isFinite(expiresAt) && expiresAt <= cutoff;
+      },
+    );
+    const count = await storage.markExpiredInvoices(expiredBefore);
+    if (count > 0 && expiringBefore.length > 0) {
+      const candidateIds = new Set(expiringBefore.map((invoice: any) => invoice.id));
+      const newlyExpired = (await storage.getAllInvoices({ status: 'EXPIRED' })).filter(
+        (invoice: any) => candidateIds.has(invoice.id),
+      );
+      for (const invoice of newlyExpired) {
+        await enqueueWebhookEvent('invoice.expired', invoice);
+      }
+    }
+    return count;
   }
 
   /**

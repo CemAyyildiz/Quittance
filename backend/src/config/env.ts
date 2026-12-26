@@ -79,6 +79,22 @@ export const CONFIG_KEYS = [
   'EMAIL_WORKER_INTERVAL_MS',
   'WEBHOOK_URL',
   'WEBHOOK_SECRET',
+  'WEBHOOK_MAX_PAYLOAD_BYTES',
+  'WEBHOOK_MAX_RESPONSE_BYTES',
+  'WEBHOOK_LEASE_MS',
+  'WEBHOOK_TIMEOUT_MS',
+  'WEBHOOK_MAX_ATTEMPTS',
+  'WEBHOOK_RETRY_BASE_MS',
+  'WEBHOOK_MAX_BACKOFF_MS',
+  'WEBHOOK_RETRY_HORIZON_MS',
+  'WEBHOOK_AUTO_DISABLE_FAILURES',
+  'WEBHOOK_BATCH_SIZE',
+  'WEBHOOK_POLL_INTERVAL_MS',
+  'WEBHOOK_MAX_DESTINATIONS_PER_SELLER',
+  'WEBHOOK_SECRET_OVERLAP_SECONDS',
+  'PUBLIC_URL',
+  'APP_URL',
+  'SELF_URL',
   'RECEIPT_ANCHOR_CONTRACT_ID',
   'ANCHOR_CONTRACT_ID',
   'TEST_MODE',
@@ -131,6 +147,22 @@ export interface EmailConfig {
   perSellerLimit: number;
   limitWindowMs: number;
   workerIntervalMs: number;
+}
+
+export interface WebhookRuntimeConfig {
+  maxPayloadBytes: number;
+  maxResponseBytes: number;
+  leaseMs: number;
+  timeoutMs: number;
+  maxAttempts: number;
+  retryBaseMs: number;
+  maxBackoffMs: number;
+  retryHorizonMs: number;
+  autoDisableFailures: number;
+  batchSize: number;
+  pollIntervalMs: number;
+  maxDestinationsPerSeller: number;
+  secretOverlapSeconds: number;
 }
 
 export interface AppConfig {
@@ -194,6 +226,10 @@ export interface AppConfig {
   readonly sorobanRpcUrl: string | undefined;
   readonly sorobanRpcUrls: readonly string[];
   readonly webhookSecret: string | undefined;
+  readonly webhook: Readonly<WebhookRuntimeConfig>;
+  readonly publicUrl: string | undefined;
+  readonly appUrl: string | undefined;
+  readonly selfUrl: string | undefined;
   readonly anchorContractId: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
   readonly invoiceTestDatabaseUrl: string | undefined;
@@ -335,6 +371,22 @@ const rawSchema = z.object({
   EMAIL_WORKER_INTERVAL_MS: integerValue(EMAIL_WORKER_DEFAULT_MS),
   WEBHOOK_URL: optionalUrl,
   WEBHOOK_SECRET: optionalString,
+  WEBHOOK_MAX_PAYLOAD_BYTES: integerValue(64 * 1024),
+  WEBHOOK_MAX_RESPONSE_BYTES: integerValue(64 * 1024),
+  WEBHOOK_LEASE_MS: integerValue(30_000),
+  WEBHOOK_TIMEOUT_MS: integerValue(5_000),
+  WEBHOOK_MAX_ATTEMPTS: integerValue(20),
+  WEBHOOK_RETRY_BASE_MS: integerValue(5_000),
+  WEBHOOK_MAX_BACKOFF_MS: integerValue(60 * 60 * 1000),
+  WEBHOOK_RETRY_HORIZON_MS: integerValue(6 * 60 * 60 * 1000),
+  WEBHOOK_AUTO_DISABLE_FAILURES: integerValue(5),
+  WEBHOOK_BATCH_SIZE: integerValue(20),
+  WEBHOOK_POLL_INTERVAL_MS: integerValue(1_000),
+  WEBHOOK_MAX_DESTINATIONS_PER_SELLER: integerValue(10),
+  WEBHOOK_SECRET_OVERLAP_SECONDS: integerValue(24 * 60 * 60, 0),
+  PUBLIC_URL: optionalUrl,
+  APP_URL: optionalUrl,
+  SELF_URL: optionalUrl,
   RECEIPT_ANCHOR_CONTRACT_ID: optionalString,
   ANCHOR_CONTRACT_ID: optionalString,
   TEST_MODE: booleanFlag(false),
@@ -611,6 +663,24 @@ export function loadConfig(
     sorobanRpcUrl: sorobanRpcUrls[0],
     sorobanRpcUrls: Object.freeze(sorobanRpcUrls),
     webhookSecret: data.WEBHOOK_SECRET,
+    webhook: Object.freeze({
+      maxPayloadBytes: data.WEBHOOK_MAX_PAYLOAD_BYTES,
+      maxResponseBytes: data.WEBHOOK_MAX_RESPONSE_BYTES,
+      leaseMs: data.WEBHOOK_LEASE_MS,
+      timeoutMs: data.WEBHOOK_TIMEOUT_MS,
+      maxAttempts: data.WEBHOOK_MAX_ATTEMPTS,
+      retryBaseMs: data.WEBHOOK_RETRY_BASE_MS,
+      maxBackoffMs: data.WEBHOOK_MAX_BACKOFF_MS,
+      retryHorizonMs: data.WEBHOOK_RETRY_HORIZON_MS,
+      autoDisableFailures: data.WEBHOOK_AUTO_DISABLE_FAILURES,
+      batchSize: data.WEBHOOK_BATCH_SIZE,
+      pollIntervalMs: data.WEBHOOK_POLL_INTERVAL_MS,
+      maxDestinationsPerSeller: data.WEBHOOK_MAX_DESTINATIONS_PER_SELLER,
+      secretOverlapSeconds: data.WEBHOOK_SECRET_OVERLAP_SECONDS,
+    }),
+    publicUrl: data.PUBLIC_URL,
+    appUrl: data.APP_URL,
+    selfUrl: data.SELF_URL,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,
     invoiceTestDatabaseUrl: data.INVOICE_TEST_DATABASE_URL,

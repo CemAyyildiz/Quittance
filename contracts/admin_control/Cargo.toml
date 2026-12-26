@@ -1,0 +1,20 @@
+[package]
+name = "admin-control"
+version = "0.1.0"
+edition = "2021"
+description = "Shared Soroban rlib for namespaced admin storage with two-step transfer, cancellation, and renunciation."
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "admin_control"
+crate-type = ["rlib"]
+
+[dependencies]
+soroban-sdk = "25.0.0"
+quittance-storage-ttl = { path = "../storage_ttl" }
+quittance-data-key-prefix = { path = "../data_key_prefix" }
+
+[dev-dependencies]
+soroban-sdk = { version = "25.0.0", features = ["testutils"] }

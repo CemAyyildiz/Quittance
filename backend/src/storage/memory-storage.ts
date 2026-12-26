@@ -5,7 +5,17 @@ import { invoicePaidBy, receiptSortTime } from '../utils/payer-lookup';
 import { addDecimalAmounts, compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
+import type {
+  WebhookAttemptLog,
+  WebhookDestination,
+  WebhookOutboxInsert,
+  WebhookOutboxRow,
+} from '../services/webhook-types';
 import { currentSellerActor, currentActingSeller } from '../auth/seller-actor';
+
+const MAX_WEBHOOK_OUTBOX_ENTRIES = 10_000;
+const WEBHOOK_OUTBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_WEBHOOK_ATTEMPTS_PER_DELIVERY = 100;
 
 export type InvoiceStatus =
   | 'PENDING'
@@ -138,6 +148,84 @@ export class MemoryStorage {
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
   private statusHistory: Map<string, StatusEvent[]> = new Map();
+  private webhookOutbox: Map<string, WebhookOutboxRow> = new Map();
+  private webhookAttempts: Map<string, WebhookAttemptLog[]> = new Map();
+  private webhookDestinations: Map<string, WebhookDestination> = new Map();
+  private lastOutboxRetentionPrune = 0;
+
+  private pruneWebhookOutbox(now: number): void {
+    if (now - this.lastOutboxRetentionPrune >= 60_000) {
+      const cutoff = now - WEBHOOK_OUTBOX_RETENTION_MS;
+      for (const [id, row] of this.webhookOutbox) {
+        if (row.createdAt.getTime() < cutoff) {
+          this.webhookOutbox.delete(id);
+          this.webhookAttempts.delete(id);
+        }
+      }
+      this.lastOutboxRetentionPrune = now;
+    }
+
+    while (this.webhookOutbox.size > MAX_WEBHOOK_OUTBOX_ENTRIES) {
+      const oldestId = this.webhookOutbox.keys().next().value;
+      if (oldestId === undefined) break;
+      this.webhookOutbox.delete(oldestId);
+      this.webhookAttempts.delete(oldestId);
+    }
+  }
+
+  private cloneOutboxRow(row: WebhookOutboxRow): WebhookOutboxRow {
+    return {
+      ...row,
+      createdAt: new Date(row.createdAt),
+      nextAttemptAt: new Date(row.nextAttemptAt),
+      leaseExpiresAt: row.leaseExpiresAt ? new Date(row.leaseExpiresAt) : undefined,
+      deliveredAt: row.deliveredAt ? new Date(row.deliveredAt) : undefined,
+      deadLetteredAt: row.deadLetteredAt ? new Date(row.deadLetteredAt) : undefined,
+    };
+  }
+
+  private cloneDestination(destination: WebhookDestination): WebhookDestination {
+    return {
+      ...destination,
+      eventTypes: [...destination.eventTypes],
+      previousSecretExpiresAt: destination.previousSecretExpiresAt
+        ? new Date(destination.previousSecretExpiresAt)
+        : undefined,
+      autoDisabledAt: destination.autoDisabledAt
+        ? new Date(destination.autoDisabledAt)
+        : undefined,
+      createdAt: new Date(destination.createdAt),
+      updatedAt: new Date(destination.updatedAt),
+    };
+  }
+
+  private insertOutboxRow(row: WebhookOutboxInsert): WebhookOutboxRow {
+    const now = new Date();
+    const createdAt = row.createdAt ? new Date(row.createdAt) : now;
+    const stored: WebhookOutboxRow = {
+      id: row.id ?? uuidv4(),
+      eventId: row.eventId,
+      type: row.type,
+      payload: row.payload,
+      version: row.version ?? 1,
+      sellerPublicKey: row.sellerPublicKey,
+      invoiceId: row.invoiceId,
+      destinationId: row.destinationId ?? null,
+      status: row.status ?? 'pending',
+      attempts: row.attempts ?? 0,
+      createdAt,
+      nextAttemptAt: row.nextAttemptAt ? new Date(row.nextAttemptAt) : createdAt,
+      leaseOwner: row.leaseOwner,
+      leaseExpiresAt: row.leaseExpiresAt ? new Date(row.leaseExpiresAt) : undefined,
+      lastError: row.lastError,
+      deliveredAt: row.deliveredAt ? new Date(row.deliveredAt) : undefined,
+      deadLetteredAt: row.deadLetteredAt ? new Date(row.deadLetteredAt) : undefined,
+    };
+    this.webhookOutbox.set(stored.id, stored);
+    this.pruneWebhookOutbox(Date.now());
+    return this.cloneOutboxRow(stored);
+  }
+
   private unmatchedPayments = new Map<string, UnmatchedPayment>();
   private unmatchedPaymentsByHash = new Map<string, string>();
 
@@ -192,7 +280,7 @@ export class MemoryStorage {
   }
 
   // Create invoice
-  createInvoice(data: Partial<Invoice>): Invoice {
+  createInvoice(data: Partial<Invoice>, outboxEvents?: WebhookOutboxInsert[]): Invoice {
     if (data.memo && this.getInvoiceByMemo(data.memo)?.status === 'PENDING') {
       throw new Error('An invoice with that memo already exists');
     }
@@ -230,6 +318,9 @@ export class MemoryStorage {
     this.invoicesByMemo.set(invoice.memo, invoice.id);
     this.appendStatusEvent(invoice.id, 'CREATED');
     invoiceEvents.publish('created', invoice);
+    if (outboxEvents) {
+      for (const event of outboxEvents) this.insertOutboxRow(event);
+    }
 
     logger.info('Invoice created in memory', { invoiceId: invoice.id });
     return invoice;
@@ -407,7 +498,8 @@ export class MemoryStorage {
     id: string,
     txHash: string,
     payerPublicKey: string,
-    meta?: { ledger?: number; paidAt?: Date }
+    meta?: { ledger?: number; paidAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Invoice | undefined {
     const existing = this.invoices.get(id);
     if (!existing) {
@@ -436,6 +528,9 @@ export class MemoryStorage {
     // Remember the hash so it cannot settle a second invoice later.
     if (invoice) {
       this.invoicesByTxHash.set(txHash, id);
+      if (outboxEvents) {
+        for (const event of outboxEvents) this.insertOutboxRow(event);
+      }
     }
 
     return invoice;
@@ -446,6 +541,7 @@ export class MemoryStorage {
     payment: Invoice['payments'][number],
     receivedAmount: string,
     paid: boolean,
+    outboxEvents?: WebhookOutboxInsert[],
   ): Invoice | undefined {
     const existing = this.invoices.get(id);
     if (!existing) return undefined;
@@ -463,7 +559,12 @@ export class MemoryStorage {
           }
         : {}),
     });
-    if (updated) this.invoicesByTxHash.set(payment.txHash, id);
+    if (updated) {
+      this.invoicesByTxHash.set(payment.txHash, id);
+      if (outboxEvents) {
+        for (const event of outboxEvents) this.insertOutboxRow(event);
+      }
+    }
     return updated;
   }
 
@@ -540,7 +641,8 @@ export class MemoryStorage {
   markAsRefunded(
     id: string,
     refundTxHash: string,
-    meta?: { ledger?: number; refundedAt?: Date }
+    meta?: { ledger?: number; refundedAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Invoice | undefined {
     const invoice = this.updateInvoice(id, {
       status: 'REFUNDED',
@@ -548,7 +650,12 @@ export class MemoryStorage {
       refundedAt: meta?.refundedAt ?? new Date(),
       refundLedger: meta?.ledger,
     });
-    if (invoice) this.invoicesByTxHash.set(refundTxHash, id);
+    if (invoice) {
+      this.invoicesByTxHash.set(refundTxHash, id);
+      if (outboxEvents) {
+        for (const event of outboxEvents) this.insertOutboxRow(event);
+      }
+    }
     return invoice;
   }
 
@@ -563,6 +670,180 @@ export class MemoryStorage {
       return invoice;
     }
     return this.updateInvoice(id, { status: 'EXPIRED' });
+  }
+
+  // ── Webhook outbox ─────────────────────────────────────────────────
+  enqueueWebhookDeliveries(rows: WebhookOutboxInsert[]): WebhookOutboxRow[] {
+    return rows.map((row) => this.insertOutboxRow(row));
+  }
+
+  listWebhookDeliveries(
+    sellerPublicKey: string,
+    filter: { status?: string; invoiceId?: string; destinationId?: string; limit?: number } = {},
+  ): WebhookOutboxRow[] {
+    let rows = [...this.webhookOutbox.values()].filter(
+      (row) => row.sellerPublicKey === sellerPublicKey,
+    );
+    if (filter.status) rows = rows.filter((row) => row.status === filter.status);
+    if (filter.invoiceId) rows = rows.filter((row) => row.invoiceId === filter.invoiceId);
+    if (filter.destinationId) {
+      rows = rows.filter((row) => row.destinationId === filter.destinationId);
+    }
+    rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    if (filter.limit && filter.limit > 0) rows = rows.slice(0, filter.limit);
+    return rows.map((row) => this.cloneOutboxRow(row));
+  }
+
+  getWebhookDeliveryById(id: string): WebhookOutboxRow | undefined {
+    const row = this.webhookOutbox.get(id);
+    return row ? this.cloneOutboxRow(row) : undefined;
+  }
+
+  claimDueWebhookDeliveries(
+    owner: string,
+    limit: number,
+    leaseMs: number,
+  ): WebhookOutboxRow[] {
+    const now = Date.now();
+    const all = [...this.webhookOutbox.values()];
+    const keyFor = (row: WebhookOutboxRow) =>
+      `${row.destinationId ?? 'global'}:${row.invoiceId ?? `event:${row.eventId}`}`;
+    const isEarlierBlocking = (candidate: WebhookOutboxRow, row: WebhookOutboxRow) => {
+      if (!row.invoiceId) return false;
+      if (keyFor(candidate) !== keyFor(row)) return false;
+      if (candidate.status !== 'pending' && candidate.status !== 'leased') return false;
+      if (candidate.id === row.id) return false;
+      const cTime = candidate.createdAt.getTime();
+      const rTime = row.createdAt.getTime();
+      return cTime < rTime || (cTime === rTime && candidate.id < row.id);
+    };
+
+    const due = all
+      .filter((row) => {
+        if (row.status === 'pending') {
+          return row.nextAttemptAt.getTime() <= now;
+        }
+        if (row.status === 'leased') {
+          return !row.leaseExpiresAt || row.leaseExpiresAt.getTime() <= now;
+        }
+        return false;
+      })
+      .filter((row) => !all.some((other) => isEarlierBlocking(other, row)))
+      .sort((a, b) => {
+        const diff = a.createdAt.getTime() - b.createdAt.getTime();
+        return diff !== 0 ? diff : a.id.localeCompare(b.id);
+      })
+      .slice(0, Math.max(0, limit));
+
+    const claimed: WebhookOutboxRow[] = [];
+    for (const row of due) {
+      const stored = this.webhookOutbox.get(row.id)!;
+      stored.status = 'leased';
+      stored.leaseOwner = owner;
+      stored.leaseExpiresAt = new Date(now + leaseMs);
+      stored.attempts = stored.attempts + 1;
+      claimed.push(this.cloneOutboxRow(stored));
+    }
+    return claimed;
+  }
+
+  completeWebhookDelivery(
+    id: string,
+    owner: string,
+    result: {
+      status: 'pending' | 'delivered' | 'dead_letter';
+      nextAttemptAt?: Date;
+      lastError?: string;
+      deliveredAt?: Date;
+      deadLetteredAt?: Date;
+    },
+  ): WebhookOutboxRow | undefined {
+    const row = this.webhookOutbox.get(id);
+    if (!row) return undefined;
+    if (row.leaseOwner && row.leaseOwner !== owner) return undefined;
+    row.status = result.status;
+    row.leaseOwner = undefined;
+    row.leaseExpiresAt = undefined;
+    if (result.nextAttemptAt) row.nextAttemptAt = new Date(result.nextAttemptAt);
+    row.lastError = result.lastError;
+    row.deliveredAt = result.deliveredAt ? new Date(result.deliveredAt) : row.deliveredAt;
+    row.deadLetteredAt = result.deadLetteredAt
+      ? new Date(result.deadLetteredAt)
+      : row.deadLetteredAt;
+    return this.cloneOutboxRow(row);
+  }
+
+  recordWebhookAttempt(log: WebhookAttemptLog): WebhookAttemptLog {
+    const stored: WebhookAttemptLog = { ...log, attemptedAt: new Date(log.attemptedAt) };
+    const logs = this.webhookAttempts.get(log.deliveryId) ?? [];
+    logs.push(stored);
+    if (logs.length > MAX_WEBHOOK_ATTEMPTS_PER_DELIVERY) {
+      logs.splice(0, logs.length - MAX_WEBHOOK_ATTEMPTS_PER_DELIVERY);
+    }
+    this.webhookAttempts.set(log.deliveryId, logs);
+    return { ...stored };
+  }
+
+  listWebhookAttempts(deliveryId: string): WebhookAttemptLog[] {
+    return (this.webhookAttempts.get(deliveryId) ?? [])
+      .map((log) => ({ ...log, attemptedAt: new Date(log.attemptedAt) }))
+      .sort((a, b) => a.attemptNumber - b.attemptNumber);
+  }
+
+  replayWebhookDelivery(
+    id: string,
+    sellerPublicKey: string,
+  ): WebhookOutboxRow | undefined {
+    const row = this.webhookOutbox.get(id);
+    if (!row || row.sellerPublicKey !== sellerPublicKey) return undefined;
+    if (row.status === 'pending' || row.status === 'leased') return undefined;
+    row.status = 'pending';
+    row.attempts = 0;
+    row.leaseOwner = undefined;
+    row.leaseExpiresAt = undefined;
+    row.lastError = undefined;
+    row.deliveredAt = undefined;
+    row.deadLetteredAt = undefined;
+    row.nextAttemptAt = new Date();
+    return this.cloneOutboxRow(row);
+  }
+
+  // ── Webhook destinations ──────────────────────────────────────────
+  createWebhookDestination(destination: WebhookDestination): WebhookDestination {
+    const stored = this.cloneDestination(destination);
+    this.webhookDestinations.set(stored.id, stored);
+    return this.cloneDestination(stored);
+  }
+
+  getWebhookDestinationById(id: string): WebhookDestination | undefined {
+    const destination = this.webhookDestinations.get(id);
+    return destination ? this.cloneDestination(destination) : undefined;
+  }
+
+  listWebhookDestinations(sellerPublicKey: string): WebhookDestination[] {
+    return [...this.webhookDestinations.values()]
+      .filter((destination) => destination.sellerPublicKey === sellerPublicKey)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((destination) => this.cloneDestination(destination));
+  }
+
+  updateWebhookDestination(
+    id: string,
+    sellerPublicKey: string,
+    updates: Partial<WebhookDestination>,
+  ): WebhookDestination | undefined {
+    const existing = this.webhookDestinations.get(id);
+    if (!existing || existing.sellerPublicKey !== sellerPublicKey) return undefined;
+    const updated = this.cloneDestination({ ...existing, ...updates, updatedAt: new Date() });
+    this.webhookDestinations.set(id, updated);
+    return this.cloneDestination(updated);
+  }
+
+  deleteWebhookDestination(id: string, sellerPublicKey: string): boolean {
+    const existing = this.webhookDestinations.get(id);
+    if (!existing || existing.sellerPublicKey !== sellerPublicKey) return false;
+    this.webhookDestinations.delete(id);
+    return true;
   }
 
   markUncollectible(id: string): Invoice | undefined {
@@ -651,6 +932,9 @@ export class MemoryStorage {
     this.unmatchedPayments.clear();
     this.unmatchedPaymentsByHash.clear();
     logger.debug('Memory storage cleared');
+    this.webhookOutbox.clear();
+    this.webhookAttempts.clear();
+    this.webhookDestinations.clear();
   }
 
   // Get size

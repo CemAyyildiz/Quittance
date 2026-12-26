@@ -4,7 +4,7 @@ mod common;
 
 use common::invoice_key;
 use settlement_batch_id::BatchError;
-use soroban_sdk::vec;
+use soroban_sdk::{testutils::Address as _, vec, Address};
 
 #[test]
 fn the_error_discriminants_are_stable() {
@@ -47,10 +47,11 @@ fn the_error_messages_are_stable() {
 #[test]
 fn an_empty_batch_is_rejected() {
     let (env, client) = common::setup();
+    let seller = Address::generate(&env);
     let invoices = vec![&env];
 
     assert_eq!(
-        client.try_start_batch(&invoices, &5),
+        client.try_start_batch(&seller, &invoices, &5),
         Err(Ok(BatchError::EmptyBatch))
     );
 }
@@ -58,10 +59,11 @@ fn an_empty_batch_is_rejected() {
 #[test]
 fn a_zero_max_size_is_rejected() {
     let (env, client) = common::setup();
+    let seller = Address::generate(&env);
     let invoices = vec![&env, invoice_key(&env, "INV1")];
 
     assert_eq!(
-        client.try_start_batch(&invoices, &0),
+        client.try_start_batch(&seller, &invoices, &0),
         Err(Ok(BatchError::InvalidMaxSize))
     );
 }
@@ -69,6 +71,7 @@ fn a_zero_max_size_is_rejected() {
 #[test]
 fn more_invoices_than_the_cap_are_rejected() {
     let (env, client) = common::setup();
+    let seller = Address::generate(&env);
     let invoices = vec![
         &env,
         invoice_key(&env, "INV1"),
@@ -77,7 +80,7 @@ fn more_invoices_than_the_cap_are_rejected() {
     ];
 
     assert_eq!(
-        client.try_start_batch(&invoices, &2),
+        client.try_start_batch(&seller, &invoices, &2),
         Err(Ok(BatchError::BatchTooLarge))
     );
 }
@@ -85,11 +88,12 @@ fn more_invoices_than_the_cap_are_rejected() {
 #[test]
 fn a_duplicated_invoice_is_rejected() {
     let (env, client) = common::setup();
+    let seller = Address::generate(&env);
     let duplicate = invoice_key(&env, "INV1");
     let invoices = vec![&env, duplicate.clone(), duplicate];
 
     assert_eq!(
-        client.try_start_batch(&invoices, &5),
+        client.try_start_batch(&seller, &invoices, &5),
         Err(Ok(BatchError::DuplicateInvoice))
     );
 }
@@ -97,10 +101,11 @@ fn a_duplicated_invoice_is_rejected() {
 #[test]
 fn a_rejected_batch_is_not_stored() {
     let (env, client) = common::setup();
+    let seller = Address::generate(&env);
     let duplicate = invoice_key(&env, "INV1");
     let invoices = vec![&env, duplicate.clone(), duplicate];
 
-    let _ = client.try_start_batch(&invoices, &5);
+    let _ = client.try_start_batch(&seller, &invoices, &5);
 
     assert_eq!(client.total_batches(), 0);
 }
