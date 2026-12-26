@@ -26,6 +26,7 @@ export const PAY_FLOW_STATES = [
   'confirming',
   'verifying',
   'partially-paid',
+  'claimable',
   'settled',
   'expired',
   'voided',
@@ -36,7 +37,7 @@ export const PAY_FLOW_STATES = [
 export type PayFlowState = (typeof PAY_FLOW_STATES)[number];
 
 export type PayFlowEvent =
-  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
+  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'ESCROWED' | 'PAID' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
   | { type: 'INVOICE_NOT_FOUND' }
   | { type: 'LOAD_FAILED'; recoverable: boolean; message: string }
   | { type: 'RETRY_LOAD' }
@@ -53,7 +54,7 @@ export type PayFlowEvent =
   | { type: 'TX_FAILED'; message: string }
   | { type: 'TX_EXPIRED' }
   | { type: 'VERIFY_STARTED'; txHash: string }
-  | { type: 'VERIFY_SUCCEEDED'; partiallyPaid?: boolean }
+  | { type: 'VERIFY_SUCCEEDED'; partiallyPaid?: boolean; claimable?: boolean }
   | { type: 'VERIFY_FAILED'; message: string }
   | { type: 'RETRY_VERIFY' }
   | { type: 'MANUAL_VERIFY_STARTED'; txHash: string }
@@ -148,7 +149,10 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
   // Terminal invoice outcomes win over in-flight local stages, except that a
   // submitted transaction still being confirmed keeps its tracking state
   // until verification resolves it (settled externally is still settled).
-  if (event.type === 'INVOICE_SETTLED_EXTERNALLY' || (event.type === 'INVOICE_LOADED' && event.status === 'PAID')) {
+  if (
+    event.type === 'INVOICE_SETTLED_EXTERNALLY' ||
+    (event.type === 'INVOICE_LOADED' && (event.status === 'PAID' || event.status === 'ESCROWED'))
+  ) {
     return withState(machine, 'settled', { error: null, manualVerification: false });
   }
   // An uncollectible invoice is written off by the seller: no longer payable.
@@ -161,6 +165,11 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
   }
   if (event.type === 'INVOICE_LOADED' && event.status === 'REFUNDED') {
     return withState(machine, 'settled', { error: null, manualVerification: false });
+  }
+  // A claimable balance is already funded: the payer has nothing left to do,
+  // so the flow waits for the seller instead of offering another payment.
+  if (event.type === 'INVOICE_LOADED' && event.status === 'CLAIMABLE') {
+    return withState(machine, 'claimable', { error: null, manualVerification: false });
   }
 
   switch (state) {
@@ -179,6 +188,7 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
       return machine;
 
     case 'not-found':
+    case 'claimable':
     case 'settled':
     case 'voided':
     case 'error-final':
@@ -266,6 +276,9 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
 
     case 'verifying':
       if (event.type === 'VERIFY_SUCCEEDED') {
+        if (event.claimable) {
+          return withState(machine, 'claimable', { submittedTxHash: null, error: null, manualVerification: false });
+        }
         return event.partiallyPaid
           ? withState(machine, 'partially-paid', { submittedTxHash: null, error: null, manualVerification: false })
           : withState(machine, 'settled', { error: null, manualVerification: false });
@@ -312,6 +325,7 @@ export const PAY_FLOW_STAGE_LABEL: Record<PayFlowState, string> = {
   confirming: 'Payment submitted, waiting for confirmation',
   verifying: 'Verifying payment',
   'partially-paid': 'Partially paid, remainder still due',
+  claimable: 'Funds are waiting for the seller to claim them',
   settled: 'Payment verified',
   expired: 'Invoice expired',
   voided: 'Invoice voided',

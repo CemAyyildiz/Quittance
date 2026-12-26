@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import { downloadAllInvoicesCSV, downloadPaidInvoiceCSV } from '@/lib/export';
+import { renderWithTestCache } from './test-query-provider';
 
 const SELLER = 'GSELLER';
 
@@ -14,11 +15,24 @@ vi.mock('@/lib/api', () => ({
   invoiceApi: {
     getAll: vi.fn(),
     getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({
+      success: true,
+      data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 },
+    }),
   },
 }));
 
 vi.mock('@/lib/store', () => ({
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+  // The query cache only checks for `subscribe` on the store (#1265).
   useWalletStore: vi.fn(),
+}));
+
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
 }));
 
 vi.mock('@/lib/export', () => ({
@@ -61,10 +75,8 @@ function invoice(id: string, status: string, sellerPublicKey = SELLER) {
 describe('Dashboard CSV exports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({
-      connected: true,
-      publicKey: SELLER,
-    } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
   });
 
@@ -86,7 +98,7 @@ describe('Dashboard CSV exports', () => {
       return { data: [paidSecondPage], pagination: {} } as never;
     });
 
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Export paid CSV' }));
 
     await waitFor(() => {
@@ -111,11 +123,13 @@ describe('Dashboard CSV exports', () => {
     });
     vi.mocked(invoiceApi.getAll).mockImplementation(allStatusPages);
 
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Paid' }));
     await waitFor(() => {
       expect(allStatusPages).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'PAID' }),
+        // The query cache passes an AbortSignal for cancellation (#1265).
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
     });
 
@@ -140,7 +154,7 @@ describe('Dashboard CSV exports', () => {
       return { data: [paid], pagination: {} } as never;
     });
 
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     const optIn = await screen.findByRole('checkbox', {
       name: 'Include customer emails in this CSV',
     });

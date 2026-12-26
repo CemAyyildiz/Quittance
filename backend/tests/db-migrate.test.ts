@@ -29,6 +29,8 @@ describe('versioned SQL migrations (issue #1211)', () => {
       '0003_invoice_store_parity',
       '0004_stroop_amounts',
       '0005_invoice_timestamps_utc',
+      '0006_main_store_parity',
+      '001_webhook_outbox_and_destinations',
       '20261222_seller_profiles',
     ]);
     for (const file of files) {
@@ -66,7 +68,7 @@ describe('versioned SQL migrations (issue #1211)', () => {
       applied_at: new Date(),
     })));
     expect(status.map((row) => row.state)).toEqual([
-      'applied', 'applied', 'pending', 'pending', 'pending', 'pending',
+      'applied', 'applied', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending',
     ]);
   });
 
@@ -310,6 +312,54 @@ describeWithDatabase('versioned SQL migrations against Postgres', () => {
        VALUES ('GSELLER', 10000000, 'LEGACY-3', 'PAID', $1)`,
       ['a'.repeat(64)],
     )).rejects.toThrow(/duplicate key/i);
+  });
+
+  it('keeps 0004 safe to run twice and does not touch already converted rows', async () => {
+    const { db } = await createSchema();
+    const dir = mkdtempSync(join(tmpdir(), 'quittance-stroops-'));
+    try {
+      for (const name of [
+        '0001_baseline.sql',
+        '0002_schema_fixes.sql',
+        '0003_invoice_store_parity.sql',
+      ]) {
+        writeFileSync(
+          join(dir, name),
+          readFileSync(resolve(__dirname, '../../db/migrations', name), 'utf8'),
+        );
+      }
+      await runMigrations(db, { migrationsDir: dir, log: () => undefined });
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO invoices
+           (id, seller_public_key, amount, received_amount, memo, status, payments, metadata)
+         VALUES ($1, 'GSELLER', 12.3456789, 1.5, 'IDEMPOTENT-1', 'PENDING',
+                 '[{"txHash":"p1","amount":"1.5","payerPublicKey":"GPAYER","ledger":10,"paidAt":"2026-01-15T11:00:00Z"}]'::jsonb,
+                 '{"lineItems":[{"label":"Work","quantity":1,"unitPrice":"12.3456789"}]}'::jsonb)`,
+        [id],
+      );
+
+      const sql = readFileSync(resolve(__dirname, '../../db/migrations/0004_stroop_amounts.sql'), 'utf8');
+      await db.query(sql);
+      await db.query(sql);
+
+      const row = await db.query(
+        `SELECT amount::text AS amount, received_amount::text AS received_amount, payments, metadata
+         FROM invoices WHERE id = $1`,
+        [id],
+      );
+      expect(row.rows[0].amount).toBe('123456789');
+      expect(row.rows[0].received_amount).toBe('15000000');
+      expect(row.rows[0].payments[0].amount).toBe('15000000');
+      expect(row.rows[0].metadata.lineItems[0].unitPrice).toBe('123456789');
+      const moved = await db.query(
+        'SELECT amount::text AS amount FROM invoice_payments WHERE invoice_id = $1',
+        [id],
+      );
+      expect(moved.rows).toEqual([{ amount: '15000000' }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('rolls back a failed migration and records nothing for it', async () => {

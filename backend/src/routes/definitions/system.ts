@@ -97,6 +97,19 @@ const HealthDetail = z
       ready: z.string(),
     }),
     latestLedger: z.number().int().optional(),
+    horizonFreshness: z.object({
+      coreLatestLedger: z.number().int().optional(),
+      historyLatestLedger: z.number().int().optional(),
+      ledgerGap: z.number().int().optional(),
+      latestLedgerClosedAt: z.iso.datetime({ offset: true }).optional(),
+      latestLedgerAgeSeconds: z.number().int().optional(),
+      stale: z.boolean(),
+    }).optional(),
+    sorobanRpc: z.object({
+      configured: z.boolean(),
+      reachable: z.boolean(),
+      latestLedger: z.number().int().optional(),
+    }),
     // Added by the job runner (#1279).
     shuttingDown: z.boolean(),
     storage: StorageCheck,

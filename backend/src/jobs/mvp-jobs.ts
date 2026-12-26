@@ -8,7 +8,7 @@
  * /api/health/detail instead of silently returning 0.
  */
 import type { JobDefinition } from './job-runner';
-import { EXPIRY_SWEEP_INTERVAL_MS, type ExpirySweeper } from '../utils/invoice-expiry';
+import { EXPIRY_LEDGER_SAFETY_MARGIN_MS, EXPIRY_SWEEP_INTERVAL_MS, type ExpirySweeper } from '../utils/invoice-expiry';
 import {
   MVP_PAYMENT_POLL_INTERVAL_MS,
   runMvpPaymentMonitorPass,
@@ -20,21 +20,34 @@ import {
   SESSION_SWEEP_INTERVAL_MS,
   type SessionStore,
 } from '../storage/session-store';
+import {
+  ESCROW_POLL_INTERVAL_MS,
+  EscrowIndexingService,
+} from '../services/escrow-indexing.service';
 
 export const EXPIRY_SWEEP_JOB = 'invoice-expiry-sweep';
 export const PAYMENT_MONITOR_JOB = 'mvp-payment-monitor';
 export const SESSION_SWEEP_JOB = 'seller-session-sweep';
+export const ESCROW_INDEXER_JOB = 'escrow-event-indexer';
 
 export function createExpirySweepJob(
   sweeper: ExpirySweeper,
   intervalMs: number = EXPIRY_SWEEP_INTERVAL_MS,
+  checkHorizon?: () => Promise<{ reachable: boolean; stale?: boolean; latestLedgerClosedAt?: string }>,
 ): JobDefinition {
   return {
     name: EXPIRY_SWEEP_JOB,
     intervalMs,
     timeoutMs: Math.min(intervalMs, 30_000),
     run: async () => {
-      await sweeper.markExpiredInvoices();
+      if (!checkHorizon) {
+        await sweeper.markExpiredInvoices();
+        return;
+      }
+      const horizon = await checkHorizon();
+      const closedAt = horizon.latestLedgerClosedAt ? Date.parse(horizon.latestLedgerClosedAt) : NaN;
+      if (!horizon.reachable || horizon.stale || !Number.isFinite(closedAt)) return;
+      await sweeper.markExpiredInvoices(new Date(closedAt - EXPIRY_LEDGER_SAFETY_MARGIN_MS));
     },
   };
 }
@@ -53,6 +66,21 @@ export function createPaymentMonitorJob(
     // The old monitor ran a pass immediately at startup; keep that.
     initialDelayMs: 0,
     run: () => runMvpPaymentMonitorPass(store, feed),
+  };
+}
+
+/** Polls Soroban RPC for escrow contract events and settles invoices. */
+export function createEscrowIndexerJob(
+  service: EscrowIndexingService,
+  contractId: string,
+  intervalMs: number = ESCROW_POLL_INTERVAL_MS,
+): JobDefinition {
+  return {
+    name: ESCROW_INDEXER_JOB,
+    intervalMs,
+    timeoutMs: Math.max(intervalMs * 4, 20_000),
+    initialDelayMs: 0,
+    run: () => service.pollOnce(contractId),
   };
 }
 

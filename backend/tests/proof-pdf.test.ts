@@ -141,7 +141,8 @@ describe('GET /api/invoices/:id/proof.pdf', () => {
       'seller@atelier.example',
       'Ada Lovelace',
       computeCanonicalDigest(invoice),
-      'Quittance/ReceiptHash/v1/STELLAR',
+      // The unified receipt digest scheme (#1263), as in the DTO/anchor.
+      'quittance-receipt-v1',
       `https://app.example/verify/${invoice.id}`,
     ]) {
       expect(content).toContain(value);

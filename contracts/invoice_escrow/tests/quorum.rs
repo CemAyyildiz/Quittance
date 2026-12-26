@@ -47,16 +47,17 @@ fn release_fails_with_one_of_two_confirmations_and_succeeds_with_two() {
         address
     };
 
-    let _ = escrow.try_create(
-        &seller,
-        &invoice_key,
-        &token_address,
-        &amount,
-        &10_000,
-        &0,
-        &Some(quorum_id.clone()),
-    );
+    let _ = escrow.try_create(&seller, &invoice_key, &token_address, &amount, &10_000, &0);
+    escrow.set_quorum(&invoice_key, &Some(quorum_id.clone()));
     let _ = escrow.try_fund(&payer, &invoice_key, &amount);
+    // The quorum cannot change once funding started.
+    assert_eq!(
+        escrow
+            .try_set_quorum(&invoice_key, &None)
+            .unwrap_err()
+            .unwrap(),
+        invoice_escrow::EscrowError::InvalidState
+    );
 
     // No confirmations yet.
     assert_eq!(
@@ -110,7 +111,7 @@ fn refund_requires_refund_confirmations_not_release_confirmations() {
         address
     };
 
-    let _ = escrow.try_create(
+    let _ = escrow.try_create_with_quorum(
         &seller,
         &invoice_key,
         &token_address,

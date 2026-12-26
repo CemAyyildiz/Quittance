@@ -16,10 +16,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: '22'
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
       # Stellar CLI 27 refuses Rust 1.91.0 for contract builds, so the
@@ -29,25 +31,22 @@ jobs:
         with:
           toolchain: 1.91.1
           targets: wasm32v1-none
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          shared-key: rust-1.91.0
           workspaces: contracts
       - name: Install the pinned Stellar CLI and test dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CLI_TARBALL: stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz
-          # Digest published with the v27.0.0 release asset.
-          CLI_SHA256: 357bf712f6353c28cd33c794402a3c87231757a5b305e6ef1604365af4fdd556
         run: |
           mkdir -p "$RUNNER_TEMP/stellar-cli"
-          gh release download v27.0.0 -R stellar/stellar-cli \
-            --pattern "$CLI_TARBALL" --dir "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP" && echo "$CLI_SHA256  $CLI_TARBALL" | sha256sum -c -)
-          tar -xzf "$RUNNER_TEMP/$CLI_TARBALL" -C "$RUNNER_TEMP/stellar-cli"
+          scripts/ci/fetch-tool.sh \
+            https://github.com/stellar/stellar-cli/releases/download/v27.0.0/stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz \
+            "$RUNNER_TEMP/stellar-cli.tar.gz" \
+            stellar-cli-27.0.0-linux-x86_64
+          tar -xzf "$RUNNER_TEMP/stellar-cli.tar.gz" -C "$RUNNER_TEMP/stellar-cli"
           bin="$(find "$RUNNER_TEMP/stellar-cli" -type f -name stellar -perm /111 -print -quit)"
           test -n "$bin"
           echo "$(dirname "$bin")" >> "$GITHUB_PATH"
-          npm ci --prefix backend
+          npm ci --ignore-scripts --prefix backend
       - name: Build and check the generated contract interface
         run: |
           scripts/contracts/build.sh

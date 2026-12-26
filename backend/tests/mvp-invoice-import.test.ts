@@ -47,6 +47,18 @@ describe('POST /api/invoices/import', () => {
     expect(storage.getInvoiceByTxHash('one'.padEnd(64, 'a'))?.id).toBe('one');
   });
 
+  it('accepts older backups containing the legacy proofDigest field and ignores it', async () => {
+    const response = await importRows([
+      invoice('legacy', {
+        proofDigest: 'f'.repeat(64),
+        proofCanonical: 'TESTNET\nlegacy',
+      }),
+    ]);
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({ imported: 1, skippedIds: [] });
+    expect(storage.getInvoiceById('legacy')).not.toHaveProperty('proofDigest');
+  });
+
   it('rejects the entire backup when a row belongs to another seller', async () => {
     const response = await importRows([invoice('own'), invoice('foreign', { sellerPublicKey: OTHER })]);
     expect(response.status).toBe(403);

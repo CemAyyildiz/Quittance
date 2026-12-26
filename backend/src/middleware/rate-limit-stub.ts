@@ -18,6 +18,7 @@ import { Request, Response, NextFunction } from 'express';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { isValidPublicKey } from '../utils/public-key-guard';
 import { getConfig } from '../config/env';
+import { batchConfigFromEnv } from '../utils/batch-create-guard';
 import { BoundedMap } from '../utils/bounded-map';
 import logger from '../utils/log';
 
@@ -30,8 +31,19 @@ export interface RateLimitIncrementResult {
   unavailable?: boolean;
 }
 
+export interface RateLimitIncrementOptions {
+  /** Units charged by this request (default 1); weighted batches pass row count. */
+  cost?: number;
+  /** When set, a request that would exceed the limit is rejected without consuming. */
+  limit?: number;
+}
+
 export interface RateLimitStore {
-  increment(key: string, windowMs: number): RateLimitIncrementResult | Promise<RateLimitIncrementResult>;
+  increment(
+    key: string,
+    windowMs: number,
+    options?: RateLimitIncrementOptions,
+  ): RateLimitIncrementResult | Promise<RateLimitIncrementResult>;
   clear?(): void;
 }
 
@@ -67,11 +79,21 @@ export class InMemoryRateLimitStore implements RateLimitStore {
     this.entries = new BoundedMap<string, number[]>(maxKeys, 60_000, () => this.now());
   }
 
-  increment(key: string, windowMs: number): RateLimitIncrementResult {
+  increment(
+    key: string,
+    windowMs: number,
+    options: RateLimitIncrementOptions = {},
+  ): RateLimitIncrementResult {
     const now = this.now();
     const cutoff = now - windowMs;
+    const cost = Math.max(1, Math.trunc(options.cost ?? 1));
     const timestamps = (this.entries.get(key) ?? []).filter((time) => time > cutoff);
-    timestamps.push(now);
+    const nextCount = timestamps.length + cost;
+    // A weighted request that does not fit consumes nothing.
+    if (options.limit !== undefined && nextCount > options.limit) {
+      return { count: nextCount, resetAt: now + windowMs };
+    }
+    for (let i = 0; i < cost; i += 1) timestamps.push(now);
     // Bound a single key's history so a flood cannot grow memory without limit.
     if (timestamps.length > 100_000) timestamps.splice(0, timestamps.length - 100_000);
     this.entries.set(key, timestamps, now + windowMs);
@@ -95,10 +117,18 @@ local key = KEYS[1]
 local now = tonumber(ARGV[1])
 local window = tonumber(ARGV[2])
 local member = ARGV[3]
+local cost = tonumber(ARGV[4]) or 1
+local limit = tonumber(ARGV[5]) or 0
 redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
-redis.call('ZADD', key, now, member)
+local current = redis.call('ZCARD', key)
+if limit > 0 and current + cost > limit then
+  return current + cost
+end
+for offset = 0, cost - 1 do
+  redis.call('ZADD', key, now, member .. ':' .. offset)
+end
 redis.call('PEXPIRE', key, window)
-return redis.call('ZCARD', key)
+return current + cost
 `;
 
 export interface RedisRateLimitStoreOptions {
@@ -132,10 +162,15 @@ export class RedisRateLimitStore implements RateLimitStore {
     else logger.error(message, meta as any);
   }
 
-  async increment(key: string, windowMs: number): Promise<RateLimitIncrementResult> {
+  async increment(
+    key: string,
+    windowMs: number,
+    options: RateLimitIncrementOptions = {},
+  ): Promise<RateLimitIncrementResult> {
     const now = this.now();
     redisMemberCounter += 1;
     const member = `${now}:${redisMemberCounter}:${Math.random().toString(36).slice(2, 10)}`;
+    const cost = Math.max(1, Math.trunc(options.cost ?? 1));
     try {
       const result = await this.client.eval(
         REDIS_SLIDING_WINDOW_SCRIPT,
@@ -144,6 +179,8 @@ export class RedisRateLimitStore implements RateLimitStore {
         String(now),
         String(windowMs),
         member,
+        String(cost),
+        String(options.limit ?? 0),
       );
       const raw = Array.isArray(result) ? result[0] : result;
       const count = Number(raw);
@@ -262,6 +299,8 @@ interface LimitBucket {
   key: string;
   limit: number;
   code: string;
+  /** Units charged by this request (default 1). */
+  cost?: number;
 }
 
 function rejectTooMany(
@@ -346,7 +385,10 @@ function enforceBuckets(
     const bucket = buckets[index];
     let result: RateLimitIncrementResult | Promise<RateLimitIncrementResult>;
     try {
-      result = store.increment(bucket.key, windowMs);
+      result = store.increment(bucket.key, windowMs, {
+        ...(bucket.cost !== undefined ? { cost: bucket.cost } : {}),
+        limit: bucket.limit,
+      });
     } catch (error) {
       handleError(error);
       return;
@@ -478,6 +520,38 @@ export function sellerCreateRateLimit(options: RateLimitOptions = {}) {
 }
 
 /**
+ * Rate-limits batch invoice create per seller, weighted by row count (#1266).
+ * A batch of N rows costs N units of the same seller-create quota as a single
+ * create. Malformed or oversize bodies pass through for the route to reject.
+ */
+export function sellerBatchCreateRateLimit(options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!sellerLimitsEnabled() || !req.sellerAccount) {
+      next();
+      return;
+    }
+    const rows = req.body?.invoices;
+    if (!Array.isArray(rows) || rows.length === 0 || rows.length > batchConfigFromEnv().maxCount) {
+      next();
+      return;
+    }
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      [{
+        key: `seller-create|${req.sellerAccount}`,
+        limit: maxRequests,
+        code: 'SELLER_RATE_LIMITED',
+        cost: rows.length,
+      }],
+      windowMs,
+      options.failurePolicy ?? getConfig().rateLimitRedisFailurePolicy,
+    );
+  };
+}
+
+/**
  * Rate-limits invoice verify per client AND per invoice. Both buckets must
  * pass. The per-invoice bucket is sized independently (default 4x the client
  * bucket or INVOICE_VERIFY_RATE_LIMIT_MAX) so one client exhausting its own
@@ -509,6 +583,33 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
       req, res, next,
       options.store ?? getRateLimitStore(),
       buckets,
+      windowMs,
+      options.failurePolicy ?? config.rateLimitRedisFailurePolicy,
+    );
+  };
+}
+
+/**
+ * Rate-limits authenticated seller administration by account, regardless of
+ * which endpoint or client IP is used.
+ */
+export function sellerSessionRateLimit(scope: string, options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const sellerAccount = req.sellerAccount;
+    if (!sellerAccount) {
+      next();
+      return;
+    }
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    const config = getConfig();
+    enforceBuckets(
+      req, res, next,
+      options.store ?? getRateLimitStore(),
+      [{
+        key: `seller-session|${scope}|${sellerAccount}`,
+        limit: maxRequests,
+        code: 'RATE_LIMITED',
+      }],
       windowMs,
       options.failurePolicy ?? config.rateLimitRedisFailurePolicy,
     );

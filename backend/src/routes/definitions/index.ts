@@ -7,11 +7,15 @@ import type { RouteDefinition } from '../define-route';
 import * as assets from './assets';
 import * as auth from './auth';
 import * as invoices from './invoices';
+import * as payer from './payer';
 import * as recurring from './recurring';
 import * as seller from './seller';
+import * as delegation from './seller-delegation';
+import * as unmatchedPayments from './unmatched-payments';
 import * as system from './system';
+import * as webhooks from './webhooks';
 
-export { assets, auth, invoices, recurring, seller, system };
+export { assets, auth, delegation, invoices, payer, recurring, seller, system, unmatchedPayments, webhooks };
 
 function definitionsOf(module: Record<string, unknown>): RouteDefinition[] {
   return Object.values(module).filter(
@@ -27,4 +31,8 @@ export const allRouteDefinitions: readonly RouteDefinition[] = [
   ...definitionsOf(assets),
   ...definitionsOf(recurring),
   ...definitionsOf(seller),
+  ...definitionsOf(payer),
+  ...definitionsOf(unmatchedPayments),
+  ...definitionsOf(webhooks),
+  ...definitionsOf(delegation),
 ];

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Settings from '../settings/page';
+import { resetWalletStoreForTests } from '@/lib/store';
 
 const mock = vi.hoisted(() => ({
   profile: {
@@ -15,14 +16,49 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('section=defaults') }));
-vi.mock('@/components/WalletConnect', () => ({
-  default: ({ onConnect }: { onConnect: (wallet: string) => void }) =>
-    <button onClick={() => onConnect('wallet')}>connect-fixture-wallet</button>,
+// The wallet store watcher probes through these helpers (#1264).
+vi.mock('@/lib/stellar', () => ({
+  checkWalletConnection: vi.fn().mockResolvedValue(true),
+  isWalletAllowed: vi.fn().mockResolvedValue(true),
+  getUserPublicKey: vi.fn().mockResolvedValue('wallet'),
+  getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  getConfiguredNetwork: () => 'TESTNET',
+  getNetworkMismatch: (network: string, configured: string) =>
+    network !== 'UNKNOWN' && network !== configured,
+  getAccountBalance: vi
+    .fn()
+    .mockResolvedValue([{ assetCode: 'XLM', balance: '10.0000000' }]),
+  requestWalletAccess: vi.fn().mockResolvedValue(true),
 }));
+// WalletConnect adopts the wallet into the single wallet store; the page
+// reads the address from there (#1264), so the stand-in does the same.
+vi.mock('@/components/WalletConnect', async () => {
+  const { useWalletStore } = await import('@/lib/store');
+  return {
+    default: () => (
+      <button
+        onClick={() =>
+          useWalletStore.setState({
+            status: 'connected',
+            address: 'wallet',
+            publicKey: 'wallet',
+            connected: true,
+            intentToStayConnected: true,
+          })
+        }
+      >
+        connect-fixture-wallet
+      </button>
+    ),
+  };
+});
 vi.mock('@/components/SellerSignIn', () => ({
   default: ({ onSignIn }: { onSignIn: () => void }) => <button onClick={onSignIn}>sign-in-fixture</button>,
 }));
 vi.mock('@/lib/seller-session', () => ({
+  // The wallet store clears/reads the session on account change (#1264).
+  clearSellerSession: vi.fn(),
+  readSellerSession: () => null,
   useSellerSession: (account: string | null | undefined) => {
     const signedIn = Boolean(account) && mock.signedIn;
     return {
@@ -44,6 +80,8 @@ vi.mock('@/lib/sellerSettings', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetWalletStoreForTests();
+  window.localStorage.clear();
   mock.signedIn = true;
 });
 

@@ -2,16 +2,16 @@
   "testnet": {
     "rpcUrl": "https://soroban-testnet.stellar.org",
     "passphrase": "Test SDF Network ; September 2015",
-    "contracts": { "quittance_receipt_hash": {} }
+    "contracts": { "quittance_receipt_hash": { "admin": "@deployer" } }
   },
   "local": {
     "rpcUrl": "http://localhost:8000/soroban/rpc",
     "passphrase": "Standalone Network ; February 2017",
-    "contracts": { "quittance_receipt_hash": {} }
+    "contracts": { "quittance_receipt_hash": { "admin": "@deployer" } }
   },
   "public": {
     "rpcUrl": "https://rpc.stellar.org",
     "passphrase": "Public Global Stellar Network ; September 2015",
-    "contracts": { "quittance_receipt_hash": {} }
+    "contracts": { "quittance_receipt_hash": { "admin": "@deployer" } }
   }
 }

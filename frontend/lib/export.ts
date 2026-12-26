@@ -7,7 +7,11 @@ import { getPublicConfig } from '@/lib/config';
 
 interface Invoice {
   id: string;
-  amount: number;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
@@ -356,7 +360,7 @@ export function generatePDFContent(
 /**
  * Download PDF directly
  */
-export function downloadPDF(transactions: Transaction[], publicKey: string, filename?: string) {
+export function downloadPDF(transactions: Transaction[], publicKey: string, _filename?: string) {
   const pdfContent = generatePDFContent(transactions, publicKey);
   
   // Open in new window for PDF printing
@@ -397,7 +401,11 @@ export function downloadJSON(transactions: Transaction[], filename?: string) {
 interface Invoice {
   id: string;
   network?: string;
-  amount: number;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
@@ -415,11 +423,12 @@ interface Invoice {
   sellerPublicKey: string;
   payerPublicKey?: string;
   paymentTxHash?: string;
+  receiptDigest?: { scheme: string; hex: string };
   invoiceNumber?: string;
   lineItems?: Array<{
     label?: string;
     quantity?: number;
-    unitPrice?: number;
+    unitPrice?: number | string;
   }>;
 }
 

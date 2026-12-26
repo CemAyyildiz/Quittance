@@ -16,7 +16,20 @@ build_contract
 hash="$(stellar contract info hash --wasm "$artifact")"
 revision="$(git -C "$root" rev-parse HEAD)"
 sdk="$(awk '/^name = "soroban-sdk"$/ { getline; gsub(/"/,"",$3); print $3; exit }' "$workspace/Cargo.lock")"
+if [[ -n "${STELLAR_ACCOUNT:-}" ]]; then
+  deployer="$(node "$root/scripts/contracts/rpc.cjs" account)"
+elif [[ -n "${QUITTANCE_DEPLOYER_IDENTITY:-}" ]]; then
+  deployer="$(stellar keys address "$QUITTANCE_DEPLOYER_IDENTITY")"
+  export STELLAR_ACCOUNT="$QUITTANCE_DEPLOYER_IDENTITY"
+else
+  echo "Set STELLAR_ACCOUNT to a signing seed or QUITTANCE_DEPLOYER_IDENTITY to a CLI identity" >&2
+  exit 2
+fi
+
 constructor="$(jq -ce --arg network "$network" --arg contract "$contract" '.[$network].contracts[$contract]' "$root/scripts/contracts/config.json")"
+# A constructor value of "@deployer" stands for the deploying account, so the
+# contract administrator defaults to whoever deploys it.
+constructor="$(jq -c --arg deployer "$deployer" 'with_entries(if .value == "@deployer" then .value = $deployer else . end)' <<<"$constructor")"
 
 lock="$manifest.lock"
 mkdir "$lock"
@@ -39,16 +52,6 @@ if [[ -n "$previous" ]]; then
   fi
   echo "The manifest entry no longer points to the expected Wasm" >&2
   exit 1
-fi
-
-if [[ -n "${STELLAR_ACCOUNT:-}" ]]; then
-  deployer="$(node "$root/scripts/contracts/rpc.cjs" account)"
-elif [[ -n "${QUITTANCE_DEPLOYER_IDENTITY:-}" ]]; then
-  deployer="$(stellar keys address "$QUITTANCE_DEPLOYER_IDENTITY")"
-  export STELLAR_ACCOUNT="$QUITTANCE_DEPLOYER_IDENTITY"
-else
-  echo "Set STELLAR_ACCOUNT to a signing seed or QUITTANCE_DEPLOYER_IDENTITY to a CLI identity" >&2
-  exit 2
 fi
 
 salt="$(printf '%s\n' "$contract" "$hash" "$constructor" | shasum -a 256 | awk '{print $1}')"

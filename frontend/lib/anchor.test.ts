@@ -1,6 +1,6 @@
 import { Account, Address, Keypair, StrKey, Transaction, TransactionBuilder } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
-import { buildAnchorTransactionXdr, hexToBytes } from './anchor';
+import { buildAnchorTransactionXdr, buildReceiptAnchorTransaction, hexToBytes } from './anchor';
 import { NETWORK_PASSPHRASE } from './stellar';
 
 describe('buildAnchorTransactionXdr', () => {
@@ -31,5 +31,37 @@ describe('buildAnchorTransactionXdr', () => {
   it('rejects a digest that is not 32 bytes of hex', () => {
     expect(() => hexToBytes('ab')).toThrow();
     expect(() => hexToBytes('zz'.repeat(32))).toThrow();
+  });
+});
+
+describe('buildReceiptAnchorTransaction', () => {
+  const fields = {
+    networkPassphrase: NETWORK_PASSPHRASE,
+    txHash: 'ab'.repeat(32),
+    ledger: 12345,
+    seller: Keypair.random().publicKey(),
+    payer: Keypair.random().publicKey(),
+    amountStroops: '100000000',
+    assetCode: 'XLM',
+    assetIssuer: null,
+    memo: 'INV-1',
+    invoiceId: 'invoice-1',
+  };
+
+  it('calls anchor_receipt(seller, fields, expected_digest) with all three arguments', () => {
+    const account = new Account(fields.seller, '1');
+    const contractId = StrKey.encodeContract(Buffer.alloc(32, 7));
+
+    const without = buildReceiptAnchorTransaction(account, contractId, fields);
+    const call = (without.operations[0] as any).func.invokeContract();
+    expect(call.functionName().toString()).toBe('anchor_receipt');
+    expect(call.args()).toHaveLength(3);
+    expect(Address.fromScVal(call.args()[0]).toString()).toBe(fields.seller);
+    expect(call.args()[2].switch().name).toBe('scvVoid');
+
+    const digest = 'cd'.repeat(32);
+    const withDigest = buildReceiptAnchorTransaction(account, contractId, fields, digest);
+    const expected = (withDigest.operations[0] as any).func.invokeContract().args()[2];
+    expect(Buffer.from(expected.bytes()).toString('hex')).toBe(digest);
   });
 });

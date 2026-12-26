@@ -80,13 +80,14 @@ fn i128_overflow_is_reported_as_overflow() {
 #[test]
 fn lowering_the_cap_only_affects_future_invoices() {
     let (_env, client, admin, seller) = setup(1_000);
+    let _ = &admin;
     client
         .try_record_invoice(&seller, &800)
         .expect("invocation should succeed")
         .expect("invoice should be accepted");
 
     client
-        .try_set_cap(&admin, &500)
+        .try_set_cap(&500)
         .expect("invocation should succeed")
         .expect("admin should be able to lower the cap");
 

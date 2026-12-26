@@ -48,6 +48,9 @@ describe('invoice JSON backup export', () => {
     expect(new Date(row.createdAt)).toEqual(original.createdAt);
     expect(new Date(row.paidAt)).toEqual(original.paidAt);
     expect(row).not.toHaveProperty('proofDigest');
+    expect(row).not.toHaveProperty('receiptDigest');
+    expect(row).not.toHaveProperty('receiptFields');
+    expect(row).not.toHaveProperty('deprecatedLegacyProofDigest');
   });
 
   it('includes line items without mutating the stored invoice', () => {

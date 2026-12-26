@@ -1,8 +1,18 @@
 import { describe, it, expect } from 'vitest';
+import { encodeMuxedAccount, encodeMuxedAccountToAddress } from '@stellar/stellar-sdk';
 import { buildStellarPaymentUri } from './stellar-payment-uri';
+import { buildSep7PayUri } from '../../backend/src/utils/sep7-params';
+import { parseSep7Uri } from './generated/sep7-params';
 
 const DESTINATION = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKL';
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const buildBackendStellarPaymentUri = (
+  destination: string,
+  amount: string,
+  assetCode?: string,
+  memo?: string,
+  assetIssuer?: string,
+) => buildSep7PayUri({ destination, amount, assetCode, memo, assetIssuer });
 
 describe('buildStellarPaymentUri', () => {
   // ── XLM (native asset) ─────────────────────────────────────
@@ -107,5 +117,33 @@ describe('buildStellarPaymentUri', () => {
     expect(uri).toBe(
       `web+stellar:pay?destination=${DESTINATION}&amount=42.5&asset_code=USDC&asset_issuer=${USDC_ISSUER}&memo=order%20%23123&memo_type=MEMO_TEXT`,
     );
+  });
+
+  it('round-trips muxed destinations through the shared encoder', () => {
+    const muxed = encodeMuxedAccountToAddress(encodeMuxedAccount(USDC_ISSUER, '42'), true);
+    const uri = buildStellarPaymentUri(muxed, '3', 'USDC', 'thanks & coffee', USDC_ISSUER);
+    expect(uri).toContain(`destination=${muxed}`);
+    const parsed = parseSep7Uri(uri);
+    expect(parsed.params).toMatchObject({
+      destination: muxed,
+      amount: '3',
+      asset_code: 'USDC',
+      asset_issuer: USDC_ISSUER,
+      memo: 'thanks & coffee',
+      memo_type: 'MEMO_TEXT',
+    });
+  });
+
+  it('matches the backend builder for every encoding case', () => {
+    const muxed = encodeMuxedAccountToAddress(encodeMuxedAccount(USDC_ISSUER, '42'), true);
+    const cases: Array<[string, string, string, string | undefined, string | undefined]> = [
+      [DESTINATION, '10', 'XLM', undefined, undefined],
+      [DESTINATION, '42.5', 'USDC', 'order #123', USDC_ISSUER],
+      [muxed, '1.5', 'USDC', 'thanks & coffee', USDC_ISSUER],
+      [DESTINATION, '1', 'XLM', 'caf\u00e9 \u2615', undefined],
+    ];
+    for (const args of cases) {
+      expect(buildStellarPaymentUri(...args)).toBe(buildBackendStellarPaymentUri(...args));
+    }
   });
 });

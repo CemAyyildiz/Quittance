@@ -18,6 +18,7 @@ import {
   NETWORK_PASSPHRASE,
   isValidPublicKey,
   checkWalletConnection,
+  isWalletAllowed,
   requestWalletAccess,
   getUserPublicKey,
   buildPaymentTransaction,
@@ -143,6 +144,18 @@ describe('Freighter network checks', () => {
       networkPassphrase: 'FUTURENET',
     });
     await expect(getWalletNetwork()).resolves.toBe('UNKNOWN');
+  });
+
+  it('isWalletAllowed reports allowance without prompting', async () => {
+    (isAllowed as any).mockResolvedValue(true);
+    await expect(isWalletAllowed()).resolves.toBe(true);
+    expect(setAllowed).not.toHaveBeenCalled();
+
+    (isAllowed as any).mockResolvedValue(false);
+    await expect(isWalletAllowed()).resolves.toBe(false);
+
+    (isAllowed as any).mockRejectedValue(new Error('locked'));
+    await expect(isWalletAllowed()).resolves.toBe(false);
   });
 
   it('detects mismatch and clears it for the expected network', () => {
