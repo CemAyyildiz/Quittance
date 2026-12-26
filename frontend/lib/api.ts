@@ -1,8 +1,9 @@
 import axios from 'axios';
-import { mockInvoiceApi, mockStellarApi, mockHealthCheck } from './mock-api';
+import { mockInvoiceApi, mockStellarApi, mockHealthCheck, mockPayerApi } from './mock-api';
 import { isMockEnabled } from './api-config';
 import { getPublicConfig } from './config';
 import { clearSellerSession, getActingFor, getSellerToken, isSellerSessionError, readSellerSession } from './seller-session';
+import { clearPayerSession, getPayerToken, isPayerSessionError } from './payer-session';
 import type * as Api from './generated/api-types';
 import type {
   HealthCheck,
@@ -61,6 +62,23 @@ export async function getSellerMemberships(): Promise<SellerMembership[]> {
 }
 
 /**
+ * Receipts of the paying wallet. Only this client sends the payer token
+ * (lib/payer-session.ts); it is never sent with seller or public calls.
+ */
+const payerClient = axios.create({
+  baseURL: API_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+payerClient.interceptors.request.use((config) => {
+  const token = getPayerToken();
+  if (token) config.headers.set('Authorization', `Bearer ${token}`);
+  return config;
+});
+
+/**
  * The response body for a successful call. Non-2xx responses reject (axios
  * default) with `error.response.data` typed as `Api.ErrorEnvelope`.
  */
@@ -116,6 +134,23 @@ sellerApi.interceptors.response.use(
     return logError(error);
   },
 );
+
+payerClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (isPayerSessionError(error)) clearPayerSession();
+    return logError(error);
+  },
+);
+
+export type PayerReceipt = Api.PayerReceipt;
+
+export const payerApi = USE_MOCK_API ? mockPayerApi : {
+  list: (params?: { limit?: number; offset?: number }): Promise<Api.ListPayerReceiptsResponse> =>
+    data(payerClient.get('/payer/receipts', { params })),
+  getById: (id: string): Promise<Api.GetPayerReceiptResponse> =>
+    data(payerClient.get(`/payer/receipts/${encodeURIComponent(id)}`)),
+};
 
 type WithoutSeller<T> = Omit<T, 'sellerPublicKey'>;
 

@@ -16,6 +16,12 @@ export interface AuthConfig {
   refreshLifetime: number;
 }
 
+/**
+ * Who a token is for (`aud`). Seller and payer tokens come from the same
+ * challenge but are never accepted for each other.
+ */
+export type TokenAudience = 'seller' | 'payer';
+
 export interface AccessTokenClaims {
   account: string;
   /** The `jti` claim; it names the stored session the token belongs to. */
@@ -184,13 +190,24 @@ function sign(config: AuthConfig, data: string) {
   return createHmac('sha256', config.secret).update(data).digest();
 }
 
+function issueToken(
+  config: AuthConfig, audience: TokenAudience, account: string, now: number, tokenId: string,
+) {
+  const expiresAt = now + config.lifetime;
+  const claims = { iss: issuer(config), aud: audience, sub: account, iat: now, exp: expiresAt, jti: tokenId };
+  const content = `${TOKEN_HEADER}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
+  return { token: `${content}.${sign(config, content).toString('base64url')}`, tokenId, expiresAt };
+}
+
 export function issueSellerToken(
   config: AuthConfig, account: string, now = unixTime(), tokenId: string = randomUUID(),
 ) {
-  const expiresAt = now + config.lifetime;
-  const claims = { iss: issuer(config), sub: account, iat: now, exp: expiresAt, jti: tokenId };
-  const content = `${TOKEN_HEADER}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
-  return { token: `${content}.${sign(config, content).toString('base64url')}`, tokenId, expiresAt };
+  return issueToken(config, 'seller', account, now, tokenId);
+}
+
+/** A short-lived payer token: read access to the receipts of `account` only. */
+export function issuePayerToken(config: AuthConfig, account: string, now = unixTime()) {
+  return issueToken(config, 'payer', account, now, randomUUID());
 }
 
 /** An opaque refresh token; only its hash is stored. */
@@ -215,6 +232,17 @@ export class SellerTokenError extends Error {
 export function verifySellerTokenClaims(
   config: AuthConfig, token: string, now = unixTime(),
 ): AccessTokenClaims {
+  return verifyTokenClaims(config, 'seller', token, now);
+}
+
+/** Payer tokens carry no stored session: signature, claims and expiry only. */
+export function verifyPayerToken(config: AuthConfig, token: string, now = unixTime()): string {
+  return verifyTokenClaims(config, 'payer', token, now).account;
+}
+
+function verifyTokenClaims(
+  config: AuthConfig, audience: TokenAudience, token: string, now: number,
+): AccessTokenClaims {
   if (token.length > 2048 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
     throw new SellerTokenError('INVALID_SESSION');
   }
@@ -227,7 +255,7 @@ export function verifySellerTokenClaims(
   }
 
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-  if (claims?.iss !== issuer(config) || typeof claims.sub !== 'string' ||
+  if (claims?.iss !== issuer(config) || claims.aud !== audience || typeof claims.sub !== 'string' ||
       !StrKey.isValidEd25519PublicKey(claims.sub) ||
       !Number.isSafeInteger(claims.iat) || claims.iat > now + CLOCK_SKEW_SECONDS ||
       !Number.isSafeInteger(claims.exp) || claims.exp - claims.iat !== config.lifetime ||

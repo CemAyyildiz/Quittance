@@ -71,6 +71,29 @@ export const getAuthSession = defineRoute({
   },
 });
 
+export const exchangePayerToken = defineRoute({
+  method: 'post',
+  path: '/api/auth/payer-token',
+  operationId: 'exchangePayerToken',
+  summary: 'Exchange a signed challenge for a payer token',
+  description:
+    'The same challenge as seller sign-in, exchanged once. The token reads /api/payer/receipts for its account only; seller routes reject it, and this route never returns a seller token.',
+  tags: TAGS,
+  body: z.object({
+    transaction: z.unknown().optional().meta({ description: 'The challenge transaction signed by the paying account (base64 XDR).' }),
+  }),
+  responses: {
+    200: {
+      description: 'Payer token.',
+      schema: z.object({
+        token: z.string().meta({ description: 'Token for `Authorization: Bearer` on /api/payer/receipts.' }),
+        expiresAt: z.number().int().meta({ description: 'Expiry as Unix seconds.' }),
+      }),
+    },
+    ...errors(400, 401, 429, 503),
+  },
+});
+
 export const refreshAuthSession = defineRoute({
   method: 'post',
   path: '/api/auth/refresh',

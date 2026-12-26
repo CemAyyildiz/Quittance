@@ -86,6 +86,8 @@ import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import { NETWORK_PASSPHRASE, STELLAR_NETWORK } from './config/stellar';
 import { getConfig } from './config/env';
 import { createSellerAuthRouter } from './routes/seller-auth';
+import { createPayerReceiptsRouter } from './routes/payer-receipts';
+import { SIMULATED_PAYER_PUBLIC_KEY } from './utils/payer-lookup';
 import { loadAuthConfig } from './services/auth.service';
 import {
   authenticateSellerToken, optionalSellerSession, requireSellerSession,
@@ -291,6 +293,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   registerRoute(app, defs.system.getMetrics, metricsHandler);
 
   app.use('/api/auth', createSellerAuthRouter(authConfig));
+  app.use('/api/payer/receipts', createPayerReceiptsRouter(authConfig));
 
   registerRoute(app, defs.delegation.listSellerMemberships, sellerOnly, async (req: Request, res: Response) => {
     const account = req.sellerAccount as string;
@@ -2417,7 +2420,7 @@ registerRoute(app, defs.invoices.verifyClaimable, sellerIfPresent, async (req: R
       }
 
       const mockTxHash = `MOCK_TX_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).substr(2, 8).toUpperCase()}`;
-      const mockPayerKey = 'GXXXSIMULATEDPAYERXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
+      const mockPayerKey = SIMULATED_PAYER_PUBLIC_KEY;
 
       const updatedInvoice = await invoiceService.markAsPaid(id, mockTxHash, mockPayerKey, 1);
 
