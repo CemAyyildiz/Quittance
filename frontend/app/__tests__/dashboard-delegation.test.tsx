@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { getSellerMemberships, invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const DELEGATE = 'GDELEGATEWALLETACCOUNT0000000000000000000000000000000001';
 const SELLER = 'GSELLERACCOUNTFORDELEGATION00000000000000000000000000002';
@@ -16,7 +16,7 @@ vi.mock('@/lib/api', () => ({
   invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
 }));
 
-vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
+vi.mock('@/lib/store', () => ({ useWalletAddress: vi.fn(), useWalletStatus: vi.fn() }));
 
 // The acting-for choice lives with the session; a small store stands in for it.
 const acting = vi.hoisted(() => {
@@ -71,7 +71,8 @@ afterEach(() => {
 describe('dashboard acting for a seller', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({ connected: true, publicKey: DELEGATE } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(DELEGATE);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(getSellerMemberships).mockResolvedValue([
       { sellerAccount: DELEGATE, role: 'owner' },
       { sellerAccount: SELLER, role: 'viewer' },

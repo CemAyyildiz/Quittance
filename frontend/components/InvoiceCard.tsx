@@ -15,7 +15,7 @@ import { openInvoicePDF, proofDownloadErrorMessage, shareInvoiceByEmail } from '
 import { invoiceStatusLabel } from '@/lib/invoiceStatusLabel';
 import { invoiceApi } from '@/lib/api';
 import { checkAssetReadiness, claimClaimableBalance } from '@/lib/stellar';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress } from '@/lib/store';
 import {
   describeEmailDelivery,
   emailErrorMessage,
@@ -55,7 +55,7 @@ interface InvoiceCardProps {
 }
 
 export default function InvoiceCard({ invoice, onUpdated }: InvoiceCardProps) {
-  const { publicKey } = useWalletStore();
+  const publicKey = useWalletAddress();
   const [confirmUncollectible, setConfirmUncollectible] = useState(false);
   const [markingUncollectible, setMarkingUncollectible] = useState(false);
   const [emailing, setEmailing] = useState(false);

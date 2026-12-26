@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const SELLER = 'GSELLER';
 const OTHER_SELLER = 'GOTHER';
@@ -23,7 +23,10 @@ vi.mock('@/lib/api', () => ({
     getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
   },
 }));
-vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
+vi.mock('@/lib/store', () => ({
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+}));
 // Seller pages load only with a wallet session; these tests run signed in.
 vi.mock('@/lib/seller-session', () => ({
   useSellerSession: (account: string | null | undefined) => ({
@@ -55,7 +58,8 @@ afterEach(cleanup);
 describe('dashboard search', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({ connected: true, publicKey: SELLER } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
     vi.mocked(invoiceApi.getAll).mockImplementation(
       async (params) =>

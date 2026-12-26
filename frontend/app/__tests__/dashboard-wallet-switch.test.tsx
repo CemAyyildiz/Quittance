@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 
 const FIRST_WALLET = 'GFIRSTWALLET';
 const SECOND_WALLET = 'GSECONDWALLET';
@@ -23,7 +23,8 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/lib/store', () => ({
-  useWalletStore: vi.fn(),
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
 }));
 
 // The wallet session the dashboard needs before it calls any seller route.
@@ -78,10 +79,10 @@ function invoice(id: string, sellerPublicKey: string) {
 }
 
 function connectWallet(publicKey: string | null) {
-  vi.mocked(useWalletStore).mockReturnValue({
-    connected: publicKey !== null,
-    publicKey,
-  } as never);
+  vi.mocked(useWalletAddress).mockReturnValue(publicKey);
+  vi.mocked(useWalletStatus).mockReturnValue(
+    publicKey !== null ? 'connected' : 'disconnected',
+  );
 }
 
 afterEach(() => {
@@ -145,6 +146,16 @@ describe('dashboard wallet switching', () => {
     expect(sellerSession.signIn).toHaveBeenCalledTimes(1);
     expect(invoiceApi.getAll).not.toHaveBeenCalled();
     expect(invoiceApi.getStats).not.toHaveBeenCalled();
+  });
+
+  it('shows a neutral checking state, not a connect prompt or invoices, while the wallet is unknown', async () => {
+    vi.mocked(useWalletAddress).mockReturnValue(null);
+    vi.mocked(useWalletStatus).mockReturnValue('unknown');
+    render(<DashboardPage />);
+
+    expect(await screen.findByText(/checking wallet/i)).toBeInTheDocument();
+    expect(screen.queryByText('Connect your wallet')).not.toBeInTheDocument();
+    expect(invoiceApi.getAll).not.toHaveBeenCalled();
   });
 
   it('clears the list when the wallet disconnects', async () => {

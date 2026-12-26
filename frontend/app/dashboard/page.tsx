@@ -11,7 +11,7 @@ import BatchInvoiceUpload from '@/components/BatchInvoiceUpload';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
 import { useSellerSession } from '@/lib/seller-session';
 import { roleAllows, useSellerDelegation } from '@/lib/seller-delegation';
 import SellerSignIn from '@/components/SellerSignIn';
@@ -44,7 +44,10 @@ const ROLE_LABELS = {
 } as const;
 
 export default function DashboardPage() {
-  const { publicKey, connected } = useWalletStore();
+  const publicKey = useWalletAddress();
+  const walletStatus = useWalletStatus();
+  const connected = walletStatus === 'connected' && publicKey !== null;
+  const walletChecking = walletStatus === 'unknown' || walletStatus === 'connecting';
   // Seller routes need a signed-in wallet session (the backend rejects
   // them without one); a rejected session is cleared and this turns false.
   const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
@@ -392,9 +395,7 @@ export default function DashboardPage() {
             {!connected ? (
               <WalletConnect />
             ) : (
-              <UserProfile userWallet={publicKey} onDisconnect={() => {
-                window.location.reload();
-              }} />
+              <UserProfile userWallet={publicKey} />
             )}
             <Link
               href="/recurring"
@@ -418,7 +419,15 @@ export default function DashboardPage() {
 
       <div className="pt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 relative z-10">
-        {!connected || !publicKey ? (
+        {walletChecking ? (
+          <div className="card text-center py-16 max-w-lg mx-auto" role="status" aria-busy="true">
+            <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">Checking wallet…</h2>
+            <p className="text-gray-600 mb-6">
+              Reading your Freighter account before showing any invoices.
+            </p>
+          </div>
+        ) : !connected || !publicKey ? (
           <div className="card text-center py-16 max-w-lg mx-auto">
             <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
             <h2 className="text-2xl font-bold text-gray-900 mb-2">{t('ui.connect.your.wallet.3fc6ec')}</h2>
