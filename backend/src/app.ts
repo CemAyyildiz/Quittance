@@ -40,6 +40,7 @@ import {
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
+import webhookRouter from './routes/webhooks';
 import {
   toInvoiceDTO as mapInvoiceDTO,
   toStatusHistoryDTO,
@@ -294,6 +295,7 @@ export function createApp(dependencies: AppDependencies = {}) {
 
   app.use('/api/auth', createSellerAuthRouter(authConfig));
   app.use('/api/payer/receipts', createPayerReceiptsRouter(authConfig));
+  app.use('/api/webhooks', sellerOnly, webhookRouter);
 
   registerRoute(app, defs.delegation.listSellerMemberships, sellerOnly, async (req: Request, res: Response) => {
     const account = req.sellerAccount as string;

@@ -8,6 +8,12 @@ import { pool } from '../config/database';
 import { getConfig } from '../config/env';
 import logger from '../utils/log';
 import { instrumentStore } from '../utils/metrics';
+import type {
+  WebhookAttemptLog,
+  WebhookDestination,
+  WebhookOutboxInsert,
+  WebhookOutboxRow,
+} from '../services/webhook-types';
 
 export interface InvoiceStore {
   recordUnmatchedPayment?(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> | UnmatchedPayment;
@@ -31,7 +37,8 @@ export interface InvoiceStore {
     id: string,
     txHash: string,
     payerPublicKey: string,
-    meta?: { ledger?: number; paidAt?: Date }
+    meta?: { ledger?: number; paidAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
   recordClaimable(
     id: string,
@@ -58,7 +65,8 @@ export interface InvoiceStore {
   markAsRefunded(
     id: string,
     refundTxHash: string,
-    meta?: { ledger?: number; refundedAt?: Date }
+    meta?: { ledger?: number; refundedAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
   recordPayment(
     invoiceId: string,
@@ -71,6 +79,7 @@ export interface InvoiceStore {
     },
     receivedAmount: string,
     paid: boolean,
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
   /**
@@ -100,6 +109,64 @@ export interface InvoiceStore {
   ): Promise<StatusEvent | undefined> | StatusEvent | undefined;
   /** All events for an invoice, oldest first. */
   getStatusHistory?(invoiceId: string): Promise<StatusEvent[]> | StatusEvent[];
+
+  // ── Webhook outbox (issue #1257) ───────────────────────────────────
+  enqueueWebhookDeliveries?(
+    rows: WebhookOutboxInsert[],
+  ): Promise<WebhookOutboxRow[]> | WebhookOutboxRow[];
+  listWebhookDeliveries?(
+    sellerPublicKey: string,
+    filter?: { status?: string; invoiceId?: string; destinationId?: string; limit?: number },
+  ): Promise<WebhookOutboxRow[]> | WebhookOutboxRow[];
+  getWebhookDeliveryById?(
+    id: string,
+  ): Promise<WebhookOutboxRow | undefined> | WebhookOutboxRow | undefined;
+  claimDueWebhookDeliveries?(
+    owner: string,
+    limit: number,
+    leaseMs: number,
+  ): Promise<WebhookOutboxRow[]> | WebhookOutboxRow[];
+  completeWebhookDelivery?(
+    id: string,
+    owner: string,
+    result: {
+      status: 'pending' | 'delivered' | 'dead_letter';
+      nextAttemptAt?: Date;
+      lastError?: string;
+      deliveredAt?: Date;
+      deadLetteredAt?: Date;
+    },
+  ): Promise<WebhookOutboxRow | undefined> | WebhookOutboxRow | undefined;
+  recordWebhookAttempt?(
+    log: WebhookAttemptLog,
+  ): Promise<WebhookAttemptLog> | WebhookAttemptLog;
+  listWebhookAttempts?(
+    deliveryId: string,
+  ): Promise<WebhookAttemptLog[]> | WebhookAttemptLog[];
+  replayWebhookDelivery?(
+    id: string,
+    sellerPublicKey: string,
+  ): Promise<WebhookOutboxRow | undefined> | WebhookOutboxRow | undefined;
+
+  // ── Webhook destinations (issue #1258) ────────────────────────────
+  createWebhookDestination?(
+    destination: WebhookDestination,
+  ): Promise<WebhookDestination> | WebhookDestination;
+  getWebhookDestinationById?(
+    id: string,
+  ): Promise<WebhookDestination | undefined> | WebhookDestination | undefined;
+  listWebhookDestinations?(
+    sellerPublicKey: string,
+  ): Promise<WebhookDestination[]> | WebhookDestination[];
+  updateWebhookDestination?(
+    id: string,
+    sellerPublicKey: string,
+    updates: Partial<WebhookDestination>,
+  ): Promise<WebhookDestination | undefined> | WebhookDestination | undefined;
+  deleteWebhookDestination?(
+    id: string,
+    sellerPublicKey: string,
+  ): Promise<boolean> | boolean;
 }
 
 let storageInstance: InvoiceStore | null = null;

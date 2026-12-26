@@ -1,12 +1,10 @@
 //! Type definitions for the `settlement-batch-id` crate.
 //!
-//! A settlement batch groups several invoice keys under one batch id. The
-//! batch id is derived from the batch contents, so the same set of invoice
-//! keys always maps to the same batch id.
+//! Batches are seller-scoped and contain the shared 32-byte invoice keys.
 
-use soroban_sdk::{contracterror, contracttype, BytesN, Symbol};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, Symbol};
 
-/// Storage keys for the contract's instance state.
+/// Storage keys for the contract's persistent state.
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
@@ -20,12 +18,18 @@ pub enum DataKey {
     BatchV2(Symbol),
     /// v2 batch counter.
     BatchCountV2,
+    /// v3 batch keyed by seller and batch id.
+    BatchV3(Address, Symbol),
+    /// v3 batch counter.
+    BatchCountV3,
 }
 
-/// A settlement batch: the invoice keys it groups and the cap it was created with.
+/// A seller-scoped settlement batch.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Batch {
+    /// Seller that started this batch.
+    pub seller: Address,
     /// The 32-byte invoice keys grouped under this batch.
     pub invoices: soroban_sdk::Vec<BytesN<32>>,
     /// The maximum number of invoices this batch may hold.

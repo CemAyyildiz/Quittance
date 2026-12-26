@@ -548,6 +548,41 @@ export type StorageCheck = {
   error?: string;
 };
 
+export type WebhookDelivery = {
+  id: string;
+  eventId: string;
+  type: string;
+  version: number;
+  status: "pending" | "leased" | "delivered" | "dead_letter";
+  attempts: number;
+  invoiceId: string | null;
+  destinationId: string | null;
+  sellerPublicKey: string;
+  createdAt: string;
+  nextAttemptAt: string;
+  leaseExpiresAt: string | null;
+  lastError: string | null;
+  deliveredAt: string | null;
+  deadLetteredAt: string | null;
+};
+
+export type WebhookDestination = {
+  id: string;
+  sellerPublicKey: string;
+  url: string;
+  description: string;
+  enabled: boolean;
+  eventTypes: string[];
+  pinnedIp?: string;
+  autoDisabledAt?: string;
+  consecutiveFailures: number;
+  createdAt: string;
+  updatedAt: string;
+  hasSecret: true;
+  secret?: string;
+  previousSecretExpiresAt?: string;
+};
+
 // ---- Operations ----
 
 /** GET /: Service banner */
@@ -2399,6 +2434,239 @@ export interface ResolveUnmatchedPaymentOperation {
   };
 }
 
+export type ListWebhookDeliveriesQuery = {
+  limit?: number;
+  status?: "pending" | "leased" | "delivered" | "dead_letter";
+  invoiceId?: string;
+  destinationId?: string;
+};
+/** GET /api/webhooks/deliveries: List webhook deliveries for the signed-in seller */
+export type ListWebhookDeliveriesResponse = {
+  success: true;
+  data: WebhookDelivery[];
+};
+export interface ListWebhookDeliveriesOperation {
+  method: "get";
+  path: "/api/webhooks/deliveries";
+  query: ListWebhookDeliveriesQuery;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDelivery[];
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ReplayWebhookDeliveryParams = {
+  id: string;
+};
+/** POST /api/webhooks/deliveries/{id}/replay: Replay a completed webhook delivery owned by the signed-in seller */
+export type ReplayWebhookDeliveryResponse = {
+  success: true;
+  data: WebhookDelivery;
+};
+export interface ReplayWebhookDeliveryOperation {
+  method: "post";
+  path: "/api/webhooks/deliveries/{id}/replay";
+  params: ReplayWebhookDeliveryParams;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDelivery;
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+/** GET /api/webhooks/destinations: List webhook destinations for the signed-in seller */
+export type ListWebhookDestinationsResponse = {
+  success: true;
+  data: WebhookDestination[];
+};
+export interface ListWebhookDestinationsOperation {
+  method: "get";
+  path: "/api/webhooks/destinations";
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDestination[];
+    };
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type CreateWebhookDestinationBody = {
+  url: string;
+  description?: string;
+  enabled?: boolean;
+  eventTypes?: Array<"invoice.created" | "invoice.partially_paid" | "invoice.paid" | "invoice.refunded" | "invoice.expired" | "invoice.voided" | "invoice.uncollectible">;
+};
+/** POST /api/webhooks/destinations: Create a webhook destination for the signed-in seller */
+export type CreateWebhookDestinationResponse = {
+  success: true;
+  data: WebhookDestination;
+};
+export interface CreateWebhookDestinationOperation {
+  method: "post";
+  path: "/api/webhooks/destinations";
+  body: CreateWebhookDestinationBody;
+  responses: {
+    201: {
+      success: true;
+      data: WebhookDestination;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type DeleteWebhookDestinationParams = {
+  id: string;
+};
+/** DELETE /api/webhooks/destinations/{id}: Delete a webhook destination owned by the signed-in seller */
+export type DeleteWebhookDestinationResponse = {
+  success: true;
+  data: {
+    deleted: true;
+  };
+};
+export interface DeleteWebhookDestinationOperation {
+  method: "delete";
+  path: "/api/webhooks/destinations/{id}";
+  params: DeleteWebhookDestinationParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        deleted: true;
+      };
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type UpdateWebhookDestinationParams = {
+  id: string;
+};
+export type UpdateWebhookDestinationBody = {
+  url?: string;
+  description?: string;
+  enabled?: boolean;
+  eventTypes?: Array<"invoice.created" | "invoice.partially_paid" | "invoice.paid" | "invoice.refunded" | "invoice.expired" | "invoice.voided" | "invoice.uncollectible">;
+  rotateSecret?: boolean;
+  overlapSeconds?: number;
+};
+/** PATCH /api/webhooks/destinations/{id}: Update a webhook destination owned by the signed-in seller */
+export type UpdateWebhookDestinationResponse = {
+  success: true;
+  data: WebhookDestination;
+};
+export interface UpdateWebhookDestinationOperation {
+  method: "patch";
+  path: "/api/webhooks/destinations/{id}";
+  params: UpdateWebhookDestinationParams;
+  body: UpdateWebhookDestinationBody;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDestination;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type RotateWebhookDestinationSecretParams = {
+  id: string;
+};
+export type RotateWebhookDestinationSecretBody = {
+  overlapSeconds?: number;
+};
+/** POST /api/webhooks/destinations/{id}/rotate-secret: Rotate a destination secret owned by the signed-in seller */
+export type RotateWebhookDestinationSecretResponse = {
+  success: true;
+  data: WebhookDestination;
+};
+export interface RotateWebhookDestinationSecretOperation {
+  method: "post";
+  path: "/api/webhooks/destinations/{id}/rotate-secret";
+  params: RotateWebhookDestinationSecretParams;
+  body: RotateWebhookDestinationSecretBody;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDestination;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type TestWebhookDestinationParams = {
+  id: string;
+};
+/** POST /api/webhooks/destinations/{id}/test: Send a signed test event to a destination owned by the signed-in seller */
+export type TestWebhookDestinationResponse = {
+  success: true;
+  data: {
+    delivered: boolean;
+    statusCode?: number;
+    error?: string;
+    eventId: string;
+  };
+};
+export interface TestWebhookDestinationOperation {
+  method: "post";
+  path: "/api/webhooks/destinations/{id}/test";
+  params: TestWebhookDestinationParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        delivered: boolean;
+        statusCode?: number;
+        error?: string;
+        eventId: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /metrics: Prometheus metrics (bearer METRICS_TOKEN) */
 export type GetMetricsResponse = string;
 export interface GetMetricsOperation {
@@ -2475,5 +2743,13 @@ export interface Operations {
   listUnmatchedPayments: ListUnmatchedPaymentsOperation;
   applyUnmatchedPayment: ApplyUnmatchedPaymentOperation;
   resolveUnmatchedPayment: ResolveUnmatchedPaymentOperation;
+  listWebhookDeliveries: ListWebhookDeliveriesOperation;
+  replayWebhookDelivery: ReplayWebhookDeliveryOperation;
+  listWebhookDestinations: ListWebhookDestinationsOperation;
+  createWebhookDestination: CreateWebhookDestinationOperation;
+  deleteWebhookDestination: DeleteWebhookDestinationOperation;
+  updateWebhookDestination: UpdateWebhookDestinationOperation;
+  rotateWebhookDestinationSecret: RotateWebhookDestinationSecretOperation;
+  testWebhookDestination: TestWebhookDestinationOperation;
   getMetrics: GetMetricsOperation;
 }

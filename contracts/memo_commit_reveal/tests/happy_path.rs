@@ -5,6 +5,7 @@ use soroban_sdk::{BytesN, Env, String};
 
 fn setup() -> (Env, MemoCommitRevealClient<'static>) {
     let env = Env::default();
+    env.mock_all_auths();
     let contract_id = env.register(MemoCommitReveal, ());
     let client = MemoCommitRevealClient::new(&env, &contract_id);
     (env, client)
@@ -17,9 +18,11 @@ fn hash_of(env: &Env, memo: &str) -> BytesN<32> {
 #[test]
 fn a_matching_memo_reveals_the_commitment() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let hash = hash_of(&env, "INV-42");
 
-    assert!(client.commit(&hash));
+    assert!(client.commit(&committer, &hash));
     assert!(client.is_committed(&hash));
     assert_eq!(client.pending_count(), 1);
 
@@ -36,8 +39,10 @@ fn a_matching_memo_reveals_the_commitment() {
 #[test]
 fn a_revealed_commitment_cannot_be_replayed() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let hash = hash_of(&env, "INV-42");
-    client.commit(&hash);
+    client.commit(&committer, &hash);
 
     let first = client
         .try_reveal(&String::from_str(&env, "INV-42"))
@@ -55,11 +60,13 @@ fn a_revealed_commitment_cannot_be_replayed() {
 #[test]
 fn several_commitments_can_be_pending_at_once() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let first = hash_of(&env, "INV-1");
     let second = hash_of(&env, "INV-2");
 
-    assert!(client.commit(&first));
-    assert!(client.commit(&second));
+    assert!(client.commit(&committer, &first));
+    assert!(client.commit(&committer, &second));
     assert_eq!(client.pending_count(), 2);
 
     let revealed = client

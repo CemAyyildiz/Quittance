@@ -12,6 +12,7 @@ import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } 
 import { startServer } from './lifecycle/server-lifecycle';
 import logger, { errorFields } from './utils/log';
 import sorobanRpcService from './services/soroban-rpc.service';
+import { startWebhookOutboxWorker, stopWebhookOutboxWorker } from './services/webhook.service';
 
 const config = getConfig();
 
@@ -28,6 +29,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     : async () => undefined;
 
   getEmailOutbox().start(config.email.workerIntervalMs);
+  startWebhookOutboxWorker();
   const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
   startServer(app, {
     port: config.port,
@@ -44,7 +46,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
       frontend: config.frontendUrl,
     }),
     preDrainHooks: [() => invoiceEventHub.closeAll()],
-    shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout()],
+    shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout(), () => stopWebhookOutboxWorker()],
   });
   }).catch((error: unknown) => {
     logger.error('Soroban RPC startup network validation failed', errorFields(error));

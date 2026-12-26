@@ -3,7 +3,7 @@ name = "sliding-window-counter"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.74"
-description = "Soroban contract implementing a generic sliding ledger-window event counter for 'N events per window' rules."
+description = "Soroban contract implementing a generic per-owner sliding ledger-window event counter."
 license.workspace = true
 readme = "README.md"
 keywords = ["stellar", "soroban", "counter", "window", "quittance"]
@@ -16,6 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 soroban-sdk = { workspace = true }
+quittance-storage-ttl = { path = "../storage_ttl" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
