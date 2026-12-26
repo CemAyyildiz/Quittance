@@ -2,7 +2,7 @@
  * Entrypoint lifecycle for the API (issue #1279): listen, start the job
  * runner, track readiness, and shut down gracefully.
  *
- * Nothing here runs at import time. server-mvp.ts calls startServer() only
+ * Nothing here runs at import time. app.ts calls startServer() only
  * from its entrypoint block, so tests that `import app` start no jobs and bind
  * no port.
  *

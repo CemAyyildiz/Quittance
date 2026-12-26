@@ -1,95 +1,55 @@
-import express, { Application, Request, Response, NextFunction } from 'express';
-import cors from 'cors';
-import { requestId } from './middleware/request-id';
-import logger from './utils/log';
-import { requestLogging } from './middleware/request-logging';
-import { metricsHandler } from './utils/metrics';
-import routes from './routes';
-import { parseCorsOrigin } from './utils/cors-origin';
-import { pool } from './config/database';
-import { validateStellarConfig } from './config/stellar';
-import paymentMonitorService from './services/payment-monitor.service';
+/** Production entry point. Route registration and the Express app live in app's factory. */
+import app, { invoiceEventHub } from './app';
 import { getConfig } from './config/env';
+import { pool } from './config/database';
+import invoiceService from './services/invoice.service';
+import stellarService from './services/stellar.service';
+import invoiceEvents from './events/invoice-event-bus';
+import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
+import { getSessionStore } from './storage/session-store';
+import { getEmailOutbox } from './email';
+import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob } from './jobs/mvp-jobs';
+import { startServer } from './lifecycle/server-lifecycle';
+import logger, { errorFields } from './utils/log';
+import sorobanRpcService from './services/soroban-rpc.service';
+import { startWebhookOutboxWorker, stopWebhookOutboxWorker } from './services/webhook.service';
 
 const config = getConfig();
-const app: Application = express();
-const PORT = config.port;
 
-// Middleware
-app.use(cors({
-  origin: parseCorsOrigin(config.frontendOrigins.join(',')),
-  credentials: true,
-}));
+if (!config.testMode && config.nodeEnv !== 'test') {
+  void sorobanRpcService.assertMatchesHorizonNetwork().then(() => {
+  const stopFanout = config.databaseUrl
+    ? startPgInvoiceEventFanout({
+        bus: invoiceEvents,
+        connectionString: config.databaseUrl,
+        ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: false } : false,
+        notify: (sql, params) => pool.query(sql, params),
+        loadInvoice: (id) => invoiceService.getInvoiceById(id),
+      })
+    : async () => undefined;
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-app.use(requestId);
-
-// One structured line per request on completion (status, duration, size).
-app.use(requestLogging);
-app.get('/metrics', metricsHandler);
-
-// API routes
-app.use('/api', routes);
-
-// Root endpoint
-app.get('/', (req: Request, res: Response) => {
-  res.json({
-    name: 'Quittance API',
-    version: '1.0.0',
-    status: 'running',
-    documentation: '/api/health',
+  getEmailOutbox().start(config.email.workerIntervalMs);
+  startWebhookOutboxWorker();
+  const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
+  startServer(app, {
+    port: config.port,
+    jobs: [
+      createExpirySweepJob(invoiceService, undefined, () => stellarService.checkHorizonHealth()),
+      createPaymentMonitorJob(invoiceService, stellarService),
+      createSessionSweepJob(getSessionStore),
+    ],
+    onListening: (port) => logger.info('Quittance backend listening', {
+      port,
+      api: `http://localhost:${port}/api`,
+      health: `http://localhost:${port}/api/health`,
+      storage: config.databaseUrl ? 'postgres' : 'memory',
+      frontend: config.frontendUrl,
+    }),
+    preDrainHooks: [() => invoiceEventHub.closeAll()],
+    shutdownHooks: [() => stopHorizonFreshnessTracker(), () => getEmailOutbox().stop(), () => stopFanout(), () => stopWebhookOutboxWorker()],
   });
-});
-
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-  logger.error('Unhandled error', { err });
-  res.status(500).json({
-    success: false,
-    error: err.message || 'Internal server error',
+  }).catch((error: unknown) => {
+    logger.error('Soroban RPC startup network validation failed', errorFields(error));
+    process.exitCode = 1;
   });
-});
-
-app.use((req: Request, res: Response) => {
-  res.status(404).json({
-    success: false,
-    error: 'Endpoint not found',
-  });
-});
-
-async function initialize() {
-  try {
-    logger.info('Starting server');
-    await pool.query('SELECT NOW()');
-    logger.info('Database connected');
-    validateStellarConfig();
-    paymentMonitorService.start();
-    app.listen(PORT, () => {
-      logger.info('Server listening', { port: Number(PORT), api: `http://localhost:${PORT}/api` });
-    });
-  } catch (error) {
-    logger.error('Failed to start', { err: error });
-    process.exit(1);
-  }
 }
-
-process.on('SIGTERM', async () => {
-  logger.info('Shutting down');
-  paymentMonitorService.stop();
-  await pool.end();
-  process.exit(0);
-});
-
-process.on('SIGINT', async () => {
-  logger.info('Shutting down');
-  paymentMonitorService.stop();
-  await pool.end();
-  process.exit(0);
-});
-
-// Start application
-initialize();
-
-export default app;
-

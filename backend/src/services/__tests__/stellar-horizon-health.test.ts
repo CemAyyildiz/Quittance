@@ -3,7 +3,6 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 vi.mock('../../config/stellar', () => ({
   server: {},
   NETWORK_PASSPHRASE: 'Test SDF Network ; September 2015',
-  getSellerKeypair: vi.fn(),
   STELLAR_HORIZON_URL: 'https://horizon-testnet.example',
 }));
 

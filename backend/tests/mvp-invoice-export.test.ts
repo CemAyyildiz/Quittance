@@ -1,7 +1,7 @@
 import { sellerAuthorization } from './seller-session-fixture';
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import storage from '../src/storage/memory-storage';
 import { createInvoiceBackup } from '../src/utils/invoice-backup';
 

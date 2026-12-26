@@ -14,8 +14,7 @@
  *      the schema declared for that status and records violations for
  *      tests/openapi-contract.test.ts.
  *
- * Handlers stay where they were in server-mvp.ts; only their registration
- * line changes. Validation deliberately does NOT replace `req.body` /
+ * Handlers live in concern-specific routers. Validation deliberately does NOT replace `req.body` /
  * `req.query` with the parsed value: handlers keep reading the raw input they
  * always read, so this change cannot alter how an accepted request behaves.
  */

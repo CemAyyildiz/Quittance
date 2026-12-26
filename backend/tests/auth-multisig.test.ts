@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { Keypair, Networks, Transaction, TransactionBuilder } from '@stellar/stellar-sdk';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import { server } from '../src/config/stellar';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import type { AccountAuthState } from '../src/services/auth.service';

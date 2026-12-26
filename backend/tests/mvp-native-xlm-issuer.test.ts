@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 
 const SELLER = 'G' + 'A'.repeat(55);
 const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';

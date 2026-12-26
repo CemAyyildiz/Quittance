@@ -569,7 +569,7 @@ let storeInstance: SessionStore | null = null;
 let database: Pick<Pool, 'query' | 'connect'> | null = null;
 
 /**
- * The pool Postgres sessions use (server-mvp.ts passes config/database's
+ * The pool Postgres sessions use (app.ts passes config/database's
  * pool). Taking it as an argument keeps this module from reading the
  * configuration when it is imported.
  */

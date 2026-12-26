@@ -34,7 +34,7 @@ vi.mock('../src/services/stellar.service', async (importOriginal) => {
   };
 });
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { allRouteDefinitions } = await import('../src/routes/definitions');
 const { getContractViolations, getExercisedResponses, routeKey } = await import('../src/routes/define-route');
@@ -185,7 +185,7 @@ describe('responses match the declared schemas', () => {
     expect((await request(app).get('/')).status).toBe(200);
     expect((await request(app).get('/api/health')).status).toBe(200);
     expect((await request(app).get('/api/health/detail')).status).toBe(200);
-    expect((await request(app).get('/api/stellar/account')).status).toBe(200);
+    expect((await request(app).get('/api/stellar/account?publicKey=EXAMPLE')).status).toBe(400);
   });
 
   it('error responses use the uniform envelope and keep legacy codes', async () => {

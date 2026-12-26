@@ -29,7 +29,7 @@ vi.mock('../src/services/stellar.service', () => ({
   },
 }));
 
-const { default: app, invoiceEventHub } = await import('../src/server-mvp');
+const { default: app, invoiceEventHub } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { default: invoiceEvents } = await import('../src/events/invoice-event-bus');
 

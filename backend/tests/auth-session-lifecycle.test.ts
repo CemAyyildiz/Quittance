@@ -7,7 +7,7 @@
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import { challengeClientKey } from '../src/routes/seller-auth';
 import { UNFUNDED_ACCOUNT } from '../src/services/auth.service';

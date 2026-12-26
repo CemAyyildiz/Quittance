@@ -41,7 +41,7 @@ vi.mock('../src/services/soroban-rpc-client', () => ({
   },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { computeCanonicalDigest } = await import('../src/utils/canonical-proof');
 

@@ -1,5 +1,5 @@
 /**
- * Route definitions for /api/invoices/*. Handlers live in src/server-mvp.ts.
+ * Route definitions for /api/invoices/*. Handlers live in src/app.ts.
  *
  * Field order inside each input schema follows the order the handler used to
  * check those fields, because the first failing field decides the response.
