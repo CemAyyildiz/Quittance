@@ -687,6 +687,8 @@ dependencies = [
 name = "dispute-flag"
 version = "0.1.0"
 dependencies = [
+ "quittance-dispute-types",
+ "quittance-fee-bps-clamp",
  "quittance-invoice-key",
  "soroban-sdk",
 ]
@@ -1137,6 +1139,8 @@ name = "invoice-escrow"
 version = "0.1.0"
 dependencies = [
  "confirmation-quorum",
+ "dispute-flag",
+ "quittance-dispute-types",
  "soroban-sdk",
 ]
 
@@ -1624,6 +1628,13 @@ version = "0.1.0"
 [[package]]
 name = "quittance-data-key-prefix"
 version = "0.1.0"
+
+[[package]]
+name = "quittance-dispute-types"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+]
 
 [[package]]
 name = "quittance-expiry-check"

@@ -30,6 +30,7 @@
 //! - To compute an actual fee amount, or to touch a payment. That is out of
 //!   scope; this crate only bounds the bps value itself.
 
+#![no_std]
 #![deny(unsafe_code)]
 #![deny(unused_must_use)]
 

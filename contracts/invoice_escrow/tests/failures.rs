@@ -1,7 +1,7 @@
 mod common;
 
 use common::{deploy, key};
-use invoice_escrow::EscrowError;
+use invoice_escrow::{EscrowError, DISPUTE_WINDOW_SECS};
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
@@ -126,6 +126,11 @@ fn release_requires_funding_and_hold_period() {
     );
 
     env.ledger().set_timestamp(1_010);
+    assert_eq!(
+        client.try_release(&invoice_key).unwrap_err().unwrap(),
+        EscrowError::DisputeNotFinalizable
+    );
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     let _ = client.try_release(&invoice_key);
     assert_eq!(
         client.try_release(&invoice_key).unwrap_err().unwrap(),

@@ -4,7 +4,7 @@ use common::{deploy, key};
 use confirmation_quorum::{
     ActionDescriptor, ActionKind, ConfirmationQuorum, ConfirmationQuorumClient,
 };
-use invoice_escrow::EscrowState;
+use invoice_escrow::{EscrowState, DISPUTE_WINDOW_SECS};
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
@@ -80,6 +80,7 @@ fn release_fails_with_one_of_two_confirmations_and_succeeds_with_two() {
     );
 
     quorum.confirm(&second, &release_action);
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     let _ = escrow.try_release(&invoice_key);
 
     let record = escrow.invoice(&invoice_key).unwrap();

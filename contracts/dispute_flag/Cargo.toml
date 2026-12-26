@@ -11,6 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk = { workspace = true }
+quittance-dispute-types = { path = "../dispute_types" }
+quittance-fee-bps-clamp = { path = "../fee_bps_clamp" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

@@ -15,6 +15,7 @@ members = [
   "discount_code_registry",
   "dispute_evidence_hash_store",
   "dispute_flag",
+  "dispute_types",
   "error_codes",
   "event_invoice_created",
   "event_invoice_paid",

@@ -1,3 +1,4 @@
+use quittance_dispute_types::DisputeOutcome;
 use soroban_sdk::{contracterror, contractevent, contracttype, Address, BytesN, Vec};
 
 /// State of an escrowed invoice.
@@ -48,6 +49,10 @@ pub enum DataKey {
     Invoice(BytesN<32>),
     /// Contribution amount from one payer for an invoice key.
     Contribution(BytesN<32>, Address),
+    /// Dispute contract address configured at escrow deployment.
+    DisputeContract,
+    /// Whether deferred split refunds may be claimed for an invoice key.
+    Claimable(BytesN<32>),
 }
 
 /// Errors returned by the escrow contract.
@@ -84,6 +89,12 @@ pub enum EscrowError {
     NotContributor = 110,
     /// The escrow already has the maximum number of distinct payers.
     TooManyContributors = 111,
+    /// The dispute contract reports the invoice is not finalizable.
+    DisputeNotFinalizable = 112,
+    /// No dispute contract address is configured for this escrow.
+    DisputeNotConfigured = 113,
+    /// The dispute outcome argument is invalid.
+    InvalidOutcome = 114,
     /// Funding would exceed the escrow amount.
     Overfunded = 200,
     /// The optional quorum contract has not confirmed the action.
@@ -112,6 +123,13 @@ impl EscrowError {
             EscrowError::TooManyContributors => {
                 "The escrow already has the maximum number of distinct payers."
             }
+            EscrowError::DisputeNotFinalizable => {
+                "The dispute contract reports the invoice is not finalizable."
+            }
+            EscrowError::DisputeNotConfigured => {
+                "No dispute contract address is configured for this escrow."
+            }
+            EscrowError::InvalidOutcome => "The dispute outcome argument is invalid.",
             EscrowError::Overfunded => "Funding would exceed the escrow amount.",
             EscrowError::QuorumNotConfirmed => {
                 "The optional quorum contract has not confirmed the action."
@@ -233,4 +251,19 @@ pub struct QuorumUpdatedEvent {
     pub invoice_key: BytesN<32>,
     /// New optional quorum contract.
     pub quorum: Option<Address>,
+}
+
+/// Emitted when the escrow executes a resolved dispute outcome.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeSettledEvent {
+    /// Invoice key of the escrow.
+    #[topic]
+    pub invoice_key: BytesN<32>,
+    /// Outcome executed in the escrow.
+    pub outcome: DisputeOutcome,
+    /// Amount transferred to the seller.
+    pub seller_amount: i128,
+    /// Amount transferred to the payers.
+    pub payer_amount: i128,
 }

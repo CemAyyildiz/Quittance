@@ -75,3 +75,31 @@ pub fn extend_invoice_ttl(env: &Env, invoice_key: &BytesN<32>) -> bool {
         .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     true
 }
+
+/// Mark deferred split or refund claims as claimable for an invoice.
+pub fn set_claimable(env: &Env, invoice_key: &BytesN<32>, claimable: bool) {
+    let key = DataKey::Claimable(invoice_key.clone());
+    if claimable {
+        env.storage().persistent().set(&key, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    } else {
+        env.storage().persistent().remove(&key);
+    }
+}
+
+/// Return whether deferred claims are enabled for an invoice.
+pub fn is_claimable(env: &Env, invoice_key: &BytesN<32>) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Claimable(invoice_key.clone()))
+        .unwrap_or(false)
+}
+
+/// Extend the instance TTL that stores the dispute contract address.
+pub fn extend_instance_ttl(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+}

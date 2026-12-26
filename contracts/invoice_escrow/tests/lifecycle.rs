@@ -2,7 +2,7 @@ mod common;
 
 use common::{deploy, key};
 
-use invoice_escrow::EscrowState;
+use invoice_escrow::{EscrowState, DISPUTE_WINDOW_SECS};
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
@@ -69,6 +69,7 @@ fn create_fund_release_lifecycle() {
 
     assert_eq!(token.balance(&client.address), amount);
 
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     client.release(&invoice_key);
 
     let record = client.invoice(&invoice_key).unwrap();
