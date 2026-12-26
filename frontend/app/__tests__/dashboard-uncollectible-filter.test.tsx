@@ -36,6 +36,11 @@ vi.mock('@/lib/seller-session', () => ({
   }),
 }));
 
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
+}));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));

@@ -25,7 +25,7 @@ export const invoiceIdParams = z.object({
 export const isoDateTime = z.iso.datetime({ offset: true });
 
 export const InvoiceStatus = z
-  .enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
+  .enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE'])
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
@@ -43,6 +43,28 @@ export const InvoicePayment = z
   .meta({ id: 'InvoicePayment' });
 
 const OWNER_ONLY = 'Owner-only: present only when the request establishes the caller as the owning seller.';
+
+/** The single receipt digest (#1263): scheme `quittance-receipt-v1`. */
+export const ReceiptDigest = z
+  .object({ scheme: z.literal('quittance-receipt-v1'), hex: z.string() })
+  .meta({ id: 'ReceiptDigest' });
+
+/** Exactly the inputs of `receiptDigest`, so a client can recompute it (#1263). */
+export const ReceiptFields = z
+  .object({
+    networkPassphrase: z.string(),
+    paymentTxHash: z.string(),
+    ledger: z.number().int(),
+    sellerPublicKey: z.string(),
+    sellerIsBaseAccountForMuxedAddress: z.boolean(),
+    payerPublicKey: z.string(),
+    amountStroops: z.string(),
+    assetCode: z.string(),
+    assetIssuer: z.string().nullable(),
+    memo: z.string().nullable(),
+    invoiceId: z.string().nullable(),
+  })
+  .meta({ id: 'ReceiptFields' });
 
 /** Mirrors InvoiceDTO in src/utils/invoice-dto.ts. */
 export const Invoice = z
@@ -65,6 +87,10 @@ export const Invoice = z
     customerEmail: z.string().optional().meta({ description: OWNER_ONLY }),
     status: InvoiceStatus,
     paymentTxHash: z.string().optional(),
+    claimableBalanceId: z.string().optional(),
+    claimTxHash: z.string().optional(),
+    claimableReclaimAt: isoDateTime.optional(),
+    claimableReclaimedAt: isoDateTime.optional(),
     payerPublicKey: z.string().optional(),
     ledger: z.number().int().optional(),
     createdAt: isoDateTime,
@@ -84,16 +110,20 @@ export const Invoice = z
     payments: z.array(InvoicePayment),
     receivedAmount: z.string(),
     remainingAmount: z.string(),
-    proofDigest: z.string().optional().meta({ description: 'Hex SHA-256 of proofCanonical; only set when the invoice is paid.' }),
-    proofCanonical: z.string().optional().meta({ description: 'Canonical proof string; only set when the invoice is paid.' }),
+    receiptDigest: ReceiptDigest.optional().meta({ description: 'Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment.' }),
+    receiptFields: ReceiptFields.optional().meta({ description: 'Inputs of receiptDigest, published so clients can recompute it.' }),
+    deprecatedLegacyProofDigest: z.string().optional().meta({ description: 'Deprecated legacy string digest, kept one release; not what anchoring writes.' }),
+    deprecatedLegacyProofCanonical: z.string().optional().meta({ description: 'Canonical string of deprecatedLegacyProofDigest.' }),
   })
   .meta({ id: 'Invoice' });
 
 /** One row of the JSON backup returned by /api/invoices/export (and accepted by import). */
 export const InvoiceBackupRecord = Invoice.omit({
   sellerEmail: true,
-  proofDigest: true,
-  proofCanonical: true,
+  receiptDigest: true,
+  receiptFields: true,
+  deprecatedLegacyProofDigest: true,
+  deprecatedLegacyProofCanonical: true,
 }).meta({
   id: 'InvoiceBackupRecord',
   description: 'Invoice as saved in a backup. customerEmail is present only with includeCustomerEmail=true.',
@@ -101,9 +131,10 @@ export const InvoiceBackupRecord = Invoice.omit({
 
 export const StatusHistoryEntry = z
   .object({
-    status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
+    status: z.enum(['CREATED', 'PARTIALLY_PAID', 'PAID', 'CLAIMABLE', 'EXTENDED', 'VOIDED', 'REFUNDED', 'EXPIRED', 'UNCOLLECTIBLE']),
     at: isoDateTime,
     txHash: z.string().optional(),
+    actor: z.string().optional().meta({ description: 'Delegate wallet that made the change while acting for the seller.' }),
   })
   .meta({ id: 'StatusHistoryEntry' });
 
@@ -121,7 +152,12 @@ export const InvoiceStats = z
 
 export const PaymentLinks = {
   paymentUrl: z.string(),
-  stellarPaymentUri: z.string(),
+  stellarPaymentUri: z.string().meta({
+    description: 'SEP-7 payment request URI; signed with origin_domain and signature when configured.',
+  }),
+  stellarTxUri: z.string().optional().meta({
+    description: 'SEP-7 transaction request URI (web+stellar:tx) with the invoice payment and callback URL.',
+  }),
 };
 
 export const CreateInvoiceResult = z
@@ -147,8 +183,33 @@ export const DuplicateInvoiceResult = z
   .meta({ id: 'DuplicateInvoiceResult' });
 
 export const AnchorDigest = z
-  .object({ invoiceId: z.string(), digest: z.string(), contractId: z.string().nullable() })
+  .object({
+    invoiceId: z.string(),
+    scheme: z.literal('quittance-receipt-v1'),
+    digest: z.string(),
+    receiptDigest: ReceiptDigest.optional(),
+    receiptFields: ReceiptFields.optional(),
+    contractId: z.string().nullable(),
+  })
   .meta({ id: 'AnchorDigest' });
+
+/** Result of the atomic batch create (#1266): created invoices in input order. */
+export const BatchCreateResult = z
+  .object({
+    count: z.number().int(),
+    invoices: z.array(
+      z.object({
+        invoice: Invoice,
+        paymentUrl: z.string(),
+        stellarPaymentUri: z.string(),
+        payees: z
+          .array(z.object({ address: z.string(), bps: z.number().int() }))
+          .optional()
+          .meta({ description: 'Escrow payee split, present when the row created an escrow invoice.' }),
+      }),
+    ),
+  })
+  .meta({ id: 'BatchCreateResult' });
 
 export const ImportResult = z
   .object({ imported: z.number().int(), skippedIds: z.array(z.string()) })
@@ -176,6 +237,15 @@ export const ErrorEnvelope = z
       .optional()
       .meta({ description: 'Per-field messages, present when code is VALIDATION_FAILED.' }),
     reason: z.string().optional(),
+    rowErrors: z
+      .array(
+        z.object({
+          index: z.number().int().meta({ description: 'Zero-based index of the rejected row in the submitted batch.' }),
+          fields: z.record(z.string(), z.array(z.string())),
+        }),
+      )
+      .optional()
+      .meta({ description: 'Per-row field errors, present on batch-create rejections (#1266); nothing was created.' }),
     retryAfter: z.number().optional().meta({ description: 'Seconds to wait, present on 429.' }),
   })
   .loose()
@@ -192,6 +262,7 @@ const ERROR_DESCRIPTIONS: Record<number, string> = {
   403: 'The caller is not the owning seller.',
   404: 'Not found.',
   409: 'Conflict with the current state.',
+  413: 'Request body too large.',
   429: 'Rate limit exceeded.',
   500: 'Unexpected server error.',
   503: 'Service unavailable.',

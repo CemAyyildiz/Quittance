@@ -34,6 +34,6 @@ pub use crate::anchor::{
     AnchorError, DataKey, QuittanceAnchor, QuittanceAnchorClient, ReceiptAnchor, DIGEST_LEN,
     TTL_EXTEND_TO, TTL_THRESHOLD,
 };
-pub use crate::domain::DomainSeparator;
+pub use crate::domain::{DomainSeparator, RECEIPT_DIGEST_SCHEME};
 pub use crate::hash::{compute, compute_hex, ReceiptHash};
 pub use crate::receipt::{Asset, BuildError, ReceiptFields, ReceiptFieldsBuilder};

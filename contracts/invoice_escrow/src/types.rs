@@ -1,4 +1,4 @@
-use dispute_flag::DisputeOutcome;
+use quittance_dispute_types::DisputeOutcome;
 use soroban_sdk::{contracterror, contractevent, contracttype, Address, BytesN, Vec};
 
 /// State of an escrowed invoice.

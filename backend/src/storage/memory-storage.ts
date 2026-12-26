@@ -3,10 +3,12 @@ import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
+import { currentSellerActor, currentActingSeller } from '../auth/seller-actor';
 
 export type InvoiceStatus =
   | 'PENDING'
   | 'PAID'
+  | 'CLAIMABLE'
   | 'REFUNDED'
   | 'EXPIRED'
   | 'CANCELLED'
@@ -29,6 +31,10 @@ export interface Invoice {
   customerEmail?: string;
   status: InvoiceStatus;
   paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: Date;
+  claimableReclaimedAt?: Date;
   anchoringTxHash?: string;
   paymentLedger?: number;
   payerPublicKey?: string;
@@ -59,6 +65,7 @@ export type StatusEventStatus =
   | 'CREATED'
   | 'PARTIALLY_PAID'
   | 'PAID'
+  | 'CLAIMABLE'
   | 'EXTENDED'
   | 'VOIDED'
   | 'REFUNDED'
@@ -71,6 +78,8 @@ export interface StatusEvent {
   at: Date;
   txHash?: string;
   /** Extra non-PII context, e.g. the email template for EMAIL_SENT. */
+  /** Delegate wallet that made the change while acting for the seller. */
+  actor?: string;
   detail?: string;
 }
 
@@ -82,6 +91,8 @@ function statusEventFor(
       return 'CREATED';
     case 'PAID':
       return 'PAID';
+    case 'CLAIMABLE':
+      return 'CLAIMABLE';
     case 'REFUNDED':
       return 'REFUNDED';
     case 'EXPIRED':
@@ -91,6 +102,12 @@ function statusEventFor(
     case 'UNCOLLECTIBLE':
       return 'UNCOLLECTIBLE';
   }
+}
+
+/** The delegate wallet of the current request, when it acts for another seller. */
+function delegateActor(): string | undefined {
+  const actor = currentSellerActor();
+  return actor && actor !== currentActingSeller() ? actor : undefined;
 }
 
 export class MemoryStorage {
@@ -143,6 +160,40 @@ export class MemoryStorage {
     return invoice;
   }
 
+  /**
+   * Insert a whole batch or none of it (#1266). Memo collisions are
+   * checked before the first insert; the loop is synchronous, so no other
+   * request can observe a partial batch, and if a row still throws, the
+   * rows already inserted are removed from every index.
+   */
+  createInvoicesBatch(data: Partial<Invoice>[]): Invoice[] {
+    const claimed = new Set<string>();
+    for (const row of data) {
+      if (row.memo) {
+        if (claimed.has(row.memo) || this.getInvoiceByMemo(row.memo)?.status === 'PENDING') {
+          throw new Error('An invoice with that memo already exists');
+        }
+        claimed.add(row.memo);
+      }
+    }
+    const created: Invoice[] = [];
+    try {
+      for (const row of data) {
+        created.push(this.createInvoice(row));
+      }
+      return created;
+    } catch (error) {
+      for (const invoice of created) {
+        this.invoices.delete(invoice.id);
+        if (this.invoicesByMemo.get(invoice.memo) === invoice.id) {
+          this.invoicesByMemo.delete(invoice.memo);
+        }
+        this.statusHistory.delete(invoice.id);
+      }
+      throw error;
+    }
+  }
+
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
@@ -167,6 +218,7 @@ export class MemoryStorage {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
       if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
+      if (invoice.claimTxHash) this.invoicesByTxHash.set(invoice.claimTxHash, invoice.id);
       const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
       this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }
@@ -210,6 +262,7 @@ export class MemoryStorage {
       last.status === status &&
       (last.txHash ?? undefined) === (txHash ?? undefined) &&
       (last.detail ?? undefined) === (detail ?? undefined) &&
+      (last.actor ?? undefined) === (delegateActor() ?? undefined) &&
       Math.abs(at.getTime() - last.at.getTime()) < 100
     ) {
       return last;
@@ -219,6 +272,7 @@ export class MemoryStorage {
       status,
       at,
       ...(txHash ? { txHash } : {}),
+      ...(delegateActor() ? { actor: delegateActor() } : {}),
       ...(detail ? { detail } : {}),
     };
     events.push(event);
@@ -253,8 +307,19 @@ export class MemoryStorage {
     if (updated.status === 'PENDING') this.invoicesByMemo.set(updated.memo, id);
 
     if (updated.status !== invoice.status) {
-      const hash = updated.status === 'REFUNDED' ? updates.refundTxHash : updates.paymentTxHash;
-      this.appendStatusEvent(id, statusEventFor(updated.status), hash);
+      const hash = updated.status === 'REFUNDED'
+        ? updates.refundTxHash
+        : updated.status === 'PAID' && updates.claimTxHash
+          ? updates.claimTxHash
+          : updated.status === 'CLAIMABLE'
+            ? updates.paymentTxHash
+            : updated.status === 'EXPIRED' && updates.claimTxHash
+              ? updates.claimTxHash
+              : updates.paymentTxHash;
+      const detail = updated.status === 'EXPIRED' && updates.claimableReclaimedAt
+        ? 'Payer reclaimed the claimable balance'
+        : undefined;
+      this.appendStatusEvent(id, statusEventFor(updated.status), hash, new Date(), detail);
     }
     invoiceEvents.publishChange(invoice, updated);
 
@@ -324,6 +389,76 @@ export class MemoryStorage {
         : {}),
     });
     if (updated) this.invoicesByTxHash.set(payment.txHash, id);
+    return updated;
+  }
+
+  recordClaimable(
+    id: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'PENDING') return undefined;
+    const updated = this.updateInvoice(id, {
+      status: 'CLAIMABLE',
+      paymentTxHash,
+      payerPublicKey,
+      ledger,
+      paidAt: createdAt,
+      claimableBalanceId: balanceId,
+      claimableReclaimAt: reclaimAt,
+    });
+    if (updated) this.invoicesByTxHash.set(paymentTxHash, id);
+    return updated;
+  }
+
+  markClaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (!invoice || invoice.status !== 'CLAIMABLE' || invoice.claimableBalanceId !== balanceId) {
+      return undefined;
+    }
+    const updated = this.updateInvoice(id, {
+      status: 'PAID',
+      claimTxHash: txHash,
+      ledger,
+      paidAt: claimedAt,
+    });
+    if (updated) this.invoicesByTxHash.set(txHash, id);
+    return updated;
+  }
+
+  markClaimableReclaimed(
+    id: string,
+    balanceId: string,
+    txHash: string,
+    reclaimedAt: Date,
+  ): Invoice | undefined {
+    const invoice = this.invoices.get(id);
+    if (
+      !invoice ||
+      invoice.status !== 'CLAIMABLE' ||
+      invoice.claimableBalanceId !== balanceId ||
+      !invoice.claimableReclaimAt ||
+      reclaimedAt < invoice.claimableReclaimAt
+    ) {
+      return undefined;
+    }
+    const updated = this.updateInvoice(id, {
+      status: 'EXPIRED',
+      claimTxHash: txHash,
+      claimableReclaimedAt: reclaimedAt,
+    });
+    if (updated) this.invoicesByTxHash.set(txHash, id);
     return updated;
   }
 
@@ -399,8 +534,7 @@ export class MemoryStorage {
   }
 
   // Mark expired invoices
-  markExpiredInvoices(): number {
-    const now = new Date();
+  markExpiredInvoices(now = new Date()): number {
     let count = 0;
 
     this.invoices.forEach((invoice) => {

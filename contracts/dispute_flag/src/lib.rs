@@ -5,6 +5,7 @@ mod types;
 mod window;
 
 pub use escrow::EscrowClient;
+pub use quittance_dispute_types::{BPS_DENOMINATOR, DISPUTE_WINDOW_SECS, MAX_DISPUTE_DURATION};
 pub use types::{
     DisputeFlaggedEvent, DisputeOutcome, DisputeRecord, DisputeResolvedEvent, Error,
     InvoiceRegisteredEvent, Payment, ResolverProposedEvent, ResolverUpdatedEvent,
@@ -12,16 +13,6 @@ pub use types::{
 
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env};
 use types::DataKey;
-
-/// Length of the post-funding dispute window, in seconds (7 days).
-pub const DISPUTE_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
-
-/// Maximum time an unresolved dispute can block funds before payers may
-/// reclaim, in seconds (7 days).
-pub const MAX_DISPUTE_DURATION: u64 = 7 * 24 * 60 * 60;
-
-/// Basis-points denominator: 10_000 bps is 100%.
-pub const BPS_DENOMINATOR: u32 = 10_000;
 
 const TTL_THRESHOLD: u32 = 30 * 17_280;
 const TTL_EXTEND_TO: u32 = 90 * 17_280;

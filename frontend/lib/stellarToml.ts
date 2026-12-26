@@ -1,5 +1,30 @@
 import { getPublicConfig } from './config';
 
+/** Network passphrases published in /.well-known/stellar.toml. */
+export const NETWORK_PASSPHRASES: Record<string, string> = {
+  TESTNET: 'Test SDF Network ; September 2015',
+  PUBLIC: 'Public Global Stellar Network ; September 2015',
+  LOCAL: 'Standalone Network ; February 2017',
+};
+
+/**
+ * Build the stellar.toml served at /.well-known/stellar.toml from the
+ * validated public configuration. URI_REQUEST_SIGNING_KEY is published only
+ * when configured; its absence simply means the deployment does not sign URIs.
+ */
+export const buildStellarToml = (config: {
+  network: string;
+  sep7SigningKey?: string;
+}): string => {
+  const passphrase =
+    NETWORK_PASSPHRASES[config.network] ?? NETWORK_PASSPHRASES.TESTNET;
+  const lines = [`NETWORK_PASSPHRASE="${passphrase}"`];
+  if (config.sep7SigningKey) {
+    lines.push(`URI_REQUEST_SIGNING_KEY="${config.sep7SigningKey}"`);
+  }
+  return `${lines.join('\n')}\n`;
+};
+
 /**
  * Asks the API whether the asset's issuer publishes it in its stellar.toml and
  * returns the verified home domain, or null. The API does the fetching (HTTPS

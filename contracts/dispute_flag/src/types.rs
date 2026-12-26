@@ -1,16 +1,6 @@
 use soroban_sdk::{contracterror, contractevent, contracttype, Address, BytesN, Symbol};
 
-/// Outcome chosen by the resolver for a disputed invoice.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DisputeOutcome {
-    /// Release the full escrowed amount to the seller.
-    ReleaseToSeller,
-    /// Return each contribution to the payer that made it.
-    RefundToPayers,
-    /// Give the seller `bps` basis points and return the rest to payers.
-    Split(u32),
-}
+pub use quittance_dispute_types::DisputeOutcome;
 
 #[contracttype]
 #[derive(Clone)]

@@ -10,7 +10,7 @@ import { getPublicConfig } from '@/lib/config';
 import PaymentButton from '@/components/PaymentButton';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
 import PaymentMemo from '@/components/PaymentMemo';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
@@ -312,6 +312,7 @@ export default function PaymentPage() {
     dispatch({ type: 'MANUAL_VERIFY_STARTED', txHash: candidate });
     try {
       const result = await invoiceApi.verify(id, candidate);
+      if (result.success === false) throw new Error(result.error);
       verifiedRef.current = true;
       dispatch({
         type: 'VERIFY_SUCCEEDED',
@@ -334,6 +335,7 @@ export default function PaymentPage() {
     dispatch({ type: 'RETRY_VERIFY' });
     try {
       const result = await invoiceApi.verify(id, hash);
+      if (result.success === false) throw new Error(result.error);
       dispatch({
         type: 'VERIFY_SUCCEEDED',
         partiallyPaid: result.data?.status === 'PENDING' && Number(result.data?.receivedAmount ?? 0) > 0,
@@ -426,7 +428,7 @@ export default function PaymentPage() {
         <div className="orb orb-2"></div>
         <div className="orb orb-3"></div>
         <div className="card text-center max-w-md relative z-10">
-          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('ui.invoice.not.found.337b2d')}</h2>
+          <h2 className="text-2xl font-bold text-red-600 mb-2">{t('pay.invoiceNotFound')}</h2>
           <p className="text-gray-700">{t('ui.the.invoice.you.re.looking.for.doesn.t.exist.8f7e08')}</p>
         </div>
       </div>
@@ -444,6 +446,17 @@ export default function PaymentPage() {
       invoice.memo,
       invoice.assetIssuer
     );
+  const stellarTxUri =
+    paymentInfo?.stellarTxUri ??
+    buildStellarTxUri({
+      invoiceId: invoice.id,
+      destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+      amount: payableAmount,
+      assetCode: invoice.assetCode,
+      assetIssuer: invoice.assetIssuer,
+      memo: invoice.memo,
+      expiresAt: invoice.expiresAt,
+    });
   const sellerWalletConnected = userWallet === invoice.sellerPublicKey;
 
   const horizonUrl =
@@ -591,6 +604,12 @@ export default function PaymentPage() {
                       <span className="text-red-700 font-semibold">{t('ui.expired.a689a9')}</span>
                     </>
                   )}
+                  {invoice.status === 'CLAIMABLE' && (
+                    <>
+                      <div className="w-2 h-2 bg-sky-500 rounded-full"></div>
+                      <span className="text-sky-700 font-semibold">{t('claimable.waiting')}</span>
+                    </>
+                  )}
                   {invoice.status === 'CANCELLED' && (
                     <>
                       <div className="w-2 h-2 bg-gray-500 rounded-full"></div>
@@ -599,6 +618,16 @@ export default function PaymentPage() {
                   )}
                 </div>
               </div>
+
+              {invoice.status === 'CLAIMABLE' && (
+                <div className="bg-sky-50 border border-sky-200 rounded-lg p-4" role="status">
+                  <p className="text-sm font-semibold text-sky-900 mb-1">{t('claimable.waiting')}</p>
+                  <p className="text-sm text-sky-800">
+                    The payer funded a claimable balance. The seller claims it from their dashboard;
+                    if they do not, the payer can reclaim it 30 days after the invoice expires.
+                  </p>
+                </div>
+              )}
 
               {invoice.status === 'PENDING' &&
                 userWallet &&
@@ -646,36 +675,23 @@ export default function PaymentPage() {
                 </div>
               )}
 
-              {invoice.status === 'PAID' && invoice.proofDigest && (
+              {invoice.status === 'PAID' && invoice.receiptDigest?.hex && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
                   <div>
-                    <p className="text-sm text-slate-600 font-semibold mb-1">{t('ui.proof.digest.ab6203')}</p>
+                    <p className="text-sm text-slate-600 font-semibold mb-1">
+                      {t('ui.proof.digest.ab6203')} ({invoice.receiptDigest.scheme})
+                    </p>
                     <code className="block text-xs font-mono text-slate-900 break-all bg-white border rounded p-2">
-                      {invoice.proofDigest}
+                      {invoice.receiptDigest?.hex}
                     </code>
                     <button
                       type="button"
-                      onClick={() => copyInfo(invoice.proofDigest, 'Proof digest')}
+                      onClick={() => copyInfo(invoice.receiptDigest?.hex ?? '', 'Receipt digest')}
                       className="mt-2 text-xs text-cyan-700 hover:underline"
                     >
                       {t('ui.copy.digest.8ed2d0')}
                     </button>
                   </div>
-                  {invoice.proofCanonical && (
-                    <div>
-                      <p className="text-sm text-slate-600 font-semibold mb-1">{t('ui.canonical.string.4c0020')}</p>
-                      <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap break-all bg-white border rounded p-2">
-                        {invoice.proofCanonical}
-                      </pre>
-                      <button
-                        type="button"
-                        onClick={() => copyInfo(invoice.proofCanonical, 'Canonical string')}
-                        className="mt-2 text-xs text-cyan-700 hover:underline"
-                      >
-                        {t('ui.copy.canonical.string.1757d2')}
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -957,6 +973,7 @@ export default function PaymentPage() {
                     <PaymentQrCodes
                       paymentUrl={paymentInfo.paymentUrl}
                       stellarPaymentUri={stellarPaymentUri}
+                      stellarTxUri={stellarTxUri}
                       size={220}
                     />
                   )}
@@ -999,6 +1016,7 @@ export default function PaymentPage() {
                 </>
                 )}
 
+                {invoice.status !== 'CLAIMABLE' && (
                 <div className="card">
                   <h3 className="text-xl font-semibold text-center mb-4">{t('ui.pay.with.wallet.389531')}</h3>
 
@@ -1038,6 +1056,7 @@ export default function PaymentPage() {
                     <p className="text-xs text-gray-500">{t('ui.secure.payment.on.stellar.blockchain.79f9ea')}</p>
                   </div>
                 </div>
+                )}
               </>
             )}
           </div>

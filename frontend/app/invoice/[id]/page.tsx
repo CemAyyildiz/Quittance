@@ -7,7 +7,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
@@ -45,6 +45,7 @@ export default function InvoiceDetailPage() {
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
+  const [unrecordedAnchorTxHash, setUnrecordedAnchorTxHash] = useState<string | null>(null);
   const [userWallet, setUserWallet] = useState<string | null>(null);
   const [refundTxHash, setRefundTxHash] = useState('');
   const [refunding, setRefunding] = useState(false);
@@ -240,24 +241,33 @@ export default function InvoiceDetailPage() {
     setAnchoring(true);
     try {
       const digestResult = await invoiceApi.getProofDigest(id, userWallet);
-      const digest = digestResult.data?.digest;
+      const digest = digestResult.data?.receiptDigest?.hex ?? digestResult.data?.digest;
+      const scheme = digestResult.data?.receiptDigest?.scheme ?? digestResult.data?.scheme;
       if (typeof digest !== 'string' || !digest) {
-        throw new Error('Could not compute the invoice proof digest');
+        throw new Error('Could not compute the invoice receipt digest');
       }
 
-      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet);
+      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet, scheme);
       const contractId = preparedResult.data?.contractId;
       if (typeof contractId !== 'string' || !contractId) {
         throw new Error('Receipt anchoring contract is not configured');
       }
 
-      const txHash = await submitAnchorTransaction(contractId, id, digest);
+      const txHash =
+        unrecordedAnchorTxHash ??
+        (await submitAnchorTransaction(contractId, id, digest));
+      if (!unrecordedAnchorTxHash) setUnrecordedAnchorTxHash(txHash);
       const result = await invoiceApi.anchorProof(id, {
         digest,
+        scheme,
         txHash,
         sellerPublicKey: userWallet,
       });
+      if (!result.success) {
+        throw new Error(`${result.error} (retry in ${result.retryAfterSeconds}s)`);
+      }
       setInvoice(result.data);
+      setUnrecordedAnchorTxHash(null);
       toast.success(t('ui.proof.anchored.on.chain.8bd05c'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? error.message ?? 'Could not anchor proof');
@@ -517,22 +527,29 @@ export default function InvoiceDetailPage() {
                 )}
 
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
-                  <button
-                    type="button"
-                    onClick={handleAnchorProof}
-                    disabled={anchoring}
-                    className="btn btn-outline w-full flex items-center justify-center gap-2"
-                    aria-label={t('ui.anchor.proof.8c673b')}
-                  >
-                    {anchoring ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                        {t('ui.anchoring.3baf2b')}
-                      </>
-                    ) : (
-                      'Anchor Proof On Chain'
+                  <>
+                    {unrecordedAnchorTxHash && (
+                      <p className="font-mono text-xs break-all" role="status" aria-live="polite">
+                        Confirmed transaction; retry saving this hash: {unrecordedAnchorTxHash}
+                      </p>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleAnchorProof}
+                      disabled={anchoring}
+                      className="btn btn-outline w-full flex items-center justify-center gap-2"
+                      aria-label={t('ui.anchor.proof.8c673b')}
+                    >
+                      {anchoring ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                          {t('ui.anchoring.3baf2b')}
+                        </>
+                      ) : (
+                        unrecordedAnchorTxHash ? 'Retry saving confirmed anchor' : 'Anchor Proof On Chain'
+                      )}
+                    </button>
+                  </>
                 )}
 
                 {invoice.anchoringTxHash && (
@@ -716,6 +733,18 @@ export default function InvoiceDetailPage() {
                         invoice.memo,
                         invoice.assetIssuer
                       )
+                    }
+                    stellarTxUri={
+                      paymentInfo.stellarTxUri ??
+                      buildStellarTxUri({
+                        invoiceId: invoice.id,
+                        destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+                        amount: invoice.amount.toString(),
+                        assetCode: invoice.assetCode,
+                        assetIssuer: invoice.assetIssuer,
+                        memo: invoice.memo,
+                        expiresAt: invoice.expiresAt,
+                      })
                     }
                     size={200}
                   />

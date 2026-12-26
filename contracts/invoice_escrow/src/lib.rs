@@ -21,7 +21,9 @@ pub use crate::types::{
     EscrowError as ErrorCode, EscrowRecord, EscrowState, EscrowState as State, FundedEvent,
     QuorumUpdatedEvent, ReclaimedEvent, RefundClaimedEvent, RefundedEvent, ReleasedEvent,
 };
-pub use dispute_flag::{DisputeOutcome, MAX_DISPUTE_DURATION};
+pub use quittance_dispute_types::{
+    DisputeOutcome, BPS_DENOMINATOR, DISPUTE_WINDOW_SECS, MAX_DISPUTE_DURATION,
+};
 
 use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, BytesN, Env, Vec};
 
@@ -34,12 +36,6 @@ pub const MAX_CONTRIBUTORS: u32 = 32;
 /// per-transaction resource limits. Additional contributions are claimable one
 /// by one through `claim_refund`.
 pub const MAX_DIRECT_REFUNDS: u32 = 20;
-
-/// Dispute window after full funding, in seconds (7 days).
-pub const DISPUTE_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
-
-/// Basis-points denominator: 10_000 bps is 100%.
-pub const BPS_DENOMINATOR: u32 = 10_000;
 
 fn configured_dispute_contract(env: &Env) -> Result<Address, EscrowError> {
     env.storage()

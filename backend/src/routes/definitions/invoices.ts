@@ -13,6 +13,7 @@ import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
 import {
   AnchorDigest,
+  BatchCreateResult,
   CreateInvoiceRequest,
   CreateInvoiceResult,
   DuplicateInvoiceResult,
@@ -42,8 +43,12 @@ const TAGS = ['Invoices'];
  */
 const sellerSession = {
   Authorization: { description: 'Bearer <seller session token> from POST /api/auth/token.', required: true },
+  'X-Acting-For': {
+    description: 'Optional seller account (G...) that delegated a role to the session account; the call then acts for that seller.',
+  },
 };
-const sessionErrors = () => errors(401, 503);
+/** 403 when X-Acting-For names a seller without a delegation, or a role too low for the route. */
+const sessionErrors = () => errors(401, 403, 503);
 
 // ---------------------------------------------------------------------------
 // Examples (main flows)
@@ -107,8 +112,12 @@ export const backupInvoice = z.object({
   description: z.string().optional(),
   customerName: z.string().optional(),
   customerEmail: z.string().optional(),
-  status: z.enum(['PENDING', 'PAID', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
+  status: z.enum(['PENDING', 'PAID', 'CLAIMABLE', 'REFUNDED', 'EXPIRED', 'CANCELLED', 'UNCOLLECTIBLE']),
   paymentTxHash: z.string().min(1).optional(),
+  claimableBalanceId: z.string().optional(),
+  claimTxHash: z.string().optional(),
+  claimableReclaimAt: backupDate.optional(),
+  claimableReclaimedAt: backupDate.optional(),
   payerPublicKey: z.string().optional(),
   ledger: z.number().int().positive().optional(),
   refundTxHash: z.string().min(1).optional(),
@@ -184,6 +193,38 @@ export const createInvoice = defineRoute({
       description: 'No unique memo could be generated (MEMO_GENERATION_FAILED; retry), or seller sign-in is not configured (AUTH_UNAVAILABLE).',
       schema: errors(503)[503].schema,
     },
+  },
+});
+
+export const createInvoiceBatch = defineRoute({
+  method: 'post',
+  path: '/api/invoices/batch',
+  operationId: 'createInvoiceBatch',
+  summary: 'Create a batch of invoices atomically (all rows or none)',
+  description:
+    'Requires a seller session. Every row is validated like POST /api/invoices and must belong to the session seller account (a row may omit sellerPublicKey and inherit the session account, or use a muxed address of it; a top-level sellerPublicKey, when sent, must also be that account). Any invalid row rejects the whole batch with per-row field errors in `rowErrors` and creates nothing. Counts as a weighted cost (one unit per row) against the seller-create limiter; with an Idempotency-Key header, a repeated submit of the same batch returns the original invoices, and the same key with a different (even partially overlapping) batch is a conflict. An oversize body is rejected with a detailed 413 before parsing. The body schema here is deliberately loose: row validation is the handler\'s, so failures keep the per-row error shape.',
+  tags: TAGS,
+  headers: {
+    ...sellerSession,
+    'Idempotency-Key': { description: 'Optional client key that makes a double submit safe.' },
+  },
+  body: z.looseObject({
+    sellerPublicKey: z
+      .string()
+      .optional()
+      .meta({ description: 'Optional; when present it must be the session seller account (or a muxed address of it). The session, not this field, identifies the seller.', example: EXAMPLE_SELLER }),
+    invoices: z
+      .array(z.record(z.string(), z.unknown()))
+      .optional()
+      .meta({ description: 'Invoice inputs, each shaped like the POST /api/invoices body; sellerPublicKey may be omitted per row and then inherits the session account.' }),
+  }),
+  responses: {
+    201: {
+      description: 'Batch created (or replayed), invoices in input order.',
+      schema: success(BatchCreateResult),
+      headers: { 'Idempotent-Replayed': 'true when an Idempotency-Key replay returned the original batch.' },
+    },
+    ...errors(400, 401, 403, 409, 413, 429, 501, 503),
   },
 });
 
@@ -464,6 +505,7 @@ export const prepareAnchor = defineRoute({
   params: invoiceIdParams,
   body: z.object({
     digest: z.string().meta({ description: 'Hex SHA-256 digest from proof-digest.' }),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [digestMismatch],
   responses: {
@@ -484,6 +526,7 @@ export const anchorInvoice = defineRoute({
   body: z.object({
     txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
     digest: z.string(),
+    scheme: z.string().optional().meta({ description: 'Receipt digest scheme; must be quittance-receipt-v1 when present.' }),
   }),
   inputErrors: [
     { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },
@@ -491,7 +534,47 @@ export const anchorInvoice = defineRoute({
   ],
   responses: {
     200: { description: 'Anchored invoice.', schema: success(Invoice) },
-    ...errors(400, 404, 409, 500),
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(400, 404, 409, 500, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const verifyAnchor = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/anchor/verify',
+  operationId: 'verifyAnchor',
+  summary: 'Recheck a recorded receipt anchor against Soroban RPC',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  params: invoiceIdParams,
+  responses: {
+    200: {
+      description: 'Recorded anchor verification result.',
+      schema: success(z.object({
+        verified: z.boolean(),
+        txHash: z.string(),
+        reason: z.string().optional(),
+      })),
+    },
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(404, 409, 503),
     ...sessionErrors(),
   },
 });
@@ -611,7 +694,7 @@ export const sendInvoice = defineRoute({
         }),
       }),
     },
-    ...errors(400, 401, 404, 409, 429, 500, 503),
+    ...errors(400, 401, 403, 404, 409, 429, 500, 503),
   },
 });
 
@@ -637,6 +720,44 @@ export const extendInvoiceExpiry = defineRoute({
   },
 });
 
+export const sep7Callback = defineRoute({
+  method: 'post',
+  path: '/api/sep7/callback/:invoiceId',
+  operationId: 'sep7Callback',
+  summary: 'Accept a wallet-signed SEP-7 callback envelope and settle the invoice',
+  description:
+    'Receives the signed transaction envelope a SEP-7 wallet posts (form field or JSON `xdr`; `signed_envelope_xdr` is also accepted). The envelope must be exactly one payment of the invoice (memo, destination, asset, amount, time bounds, network) and is submitted through Horizon. Idempotent per transaction hash; rate-limited per invoice.',
+  tags: TAGS,
+  params: z.object({ invoiceId: z.string().min(1).meta({ description: 'Invoice id.', example: EXAMPLE_INVOICE_ID }) }),
+  body: z
+    .object({
+      xdr: z.string().min(1).optional().meta({ description: 'Base64 transaction envelope XDR (SEP-7 callback form field).' }),
+      signed_envelope_xdr: z.string().min(1).optional(),
+      signedXdr: z.string().min(1).optional(),
+      signedEnvelopeXdr: z.string().min(1).optional(),
+    })
+    .passthrough()
+    .meta({ id: 'Sep7CallbackRequest' }),
+  responses: {
+    200: {
+      description: 'Payment recorded (or the same hash replayed).',
+      schema: success(Invoice, {
+        message: z.string(),
+        txHash: z.string(),
+        replayed: z.boolean(),
+      }),
+      example: {
+        success: true,
+        data: examplePaidInvoice,
+        message: 'Payment settled on Stellar',
+        txHash: EXAMPLE_TX_HASH,
+        replayed: false,
+      },
+    },
+    ...errors(400, 404, 429, 500, 502),
+  },
+});
+
 export const verifyPayment = defineRoute({
   method: 'post',
   path: '/api/invoices/:id/verify',
@@ -648,6 +769,7 @@ export const verifyPayment = defineRoute({
   params: invoiceIdParams,
   body: z.object({
     txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
+    submittedAt: z.number().int().nonnegative().optional().meta({ description: 'Unix time in milliseconds when the wallet submitted this transaction.' }),
     network: z.string().optional().meta({ description: 'TESTNET or PUBLIC as reported by the wallet.' }),
     networkPassphrase: z.string().optional(),
     payerName: z.string().optional(),
@@ -665,6 +787,10 @@ export const verifyPayment = defineRoute({
     },
   ],
   responses: {
+    202: {
+      description: 'The transaction may still be waiting for Horizon ingestion; retry the same hash after Retry-After.',
+      schema: z.object({ success: z.literal(false), code: z.literal(VerifyErrorCode.TX_PENDING_INGESTION), error: z.string() }),
+    },
     200: {
       description: 'Payment recorded.',
       schema: success(Invoice, { message: z.string() }),
@@ -722,6 +848,31 @@ export const confirmSponsoredTrustline = defineRoute({
       schema: success(z.object({ txHash: z.string(), ledger: z.number().int() })),
     },
     ...errors(400, 404, 409, 429, 503),
+  },
+});
+
+export const verifyClaimable = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/claimable/verify',
+  operationId: 'verifyClaimable',
+  summary: 'Verify a claimable-balance payment, seller claim, or payer reclaim',
+  description:
+    'Public creation and payer reclaim verification for a claimable-balance payment. Seller claims require the owning seller session. A payer reclaim is accepted only after the invoice expiry plus the 30-day grace period.',
+  tags: TAGS,
+  headers: {
+    Authorization: { description: 'Optional Bearer seller session token. Required when the seller claims the balance.', required: false },
+  },
+  params: invoiceIdParams,
+  body: z.object({
+    txHash: z.string().meta({ description: '64-character hex transaction hash.', example: EXAMPLE_TX_HASH }),
+  }),
+  responses: {
+    200: {
+      description: 'Claimable state recorded.',
+      schema: success(Invoice, { message: z.string() }),
+    },
+    ...errors(400, 401, 403, 404, 409, 429, 500),
+    ...sessionErrors(),
   },
 });
 
