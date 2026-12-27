@@ -100,6 +100,13 @@ export const CONFIG_KEYS = [
   'SELF_URL',
   'RECEIPT_ANCHOR_CONTRACT_ID',
   'ANCHOR_CONTRACT_ID',
+  'KEEPER_SECRET_KEY',
+  'KEEPER_MARGIN_LEDGERS',
+  'KEEPER_EXTEND_TO_LEDGERS',
+  'KEEPER_BATCH_SIZE',
+  'KEEPER_RUN_BUDGET_STROOPS',
+  'KEEPER_DAILY_BUDGET_STROOPS',
+  'KEEPER_INTERVAL_MS',
   'TEST_MODE',
   'REQUIRE_INVOICE_TEST_DATABASE',
   'INVOICE_TEST_DATABASE_URL',
@@ -234,6 +241,14 @@ export interface AppConfig {
   readonly appUrl: string | undefined;
   readonly selfUrl: string | undefined;
   readonly anchorContractId: string | undefined;
+  /** Dedicated low-privilege keeper seed for anchor TTL extensions/restores (#1238). */
+  readonly keeperSecretKey: string | undefined;
+  readonly keeperMarginLedgers: number;
+  readonly keeperExtendToLedgers: number;
+  readonly keeperBatchSize: number;
+  readonly keeperRunBudgetStroops: number;
+  readonly keeperDailyBudgetStroops: number;
+  readonly keeperIntervalMs: number;
   readonly escrowContractId: string | undefined;
   readonly escrowTokenContracts: string | undefined;
   readonly escrowSyncToken: string | undefined;
@@ -398,6 +413,13 @@ const rawSchema = z.object({
   SELF_URL: optionalUrl,
   RECEIPT_ANCHOR_CONTRACT_ID: optionalString,
   ANCHOR_CONTRACT_ID: optionalString,
+  KEEPER_SECRET_KEY: optionalString,
+  KEEPER_MARGIN_LEDGERS: integerValue(30 * 17_280, 1),
+  KEEPER_EXTEND_TO_LEDGERS: integerValue(90 * 17_280, 1),
+  KEEPER_BATCH_SIZE: integerValue(20, 1, 100),
+  KEEPER_RUN_BUDGET_STROOPS: integerValue(10_000_000, 100),
+  KEEPER_DAILY_BUDGET_STROOPS: integerValue(50_000_000, 100),
+  KEEPER_INTERVAL_MS: integerValue(60 * 60_000, 1_000),
   TEST_MODE: booleanFlag(false),
   REQUIRE_INVOICE_TEST_DATABASE: booleanFlag(false),
   INVOICE_TEST_DATABASE_URL: z.preprocess(
@@ -489,6 +511,10 @@ export function loadConfig(
   if (data.FEE_SPONSOR_SECRET_KEY !== undefined &&
       !StrKey.isValidEd25519SecretSeed(data.FEE_SPONSOR_SECRET_KEY)) {
     issues.push({ variable: 'FEE_SPONSOR_SECRET_KEY', message: 'must be a valid Stellar secret seed' });
+  }
+  if (data.KEEPER_SECRET_KEY !== undefined &&
+      !StrKey.isValidEd25519SecretSeed(data.KEEPER_SECRET_KEY)) {
+    issues.push({ variable: 'KEEPER_SECRET_KEY', message: 'must be a valid Stellar secret seed' });
   }
   const feeSponsorSellers = (data.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
     .split(',')
@@ -691,6 +717,13 @@ export function loadConfig(
     appUrl: data.APP_URL,
     selfUrl: data.SELF_URL,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
+    keeperSecretKey: data.KEEPER_SECRET_KEY,
+    keeperMarginLedgers: data.KEEPER_MARGIN_LEDGERS,
+    keeperExtendToLedgers: data.KEEPER_EXTEND_TO_LEDGERS,
+    keeperBatchSize: data.KEEPER_BATCH_SIZE,
+    keeperRunBudgetStroops: data.KEEPER_RUN_BUDGET_STROOPS,
+    keeperDailyBudgetStroops: data.KEEPER_DAILY_BUDGET_STROOPS,
+    keeperIntervalMs: data.KEEPER_INTERVAL_MS,
     escrowContractId: data.ESCROW_CONTRACT_ID,
     escrowTokenContracts: data.ESCROW_TOKEN_CONTRACTS,
     escrowSyncToken: data.ESCROW_SYNC_TOKEN,

@@ -20,6 +20,7 @@ import {
   SESSION_SWEEP_INTERVAL_MS,
   type SessionStore,
 } from '../storage/session-store';
+import type { TtlKeeper } from '../services/ttl-keeper.service';
 import {
   ESCROW_POLL_INTERVAL_MS,
   EscrowIndexingService,
@@ -28,6 +29,7 @@ import {
 export const EXPIRY_SWEEP_JOB = 'invoice-expiry-sweep';
 export const PAYMENT_MONITOR_JOB = 'mvp-payment-monitor';
 export const SESSION_SWEEP_JOB = 'seller-session-sweep';
+export const TTL_KEEPER_JOB = 'anchor-ttl-keeper';
 export const ESCROW_INDEXER_JOB = 'escrow-event-indexer';
 
 export function createExpirySweepJob(
@@ -95,6 +97,21 @@ export function createSessionSweepJob(
     timeoutMs: Math.min(intervalMs, 30_000),
     run: async () => {
       await (await getStore()).prune(Date.now(), SESSION_SWEEP_BATCH);
+    },
+  };
+}
+
+/** Keeps on-chain receipt anchor entries alive and restores archived ones (#1238). */
+export function createTtlKeeperJob(
+  keeper: Pick<TtlKeeper, 'runPass'>,
+  intervalMs: number = 60 * 60_000,
+): JobDefinition {
+  return {
+    name: TTL_KEEPER_JOB,
+    intervalMs,
+    timeoutMs: Math.min(intervalMs, 5 * 60_000),
+    run: async (signal) => {
+      await keeper.runPass(signal);
     },
   };
 }
