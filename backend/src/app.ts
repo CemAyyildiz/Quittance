@@ -37,6 +37,7 @@ import {
   sellerCreateRateLimit,
   sellerBatchCreateRateLimit,
   invoiceVerifyRateLimit,
+  anchorRestoreRateLimit,
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
@@ -114,6 +115,7 @@ import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { pool } from './config/database';
 import { getSellerProfileHandler, putSellerProfileHandler } from './routes/seller-profile';
 import { readSellerProfile } from './storage/seller-profile-storage';
+import ttlKeeper, { TtlKeeperError } from './services/ttl-keeper.service';
 import { applySellerProfile } from './utils/seller-profile';
 import { type ClaimableInvoice, verifyClaimableCreation } from './utils/claimable-settlement';
 import { processSep7Callback, Sep7CallbackError } from './services/sep7-callback.service';
@@ -1547,6 +1549,32 @@ export function createApp(dependencies: AppDependencies = {}) {
       if (error instanceof AnchorError) return res.status(batchAnchorErrorStatus(error.code)).json({ success: false, code: error.code, error: error.message });
       logger.error('Anchor batch error', { err: error });
       return res.status(500).json({ success: false, error: error.message || 'Failed to anchor batch' });
+    }
+  });
+
+  registerRoute(app, defs.invoices.restoreAnchor, sellerOnly, ownedInvoice, anchorRestoreRateLimit(), async (req: Request, res: Response) => {
+    try {
+      const invoice = res.locals.invoice as Invoice;
+      const result = await ttlKeeper.restoreInvoiceAnchor(invoice);
+      return res.json({ success: true, data: result });
+    } catch (error: any) {
+      if (error instanceof TtlKeeperError) {
+        return res.status(error.status).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      logger.error('Restore anchor error', {
+        requestId: req.requestId,
+        invoiceId: req.params.id,
+        ...errorFields(error),
+      });
+      return res.status(500).json({
+        success: false,
+        code: 'ANCHOR_RESTORE_FAILED',
+        error: 'Failed to restore archived anchor',
+      });
     }
   });
 

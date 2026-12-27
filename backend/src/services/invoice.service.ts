@@ -354,6 +354,24 @@ export class InvoiceService {
     return invoice;
   }
 
+  async getAnchoredInvoices(): Promise<any[]> {
+    const storage = await this.storageProvider();
+    const invoices = await storage.getAllInvoices();
+    return invoices.filter((invoice) => Boolean(invoice.anchoringTxHash));
+  }
+
+  async updateAnchorTtl(
+    invoiceId: string,
+    ttl: {
+      anchorLedgerKey?: string;
+      anchorLiveUntilLedger?: number;
+      anchorExpiresAt?: Date;
+    },
+  ): Promise<any> {
+    const storage = await this.storageProvider();
+    return storage.updateInvoice(invoiceId, ttl);
+  }
+
   async recordClaimable(
     invoiceId: string,
     paymentTxHash: string,

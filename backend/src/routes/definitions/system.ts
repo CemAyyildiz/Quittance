@@ -1,7 +1,7 @@
 /** Route definitions for service, health, docs and Stellar read endpoints. */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';
-import { errors, success } from './schemas';
+import { errors, isoDateTime, success } from './schemas';
 import { stellarPublicKeySchema } from '../../utils/validation';
 
 export const getRoot = defineRoute({
@@ -79,6 +79,21 @@ const JobStatus = z
   })
   .meta({ id: 'JobStatus' });
 
+/** Anchor TTL keeper health snapshot (#1238). */
+const KeeperHealth = z
+  .object({
+    enabled: z.boolean(),
+    accountPublicKey: z.string().nullable(),
+    balanceXlm: z.string().nullable(),
+    nextExpiryLedger: z.number().int().nullable(),
+    nextExpiryApproximateAt: isoDateTime.nullable(),
+    dailySpentStroops: z.string(),
+    dailyBudgetStroops: z.string(),
+    lastRunAt: isoDateTime.nullable(),
+    lastStopReason: z.string().nullable(),
+  })
+  .meta({ id: 'KeeperHealth' });
+
 const HealthDetail = z
   .object({
     status: z.enum(['ok', 'error']),
@@ -116,6 +131,7 @@ const HealthDetail = z
     storage: StorageCheck,
     jobs: z.array(JobStatus),
     jobsStalled: z.boolean().describe('True when any job led by this instance is stalled.'),
+    keeper: KeeperHealth,
   })
   .meta({ id: 'HealthDetail' });
 
