@@ -37,7 +37,7 @@ export const PAY_FLOW_STATES = [
 export type PayFlowState = (typeof PAY_FLOW_STATES)[number];
 
 export type PayFlowEvent =
-  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'PAID' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
+  | { type: 'INVOICE_LOADED'; status: 'PENDING' | 'ESCROWED' | 'PAID' | 'CLAIMABLE' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED' | 'PARTIALLY_REFUNDED' | 'UNCOLLECTIBLE'; partiallyPaid?: boolean }
   | { type: 'INVOICE_NOT_FOUND' }
   | { type: 'LOAD_FAILED'; recoverable: boolean; message: string }
   | { type: 'RETRY_LOAD' }
@@ -149,7 +149,10 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
   // Terminal invoice outcomes win over in-flight local stages, except that a
   // submitted transaction still being confirmed keeps its tracking state
   // until verification resolves it (settled externally is still settled).
-  if (event.type === 'INVOICE_SETTLED_EXTERNALLY' || (event.type === 'INVOICE_LOADED' && event.status === 'PAID')) {
+  if (
+    event.type === 'INVOICE_SETTLED_EXTERNALLY' ||
+    (event.type === 'INVOICE_LOADED' && (event.status === 'PAID' || event.status === 'ESCROWED'))
+  ) {
     return withState(machine, 'settled', { error: null, manualVerification: false });
   }
   // An uncollectible invoice is written off by the seller: no longer payable.
@@ -160,7 +163,7 @@ export function payFlowReducer(machine: PayFlowMachine, event: PayFlowEvent): Pa
     if (submitted && (state === 'confirming' || state === 'verifying')) return machine;
     return withState(machine, 'voided', { error: null, manualVerification: false });
   }
-  if (event.type === 'INVOICE_LOADED' && event.status === 'REFUNDED') {
+  if (event.type === 'INVOICE_LOADED' && (event.status === 'REFUNDED' || event.status === 'PARTIALLY_REFUNDED')) {
     return withState(machine, 'settled', { error: null, manualVerification: false });
   }
   // A claimable balance is already funded: the payer has nothing left to do,

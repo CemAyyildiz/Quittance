@@ -115,6 +115,8 @@ export async function installScriptedFreighter(
                   request.accountToSign,
                   walletOptions.networkPassphrase,
                 ),
+                // freighter-api 6 reports which account signed.
+                signerAddress: publicKey,
               });
               break;
             default:

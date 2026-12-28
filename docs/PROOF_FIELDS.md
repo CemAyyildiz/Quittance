@@ -144,3 +144,116 @@ The proof document is rendered by the API from its stored invoice, not by the br
 ## Verifying the field set
 
 Field semantics and the exact comparison rules for memo, amount, destination, and asset are defined in [`docs/VERIFY.md`](./VERIFY.md). A quittance is only produced after the backend's verify call confirms each on-chain field matches the invoice against Horizon. Asset-specific guidance (XLM-first MVP, testnet USDC) is in [`docs/ASSETS.md`](./ASSETS.md).
+
+## Merkle batch anchoring proof format
+
+A seller can anchor many paid invoices under one 32-byte Merkle root with a
+single `anchor_batch(seller, root, leaf_count)` transaction. Each invoice
+stores the root, its leaf index, the leaf count and its sibling proof, so an
+external verifier can check inclusion with only public data.
+
+### Leaf value
+
+A leaf is the **canonical receipt digest** for one invoice, exactly the digest
+the fields table above describes and the contract recomputes in
+`anchor_receipt`. It is not the raw invoice id or a hash of the JSON invoice.
+
+### Hashing and domain separation
+
+```
+leafHash  = SHA256(0x00 || leaf)
+nodeHash  = SHA256(0x01 || left || right)
+```
+
+The one-byte prefixes are mandatory. They stop a caller from passing an
+internal node value where a leaf is expected: `leafHash(x)` and
+`nodeHash(a, b)` can never collide by construction.
+
+### Ordering, pairing and odd trees
+
+- The backend sorts leaf digests ascending by their raw 32 bytes before
+  building the tree. This is the same deterministic ordering convention used
+  by `settlement_batch_id`.
+- Leaves are paired left to right: `(0,1)`, `(2,3)`, ...
+- When a level has an odd number of nodes, the last node is duplicated and
+  hashed with itself: `nodeHash(last, last)`.
+- Child order is fixed: the even-positioned child is `left`, the odd-positioned
+  one is `right`. `nodeHash` is order-dependent.
+- A one-leaf tree has `leafHash(leaf)` as its root and an empty proof.
+- Duplicate digests are valid tree input. The backend API rejects duplicates
+  inside one batch, because one digest would otherwise identify two invoices
+  unambiguously. A digest can belong to at most one invoice and one batch.
+
+### Leaf indexing and proof encoding
+
+`index` is the zero-based position in the sorted leaf list. A proof is the
+list of sibling hashes from the leaf level up to the level below the root, each
+as 32 raw bytes. Verification starts with `current = leafHash(leaf)` and, for
+each sibling at position `i`:
+
+```
+if index is even: current = nodeHash(current, sibling)
+if index is odd:  current = nodeHash(sibling, current)
+index = index >> 1
+```
+
+The proof is valid when the final `current` equals the stored root and
+`0 <= index < leaf_count`. The contract rejects a proof longer than
+`MAX_PROOF_LEN` (32) with `ProofTooLong` and returns `false` for a wrong root,
+leaf, index or proof. Verification writes no storage and remains available
+while the contract is paused.
+
+### Required metadata
+
+A verifier needs:
+
+- `seller` (the anchor owner; batch entries are keyed by `(seller, root)`);
+- `root` (32 bytes, hex);
+- `leaf_count` (positive `u32`);
+- `leaf` (the canonical receipt digest, 32 bytes);
+- `index` (zero-based, `< leaf_count`);
+- `proof` (zero or more 32-byte siblings).
+
+The backend returns these from `GET /api/invoices/:id/anchor-proof`.
+
+### Independently verifiable example
+
+Three leaves (raw hex):
+
+```
+leaf0 = 0000000000000000000000000000000000000000000000000000000000000001
+leaf1 = 0000000000000000000000000000000000000000000000000000000000000002
+leaf2 = 0000000000000000000000000000000000000000000000000000000000000003
+```
+
+The sorted order is `leaf0, leaf1, leaf2`. The tree has levels:
+
+```
+L0 = [ leafHash(leaf0), leafHash(leaf1), leafHash(leaf2) ]
+L1 = [ nodeHash(L0[0], L0[1]), nodeHash(L0[2], L0[2]) ]
+L2 = [ nodeHash(L1[0], L1[1]) ]  = root
+```
+
+Result:
+
+```
+root = 77adc9754dec55d3fe4522dd760860d4cccdc2c0ec3fa12ad6a65c65099f6097
+
+index 0 proof = [
+  58cc2f44d3a27866874701fbad573da9ad1cfd88fa3145531c822f20a58beea1,
+  73c74326d89f97dc8d489bb88553a6a0cc2f2ca407fc79a53c58289afe3229f5
+]
+index 1 proof = [
+  1fd4247443c9440cb3c48c28851937196bc156032d70a96c98e127ecb347e45f,
+  73c74326d89f97dc8d489bb88553a6a0cc2f2ca407fc79a53c58289afe3229f5
+]
+index 2 proof = [
+  d9cf8add8675a1b25627d7b0ec33bc177cb3930b0b6e995d79c386b980b2f4d6,
+  0971c8a1ce81287ccbc95aa4f171a5f807fb13ea2118f56b99769459a64906ad
+]
+```
+
+The same vectors are generated into `testdata/merkle-vectors.json` and
+asserted by both `contracts/quittance_receipt_hash/tests/batch.rs` and
+`backend/tests/merkle-anchor.test.ts`, so an external implementation can check
+itself against the reference before relying on a proof.

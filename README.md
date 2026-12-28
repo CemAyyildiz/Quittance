@@ -17,6 +17,7 @@ Quittance helps freelancers create an invoice, accept payment via link or QR on 
 | Optional client email + Send invoice / Email proof (`mailto:`) | Done |
 | Horizon-backed payment verify | Done (memo, amount, destination, asset) |
 | Dashboard scoped to connected wallet | Done |
+| Unmatched payment review | Done — seller scoped, paginated, with verified refunds, dismissals, and late-payment apply |
 | Primary **Download Proof** CTA after paid | Done (PDF rendered by the API, deterministic, cached by digest) |
 | Simulate-payment UI | Removed from demo UI (`ALLOW_SIMULATE=true` only on API) |
 | Public hosted frontend | Live — see [`EVIDENCE.md`](./EVIDENCE.md) |
@@ -37,6 +38,8 @@ Ship plan: [`PLAN.md`](./PLAN.md).
 5. **Download Proof** (primary) or **Email Proof** (if client email exists)  
 
 Identity is the **wallet**. Email is an **optional delivery channel**, not a login gate.
+
+Payments that reach a seller but cannot settle an invoice appear in the seller dashboard with their reason and Stellar Explorer link. Entries are deduplicated by transaction hash and only visible to the receiving seller. No-memo payments are listed only when amount and asset identify exactly one pending invoice. Sellers can verify an on-chain refund, dismiss an entry with a note, or apply a recorded late payment when it exactly matches an eligible invoice balance.
 
 ### Payment QR and copy behavior
 
@@ -63,7 +66,7 @@ The `tx` request prebuilds the invoice payment with the memo and invoice expiry,
 | Layer | Tech |
 |-------|------|
 | Frontend | Next.js 14, TypeScript, Tailwind, Freighter |
-| Backend (local / demo) | Express, TypeScript, **in-memory MVP** (`server-mvp.ts`) |
+| Backend | Express, TypeScript; one app factory and one `server.ts` entry point; storage selected by `DATABASE_URL` |
 | Chain | Stellar testnet / public via Horizon |
 | Later | PostgreSQL full server (not required for v0.1) |
 
@@ -108,7 +111,7 @@ and example contract checks used by CI after dependencies are installed.
 cd backend
 npm install
 cp env.mvp.example .env
-npm run dev:mvp
+npm run dev
 ```
 
 - API: `http://localhost:3001`  
@@ -171,7 +174,7 @@ Template: `frontend/.env.example`.
 
 ## Deploy backend MVP (VPS)
 
-Recommended host for `server-mvp.ts` (in-memory) is **your own VPS** (nginx + systemd). Do **not** use `backend/vercel.json` for the demo — that targets the Postgres full server.
+The backend uses `src/app.ts` for route registration and `src/server.ts` as its sole runtime entry point. It selects PostgreSQL when `DATABASE_URL` is set and in-memory storage otherwise. For long-running payment and expiry jobs, use a VPS or Render service rather than a serverless Vercel function.
 
 Full runbook (clone, `.env`, systemd, nginx/TLS, CORS wire-up): **[`deploy/vps/README.md`](./deploy/vps/README.md)**.
 
@@ -215,14 +218,14 @@ Reviewer pack: **[`EVIDENCE.md`](./EVIDENCE.md)** (URLs, testnet tx hashes, reco
 | Screen recording | Fill in after demo recording (D5) |
 | Feedback / analytics | `/feedback` + Vercel Analytics |
 
-Until then, run locally: `backend` → `npm run dev:mvp`, `frontend` → `npm run dev`.
+Run locally with the shared entry point: `backend` → `npm run dev`, `frontend` → `npm run dev`.
 
 ---
 
 ## Project layout
 
 ```
-backend/     Express API — use server-mvp.ts for demo
+backend/     Express API — app factory in src/app.ts, runtime entry in src/server.ts
 frontend/    Next.js app
 deploy/      Vercel handoff + VPS systemd/nginx + CORS checklist
 db/          Postgres schema (post-demo)

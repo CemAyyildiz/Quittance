@@ -2,14 +2,31 @@
  * Storage factory - Returns Postgres or memory storage based on DATABASE_URL
  */
 import memoryStorage from './memory-storage';
-import type { StatusEvent, StatusEventStatus } from './memory-storage';
+import type {
+  AnchorMismatchFinding,
+  StatusEvent,
+  StatusEventStatus,
+  UnmatchedPayment,
+} from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
 import { getConfig } from '../config/env';
 import logger from '../utils/log';
 import { instrumentStore } from '../utils/metrics';
+import type {
+  WebhookAttemptLog,
+  WebhookDestination,
+  WebhookOutboxInsert,
+  WebhookOutboxRow,
+} from '../services/webhook-types';
 
 export interface InvoiceStore {
+  recordUnmatchedPayment?(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> | UnmatchedPayment;
+  listUnmatchedPayments?(sellerPublicKey: string, limit?: number, offset?: number, invoiceId?: string): Promise<UnmatchedPayment[]> | UnmatchedPayment[];
+  countUnmatchedPayments?(sellerPublicKey: string, invoiceId?: string): Promise<{ total: number; open: number }> | { total: number; open: number };
+  getUnmatchedPayment?(id: string, sellerPublicKey: string): Promise<UnmatchedPayment | undefined> | UnmatchedPayment | undefined;
+  resolveUnmatchedPayment?(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<UnmatchedPayment | undefined> | UnmatchedPayment | undefined;
+  applyUnmatchedPayment?(id: string, sellerPublicKey: string): Promise<{ invoice: any; unmatchedPayment: UnmatchedPayment } | undefined> | { invoice: any; unmatchedPayment: UnmatchedPayment } | undefined;
   createInvoice(data: Record<string, unknown>): Promise<any> | any;
   /**
    * Insert every row or none (#1266): one transaction on Postgres, a
@@ -25,7 +42,8 @@ export interface InvoiceStore {
     id: string,
     txHash: string,
     payerPublicKey: string,
-    meta?: { ledger?: number; paidAt?: Date }
+    meta?: { ledger?: number; paidAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
   recordClaimable(
     id: string,
@@ -52,7 +70,12 @@ export interface InvoiceStore {
   markAsRefunded(
     id: string,
     refundTxHash: string,
-    meta?: { ledger?: number; refundedAt?: Date }
+    meta?: { ledger?: number; refundedAt?: Date },
+    outboxEvents?: WebhookOutboxInsert[],
+  ): Promise<any> | any;
+  recordRefund(
+    id: string,
+    refund: { txHash: string; paymentTxHash: string; amount: string; ledger: number; refundedAt: Date }
   ): Promise<any> | any;
   recordPayment(
     invoiceId: string,
@@ -65,8 +88,19 @@ export interface InvoiceStore {
     },
     receivedAmount: string,
     paid: boolean,
+    outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
   getAllInvoices(filter?: { status?: string }): Promise<any[]> | any[];
+  /**
+   * Invoices this account paid, matching `payerPublicKey` and every entry of
+   * `payments`. Results are newest first and already sliced for pagination.
+   */
+  getInvoicesByPayer(
+    payerPublicKey: string,
+    pagination: { limit: number; offset: number },
+  ):
+    | Promise<{ invoices: any[]; total: number }>
+    | { invoices: any[]; total: number };
   getStats(sellerPublicKey: string): Promise<any> | any;
   markExpiredInvoices(expiredBefore?: Date): Promise<number> | number;
   /** Expire one invoice if it is still pending and past due; returns it either way. */
@@ -84,6 +118,76 @@ export interface InvoiceStore {
   ): Promise<StatusEvent | undefined> | StatusEvent | undefined;
   /** All events for an invoice, oldest first. */
   getStatusHistory?(invoiceId: string): Promise<StatusEvent[]> | StatusEvent[];
+  /** Last contract-event ledger applied for `contractId` (`event_cursors`). */
+  getEventCursor(contractId: string): Promise<number | undefined> | number | undefined;
+  /** Persist the cursor for `contractId`; it never moves backward. */
+  setEventCursor(contractId: string, lastLedger: number): Promise<number | void> | number | void;
+  /** Record an anchor mismatch finding; idempotent per tx/invoice/digest. */
+  recordAnchorMismatch(
+    finding: AnchorMismatchFinding,
+  ): Promise<AnchorMismatchFinding | void> | AnchorMismatchFinding | void;
+  /** Recorded anchor mismatch findings, newest last. */
+  getAnchorMismatchFindings(filter?: {
+    invoiceId?: string;
+  }): Promise<AnchorMismatchFinding[]> | AnchorMismatchFinding[];
+
+  // ── Webhook outbox (issue #1257) ───────────────────────────────────
+  enqueueWebhookDeliveries?(
+    rows: WebhookOutboxInsert[],
+  ): Promise<WebhookOutboxRow[]> | WebhookOutboxRow[];
+  listWebhookDeliveries?(
+    sellerPublicKey: string,
+    filter?: { status?: string; invoiceId?: string; destinationId?: string; limit?: number },
+  ): Promise<WebhookOutboxRow[]> | WebhookOutboxRow[];
+  getWebhookDeliveryById?(
+    id: string,
+  ): Promise<WebhookOutboxRow | undefined> | WebhookOutboxRow | undefined;
+  claimDueWebhookDeliveries?(
+    owner: string,
+    limit: number,
+    leaseMs: number,
+  ): Promise<WebhookOutboxRow[]> | WebhookOutboxRow[];
+  completeWebhookDelivery?(
+    id: string,
+    owner: string,
+    result: {
+      status: 'pending' | 'delivered' | 'dead_letter';
+      nextAttemptAt?: Date;
+      lastError?: string;
+      deliveredAt?: Date;
+      deadLetteredAt?: Date;
+    },
+  ): Promise<WebhookOutboxRow | undefined> | WebhookOutboxRow | undefined;
+  recordWebhookAttempt?(
+    log: WebhookAttemptLog,
+  ): Promise<WebhookAttemptLog> | WebhookAttemptLog;
+  listWebhookAttempts?(
+    deliveryId: string,
+  ): Promise<WebhookAttemptLog[]> | WebhookAttemptLog[];
+  replayWebhookDelivery?(
+    id: string,
+    sellerPublicKey: string,
+  ): Promise<WebhookOutboxRow | undefined> | WebhookOutboxRow | undefined;
+
+  // ── Webhook destinations (issue #1258) ────────────────────────────
+  createWebhookDestination?(
+    destination: WebhookDestination,
+  ): Promise<WebhookDestination> | WebhookDestination;
+  getWebhookDestinationById?(
+    id: string,
+  ): Promise<WebhookDestination | undefined> | WebhookDestination | undefined;
+  listWebhookDestinations?(
+    sellerPublicKey: string,
+  ): Promise<WebhookDestination[]> | WebhookDestination[];
+  updateWebhookDestination?(
+    id: string,
+    sellerPublicKey: string,
+    updates: Partial<WebhookDestination>,
+  ): Promise<WebhookDestination | undefined> | WebhookDestination | undefined;
+  deleteWebhookDestination?(
+    id: string,
+    sellerPublicKey: string,
+  ): Promise<boolean> | boolean;
 }
 
 let storageInstance: InvoiceStore | null = null;

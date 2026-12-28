@@ -7,6 +7,7 @@ import {
 } from './canonical-proof';
 import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
+import { getRefundReference } from './refund-reference';
 
 export type { ReceiptDigest, ReceiptFields };
 
@@ -33,6 +34,15 @@ export function toStatusHistoryDTO(event: StatusEvent): StatusHistoryEntryDTO {
 
 export interface InvoiceDTO {
   id: string;
+  settlement?: 'classic' | 'escrow';
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   /** Stellar network used for payment verification. */
   network: 'TESTNET' | 'PUBLIC';
   /** Fixed-width 32-byte invoice key (hex) derived from domain, network id and id. */
@@ -52,13 +62,22 @@ export interface InvoiceDTO {
   customerEmail?: string;
   status:
     | 'PENDING'
+    | 'ESCROWED'
     | 'PAID'
     | 'CLAIMABLE'
     | 'REFUNDED'
+    | 'PARTIALLY_REFUNDED'
     | 'EXPIRED'
     | 'CANCELLED'
     | 'UNCOLLECTIBLE';
   paymentTxHash?: string;
+  batchAnchor?: {
+    root: string;
+    txHash: string;
+    leafIndex: number;
+    leafCount: number;
+    proof: string[];
+  };
   claimableBalanceId?: string;
   claimTxHash?: string;
   claimableReclaimAt?: string;
@@ -70,6 +89,15 @@ export interface InvoiceDTO {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -101,6 +129,13 @@ export interface InvoiceDTO {
   deprecatedLegacyProofDigest?: string;
   /** @deprecated Canonical string of `deprecatedLegacyProofDigest`. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238); present once anchored. */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 }
 
 export interface ProofDigestFields {
@@ -173,6 +208,15 @@ function resolveNetwork(options?: ToInvoiceDTOOptions): 'TESTNET' | 'PUBLIC' {
 export function toInvoiceDTO(
   invoice: {
     id: string;
+    settlement?: 'classic' | 'escrow';
+    escrowContractId?: string;
+    tokenContractAddress?: string;
+    escrowInvoiceKey?: string;
+    holdSecs?: number;
+    releaseAfter?: number;
+    escrowCreateTxHash?: string;
+    fundingTxHash?: string;
+    releaseTxHash?: string;
     invoiceNumber?: string;
     number?: string;
     invoiceNo?: string;
@@ -191,13 +235,22 @@ export function toInvoiceDTO(
     customerEmail?: string;
     status:
       | 'PENDING'
+      | 'ESCROWED'
       | 'PAID'
       | 'CLAIMABLE'
       | 'REFUNDED'
+      | 'PARTIALLY_REFUNDED'
       | 'EXPIRED'
       | 'CANCELLED'
       | 'UNCOLLECTIBLE';
     paymentTxHash?: string;
+    batchAnchor?: {
+      root: string;
+      txHash: string;
+      leafIndex: number;
+      leafCount: number;
+      proof: string[];
+    };
     claimableBalanceId?: string;
     claimTxHash?: string;
     claimableReclaimAt?: Date;
@@ -210,11 +263,23 @@ export function toInvoiceDTO(
     refundTxHash?: string;
     refundedAt?: Date;
     refundLedger?: number;
+    refunds?: Array<{
+      txHash: string;
+      paymentTxHash: string;
+      amount: string;
+      ledger: number;
+      refundedAt: Date;
+    }>;
+    refundedAmount?: string;
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
     payments?: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
     receivedAmount?: string;
+    anchoringTxHash?: string;
+    anchorLedgerKey?: string;
+    anchorLiveUntilLedger?: number;
+    anchorExpiresAt?: Date;
   },
   options?: ToInvoiceDTOOptions,
 ): InvoiceDTO {
@@ -228,6 +293,15 @@ export function toInvoiceDTO(
   const network = resolveNetwork(options);
   const dto: InvoiceDTO = {
     id: invoice.id,
+    ...(invoice.settlement === 'escrow' ? { settlement: 'escrow' as const } : {}),
+    ...(invoice.escrowContractId ? { escrowContractId: invoice.escrowContractId } : {}),
+    ...(invoice.tokenContractAddress ? { tokenContractAddress: invoice.tokenContractAddress } : {}),
+    ...(invoice.escrowInvoiceKey ? { escrowInvoiceKey: invoice.escrowInvoiceKey } : {}),
+    ...(invoice.holdSecs !== undefined ? { holdSecs: invoice.holdSecs } : {}),
+    ...(invoice.releaseAfter !== undefined ? { releaseAfter: invoice.releaseAfter } : {}),
+    ...(invoice.escrowCreateTxHash ? { escrowCreateTxHash: invoice.escrowCreateTxHash } : {}),
+    ...(invoice.fundingTxHash ? { fundingTxHash: invoice.fundingTxHash } : {}),
+    ...(invoice.releaseTxHash ? { releaseTxHash: invoice.releaseTxHash } : {}),
     network,
     invoiceKey: invoiceKeyForNetwork(network, invoice.id),
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
@@ -248,6 +322,7 @@ export function toInvoiceDTO(
     customerName: invoice.customerName,
     status: invoice.status,
     paymentTxHash: invoice.paymentTxHash,
+    batchAnchor: invoice.batchAnchor,
     ...(invoice.claimableBalanceId ? { claimableBalanceId: invoice.claimableBalanceId } : {}),
     ...(invoice.claimTxHash ? { claimTxHash: invoice.claimTxHash } : {}),
     ...(invoice.claimableReclaimAt
@@ -263,6 +338,12 @@ export function toInvoiceDTO(
     refundTxHash: invoice.refundTxHash,
     refundedAt: invoice.refundedAt?.toISOString(),
     refundLedger: invoice.refundLedger,
+    refunds: (invoice.refunds ?? []).map((refund) => ({
+      ...refund,
+      refundedAt: refund.refundedAt.toISOString(),
+    })),
+    refundedAmount: invoice.refundedAmount ?? '0',
+    refundReference: getRefundReference(invoice.id),
     expiresAt: invoice.expiresAt.toISOString(),
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,
@@ -316,6 +397,24 @@ export function toInvoiceDTO(
       // one over silently defaulted inputs. The deprecated legacy digest
       // above remains for one release.
     }
+  }
+
+  if (
+    invoice.anchoringTxHash ||
+    invoice.anchorLedgerKey ||
+    invoice.anchorLiveUntilLedger !== undefined ||
+    invoice.anchorExpiresAt
+  ) {
+    dto.anchor = {
+      ...(invoice.anchoringTxHash ? { txHash: invoice.anchoringTxHash } : {}),
+      ...(invoice.anchorLedgerKey ? { ledgerKey: invoice.anchorLedgerKey } : {}),
+      ...(invoice.anchorLiveUntilLedger !== undefined
+        ? { liveUntilLedger: invoice.anchorLiveUntilLedger }
+        : {}),
+      ...(invoice.anchorExpiresAt
+        ? { approximateExpiresAt: new Date(invoice.anchorExpiresAt).toISOString() }
+        : {}),
+    };
   }
 
   return dto;

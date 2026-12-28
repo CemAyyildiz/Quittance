@@ -1,5 +1,5 @@
 /**
- * Route definitions for /api/invoices/*. Handlers live in src/server-mvp.ts.
+ * Route definitions for /api/invoices/*. Handlers live in src/app.ts.
  *
  * Field order inside each input schema follows the order the handler used to
  * check those fields, because the first failing field decides the response.
@@ -13,6 +13,8 @@ import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
 import {
   AnchorDigest,
+  BatchAnchorPlan,
+  BatchAnchorProof,
   BatchCreateResult,
   CreateInvoiceRequest,
   CreateInvoiceResult,
@@ -123,6 +125,14 @@ export const backupInvoice = z.object({
   refundTxHash: z.string().min(1).optional(),
   refundedAt: backupDate.optional(),
   refundLedger: z.number().int().positive().optional(),
+  refunds: z.array(z.object({
+    txHash: z.string().min(1),
+    paymentTxHash: z.string().min(1),
+    amount: z.string(),
+    ledger: z.number().int().positive(),
+    refundedAt: backupDate,
+  })).optional(),
+  refundedAmount: z.string().optional(),
   anchoringTxHash: z.string().min(1).optional(),
   payments: z.array(z.object({
     txHash: z.string().min(1),
@@ -398,9 +408,9 @@ export const listInvoices = defineRoute({
   query: z.object({
     status: z
       .string()
-      .regex(/^(pending|paid|expired|cancelled)$/i)
+      .regex(/^(pending|paid|refunded|partially_refunded|expired|cancelled|uncollectible)$/i)
       .optional()
-      .meta({ description: 'PENDING, PAID, EXPIRED or CANCELLED (case-insensitive).' }),
+      .meta({ description: 'PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED or UNCOLLECTIBLE (case-insensitive).' }),
     assetCode: z.string().trim().min(1).optional(),
     createdFrom: z
       .union([z.iso.date(), z.iso.datetime({ offset: true })])
@@ -416,7 +426,7 @@ export const listInvoices = defineRoute({
     offset: z.string().optional().meta({ description: 'Ignored by cursor pagination; accepted for compatibility.' }),
   }),
   inputErrors: [
-    { in: 'query', field: 'status', code: 'INVALID_STATUS_FILTER', error: 'status must be PENDING, PAID, EXPIRED, or CANCELLED' },
+    { in: 'query', field: 'status', code: 'INVALID_STATUS_FILTER', error: 'status must be PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED, or UNCOLLECTIBLE' },
     { in: 'query', field: 'assetCode', code: 'INVALID_ASSET_CODE', error: 'assetCode must be a non-empty string' },
     { in: 'query', field: 'createdFrom', code: 'INVALID_DATE_FILTER', error: 'Date filters must be valid date strings' },
     { in: 'query', field: 'createdTo', code: 'INVALID_DATE_FILTER', error: 'Date filters must be valid date strings' },
@@ -575,6 +585,109 @@ export const verifyAnchor = defineRoute({
       }),
     },
     ...errors(404, 409, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const getAnchorProof = defineRoute({
+  method: 'get',
+  path: '/api/invoices/:id/anchor-proof',
+  operationId: 'getAnchorProof',
+  summary: 'Merkle inclusion proof for a batch-anchored invoice (owner only)',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  params: invoiceIdParams,
+  responses: {
+    200: { description: 'Batch root, leaf index and inclusion proof.', schema: success(BatchAnchorProof) },
+    ...errors(404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const prepareBatchAnchor = defineRoute({
+  method: 'post',
+  path: '/api/anchors/batch/prepare',
+  operationId: 'prepareBatchAnchor',
+  summary: 'Build the Merkle root and proofs for a seller batch',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  body: z.object({ invoiceIds: z.array(z.string()).min(1) }),
+  inputErrors: [
+    { in: 'body', field: 'invoiceIds', code: 'BATCH_INELIGIBLE', error: 'Select at least one paid invoice' },
+  ],
+  responses: {
+    200: { description: 'Prepared root and per-invoice proofs.', schema: success(BatchAnchorPlan) },
+    ...errors(400, 404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+export const anchorBatch = defineRoute({
+  method: 'post',
+  path: '/api/anchors/batch',
+  operationId: 'anchorBatch',
+  summary: 'Record a confirmed anchor_batch transaction',
+  tags: ['Anchoring'],
+  headers: sellerSession,
+  body: z.object({
+    invoiceIds: z.array(z.string()).min(1),
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/),
+  }),
+  inputErrors: [
+    { in: 'body', field: 'invoiceIds', code: 'BATCH_INELIGIBLE', error: 'Select at least one paid invoice' },
+    { in: 'body', field: 'txHash', code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid anchoring transaction hash' },
+  ],
+  responses: {
+    200: {
+      description: 'Invoices marked with their batch proof.',
+      schema: success(z.object({
+        root: z.string(),
+        leafCount: z.number().int().positive(),
+        txHash: z.string(),
+        invoices: z.array(Invoice),
+      })),
+    },
+    202: {
+      description: 'Transaction is not final; retry after the Retry-After interval.',
+      schema: z.object({
+        success: z.literal(false),
+        code: z.string(),
+        error: z.string(),
+        retryAfterSeconds: z.number(),
+      }),
+    },
+    ...errors(400, 404, 409, 500, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const restoreAnchor = defineRoute({
+  method: 'post',
+  path: '/api/anchors/:id/restore',
+  operationId: 'restoreAnchor',
+  summary: 'Restore an archived on-chain receipt anchor (seller session, rate-limited)',
+  description:
+    'Used by the invoice seller when a receipt anchor entry has been archived on Soroban. ' +
+    'Restores and extends the entry using the backend keeper account. Rate-limited per invoice and client.',
+  tags: ['Anchoring'],
+  params: invoiceIdParams,
+  headers: sellerSession,
+  responses: {
+    200: {
+      description: 'Anchor restored or already live.',
+      schema: success(
+        z.object({
+          status: z.enum(['restored', 'already_live']),
+          invoiceId: z.string(),
+          ledgerKey: z.string(),
+          liveUntilLedger: z.number().int(),
+          approximateExpiresAt: isoDateTime,
+          restoreTxHash: z.string().optional(),
+          extendTxHash: z.string().optional(),
+        }),
+      ),
+    },
+    ...errors(400, 404, 429, 500, 503),
     ...sessionErrors(),
   },
 });
@@ -764,7 +877,7 @@ export const verifyPayment = defineRoute({
   operationId: 'verifyPayment',
   summary: 'Verify a Stellar payment for an invoice',
   description:
-    'Checks the transaction on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) and records it. A payment below the remaining amount is recorded as partial.',
+    'Checks a classic payment on Horizon (success, memo, destination, amount, asset, time bounds, self-payment) or an escrow contract transaction on Soroban RPC (funded, released or refunded event matching the invoice key, token and amount), then records the resulting status.',
   tags: TAGS,
   params: invoiceIdParams,
   body: z.object({
@@ -881,17 +994,71 @@ export const refundInvoice = defineRoute({
   path: '/api/invoices/:id/refund',
   operationId: 'refundInvoice',
   summary: 'Record an on-chain refund of a paid invoice (owner only)',
+  description:
+    'Verifies one successful Stellar payment or claimable-balance refund from the seller to the recorded payer, with the invoice refund reference as a text memo. Supports partial refunds up to the remaining refundable amount of the chosen payment; repeating the same transaction hash is idempotent.',
   tags: TAGS,
   headers: sellerSession,
   params: invoiceIdParams,
-  body: z.object({ refundTxHash: z.string().min(1) }),
+  body: z.object({
+    refundTxHash: z.string().min(1),
+    paymentTxHash: z.string().min(1).optional().meta({ description: 'Original payment being refunded. Required unless the invoice settles through escrow.' }),
+    refundAmount: z.union([z.string(), z.number()]).optional().meta({ description: 'Positive amount, at most the remaining refundable amount of that payment. Required unless the invoice settles through escrow.' }),
+  }),
   inputErrors: [
-    { in: 'body', code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash is required' },
+    { in: 'body', code: 'REFUND_FIELDS_REQUIRED', error: 'refundTxHash, paymentTxHash and refundAmount are required' },
   ],
   responses: {
-    200: { description: 'Refunded invoice.', schema: success(Invoice, { message: z.string() }) },
+    200: { description: 'Refund recorded; status is PARTIALLY_REFUNDED until the full amount is returned.', schema: success(Invoice, { message: z.string() }) },
+    ...errors(400, 404, 409, 500),
+    ...sessionErrors(),
+  },
+});
+
+
+export const confirmEscrowInvoice = defineRoute({
+  method: 'post',
+  path: '/api/invoices/:id/escrow/confirm',
+  operationId: 'confirmEscrowInvoice',
+  summary: 'Record a verified escrow contract create call (owner only)',
+  description:
+    'Takes the seller from the session, the escrow contract and token contract from server configuration and the invoice key from the invoice id. Reads the create transaction over Soroban RPC and records its hash only after the create event matches the seller, key, contract, token and amount.',
+  tags: TAGS,
+  headers: sellerSession,
+  params: invoiceIdParams,
+  body: z.object({
+    txHash: z.string().regex(/^[0-9a-fA-F]{64}$/).meta({ description: 'Escrow create transaction hash.', example: EXAMPLE_TX_HASH }),
+  }),
+  inputErrors: [
+    { in: 'body', field: 'txHash', code: 'INVALID_TX_HASH', error: 'Invalid escrow create transaction hash' },
+  ],
+  responses: {
+    200: { description: 'Escrow create call recorded.', schema: success(Invoice) },
     ...errors(400, 404, 500),
     ...sessionErrors(),
+  },
+});
+
+export const syncEscrowEvents = defineRoute({
+  method: 'post',
+  path: '/api/escrow/sync',
+  operationId: 'syncEscrowEvents',
+  summary: 'Index escrow contract events from Soroban RPC (operator only)',
+  description:
+    'Requires `Authorization: Bearer <ESCROW_SYNC_TOKEN>`. Events are read only from the configured ESCROW_CONTRACT_ID and settle invoices by invoice key.',
+  tags: TAGS,
+  headers: {
+    Authorization: { description: 'Bearer ESCROW_SYNC_TOKEN.', required: true },
+  },
+  body: z.object({
+    startLedger: z.unknown().optional().meta({ description: 'First ledger to read (positive integer).', example: 1000 }),
+    limit: z.unknown().optional().meta({ description: 'Events per page, 1 to 200 (default 100).', example: 100 }),
+  }),
+  responses: {
+    200: {
+      description: 'Counts of fetched, changed and skipped events.',
+      schema: success(z.object({ fetched: z.number().int(), changed: z.number().int(), skipped: z.number().int() })),
+    },
+    ...errors(400, 401, 500, 503),
   },
 });
 

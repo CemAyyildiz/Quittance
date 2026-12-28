@@ -25,6 +25,14 @@ function expectConfigError(source: Record<string, string>, variables: string[]):
 }
 
 describe('typed backend config (issue #1318)', () => {
+  it('ignores an obsolete seller seed and warns without exposing its value', () => {
+    const warnings: string[] = [];
+    const config = loadConfig({ SELLER_SECRET_KEY: 'S-private-fixture' }, { warn: (message) => warnings.push(message) });
+    expect(config).not.toHaveProperty('sellerSecretKey');
+    expect(warnings).toEqual(['SELLER_SECRET_KEY is ignored; Quittance never signs seller payments']);
+    expect(warnings.join(' ')).not.toContain('S-private-fixture');
+  });
+
   it('builds a frozen config with safe defaults when nothing is set', () => {
     const config = loadConfig({});
     expect(Object.isFrozen(config)).toBe(true);

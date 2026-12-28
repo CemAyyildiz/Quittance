@@ -37,6 +37,8 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         expiryExtended: false,
         payments: [],
         receivedAmount: '0',
+        refunds: [],
+        refundedAmount: '0',
       });
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await store.getInvoiceById(created.id)).toEqual(created);
@@ -73,6 +75,32 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       expect((await store.getStatusHistory!(invoice.id)).map(event => event.status)).toEqual(['CREATED', 'PAID', 'REFUNDED']);
     });
 
+    it('records partial refunds once each and never past the payment', async () => {
+      const { store } = fixture;
+      const invoice = await store.createInvoice({ ...input, memo: 'refunds', expiresAt });
+      const paid = await store.markAsPaid(invoice.id, 'pay-r', payer, { ledger: 123, paidAt });
+      const first = { txHash: 'refund-1', paymentTxHash: 'pay-r', amount: '0.2345678', ledger: 130, refundedAt: paidAt };
+
+      const partial = await store.recordRefund(invoice.id, first);
+      expect(partial).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundTxHash: 'refund-1', refundLedger: 130 });
+      expect(Number(partial!.refundedAmount)).toBeCloseTo(0.2345678, 7);
+      expect(partial!.refunds ?? []).toHaveLength(1);
+
+      // The same hash again changes nothing; the same hash with other values is refused.
+      expect((await store.recordRefund(invoice.id, first))!.refunds ?? []).toHaveLength(1);
+      expect(await store.recordRefund(invoice.id, { ...first, amount: '0.1' })).toBeUndefined();
+      // More than what is left of the payment, an unknown payment, and a payment hash are refused.
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: 'refund-2', amount: '1.1' })).toBeUndefined();
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: 'refund-2', paymentTxHash: 'other' })).toBeUndefined();
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: paid!.paymentTxHash! })).toBeUndefined();
+
+      const full = await store.recordRefund(invoice.id, { ...first, txHash: 'refund-3', amount: '1', ledger: 131 });
+      expect(full).toMatchObject({ status: 'REFUNDED', refundTxHash: 'refund-3', refundLedger: 131 });
+      expect(Number(full!.refundedAmount)).toBeCloseTo(1.2345678, 7);
+      expect(full!.refunds!.map((refund: { txHash: string }) => refund.txHash)).toEqual(['refund-1', 'refund-3']);
+      expect(await store.recordRefund(invoice.id, { ...first, txHash: 'refund-4', amount: '0.0000001' })).toBeUndefined();
+    });
+
     it('lists and counts expired and pending invoices for the seller', async () => {
       const { store } = fixture;
       await store.createInvoice({ ...input, expiresAt: new Date('2000-01-01') });
@@ -94,6 +122,7 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
         lineItems: [{ label: 'Service', quantity: 1, unitPrice: input.amount }],
         paymentTxHash: 'imported-payment', refundTxHash: 'imported-refund',
         refundedAt: paidAt, refundLedger: 123,
+        refunds: [], refundedAmount: '0',
       };
       await store.importInvoices([invoice]);
       await store.importInvoices([invoice]);
@@ -104,6 +133,21 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       const history = await store.getStatusHistory!(invoice.id);
       expect(history).toHaveLength(1);
       expect(history[0]).toMatchObject({ status: 'REFUNDED', txHash: 'imported-refund' });
+    });
+
+    it('applies one exact late payment atomically to an expired invoice', async () => {
+      const { store } = fixture;
+      if (!store.recordUnmatchedPayment || !store.applyUnmatchedPayment) return;
+      const invoice = await store.createInvoice({ ...input, memo: 'late-apply', expiresAt: new Date('2000-01-01') });
+      await store.markExpiredInvoices();
+      const unmatched = await store.recordUnmatchedPayment({
+        sellerPublicKey: seller, txHash: 'c'.repeat(64), ledger: 456, payerPublicKey: payer,
+        assetCode: 'XLM', amount: '1.2345678', memo: 'late-apply', invoiceId: invoice.id, reason: 'late',
+      });
+      const applied = await store.applyUnmatchedPayment(unmatched.id, seller);
+      expect(applied?.invoice).toMatchObject({ id: invoice.id, status: 'PAID', paymentTxHash: 'c'.repeat(64), receivedAmount: '1.2345678' });
+      expect(applied?.unmatchedPayment).toMatchObject({ id: unmatched.id, status: 'applied' });
+      expect(await store.applyUnmatchedPayment(unmatched.id, seller)).toBeUndefined();
     });
 
     it('keeps an extended unpaid invoice pending when expiry runs', async () => {
@@ -118,6 +162,28 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       }
       expect(await store.getInvoiceById(invoice.id)).toMatchObject({ status: 'PENDING', expiresAt, expiryExtended: true });
       expect(await store.markExpiredInvoices()).toBe(0);
+    });
+
+    it('finds the invoices an account paid, including partial payments', async () => {
+      const { store } = fixture;
+      const other = 'GOTHERPAYER';
+      const full = await store.createInvoice({ ...input, memo: 'full' });
+      await store.markAsPaid(full.id, 'pay-full', payer, { ledger: 10, paidAt });
+      const shared = await store.createInvoice({ ...input, amount: 2, memo: 'shared' });
+      const later = new Date(paidAt.getTime() + 60_000);
+      await store.recordPayment(shared.id, { txHash: 'part-a', amount: '1', payerPublicKey: other, ledger: 11, paidAt }, '1', false);
+      await store.recordPayment(shared.id, { txHash: 'part-b', amount: '1', payerPublicKey: payer, ledger: 12, paidAt: later }, '2', true);
+      await store.createInvoice({ ...input, memo: 'unpaid' });
+
+      const mine = await store.getInvoicesByPayer(payer, { limit: 10, offset: 0 });
+      expect(mine.total).toBe(2);
+      expect(mine.invoices.map((invoice) => invoice.memo).sort()).toEqual(['full', 'shared']);
+      const theirs = await store.getInvoicesByPayer(other, { limit: 10, offset: 0 });
+      expect(theirs.invoices.map((invoice) => invoice.memo)).toEqual(['shared']);
+      const page = await store.getInvoicesByPayer(payer, { limit: 1, offset: 1 });
+      expect(page).toMatchObject({ total: 2 });
+      expect(page.invoices).toHaveLength(1);
+      expect(await store.getInvoicesByPayer('GNOBODY', { limit: 10, offset: 0 })).toEqual({ invoices: [], total: 0 });
     });
 
     it('preserves a unique memo when creates compete', async () => {

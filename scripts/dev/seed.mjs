@@ -62,7 +62,9 @@ async function api(path, body) {
   });
   const data = await response.json();
   if (!response.ok || data.success === false) {
-    throw new Error(`${path}: HTTP ${response.status} ${data.code ?? data.error ?? ""}`);
+    const error = new Error(`${path}: HTTP ${response.status} ${data.code ?? data.error ?? ""}`);
+    error.code = data.code;
+    throw error;
   }
   return data.data?.invoice ?? data.data ?? data;
 }
@@ -97,7 +99,13 @@ const payment = (invoice, amount = "10") => submit(payer,
   Operation.payment({ destination: sellerPublicKey, asset, amount }), invoice.memo);
 const markPaid = async (invoice) => {
   const txHash = await payment(invoice);
-  await api(`/invoices/${invoice.id}/verify`, { txHash });
+  try {
+    await api(`/invoices/${invoice.id}/verify`, { txHash });
+  } catch (error) {
+    if (error?.code !== "INVOICE_ALREADY_PAID") throw error;
+    const settled = await api(`/invoices/${invoice.id}`);
+    if (settled.paymentTxHash !== txHash) throw error;
+  }
   return invoice;
 };
 const show = async (label, invoice, expected) => {
@@ -124,9 +132,14 @@ if (!smoke) {
   await show("partial payment", partial, "PENDING");
 
   const refunded = await markPaid(await create("refunded"));
+  // A refund carries the invoice's refund reference as its memo and names
+  // the payment it reverses.
+  const settled = await api(`/invoices/${refunded.id}`);
   const refundTxHash = await submit(seller,
-    Operation.payment({ destination: payer.publicKey(), asset, amount: "10" }), refunded.memo);
-  await api(`/invoices/${refunded.id}/refund`, { refundTxHash });
+    Operation.payment({ destination: payer.publicKey(), asset, amount: "10" }), settled.refundReference);
+  await api(`/invoices/${refunded.id}/refund`, {
+    refundTxHash, paymentTxHash: settled.paymentTxHash, refundAmount: "10",
+  });
   await show("refunded", refunded, "REFUNDED");
   await wait(Math.max(0, expiresAt.getTime() - Date.now() + 1_000));
   await show("expired", expired, "EXPIRED");

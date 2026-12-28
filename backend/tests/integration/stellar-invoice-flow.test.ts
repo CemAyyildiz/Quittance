@@ -5,15 +5,16 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { NETWORK_PASSPHRASE, STELLAR_HORIZON_URL } from '../../src/config/stellar';
 import { runMvpPaymentMonitorPass } from '../../src/services/mvp-payment-monitor';
-import invoiceService from '../../src/services/invoice-memory.service';
+import invoiceService from '../../src/services/invoice.service';
 import stellarService from '../../src/services/stellar.service';
 import { sellerHeaders } from '../seller-session-fixture';
+import { getRefundReference } from '../../src/utils/refund-reference';
 
 const horizon = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, { allowHttp: true });
 const passphrase = NETWORK_PASSPHRASE;
 const friendbotUrl = process.env.STELLAR_FRIENDBOT_URL || `${STELLAR_HORIZON_URL.replace(/\/$/, '')}/friendbot`;
 const fixturePath = resolve(process.cwd(), 'tests/fixtures/stellar-horizon-recordings.json');
-const { default: app } = await import('../../src/server-mvp');
+const { default: app } = await import('../../src/app');
 const { default: storage } = await import('../../src/storage/memory-storage');
 const recordedHorizonTransactions = new Map<string, { transaction: any; operations: any[] }>();
 const capturedHorizonScenarios = new Map<string, { transaction: any; operations: any }>();
@@ -485,12 +486,14 @@ describe('MVP invoice integration against Stellar Quickstart Horizon', () => {
     await captureHorizonScenario('refund-payment', paymentHash);
     expect((await verify(invoice.id, paymentHash)).status).toBe(200);
 
-    const refundHash = await submitPayment(seller, payer.publicKey(), '5', invoice.memo);
+    // A refund carries the invoice's refund reference as its memo and names
+    // the payment it reverses.
+    const refundHash = await submitPayment(seller, payer.publicKey(), '5', getRefundReference(invoice.id));
     await captureHorizonScenario('refund-transaction', refundHash);
     const response = await fetch(`${apiUrl}/api/invoices/${invoice.id}/refund`, {
       method: 'POST',
       headers: sellerHeaders(seller.publicKey(), true),
-      body: JSON.stringify({ refundTxHash: refundHash }),
+      body: JSON.stringify({ refundTxHash: refundHash, paymentTxHash: paymentHash, refundAmount: '5' }),
     });
     const body = await response.json() as any;
 

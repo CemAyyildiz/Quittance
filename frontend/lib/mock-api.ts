@@ -2,9 +2,35 @@
 
 import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
 import type { HealthCheck, Invoice, InvoiceApi, InvoiceStats, ListInvoicesParams, StellarApi } from '@/lib/api-contract';
-import type { CreateInvoiceBatchResponse, ListInvoicesResponse } from '@/lib/generated/api-types';
+import type {
+  CreateInvoiceBatchResponse,
+  GetPayerReceiptResponse,
+  ListInvoicesResponse,
+  ListPayerReceiptsResponse,
+  PayerReceipt,
+} from '@/lib/generated/api-types';
 
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/**
+ * Simulated latency that honours the query cache's AbortSignal (#1265):
+ * a superseded mock request rejects instead of resolving late, exactly
+ * like the real API client.
+ */
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 
 // The mock is typed against the generated backend contract (InvoiceApi), so
 // any drift from the real API's shapes fails `tsc` (issue #1280).
@@ -12,10 +38,10 @@ type MockInvoice = Invoice;
 
 /** Fills the server-computed DTO fields the demo rows do not spell out. */
 function mockInvoice(
-  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount'> &
+  fields: Omit<Invoice, 'network' | 'invoiceKey' | 'originalExpiresAt' | 'expiryExtended' | 'payments' | 'receivedAmount' | 'remainingAmount' | 'refunds' | 'refundedAmount' | 'refundReference'> &
     Partial<Invoice>,
 ): MockInvoice {
-  const paid = fields.status === 'PAID';
+  const paid = fields.status === 'PAID' || fields.status === 'PARTIALLY_REFUNDED' || fields.status === 'REFUNDED';
   return {
     network: 'TESTNET',
     // Mock invoices are never anchored; any 32-byte hex value will do.
@@ -23,6 +49,9 @@ function mockInvoice(
     originalExpiresAt: fields.expiresAt,
     expiryExtended: false,
     payments: [],
+    refunds: [],
+    refundedAmount: '0',
+    refundReference: `QRF-MOCK-${fields.id}`,
     receivedAmount: paid ? String(fields.amount) : '0',
     remainingAmount: paid ? '0' : String(fields.amount),
     lineItems: [{ label: fields.description || 'Item', quantity: 1, unitPrice: fields.amount }],
@@ -105,7 +134,8 @@ const mockInvoices: MockInvoice[] = [
  */
 type MockInvoiceApi = Omit<InvoiceApi, 'getAll'> & {
   getAll(
-    params?: ListInvoicesParams,
+    _params?: ListInvoicesParams,
+    _options?: { signal?: AbortSignal },
   ): Promise<ListInvoicesResponse & { pagination: ListInvoicesResponse['pagination'] & { total: number } }>;
 };
 
@@ -116,6 +146,12 @@ const mockBatchIdempotency = new Map<
 >();
 
 export const mockInvoiceApi: MockInvoiceApi = {
+  getUnmatchedPayments: async (limit = 50, offset = 0) => ({
+    success: true,
+    data: { items: [], total: 0, openCount: 0, limit, offset },
+  }),
+  resolveUnmatchedPayment: async () => ({ success: true, data: {} } as never),
+  applyUnmatchedPayment: async () => ({ success: true, data: {} } as never),
   lookupInvoices: async (_sellerPublicKey, _txHashes) => ({ success: true as const, data: {} }),
   create: async (data, _options) => {
     await delay(1000); // Simulate network delay
@@ -286,14 +322,14 @@ export const mockInvoiceApi: MockInvoiceApi = {
   },
 
 
-  getById: async (id: string) => {
-    await delay(500);
+  getById: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
     return { success: true as const, data: invoice };
   },
 
-  getAll: async (params) => {
-    await delay(700);
+  getAll: async (params, options) => {
+    await delay(700, options?.signal);
     let filtered = [...mockInvoices];
 
     if (params?.status && params.status !== 'ALL') {
@@ -319,8 +355,8 @@ export const mockInvoiceApi: MockInvoiceApi = {
     };
   },
 
-  getHistory: async (id: string, _sellerPublicKey?: string) => {
-    await delay(200);
+  getHistory: async (id: string, _sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(200, options?.signal);
     const invoice = mockInvoices.find((inv) => inv.id === id);
     return {
       success: true as const,
@@ -365,6 +401,50 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice };
   },
 
+  getAnchorProof: async (id: string) => {
+    await delay(200);
+    return {
+      success: true as const,
+      data: {
+        invoiceId: id,
+        digest: '',
+        root: '',
+        txHash: '',
+        leafIndex: 0,
+        leafCount: 1,
+        proof: [],
+        contractId: null,
+      },
+    };
+  },
+
+  prepareBatchAnchor: async (invoiceIds: string[]) => {
+    await delay(200);
+    return {
+      success: true as const,
+      data: {
+        seller: '',
+        root: '',
+        leafCount: invoiceIds.length,
+        leaves: invoiceIds.map((invoiceId, index) => ({ invoiceId, digest: '', index, proof: [] })),
+        contractId: null,
+      },
+    };
+  },
+
+  anchorBatch: async (payload) => {
+    await delay(200);
+    return {
+      success: true as const,
+      data: {
+        root: '',
+        leafCount: payload.invoiceIds.length,
+        txHash: payload.txHash,
+        invoices: mockInvoices.filter((inv) => payload.invoiceIds.includes(inv.id)),
+      },
+    };
+  },
+
   verifyAnchor: async (id: string, _sellerPublicKey: string) => {
     await delay(200);
     const invoice = mockInvoices.find((inv) => inv.id === id);
@@ -378,8 +458,8 @@ export const mockInvoiceApi: MockInvoiceApi = {
     };
   },
 
-  getPaymentInfo: async (id: string) => {
-    await delay(500);
+  getPaymentInfo: async (id: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     const invoice = mockInvoices.find(inv => inv.id === id) ?? notFound();
 
     const paymentUrl = `${window.location.origin}/pay/${invoice.id}`;
@@ -516,16 +596,62 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice };
   },
 
-  refund: async (id: string, data: { sellerPublicKey: string; refundTxHash: string }) => {
+  refund: async (id, data) => {
     await delay(500);
     const invoice = mockInvoices.find(inv => inv.id === id);
-    if (!invoice || invoice.status !== 'PAID' || invoice.sellerPublicKey !== data.sellerPublicKey) {
+    if (
+      invoice &&
+      invoice.sellerPublicKey === data.sellerPublicKey &&
+      invoice.settlement === 'escrow' &&
+      invoice.status === 'ESCROWED'
+    ) {
+      // An escrow refund returns the whole escrowed amount in one contract call.
+      invoice.status = 'REFUNDED';
+      invoice.refundTxHash = data.refundTxHash;
+      invoice.refundedAt = new Date().toISOString();
+      return { success: true as const, data: invoice, message: 'Escrow refund verified on Soroban' };
+    }
+    const paymentTxHash = data.paymentTxHash;
+    const payment = invoice?.payments?.find((item) => item.txHash === paymentTxHash) ??
+      (invoice && invoice.paymentTxHash === paymentTxHash && invoice.payerPublicKey
+        ? { txHash: invoice.paymentTxHash, payerPublicKey: invoice.payerPublicKey, amount: String(invoice.amount) }
+        : undefined);
+    if (!invoice || !paymentTxHash || !payment || !['PAID', 'PARTIALLY_REFUNDED'].includes(invoice.status) || invoice.sellerPublicKey !== data.sellerPublicKey) {
       throw new Error('Invoice cannot be refunded');
     }
-    invoice.status = 'REFUNDED';
+    const amount = Number(data.refundAmount);
+    const refundedForPayment = invoice.refunds
+      .filter((item) => item.paymentTxHash === paymentTxHash)
+      .reduce((sum, item) => sum + Number(item.amount), 0);
+    if (!Number.isFinite(amount) || amount <= 0 || refundedForPayment + amount > Number(payment.amount) + 1e-9) {
+      throw new Error('Refund amount exceeds the selected payment');
+    }
+    const refundedAt = new Date().toISOString();
+    invoice.refunds = [...invoice.refunds, {
+      txHash: data.refundTxHash,
+      paymentTxHash: paymentTxHash,
+      amount: String(data.refundAmount),
+      ledger: 1,
+      refundedAt,
+    }];
+    const totalRefunded = invoice.refunds.reduce((sum, item) => sum + Number(item.amount), 0);
+    invoice.refundedAmount = String(totalRefunded);
     invoice.refundTxHash = data.refundTxHash;
-    invoice.refundedAt = new Date().toISOString();
+    invoice.refundedAt = refundedAt;
+    invoice.status = Math.abs(totalRefunded - Number(invoice.amount)) < 1e-9 ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
     return { success: true as const, data: invoice, message: 'Refund verified on Stellar' };
+  },
+
+  confirmEscrow: async (id: string, data: { sellerPublicKey: string; txHash: string }) => {
+    await delay(300);
+    const invoice = mockInvoices.find((inv) => inv.id === id);
+    if (!invoice) notFound();
+    if (invoice.sellerPublicKey !== data.sellerPublicKey) {
+      throw new Error('Only the owning seller can confirm escrow creation');
+    }
+    invoice.settlement = 'escrow';
+    invoice.escrowCreateTxHash = data.txHash;
+    return { success: true as const, data: invoice };
   },
 
   verify: async (id: string, txHash: string) => {
@@ -546,8 +672,8 @@ export const mockInvoiceApi: MockInvoiceApi = {
     return { success: true as const, data: invoice, message: 'Claimable state recorded' };
   },
 
-  getStats: async () => {
-    await delay(500);
+  getStats: async (_sellerPublicKey?: string, options?: { signal?: AbortSignal }) => {
+    await delay(500, options?.signal);
     
     const stats: InvoiceStats = {
       total_invoices: mockInvoices.length,
@@ -616,6 +742,29 @@ export const mockStellarApi: StellarApi = {
         amount,
       },
     };
+  },
+};
+
+/** Receipts of the demo wallet: every paid or refunded mock invoice. */
+function mockReceipt(invoice: MockInvoice): PayerReceipt {
+  return { ...invoice, customerEmail: undefined, sellerEmail: undefined, payerContribution: String(invoice.amount) };
+}
+
+export const mockPayerApi = {
+  list: async (params?: { limit?: number; offset?: number }): Promise<ListPayerReceiptsResponse> => {
+    await delay(300);
+    const paid = mockInvoices.filter((invoice) => invoice.status === 'PAID' || invoice.status === 'REFUNDED');
+    const offset = params?.offset ?? 0;
+    const limit = params?.limit ?? 50;
+    return {
+      success: true,
+      data: paid.slice(offset, offset + limit).map(mockReceipt),
+      pagination: { limit, offset, total: paid.length },
+    };
+  },
+  getById: async (id: string): Promise<GetPayerReceiptResponse> => {
+    await delay(200);
+    return { success: true, data: mockReceipt(mockInvoices.find((invoice) => invoice.id === id) ?? notFound()) };
   },
 };
 

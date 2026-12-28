@@ -174,7 +174,7 @@ export class PostgresSellerDelegateStore implements SellerDelegateStore {
 let storeInstance: SellerDelegateStore | null = null;
 let database: Pick<Pool, 'query'> | null = null;
 
-/** The pool Postgres delegates use (server-mvp.ts passes config/database's pool). */
+/** The pool Postgres delegates use (app.ts passes config/database's pool). */
 export function setSellerDelegateDatabase(db: Pick<Pool, 'query'>): void {
   database = db;
 }

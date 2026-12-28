@@ -49,6 +49,11 @@ export enum AnchorErrorCode {
   RECEIPT_DIGEST_UNAVAILABLE = 'RECEIPT_DIGEST_UNAVAILABLE',
   INVALID_TX_HASH = 'INVALID_TX_HASH',
   INVOICE_NOT_FOUND = 'INVOICE_NOT_FOUND',
+  INVALID_RECEIPT_FIELDS = 'INVALID_RECEIPT_FIELDS',
+  NOT_BATCH_ANCHORED = 'NOT_BATCH_ANCHORED',
+  DUPLICATE_DIGEST = 'DUPLICATE_DIGEST',
+  BATCH_TOO_LARGE = 'BATCH_TOO_LARGE',
+  BATCH_INELIGIBLE = 'BATCH_INELIGIBLE',
 }
 
 export class AnchorError extends Error {
@@ -356,6 +361,48 @@ export function computeCanonicalDigest(
   networkPassphrase: string = NETWORK_PASSPHRASE,
 ): string {
   return buildReceiptDigest(invoice, networkPassphrase).digest.hex;
+}
+
+/** Maximum bytes for every free-form receipt field (matches `MAX_FIELD_LEN`). */
+export const MAX_RECEIPT_FIELD_BYTES = 256;
+/** Maximum bytes for the invoice id (matches `MAX_INVOICE_ID_LEN`). */
+export const MAX_INVOICE_ID_BYTES = 128;
+
+/**
+ * Size limits the contract's `anchor_receipt` applies to submitted fields.
+ * Returns a human-readable problem, or `undefined` when the fields fit.
+ */
+export function receiptFieldSizeProblem(fields: ReceiptFields): string | undefined {
+  const bounded: Array<[string, string | null | undefined, number]> = [
+    ['networkPassphrase', fields.networkPassphrase, MAX_RECEIPT_FIELD_BYTES],
+    ['sellerPublicKey', fields.sellerPublicKey, MAX_RECEIPT_FIELD_BYTES],
+    ['payerPublicKey', fields.payerPublicKey, MAX_RECEIPT_FIELD_BYTES],
+    ['assetCode', fields.assetCode, MAX_RECEIPT_FIELD_BYTES],
+    ['assetIssuer', fields.assetIssuer, MAX_RECEIPT_FIELD_BYTES],
+    ['memo', fields.memo, MAX_RECEIPT_FIELD_BYTES],
+    ['invoiceId', fields.invoiceId, MAX_INVOICE_ID_BYTES],
+  ];
+  for (const [name, value, limit] of bounded) {
+    if (value === undefined || value === null) continue;
+    if (Buffer.byteLength(value, 'utf8') > limit) return `${name} exceeds ${limit} bytes`;
+  }
+  return undefined;
+}
+
+/**
+ * Receipt fields of a paid invoice for on-chain recomputation
+ * (`anchor_receipt`). These are the published receipt fields from
+ * `buildReceiptFields`, so a missing ledger or payer is rejected, never
+ * defaulted, and the digest is the one `computeReceiptDigestHex` publishes.
+ */
+export function receiptFieldsFromInvoice(
+  invoice: CanonicalProofInvoice,
+  networkPassphrase: string = NETWORK_PASSPHRASE,
+): ReceiptFields {
+  const fields = buildReceiptFields(invoice, networkPassphrase);
+  const problem = receiptFieldSizeProblem(fields);
+  if (problem) throw new AnchorError(AnchorErrorCode.INVALID_RECEIPT_FIELDS, problem);
+  return fields;
 }
 
 /** True when a submitted digest is exactly the invoice's canonical digest. */

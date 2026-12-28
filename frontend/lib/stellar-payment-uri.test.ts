@@ -142,8 +142,10 @@ describe('buildStellarPaymentUri', () => {
       [muxed, '1.5', 'USDC', 'thanks & coffee', USDC_ISSUER],
       [DESTINATION, '1', 'XLM', 'caf\u00e9 \u2615', undefined],
     ];
-    for (const args of cases) {
-      expect(buildStellarPaymentUri(...args)).toBe(buildBackendStellarPaymentUri(...args));
+    for (const [destination, amount, assetCode, memo, assetIssuer] of cases) {
+      expect(buildStellarPaymentUri(destination, amount, assetCode, memo, assetIssuer)).toBe(
+        buildSep7PayUri({ destination, amount, assetCode, memo, assetIssuer }),
+      );
     }
   });
 });

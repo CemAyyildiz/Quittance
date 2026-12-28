@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 import { verifyInvoicePayment } from '../src/utils/verify-invoice-payment';
 
 const seller = 'G' + 'A'.repeat(55);
@@ -79,7 +79,13 @@ describe('invoice status history', () => {
       assetCode: 'XLM',
     } as any);
     await invoiceMemoryService.markAsPaid(paid.id, 'TX_PAY', payer, 43);
-    await invoiceMemoryService.recordRefund(paid.id, 'TX_REFUND');
+    await invoiceMemoryService.recordRefund(paid.id, {
+      txHash: 'TX_REFUND',
+      paymentTxHash: 'TX_PAY',
+      amount: '7',
+      ledger: 44,
+      refundedAt: new Date(),
+    });
     history = await invoiceMemoryService.getStatusHistory(paid.id);
     expect(history.map((row) => row.status)).toEqual(['CREATED', 'PAID', 'REFUNDED']);
   });

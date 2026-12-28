@@ -10,9 +10,11 @@ contract can recompute the same hash on-chain.
 
 The crate also ships the `QuittanceAnchor` Soroban contract, which stores that
 digest together with the invoice id, one persistent ledger entry per
-`(seller, invoice_id)` (see [On-chain anchoring](#on-chain-anchoring)).
+`(seller, invoice_id)`, and emits a typed `anchored` event for each write (see
+[On-chain anchoring](#on-chain-anchoring)).
 
-This crate is **not** wired into the Next.js / Express MVP demos in this PR.
+The backend and frontend use this contract for both digest-only anchoring and
+fields-based anchoring, and for Merkle batch anchoring.
 
 ## What it does
 
@@ -168,7 +170,23 @@ digest. `QuittanceAnchor` exposes:
 
 ```text
 anchor(env, seller: Address, invoice_id: String, digest: Bytes) -> Result<(), AnchorError>
+anchor_receipt(env, seller: Address, fields: ReceiptProofFields,
+               expected_digest: Option<BytesN<32>>) -> Result<BytesN<32>, AnchorError>
+anchor_batch(env, seller: Address, root: BytesN<32>, leaf_count: u32) -> Result<(), AnchorError>
 get_anchor(env, seller: Address, invoice_id: String) -> Option<ReceiptAnchor>
+get_batch(env, seller: Address, root: BytesN<32>) -> Option<BatchAnchor>
+verify_inclusion(env, seller: Address, root: BytesN<32>, leaf: BytesN<32>,
+                 proof: Vec<BytesN<32>>, index: u32) -> Result<bool, AnchorError>
+get_legacy_anchor(env, invoice_id: String) -> Option<ReceiptAnchor>
+
+// administration and lifecycle
+__constructor(env, admin: Address)
+config(env) -> ContractConfig
+version(env) -> ContractVersion
+propose_admin / accept_admin / cancel_admin_proposal
+pause / unpause / set_policy(Option<Address>)
+upgrade(new_wasm_hash) / record_wasm_hash(new_wasm_hash)
+migrate(limit: u32, mappings: Vec<MigrationEntry>) -> MigrationStatus
 ```
 
 The seller's address authorizes the `anchor` host-function call — the backend
@@ -202,6 +220,322 @@ chain, where it can see invoice state), and stores the anchoring transaction
 hash on the invoice; the payer's proof page is unaffected. Nothing in the
 backend or frontend calls `get_anchor`.
 
+### Events
+
+The `anchor` call publishes a typed `anchored` event, following the topic
+convention of `contracts/event_invoice_*`: `(event name, seller, invoice_id)`
+as topics and a two-field tuple as data.
+
+| Event | Topics | Data |
+|-------|--------|------|
+| `anchored` | `Symbol("anchored")`, `seller: Address`, `invoice_id: String` | `(digest: BytesN<32>, ledger: u32)` |
+
+The payloads are typed as `AnchoredEvent`. XDR example for one `anchored` event
+(base64 `ScVal`, test seller and sample digest, ledger 12345):
+
+```text
+topic[0] Symbol("anchored")      AAAADwAAAAhhbmNob3JlZA==
+topic[1] Address(GAAAA...WHF)    AAAAEgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+topic[2] String("11111111-...")  AAAADgAAACQxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTE=
+data     (digest, 12345u32)     AAAAEAAAAAEAAAACAAAADQAAACBF0Woj5LlJLM0tNpUQlDmAZNtIjoBNLpdfAiLE/d6OMQAAAAMAADA5
+```
+
+### Backend indexing
+
+`backend/src/services/contract-event-indexer.ts` pages events for the
+configured `RECEIPT_ANCHOR_CONTRACT_ID` through Soroban RPC and applies each
+`anchored` event:
+
+- it matches an invoice by id **and** seller, requires `PAID`, and calls
+  `invoiceMemoryService.anchorProof` only when the claimed digest equals the
+  canonical digest; already-recorded anchors are idempotent no-ops, so the
+  explicit record route stays the fast path;
+- a differing digest is stored as an anchor mismatch finding and never written
+  to the invoice;
+- the cursor lives in the `event_cursors` table (memory and Postgres) and moves
+  only after the whole batch is applied;
+- a cursor older than the RPC retention window resumes from the oldest
+  available ledger and records the gap;
+- the interval job never overlaps itself and is disabled when no contract id is
+  configured.
+
+The backend still recomputes the digest and checks the paid invoice before the
+wallet is asked to sign; the payer's proof page is unaffected.
+
+## Deployment
+
+The constructor takes the administrator: `__constructor(admin: Address)`. A
+deployment without an `admin` argument fails.
+
+- `scripts/contracts/deploy.sh` passes the constructor arguments from
+  `scripts/contracts/config.json`. The default there is
+  `"admin": "@deployer"`, which makes the deploying account the administrator;
+  put an explicit `G...`/`C...` address in the config to use another one.
+  Administration can be handed over later with `propose_admin` /
+  `accept_admin`.
+- A contract deployed from an earlier version of this crate has no
+  administrator and no `upgrade` entry point, so it **cannot be upgraded to
+  this version**. Moving to this version means deploying a new contract (new
+  contract id) and pointing `RECEIPT_ANCHOR_CONTRACT_ID` at it; anchors on
+  the old contract stay readable there but are not copied. The
+  `upgrade`/`migrate` path below applies only to contracts that already have
+  an administrator.
+
+## Administration, pause and seller policy
+
+Deployment order matters: deploy the policy contract first, then the anchor
+contract with its administrator.
+
+```bash
+# 1. Policy (optional but must exist before set_policy points at it)
+stellar contract deploy --wasm seller_suspension_flag.wasm \
+  --source ADMIN --network testnet -- --admin <ADMIN>
+
+# 2. Anchor
+stellar contract deploy --wasm quittance_receipt_hash.wasm \
+  --source ADMIN --network testnet -- --admin <ADMIN>
+
+# 3. Point the anchor at the policy (omit for no policy)
+stellar contract invoke --id <ANCHOR> --source ADMIN --network testnet -- \
+  set_policy --policy <POLICY>
+```
+
+`__constructor(admin)` stores the initial administrator. Every administrative
+entry point requires that address's authorization. Transfer is two-step:
+
+- `propose_admin(new)` records `pending_admin` (proposing the current admin
+  clears the pending proposal and emits the change);
+- `accept_admin()` requires authorization from the proposed address;
+- `cancel_admin_proposal()` requires the current administrator and clears it.
+
+A stale proposal cannot be accepted after a newer proposal replaces it: only
+the currently recorded `pending_admin` can accept.
+
+`pause()` / `unpause()` require the administrator. They are idempotent but
+still require authorization. While paused, `anchor`, `anchor_receipt` and
+`anchor_batch` fail with `Paused`; reads (`get_anchor`, `get_batch`,
+`get_legacy_anchor`, `verify_inclusion`, `config`, `version`) and TTL extension
+keep working. No alternate write path bypasses the pause check.
+
+`set_policy(Option<Address>)` configures an optional seller policy. Before any
+anchor write the contract calls `is_allowed(seller)` on that address and
+rejects a false result with `SellerNotAllowed`. A trap, missing entry point,
+archived or otherwise unavailable policy fails closed with
+`PolicyUnavailable`. `seller_suspension_flag.is_allowed` is the intended
+interface; `address_denylist.is_denied` is a different contract and is not
+used here. With no policy configured, writes proceed as before.
+
+`config()` returns administrator, pending administrator, paused flag and
+policy address in one read. Every administrative action publishes an event:
+`admin` for proposals/acceptance/cancellation, `pause` for both pause and
+unpause (the data carries the new flag), `policy` for policy changes and
+`wasm` for a recorded WASM hash. `upgrade` publishes `upgrade` with
+`(old_hash, new_hash)`.
+
+New error variants are appended, never renumbered:
+
+| Code | Error |
+|------|-------|
+| 1 | `InvoiceNotPaid` |
+| 2 | `AlreadyAnchored` |
+| 3 | `DigestMismatch` |
+| 4 | `InvalidDigest` |
+| 5 | `Paused` |
+| 6 | `SellerNotAllowed` |
+| 7 | `NotInitialized` |
+| 8 | `NoPendingAdmin` |
+| 9 | `PolicyUnavailable` |
+| 10 | `MigrationInProgress` |
+| 11 | `MigrationConflict` |
+| 12 | `InvalidMigrationPlan` |
+| 13 | `MigrationPlanLocked` |
+| 14 | `InvalidWasmHash` |
+| 15 | `WasmHashAlreadyRecorded` |
+| 16 | `BatchAlreadyAnchored` |
+| 17 | `InvalidLeafCount` |
+| 18 | `ProofTooLong` |
+| 19 | `FieldTooLong` |
+| 20 | `SellerMismatch` |
+| 21 | `NetworkMismatch` |
+| 22 | `MissingInvoiceId` |
+| 23 | `InvalidInvoiceId` |
+
+A missing or unauthorized administrator fails at the host's `require_auth`
+check, not with an `AnchorError` variant.
+
+## Upgradeability and versioned storage
+
+`version()` returns `{ code, schema }`:
+
+- `code` is the crate version (`0.2.0`);
+- `schema` is the storage layout: `0` = legacy instance layout,
+  `1` = migration in progress, `2` = seller-scoped persistent layout
+  (`SCHEMA_VERSION_LEGACY`, `SCHEMA_VERSION_MIGRATING`,
+  `SCHEMA_VERSION_CURRENT`).
+
+New deployments start at schema `2`. A deployment upgraded from the legacy
+layout has no `SCHEMA` entry and is read as `0`; it cannot accept new anchors
+until migration completes.
+
+`upgrade(new_wasm_hash)` requires the administrator and a non-zero hash that
+was already uploaded to the ledger. It publishes `upgrade(old, new)` and then
+calls `env.deployer().update_current_contract_wasm(new_wasm_hash)`. The old
+hash comes from `record_wasm_hash`, which the administrator may call once after
+the first deployment; when it was never recorded the event carries a zero hash.
+
+### Batched, resumable migration
+
+Legacy anchors live in instance storage under `DataKey::Anchor(String)` and
+carry no seller. `migrate(limit, mappings)`:
+
+1. requires the administrator;
+2. on the first call, stores and validates the mapping list (invoice ids must
+   be non-empty, at most 128 bytes, and unique; sellers are never guessed);
+3. moves at most `limit` legacy entries into the seller-scoped persistent
+   layout, removing each legacy key only after a successful write;
+4. returns `{ migrated, remaining, schema_version }`;
+5. bumps `SCHEMA` to `2` only when the cursor reaches the number of plan
+   entries.
+
+Repeated calls resume from the cursor; `limit = 0` changes nothing; calling
+after completion is safe. If an existing persistent anchor already holds a
+different digest, the entry is not overwritten and the call returns
+`MigrationConflict`. Unmatched legacy entries stay readable through
+`get_legacy_anchor` and through `get_anchor`'s legacy fallback. `get_anchor`
+checks the persistent layout first and never returns a different digest for
+the same invoice. While schema is `0` or `1`, writes fail with
+`MigrationInProgress`.
+
+The plan is locked once the cursor advances: a second non-empty mapping list is
+rejected with `MigrationPlanLocked`. Finish with an empty list.
+
+### Upgrade runbook
+
+```bash
+# Build the new contract.
+(cd contracts && cargo build --release --target wasm32v1-none \
+  -p quittance-receipt-hash)
+
+# Upload and upgrade (administrator source).
+stellar contract upload --wasm \
+  contracts/target/wasm32v1-none/release/quittance_receipt_hash.wasm \
+  --source ADMIN --network testnet
+stellar contract invoke --id <ANCHOR> --source ADMIN --network testnet -- \
+  upgrade --new_wasm_hash <NEW_WASM_HASH>
+
+# Confirm the schema and admin.
+stellar contract invoke --id <ANCHOR> --network testnet -- version
+stellar contract invoke --id <ANCHOR> --network testnet -- config
+
+# Supply the legacy invoice -> seller mapping and migrate in batches.
+stellar contract invoke --id <ANCHOR> --source ADMIN --network testnet -- \
+  migrate --limit 25 --mappings \
+  '[{"invoice_id":"11111111-1111-1111-1111-111111111111","seller":"G..."}]'
+
+# Repeat with an empty list until remaining reaches 0 and schema is 2.
+stellar contract invoke --id <ANCHOR> --source ADMIN --network testnet -- \
+  migrate --limit 25 --mappings '[]'
+```
+
+Verify completion with `version` (schema `2`) and `migrate(0, [])` (remaining
+`0`). During a partial migration, reads work, writes fail, and a second
+non-empty plan is rejected.
+
+### Failure and recovery limits
+
+- The upgrade is irreversible in the sense that `update_current_contract_wasm`
+  replaces the code immediately; rolling back means uploading and upgrading to
+  a previously built WASM. Storage is **not** transformed back.
+- A migration is resumable, not transactional. If it stops halfway, processed
+  entries are persistent, unprocessed entries are still legacy, and the schema
+  stays `1`. Re-running with the same plan resumes safely.
+- If the new WASM has no `migrate` entry point, the invocation fails and the
+  contract stays on the old code only if the upgrade itself failed. Once an
+  incompatible WASM is live, legacy entries are still readable through the
+  legacy fallback, but writes stay blocked with `MigrationInProgress`. Recovery
+  is to deploy a compatible WASM; a partially written storage transformation
+  cannot be assumed reversible.
+- Do not claim a failed migration can always be reversed: removing a legacy key
+  after writing the persistent record is irreversible.
+
+## Canonical receipt digest on chain
+
+`anchor_receipt(seller, fields, expected_digest)` recomputes the digest from
+the submitted fields using the same encoding as `src/encoding.rs`, hashes it
+with `env.crypto().sha256`, and stores it under `(seller, invoice_id)`.
+
+`ReceiptProofFields` (contract type) contains:
+
+`network_passphrase`, `tx_hash` (`BytesN<32>`), `ledger` (`u32`), `seller`,
+`payer`, `amount_stroops` (`i64`), `asset_code`, `asset_issuer`
+(`Option<String>`), `memo` (`Option<String>`), `invoice_id`
+(`Option<String>`).
+
+Validation:
+
+- every string is bounded (256 bytes; invoice id 128 bytes) before hashing;
+- `fields.seller` must equal the authorizing seller's canonical string form
+  (`SellerMismatch`);
+- the passphrase must match the current ledger's network id
+  (`NetworkMismatch`), compared as `sha256(passphrase)`;
+- a missing invoice id is `MissingInvoiceId`; an over-long one is
+  `InvalidInvoiceId`;
+- an optional `expected_digest` that differs is `DigestMismatch`;
+- native XLM uses `asset_issuer = None` (encoded `0x00`); an empty issuer is a
+  different, present value;
+- an absent memo (`None`, `0x00`) differs from a present empty memo
+  (`Some("")`, `0x01 || 0`);
+- `i64::MIN` and `i64::MAX` amounts are supported.
+
+`compute_receipt_digest(fields)` exposes the same computation without a write.
+The pinned sample still hashes to
+`45d16a23e4b9492ccd2d36951094398064db488e804d2e975f0222c4fdde8e31`, and the
+backend `computeReceiptDigest` asserts the same vector.
+
+### Measured cost
+
+`tests/receipt.rs::anchor_receipt_resource_cost_is_measurable` measures
+`env.cost_estimate().resources()` after a successful native-registered
+`anchor_receipt` (soroban-sdk 25.3.1, Rust 1.91.0, test host, no Wasm VM):
+
+```
+instructions=121393 mem_bytes=11746 disk_read_entries=0
+memory_read_entries=5 write_entries=2 disk_read_bytes=0 write_bytes=372
+```
+
+The figures are printed by the test rather than estimated. They cover host
+work for the contract call (storage, crypto and event), not ledger fees.
+
+## Merkle batch anchoring
+
+`anchor_batch(seller, root, leaf_count)` stores one write-once persistent entry
+per `(seller, root)` with the ledger and leaf count, extends TTL like an
+individual anchor, publishes a `batch` event, and honors pause and seller
+policy. `leaf_count` must be positive. Two sellers may anchor the same root
+independently; the same seller cannot anchor it twice
+(`BatchAlreadyAnchored`).
+
+`verify_inclusion(seller, root, leaf, proof, index)` recomputes:
+
+```
+leafHash  = SHA256(0x00 || leaf)
+nodeHash  = SHA256(0x01 || left || right)
+```
+
+Leaves are ordered by the backend (raw 32-byte ascending, the same ordering
+convention as `settlement_batch_id`). Adjacent nodes are paired; an odd last
+node is duplicated and hashed with itself. A proof is the sibling list from the
+leaf level up to the level below the root; the index selects left/right at each
+step. Distinct `0x00`/`0x01` prefixes prevent an internal node value from being
+accepted as a leaf. Proof length is bounded by `MAX_PROOF_LEN` (32) and an
+over-long proof is `ProofTooLong`; verification is read-only and returns
+`false` for a wrong root, leaf, index, proof or an unknown batch.
+
+`docs/PROOF_FIELDS.md` documents the format with an independently verifiable
+example. Shared reference vectors for 1, 2, 3, 7 and 64 leaves (and duplicate
+digests) live in `testdata/merkle-vectors.json` and are used by both
+`tests/batch.rs` and `backend/tests/merkle-anchor.test.ts`.
+
 ## Tests
 
 ```bash
@@ -213,7 +547,7 @@ cargo clippy --all-targets -- -D warnings
 | File | What it checks |
 |------|----------------|
 | `tests/stability.rs`, `domain_separation.rs`, `field_changes.rs`, `edge_cases.rs` | Hash stability, domain separation, field independence, optional-field edge cases. |
-| `src/anchor.rs` (unit) | Basic anchor/read flow, persistent (not instance) storage, a second seller cannot block an invoice id. |
+| `src/anchor.rs` (unit) | Basic anchor/read flow, persistent (not instance) storage, a second seller cannot block an invoice id, exact `anchored` event topics and data. |
 | `tests/anchor_model.rs` | Stateful property test: random `anchor` / `get_anchor` sequences over 3 sellers x 4 invoice ids (incl. the empty id) and digests of length 32, 0, 31, 33, 64 and random, against a `BTreeMap` model. After every step the whole contract state must equal the model: write-once per `(seller, invoice)`, seller isolation (also with every op on one shared invoice id), invalid digests write nothing, reads change no record. |
 | `tests/anchor_auth.rs` | Authorization without `mock_all_auths`: no auth, a different signer, or the seller signing different args all fail and write nothing; the seller's exact auth succeeds and `env.auths()` is exactly one `anchor(seller, invoice_id, digest)` entry with no sub-invocations; `get_anchor` needs no auth. |
 | `tests/anchor_ttl.rs` | Ledger-sequence manipulation: TTLs after a write, a read above the threshold leaves the TTL alone, a read below it bumps back to the full TTL without changing the record, a miss bumps nothing, archived-entry behaviour (see Known limitations). |

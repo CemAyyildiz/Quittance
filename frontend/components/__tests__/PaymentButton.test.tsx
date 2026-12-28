@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import PaymentButton from '../PaymentButton';
 import { Asset } from '@stellar/stellar-sdk';
 import { RequotePathPayment } from '@/lib/pathPayment';
+import { resetWalletStoreForTests } from '@/lib/store';
 
 const {
   mockSendPayment,
@@ -14,6 +15,7 @@ const {
   mockConfirmTrustlineSponsorship,
   mockRequestFeeSponsorship,
   mockCheckWalletConnection,
+  mockIsWalletAllowed,
   mockRequestWalletAccess,
   mockGetUserPublicKey,
   mockGetAccountBalance,
@@ -32,6 +34,7 @@ const {
   mockConfirmTrustlineSponsorship: vi.fn(),
   mockRequestFeeSponsorship: vi.fn(),
   mockCheckWalletConnection: vi.fn(),
+  mockIsWalletAllowed: vi.fn(),
   mockRequestWalletAccess: vi.fn(),
   mockGetUserPublicKey: vi.fn(),
   mockGetAccountBalance: vi.fn(),
@@ -54,6 +57,7 @@ vi.mock('@/lib/stellar', () => ({
   getTrustlineReserveRisk: mockGetTrustlineReserveRisk,
   openSponsoredTrustline: mockOpenSponsoredTrustline,
   checkWalletConnection: mockCheckWalletConnection,
+  isWalletAllowed: mockIsWalletAllowed,
   requestWalletAccess: mockRequestWalletAccess,
   getUserPublicKey: mockGetUserPublicKey,
   getAccountBalance: mockGetAccountBalance,
@@ -119,8 +123,11 @@ function renderButton(overrides: Partial<PaymentButtonProps> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetWalletStoreForTests();
+  window.localStorage.clear();
   vi.stubEnv('NEXT_PUBLIC_STELLAR_NETWORK', 'TESTNET');
   mockCheckWalletConnection.mockResolvedValue(true);
+  mockIsWalletAllowed.mockResolvedValue(true);
   mockRequestWalletAccess.mockResolvedValue(true);
   mockGetWalletNetwork.mockResolvedValue('TESTNET');
   mockGetUserPublicKey.mockResolvedValue(PAYER_PUBLIC_KEY);

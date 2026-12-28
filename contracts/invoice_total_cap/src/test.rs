@@ -130,12 +130,9 @@ fn non_admin_cannot_change_cap() {
         .try_initialize(&admin, &1_000)
         .expect("initialize should be callable once")
         .expect("contract should accept initialization");
-    let impostor = Address::generate(&env);
+    env.mock_auths(&[]);
 
-    let outer = client
-        .try_set_cap(&impostor, &2_000)
-        .expect_err("non-admin set_cap must fail");
-    assert_eq!(outer, Ok(CapError::Unauthorized));
+    assert!(client.try_set_cap(&2_000).is_err());
     assert_eq!(client.cap(), 1_000);
 }
 

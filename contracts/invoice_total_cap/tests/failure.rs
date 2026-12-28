@@ -14,6 +14,7 @@ fn deployed() -> (Env, InvoiceTotalCapClient<'static>, Address) {
 
 fn initialized(cap: i128) -> (Env, InvoiceTotalCapClient<'static>, Address, Address) {
     let (env, client, admin) = deployed();
+    let _ = &admin;
     let seller = Address::generate(&env);
     client
         .try_initialize(&admin, &cap)
@@ -25,6 +26,7 @@ fn initialized(cap: i128) -> (Env, InvoiceTotalCapClient<'static>, Address, Addr
 #[test]
 fn initialize_twice_is_rejected() {
     let (_env, client, admin) = deployed();
+    let _ = &admin;
     client
         .try_initialize(&admin, &1_000)
         .expect("initialize should succeed")
@@ -40,6 +42,7 @@ fn initialize_twice_is_rejected() {
 #[test]
 fn negative_cap_is_rejected_on_initialize_and_update() {
     let (_env, client, admin) = deployed();
+    let _ = &admin;
 
     let outer = client
         .try_initialize(&admin, &-5)
@@ -52,7 +55,7 @@ fn negative_cap_is_rejected_on_initialize_and_update() {
         .expect("contract should accept initialization");
 
     let outer = client
-        .try_set_cap(&admin, &-5)
+        .try_set_cap(&-5)
         .expect_err("negative updated cap must fail");
     assert_eq!(outer, Ok(CapError::InvalidCap));
     assert_eq!(client.cap(), 1_000);
@@ -61,12 +64,9 @@ fn negative_cap_is_rejected_on_initialize_and_update() {
 #[test]
 fn non_admin_cannot_set_the_cap() {
     let (env, client, _admin, _seller) = initialized(1_000);
-    let impostor = Address::generate(&env);
+    env.mock_auths(&[]);
 
-    let outer = client
-        .try_set_cap(&impostor, &2_000)
-        .expect_err("non-admin update must fail");
-    assert_eq!(outer, Ok(CapError::Unauthorized));
+    assert!(client.try_set_cap(&2_000).is_err());
     assert_eq!(client.cap(), 1_000);
 }
 

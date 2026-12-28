@@ -1,7 +1,7 @@
 /**
  * Route definitions for /api/seller/* (seller settings, issue #1269).
  * Handlers live in src/routes/seller-profile.ts and are registered in
- * src/server-mvp.ts behind the seller session.
+ * src/app.ts behind the seller session.
  */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';

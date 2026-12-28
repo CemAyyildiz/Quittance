@@ -4,6 +4,7 @@ import { t } from '@/lib/i18n/format';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { importInvoiceBackup, invoiceApi, sellerEventsUrl } from '@/lib/api';
+import { submitBatchAnchorTransaction } from '@/lib/anchor';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import InvoiceCard from '@/components/InvoiceCard';
 import InvoiceBackupExport from '@/components/InvoiceBackupExport';
@@ -11,10 +12,18 @@ import BatchInvoiceUpload from '@/components/BatchInvoiceUpload';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import TransactionHistory from '@/components/TransactionHistory';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
+import { useQueryClient } from '@/lib/queries/client';
+import {
+  invalidateSellerInvoiceQueries,
+  useInvoiceList,
+  useInvoiceStats,
+} from '@/lib/queries/invoice-queries';
+import type { Invoice } from '@/lib/queries/types';
 import { useSellerSession } from '@/lib/seller-session';
 import { roleAllows, useSellerDelegation } from '@/lib/seller-delegation';
 import SellerSignIn from '@/components/SellerSignIn';
+import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import NetworkBadge from '@/components/NetworkBadge';
 import Link from 'next/link';
 import {
@@ -43,21 +52,21 @@ const ROLE_LABELS = {
 } as const;
 
 export default function DashboardPage() {
-  const { publicKey, connected } = useWalletStore();
+  const publicKey = useWalletAddress();
+  const walletStatus = useWalletStatus();
+  const connected = walletStatus === 'connected' && publicKey !== null;
+  const walletChecking = walletStatus === 'unknown' || walletStatus === 'connecting';
   // Seller routes need a signed-in wallet session (the backend rejects
   // them without one); a rejected session is cleared and this turns false.
   const { signedIn, signingIn, signInFailed, signIn } = useSellerSession(
     connected ? publicKey : null,
   );
+  const queryClient = useQueryClient();
   // A delegate can act for a seller that granted it a role (issue #1209);
   // `seller` is the account whose invoices are shown.
   const delegation = useSellerDelegation(connected ? publicKey : null, signedIn);
   const seller = delegation.actingFor ?? publicKey;
   const canManage = roleAllows(delegation.role, 'manager');
-  const [invoices, setInvoices] = useState<any[]>([]);
-  const [stats, setStats] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
   const [exporting, setExporting] = useState<'paid' | 'all' | 'json' | null>(null);
   const [includeCustomerEmailInCsv, setIncludeCustomerEmailInCsv] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -92,15 +101,13 @@ export default function DashboardPage() {
   const [searchInput, setSearchInput] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'invoices' | 'transactions'>('invoices');
-  const loadRequestId = useRef(0);
   const importInput = useRef<HTMLInputElement>(null);
   const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([undefined]);
   const [pageIndex, setPageIndex] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [paymentOrigin, setPaymentOrigin] = useState('');
-  // The wallet whose invoices the dashboard is currently allowed to show.
-  // In-flight responses for a previous Freighter account are dropped.
-  const activeSeller = useRef<string | null>(seller ?? null);
+  const [batchSelection, setBatchSelection] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchRoot, setBatchRoot] = useState<string | null>(null);
 
   useEffect(() => {
     setPaymentOrigin(window.location.origin);
@@ -110,104 +117,67 @@ export default function DashboardPage() {
     setIncludeCustomerEmailInCsv(false);
   }, [publicKey]);
 
-  const loadPage = useCallback(async (cursor?: string, silent = false) => {
-    if (!seller || !signedIn) return;
-    const sellerPublicKey = seller;
-    const requestId = ++loadRequestId.current;
-    try {
-      // Keep the invoice cards mounted during a live refresh so a
-      // confirmation dialog is not torn down before the seller can answer it.
-      if (!silent) {
-        setLoading(true);
-      }
-      setLoadError(false);
-      const [invoicesResult, statsResult] = await Promise.all([
-        invoiceApi.getAll({
-          status: filter === 'all' ? undefined : filter.toUpperCase(),
-          assetCode: assetCode || undefined,
-          createdFrom: createdFrom || undefined,
-          createdTo: createdTo || undefined,
-          limit: PAGE_SIZE,
-          sellerPublicKey,
-          cursor,
-          search: searchQuery || undefined,
-        }),
-        invoiceApi.getStats(sellerPublicKey),
-      ]);
-      if (
-        requestId === loadRequestId.current &&
-        sellerPublicKey === activeSeller.current
-      ) {
-        setInvoices(
-          invoicesResult.data.filter(
-            (invoice: any) => invoice?.sellerPublicKey === sellerPublicKey,
-          ),
-        );
-        setStats(statsResult.data[0] || {});
-        setNextCursor(invoicesResult.pagination?.nextCursor);
-      }
-    } catch (error) {
-      if (
-        requestId === loadRequestId.current &&
-        sellerPublicKey === activeSeller.current
-      ) {
-        setLoadError(true);
-        toast.error(t('ui.failed.to.load.data.220884'));
-      }
-    } finally {
-      if (requestId === loadRequestId.current) {
-        setLoading(false);
-      }
-    }
-  }, [assetCode, createdFrom, createdTo, filter, seller, searchQuery, signedIn]);
-
+  // A new seller, filter or search always starts from the first page.
+  // The query key carries seller + filters + cursor, so switching
+  // accounts or filters can never render the previous key's invoices,
+  // and returning to a viewed page renders instantly from cache and
+  // revalidates in the background (#1265).
   useEffect(() => {
-    activeSeller.current = seller;
-
-    if (!connected || !seller || !signedIn) {
-      loadRequestId.current += 1;
-      setInvoices([]);
-      setStats(null);
-      setLoading(false);
-      setLoadError(false);
-      setCursorStack([undefined]);
-      setPageIndex(0);
-      setNextCursor(undefined);
-      return;
-    }
-    // Switching Freighter accounts must not leave the previous wallet's
-    // invoices on screen: drop them and any in-flight response, then reload.
-    loadRequestId.current += 1;
-    setInvoices([]);
-    setStats(null);
-    setLoading(true);
-    setLoadError(false);
-    // A new seller, status filter or search always starts from the first page.
     setCursorStack([undefined]);
     setPageIndex(0);
-    setNextCursor(undefined);
-    loadPage(undefined);
-  }, [connected, seller, signedIn, filter, loadPage]);
+  }, [seller, filter, assetCode, createdFrom, createdTo, searchQuery]);
 
-  // Live updates for every invoice of this seller. A change reloads the page
-  // being viewed (and the stats) once, coalescing bursts such as an expiry
+  const listQuery = useInvoiceList(
+    seller,
+    {
+      status: filter === 'all' ? undefined : filter.toUpperCase(),
+      assetCode: assetCode || undefined,
+      createdFrom: createdFrom || undefined,
+      createdTo: createdTo || undefined,
+      limit: PAGE_SIZE,
+      cursor: cursorStack[pageIndex],
+      search: searchQuery || undefined,
+    },
+    // Seller routes need the signed-in session; live changes arrive
+    // over the seller event stream below (with its slow-poll fallback).
+    { enabled: connected && signedIn },
+  );
+  const statsQuery = useInvoiceStats(seller, {
+    enabled: connected && signedIn,
+  });
+
+  const invoices = listQuery.data?.invoices ?? [];
+  const stats = statsQuery.data ?? null;
+  const loading = listQuery.isLoading;
+  const loadError = listQuery.isError && !listQuery.data;
+  const nextCursor = listQuery.data?.nextCursor;
+
+  useEffect(() => {
+    if (listQuery.error && !listQuery.data) {
+      toast.error(t('ui.failed.to.load.data.220884'));
+    }
+  }, [listQuery.error, listQuery.data]);
+
+  // Live updates for every invoice of this seller. A change invalidates
+  // the cached list/stats once, coalescing bursts such as an expiry
   // sweep; slow polling is used only while the stream cannot be opened.
-  const currentCursor = useRef<string | undefined>(undefined);
-  currentCursor.current = cursorStack[pageIndex];
+  // Cached cards stay mounted during the refetch, so a confirmation
+  // dialog is not torn down before the seller can answer it.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleRefresh = useCallback(() => {
-    if (refreshTimer.current) return;
+    if (!seller || refreshTimer.current) return;
+    const sellerPublicKey = seller;
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
-      void loadPage(currentCursor.current, true);
+      void invalidateSellerInvoiceQueries(queryClient, sellerPublicKey);
     }, 250);
-  }, [loadPage]);
+  }, [seller, queryClient]);
   useEffect(
     () => () => {
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
       refreshTimer.current = null;
     },
-    [loadPage],
+    [],
   );
 
   // The seller stream follows the session account only; acting for another
@@ -218,7 +188,7 @@ export default function DashboardPage() {
     // Also on (re)connect: anything that changed while disconnected is caught.
     onSnapshot: scheduleRefresh,
     onEvent: scheduleRefresh,
-    poll: () => loadPage(currentCursor.current, true),
+    poll: scheduleRefresh,
   });
 
   // Filter and search the invoices on the current page
@@ -239,20 +209,18 @@ export default function DashboardPage() {
       return stack;
     });
     setPageIndex(nextIndex);
-    loadPage(nextCursor);
   };
 
   const handlePreviousPage = () => {
     if (pageIndex === 0) return;
     const previousIndex = pageIndex - 1;
     setPageIndex(previousIndex);
-    loadPage(cursorStack[previousIndex]);
   };
 
   const loadInvoicesForExport = async (status?: string) => {
     if (!seller) return [];
 
-    const exported: any[] = [];
+    const exported: Invoice[] = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
 
@@ -269,7 +237,7 @@ export default function DashboardPage() {
       }
 
       exported.push(
-        ...result.data.filter((invoice: any) => invoice?.sellerPublicKey === seller),
+        ...result.data.filter((invoice) => invoice?.sellerPublicKey === seller),
       );
 
       cursor = result.pagination?.nextCursor;
@@ -311,6 +279,48 @@ export default function DashboardPage() {
 
   // Search and status filtering happen on the server, so the page's rows are
   // already the filtered set.
+  const isBatchEligible = (invoice: any) =>
+    invoice?.status === 'PAID' && !invoice.anchoringTxHash && !invoice.batchAnchor;
+  const eligibleBatchInvoices = invoices.filter(isBatchEligible);
+
+  function toggleBatchSelection(invoiceId: string) {
+    setBatchSelection((current) =>
+      current.includes(invoiceId)
+        ? current.filter((id) => id !== invoiceId)
+        : [...current, invoiceId],
+    );
+  }
+
+  async function handleBatchAnchor() {
+    if (!publicKey || batchSelection.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setBatchRoot(null);
+    try {
+      const prepared = await invoiceApi.prepareBatchAnchor(batchSelection, publicKey);
+      const { root, leafCount, contractId } = prepared.data;
+      if (!contractId) throw new Error('Receipt anchoring contract is not configured');
+      setBatchRoot(root);
+      const txHash = await submitBatchAnchorTransaction(contractId, root, leafCount);
+      const recorded = await invoiceApi.anchorBatch({
+        invoiceIds: batchSelection,
+        txHash,
+        sellerPublicKey: publicKey,
+      });
+      // The API answers success:false while the transaction is not final yet.
+      if (!recorded.success) {
+        throw new Error(`${recorded.error} (retry in ${recorded.retryAfterSeconds}s)`);
+      }
+      toast.success(`Anchored ${batchSelection.length} invoices under one Merkle root`);
+      setBatchSelection([]);
+      await invalidateSellerInvoiceQueries(queryClient, publicKey);
+    } catch (error: any) {
+      // A rejected wallet prompt or failed transaction leaves invoices unanchored.
+      toast.error(error?.response?.data?.error || error?.message || 'Batch anchoring failed');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   const filteredInvoices = invoices;
 
   const hasActiveFilters =
@@ -333,7 +343,7 @@ export default function DashboardPage() {
     if (!seller) return;
     setExporting('json');
     try {
-      const backup: any[] = [];
+      const backup: Invoice[] = [];
       let cursor: string | undefined;
       do {
         const result = await invoiceApi.getAll({ sellerPublicKey: seller, limit: 100, cursor });
@@ -366,7 +376,7 @@ export default function DashboardPage() {
       toast.success(`Imported ${result.data.imported} invoices; skipped ${skipped} existing IDs`);
       setCursorStack([undefined]);
       setPageIndex(0);
-      await loadPage(undefined);
+      await invalidateSellerInvoiceQueries(queryClient, seller);
     } catch (error: any) {
       toast.error(error?.response?.data?.error || 'Invalid invoice backup');
     } finally {
@@ -391,9 +401,7 @@ export default function DashboardPage() {
             {!connected ? (
               <WalletConnect />
             ) : (
-              <UserProfile userWallet={publicKey} onDisconnect={() => {
-                window.location.reload();
-              }} />
+              <UserProfile userWallet={publicKey} />
             )}
             <Link
               href="/recurring"
@@ -417,7 +425,15 @@ export default function DashboardPage() {
 
       <div className="pt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 relative z-10">
-        {!connected || !publicKey ? (
+        {walletChecking ? (
+          <div className="card text-center py-16 max-w-lg mx-auto" role="status" aria-busy="true">
+            <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">Checking wallet…</h2>
+            <p className="text-gray-600 mb-6">
+              Reading your Freighter account before showing any invoices.
+            </p>
+          </div>
+        ) : !connected || !publicKey ? (
           <div className="card text-center py-16 max-w-lg mx-auto">
             <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
             <h2 className="text-2xl font-bold text-gray-900 mb-2">{t('ui.connect.your.wallet.3fc6ec')}</h2>
@@ -486,6 +502,8 @@ export default function DashboardPage() {
           </div>
         )}
 
+        <UnmatchedPaymentsPanel />
+
         {connected && publicKey && viewMode === 'transactions' && (
           <div className="space-y-6">
             <TransactionHistory publicKey={publicKey} limit={50} />
@@ -546,7 +564,7 @@ export default function DashboardPage() {
                 <div>
                   <p className="text-sm text-gray-600">{t('ui.revenue.35cf82')}</p>
                   <p className="text-2xl font-bold text-gray-900">
-                    {parseFloat(stats.total_revenue || 0).toFixed(2)}
+                    {Number(stats.total_revenue || 0).toFixed(2)}
                   </p>
                   <p className="text-xs text-gray-500">{stats.asset_code || 'XLM'}</p>
                 </div>
@@ -560,7 +578,7 @@ export default function DashboardPage() {
             <BatchInvoiceUpload
               key={`batch-${publicKey}`}
               sellerPublicKey={publicKey!}
-              onCreated={() => void loadPage(cursorStack[pageIndex], true)}
+              onCreated={() => { if (seller) void invalidateSellerInvoiceQueries(queryClient, seller); }}
             />
 
             <div className="flex gap-3 mb-4">
@@ -744,7 +762,7 @@ export default function DashboardPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => loadPage(cursorStack[pageIndex])}
+                  onClick={() => { void listQuery.refetch(); void statsQuery.refetch(); }}
                   className="btn btn-primary inline-flex items-center gap-2"
                 >
                   <RefreshCw className="w-5 h-5" aria-hidden="true" />
@@ -776,6 +794,32 @@ export default function DashboardPage() {
                     Found {invoices.length} invoice{invoices.length !== 1 ? 's' : ''} for “{searchQuery}”
                   </div>
                 )}
+                {eligibleBatchInvoices.length > 0 && (
+                  <div className="card mb-4 flex flex-wrap items-center gap-3" role="region" aria-label={t('dashboard.batchAnchoring')}>
+                    <span className="text-sm text-gray-700">
+                      {t('dashboard.batchSelection', {
+                        selected: batchSelection.length,
+                        eligible: eligibleBatchInvoices.length,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleBatchAnchor()}
+                      disabled={batchBusy || batchSelection.length === 0}
+                      className="btn btn-primary"
+                    >
+                      {batchBusy ? t('dashboard.anchoringBatch') : t('dashboard.anchorSelectedBatch')}
+                    </button>
+                    {batchRoot && (
+                      <code className="text-xs text-gray-600 break-all" title={batchRoot}>
+                        {t('dashboard.batchRoot', {
+                          root: `${batchRoot.slice(0, 16)}…${batchRoot.slice(-8)}`,
+                        })}
+                      </code>
+                    )}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {invoices.map((invoice) => {
                     const reminder = getInvoiceReminder(
@@ -785,6 +829,18 @@ export default function DashboardPage() {
 
                     return (
                       <div key={invoice.id} className="space-y-2">
+                        {isBatchEligible(invoice) && (
+                          <label className="flex items-center gap-2 text-sm text-gray-700">
+                            <input
+                              type="checkbox"
+                              checked={batchSelection.includes(invoice.id)}
+                              onChange={() => toggleBatchSelection(invoice.id)}
+                              disabled={batchBusy}
+                              aria-label={`Include invoice ${invoice.id} in a batch anchor`}
+                            />
+                            {t('dashboard.includeInBatch')}
+                          </label>
+                        )}
                         {reminder.dueSoon && (
                           <div
                             className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950"
@@ -807,7 +863,7 @@ export default function DashboardPage() {
                         )}
                         <InvoiceCard
                           invoice={invoice}
-                          onUpdated={() => loadPage(cursorStack[pageIndex])}
+                          onUpdated={() => { if (seller) void invalidateSellerInvoiceQueries(queryClient, seller); }}
                         />
                       </div>
                     );

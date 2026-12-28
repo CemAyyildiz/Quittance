@@ -27,6 +27,7 @@ export type InvoiceEventType =
   | 'paid'
   | 'claimable'
   | 'refunded'
+  | 'partially_refunded'
   | 'expired'
   | 'voided'
   | 'uncollectible'
@@ -39,6 +40,7 @@ export const INVOICE_EVENT_TYPES: readonly InvoiceEventType[] = [
   'paid',
   'claimable',
   'refunded',
+  'partially_refunded',
   'expired',
   'voided',
   'uncollectible',
@@ -124,6 +126,7 @@ const STATUS_EVENT: Record<string, InvoiceEventType | undefined> = {
   PAID: 'paid',
   CLAIMABLE: 'claimable',
   REFUNDED: 'refunded',
+  PARTIALLY_REFUNDED: 'partially_refunded',
   EXPIRED: 'expired',
   CANCELLED: 'voided',
   UNCOLLECTIBLE: 'uncollectible',

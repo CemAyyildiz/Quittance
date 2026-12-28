@@ -1,16 +1,16 @@
 # Quittance MVP API — VPS runbook
 
-Self-host `server-mvp.ts` (in-memory). The server is compiled: `npm run build` emits `dist/server-mvp.js` and every target below runs that same file with plain `node` (`npm start`). Do **not** use the legacy Postgres `server.ts` (`npm run start:legacy`) for the public demo.
+Self-host the shared Quittance backend. `src/app.ts` creates the Express app; `src/server.ts` is the only runtime entry point. `npm run build` emits `dist/server.js`, and `npm start` runs it. Set `DATABASE_URL` to use PostgreSQL; leave it unset to use in-memory storage.
 
 ## Deployment targets
 
 | Target | Entrypoint | Background jobs (expiry sweep, payment monitor) |
 |--------|------------|--------------------------------------------------|
-| VPS + systemd (this guide) | `node dist/server-mvp.js` | Supported: the process is long-lived |
+| VPS + systemd (this guide) | `node dist/server.js` | Supported: the process is long-lived |
 | Render web service (`backend/render.yaml`) | `npm start` | Supported on a plan that does not sleep the service |
-| Vercel (`backend/vercel.json`) | `dist/server-mvp.js` as a function | **Not supported**: a serverless function cannot keep timers running, so invoices are neither expired nor matched to payments in the background, and its in-memory store does not persist between invocations. Use it only to try the read and create endpoints. |
+| Vercel (`backend/vercel.json`) | `dist/server.js` as a function | **Not supported**: a serverless function cannot keep timers running, so invoices are neither expired nor matched to payments in the background, and its in-memory store does not persist between invocations. Use it only to try the read and create endpoints. |
 
-`backend/` is self-contained: CI copies only that directory to a temporary location, runs `npm ci && npm run build`, starts `dist/server-mvp.js` and probes `/api/health`. Anything the server needs from elsewhere in the repository must be generated into `src/generated/` by `scripts/generate-runtime-files.mjs`.
+`backend/` is self-contained: CI copies only that directory to a temporary location, runs `npm ci && npm run build`, starts `dist/server.js` and probes `/api/health`. Anything the server needs from elsewhere in the repository must be generated into `src/generated/` by `scripts/generate-runtime-files.mjs`.
 
 ## Requirements
 

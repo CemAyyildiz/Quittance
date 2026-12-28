@@ -1,7 +1,7 @@
 /**
  * Route definitions for /api/seller/memberships and /api/seller/delegates
  * (seller delegation, issue #1209).
- * Handlers live in src/server-mvp.ts.
+ * Handlers live in src/app.ts.
  */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';

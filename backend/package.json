@@ -2,18 +2,16 @@
   "name": "quittance-backend",
   "version": "1.0.0",
   "description": "Stellar-based invoice system backend",
-  "main": "dist/server-mvp.js",
+  "main": "dist/server.js",
   "scripts": {
-    "dev": "tsx watch src/server-mvp.ts",
-    "dev:mvp": "tsx watch src/server-mvp.ts",
-    "dev:legacy": "tsx watch src/server.ts",
+    "dev": "tsx watch src/server.ts",
+    "dev:mvp": "tsx watch src/server.ts",
     "generate": "node scripts/generate-runtime-files.mjs",
     "generate:check": "node scripts/generate-runtime-files.mjs --check",
     "prebuild": "npm run generate",
     "build": "tsc -p tsconfig.build.json",
-    "start": "node --enable-source-maps dist/server-mvp.js",
+    "start": "node --enable-source-maps dist/server.js",
     "start:mvp": "npm start",
-    "start:legacy": "node --enable-source-maps dist/server.js",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "test": "vitest run",
@@ -23,7 +21,7 @@
     "openapi:check": "tsx scripts/generate-openapi.ts --check"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "keywords": [
     "stellar",
@@ -35,11 +33,9 @@
   "license": "MIT",
   "dependencies": {
     "@stellar/stellar-sdk": "^12.1.0",
-    "bull": "^4.12.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.18.2",
-    "ioredis": "^5.3.2",
     "nanoid": "^3.3.7",
     "nodemailer": "^10.6.1",
     "pdfkit": "^0.21.0",

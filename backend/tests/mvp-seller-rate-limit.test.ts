@@ -29,7 +29,7 @@ vi.mock('../src/services/stellar.service', () => ({
   UnfundedAccountError: class UnfundedAccountError extends Error {},
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { clearRateLimitStore } = await import('../src/middleware/rate-limit-stub');
 

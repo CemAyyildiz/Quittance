@@ -1,6 +1,6 @@
 'use client';
 
-export type InvoiceStatusBadgeStatus = 'PENDING' | 'PAID' | 'CLAIMABLE' | 'EXPIRED';
+export type InvoiceStatusBadgeStatus = 'PENDING' | 'PAID' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'CLAIMABLE' | 'EXPIRED';
 export type InvoiceStatusBadgeSize = 'sm' | 'md' | 'lg';
 
 interface InvoiceStatusBadgeProps {
@@ -17,6 +17,8 @@ interface InvoiceStatusBadgeProps {
 const labels: Record<InvoiceStatusBadgeStatus, string> = {
   PENDING: 'Pending',
   PAID: 'Paid',
+  PARTIALLY_REFUNDED: 'Partially refunded',
+  REFUNDED: 'Refunded',
   CLAIMABLE: 'Claimable',
   EXPIRED: 'Expired',
 };
@@ -34,6 +36,16 @@ const styles: Record<
     container:
       'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/40 dark:bg-emerald-950/30 dark:text-emerald-200',
     dot: 'bg-emerald-500',
+  },
+  PARTIALLY_REFUNDED: {
+    container:
+      'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-950/30 dark:text-blue-200',
+    dot: 'bg-blue-500',
+  },
+  REFUNDED: {
+    container:
+      'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-950/30 dark:text-blue-200',
+    dot: 'bg-blue-500',
   },
   CLAIMABLE: {
     container:

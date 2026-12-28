@@ -15,18 +15,25 @@ import { getActingFor, subscribeSellerSession, useSellerSession } from '@/lib/se
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { STELLAR_ASSETS, getAssetByCode } from '@/lib/assets';
+import { checkAssetReadiness } from '@/lib/stellar';
 import {
-  checkAssetReadiness,
-  getConfiguredNetwork,
-  getNetworkMismatch,
-  getWalletNetwork,
-  type WalletNetwork,
-} from '@/lib/stellar';
+  useConfiguredNetwork,
+  useNetworkMismatch,
+  useWalletAddress,
+  useWalletNetwork,
+} from '@/lib/store';
 import { MAX_MEMO_BYTES, getUtf8ByteLength, isValidEmail } from '@/lib/utils';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import AssetLogo from './AssetLogo';
 import { parseAmount } from '@/lib/amountParse';
 import { amountToStroops } from '@/lib/formatStroops';
+import {
+  DEFAULT_ESCROW_HOLD_SECS,
+  createEscrowInvoice,
+  escrowContractId,
+  escrowInvoiceKey,
+  escrowTokenAddress,
+} from '@/lib/escrow';
 
 interface InvoiceFormProps {
   onSuccess?: (invoice: any) => void;
@@ -131,7 +138,11 @@ function newIdempotencyKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps) {
+export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: InvoiceFormProps) {
+  // Default to the single wallet store's address (#1264); an explicit prop
+  // still wins for callers/tests that pin the seller account.
+  const storeWalletAddress = useWalletAddress();
+  const userWallet = userWalletProp ?? storeWalletAddress ?? undefined;
   const amountInput = useRef<HTMLInputElement>(null);
   const emailInput = useRef<HTMLInputElement>(null);
   const memoInput = useRef<HTMLInputElement>(null);
@@ -173,9 +184,15 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   const [emailError, setEmailError] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [expiryError, setExpiryError] = useState('');
-  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>('UNKNOWN');
-  const [networkMismatch, setNetworkMismatch] = useState(false);
-  const configuredNetwork = getConfiguredNetwork();
+  const [settlementMode, setSettlementMode] = useState<'classic' | 'escrow'>('classic');
+  const [holdDays, setHoldDays] = useState(String(DEFAULT_ESCROW_HOLD_SECS / 86400));
+  const [pendingEscrowConfirm, setPendingEscrowConfirm] = useState<{
+    invoiceId: string;
+    txHash: string;
+  } | null>(null);
+  const walletNetwork = useWalletNetwork();
+  const networkMismatch = useNetworkMismatch();
+  const configuredNetwork = useConfiguredNetwork();
   // The preset credit assets use testnet issuers.
   const presetAssets = configuredNetwork === 'PUBLIC' ? STELLAR_ASSETS.filter((asset) => !asset.issuer) : STELLAR_ASSETS;
 
@@ -269,6 +286,26 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   );
 
   useEffect(() => {
+    // In-progress form state belongs to the previous account: reset it all
+    // on an account switch (the draft fields are reloaded per-account
+    // below; seller settings reload in their own effect).
+    setLineItems([{ label: '', quantity: '1', unitPrice: '' }]);
+    setMemo('');
+    setCustomerEmail('');
+    setSellerName('');
+    setMuxedAddress('');
+    setMuxedAddressError('');
+    setExpiresAt('');
+    setExpiryError('');
+    setAmountError('');
+    setEmailError('');
+    setSubmitError('');
+    setMemoSubmitted(false);
+    setServerWarning(null);
+    setAcknowledgedWarning(false);
+    setTrustlineWarning(null);
+    setSponsorshipEnabled(false);
+    setFeeSponsorshipEnabled(false);
     setDraftReadyFor(null);
     if (!userWallet || typeof window === 'undefined') {
       setAmount('');
@@ -283,6 +320,13 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       if (rawDraft) {
         const draft = JSON.parse(rawDraft) as Partial<InvoiceDraft>;
         setAmount(typeof draft.amount === 'string' ? draft.amount : '');
+        setLineItems([
+          {
+            label: '',
+            quantity: '1',
+            unitPrice: typeof draft.amount === 'string' ? draft.amount : '',
+          },
+        ]);
         setDescription(typeof draft.description === 'string' ? draft.description : '');
         setCustomerName(typeof draft.customerName === 'string' ? draft.customerName : '');
       } else {
@@ -309,34 +353,6 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
   }, [amount, description, customerName, draftReadyFor, userWallet]);
 
   useEffect(() => {
-    let cancelled = false;
-    const recheckNetwork = async () => {
-      if (!userWallet) {
-        if (!cancelled) {
-          setWalletNetwork('UNKNOWN');
-          setNetworkMismatch(false);
-        }
-        return;
-      }
-      const wallet = await getWalletNetwork();
-      if (!cancelled) {
-        setWalletNetwork(wallet);
-        setNetworkMismatch(getNetworkMismatch(wallet, configuredNetwork));
-      }
-    };
-    void recheckNetwork();
-    const interval = window.setInterval(recheckNetwork, 500);
-    window.addEventListener('focus', recheckNetwork);
-    document.addEventListener('visibilitychange', recheckNetwork);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('focus', recheckNetwork);
-      document.removeEventListener('visibilitychange', recheckNetwork);
-    };
-  }, [userWallet, configuredNetwork]);
-
-  useEffect(() => {
     setTrustlineWarning(null);
     setServerWarning(null);
     setAcknowledgedWarning(false);
@@ -347,7 +363,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       .then((readiness) => {
         if (!cancelled && readiness === 'no-trustline') {
           setTrustlineWarning(
-            `Your wallet has no ${asset.code} trustline yet, so it cannot receive ${asset.code}. Add the asset in Freighter before sharing this invoice.`
+            `Your wallet has no ${asset.code} trustline yet, so it cannot receive ${asset.code}. Add the asset in your selected wallet before sharing this invoice.`
           );
         }
       })
@@ -504,6 +520,32 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     }
     setMuxedAddressError('');
 
+    let escrowConfig: { contractId: string; tokenAddress: string; holdSecs: number } | undefined;
+    if (settlementMode === 'escrow') {
+      const parsedHoldDays = Number(holdDays);
+      if (!Number.isFinite(parsedHoldDays) || parsedHoldDays < 0) {
+        setSubmitError('Enter a valid hold period in days');
+        return;
+      }
+      try {
+        const configInvoice = {
+          id: 'pending',
+          amount: amountNum,
+          assetCode,
+          assetIssuer: chosenAsset.issuer,
+        };
+        escrowConfig = {
+          contractId: escrowContractId(configInvoice),
+          tokenAddress: escrowTokenAddress(configInvoice),
+          holdSecs: Math.round(parsedHoldDays * 86400),
+        };
+      } catch (error: any) {
+        setSubmitError(error?.message || 'Escrow is not configured');
+        toast.error(error?.message || 'Escrow is not configured');
+        return;
+      }
+    }
+
     submittingRef.current = true;
     setLoading(true);
     const idempotencyKey = newIdempotencyKey();
@@ -530,8 +572,68 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
         customerName: customerName.trim() || undefined,
         customerEmail: customerEmail.trim() || undefined,
         ...(feeSponsorshipEnabled ? { feeSponsorshipEnabled: true } : {}),
+        ...(escrowConfig
+          ? {
+              settlement: 'escrow' as const,
+              holdSecs: escrowConfig.holdSecs,
+            }
+          : {}),
         ...(acknowledgedWarning ? { acknowledgeNoTrustline: true } : {}),
       }, { idempotencyKey });
+
+      const created = result.data.invoice;
+      let successResult: any = result.data;
+      if (escrowConfig) {
+        const key = escrowInvoiceKey({
+          ...created,
+          escrowContractId: escrowConfig.contractId,
+          tokenContractAddress: escrowConfig.tokenAddress,
+          holdSecs: escrowConfig.holdSecs,
+        });
+        const escrowInvoice = {
+          ...created,
+          escrowContractId: escrowConfig.contractId,
+          tokenContractAddress: escrowConfig.tokenAddress,
+          escrowInvoiceKey: key,
+          holdSecs: escrowConfig.holdSecs,
+        };
+        let createHash: string;
+        try {
+          const submitted = await createEscrowInvoice(escrowInvoice, userWallet);
+          createHash = submitted.hash;
+        } catch (escrowError: any) {
+          const message = escrowError?.message || 'The escrow contract call could not be submitted';
+          setSubmitError(`Invoice created, but escrow setup failed: ${message}. Open the invoice to retry setup before sharing it.`);
+          toast.error('Invoice created, but escrow setup failed');
+          onSuccess?.({
+            ...result.data,
+            invoice: { ...escrowInvoice, createHashFailed: true },
+          });
+          return;
+        }
+        try {
+          const confirmed = await invoiceApi.confirmEscrow(created.id, {
+            sellerPublicKey: userWallet,
+            txHash: createHash,
+          });
+          successResult = {
+            ...successResult,
+            invoice: confirmed.data,
+          };
+        } catch (confirmError: any) {
+          const message = confirmError?.response?.data?.error || confirmError?.message || 'Could not record escrow creation';
+          setPendingEscrowConfirm({
+            invoiceId: created.id,
+            txHash: createHash,
+          });
+          setSubmitError(
+            `Escrow creation ${createHash} was confirmed on-chain, but the API could not record it: ${message}. Retry confirmation before the payer can pay.`,
+          );
+          toast.error('Escrow setup confirmed on-chain but not recorded. Retry confirmation.');
+          return;
+        }
+      }
+
 
       // With saved seller settings the default asset lives there instead.
       if (!sellerSettings) {
@@ -551,7 +653,7 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
       }
 
       toast.success(t('ui.invoice.created.d0a024'));
-      onSuccess?.(result.data);
+      onSuccess?.(successResult);
       try {
         if (typeof window !== 'undefined' && userWallet) {
           window.localStorage.removeItem(`${draftStoragePrefix}${userWallet}`);
@@ -590,6 +692,29 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
     }
   };
 
+  const retryEscrowConfirmation = async () => {
+    if (!pendingEscrowConfirm || !userWallet || submittingRef.current) return;
+    submittingRef.current = true;
+    setLoading(true);
+    try {
+      const confirmed = await invoiceApi.confirmEscrow(pendingEscrowConfirm.invoiceId, {
+        sellerPublicKey: userWallet,
+        txHash: pendingEscrowConfirm.txHash,
+      });
+      setPendingEscrowConfirm(null);
+      setSubmitError('');
+      toast.success('Escrow setup recorded');
+      onSuccess?.(confirmed.data);
+    } catch (error: any) {
+      const message = error?.response?.data?.error || error?.message || 'Could not record escrow creation';
+      setSubmitError(`Escrow creation ${pendingEscrowConfirm.txHash} is confirmed on-chain, but the API could not record it: ${message}. Retry confirmation before the payer can pay.`);
+      toast.error('Could not record escrow setup');
+    } finally {
+      submittingRef.current = false;
+      setLoading(false);
+    }
+  };
+
   const clearRememberedAsset = () => {
     if (!discardRememberedAsset()) {
       toast.error(t('ui.could.not.clear.the.remembered.asset.from.this.b.345425'));
@@ -601,12 +726,60 @@ export default function InvoiceForm({ onSuccess, userWallet }: InvoiceFormProps)
 
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
+      {userWallet && networkMismatch && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+        </p>
+      )}
       {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
       {actingFor && (
         <p className="text-sm text-gray-700" data-testid="acting-for-notice">
           {t('delegation.creatingFor', { account: `${actingFor.slice(0, 6)}…${actingFor.slice(-4)}` })}
         </p>
       )}
+      {pendingEscrowConfirm && (
+        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 text-sm text-amber-900">
+          <p className="font-semibold">{t('ui.escrow.form.pendingTitle')}</p>
+          <code className="block break-all text-xs font-mono bg-white border rounded p-2">{pendingEscrowConfirm.txHash}</code>
+          <button
+            type="button"
+            className="btn btn-primary w-full"
+            disabled={loading}
+            onClick={() => void retryEscrowConfirmation()}
+          >
+            {loading ? t('ui.escrow.form.retrying') : t('ui.escrow.form.retryConfirm')}
+          </button>
+        </div>
+      )}
+      <div>
+        <label className="label" htmlFor="invoice-settlement">{t('ui.escrow.form.settlement')}</label>
+        <select
+          id="invoice-settlement"
+          value={settlementMode}
+          onChange={(e) => setSettlementMode(e.target.value === 'escrow' ? 'escrow' : 'classic')}
+          className="input text-sm"
+        >
+          <option value="classic">{t('ui.escrow.form.standard')}</option>
+          <option value="escrow">{t('ui.escrow.form.escrow')}</option>
+        </select>
+        {settlementMode === 'escrow' && (
+          <div className="mt-3">
+            <label className="label" htmlFor="invoice-hold-days">{t('ui.escrow.form.holdDays')}</label>
+            <input
+              id="invoice-hold-days"
+              type="number"
+              min="0"
+              step="1"
+              className="input text-sm"
+              value={holdDays}
+              onChange={(e) => setHoldDays(e.target.value)}
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              {t('ui.escrow.form.holdHint')}
+            </p>
+          </div>
+        )}
+      </div>
       <div>
         <label className="label" htmlFor="invoice-amount">{t('ui.invoice.amount.000471')}</label>
         <div className="flex gap-3 flex-col sm:flex-row sm:items-end">

@@ -14,6 +14,12 @@ vi.mock('sonner', () => ({
 vi.mock('@/lib/stellar', () => ({
   checkAssetReadiness: vi.fn().mockResolvedValue('ok'),
   getWalletNetwork: vi.fn().mockResolvedValue('TESTNET'),
+  // The wallet store watcher probes through these (#1264): no extension.
+  checkWalletConnection: vi.fn().mockResolvedValue(false),
+  isWalletAllowed: vi.fn().mockResolvedValue(false),
+  requestWalletAccess: vi.fn().mockResolvedValue(false),
+  getUserPublicKey: vi.fn().mockResolvedValue(null),
+  getAccountBalance: vi.fn().mockResolvedValue([]),
   getConfiguredNetwork: () => 'TESTNET',
   getNetworkMismatch: (wallet: string, configured: string) =>
     wallet !== 'UNKNOWN' && wallet !== configured,

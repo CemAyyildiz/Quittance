@@ -260,6 +260,47 @@ export function invoiceVerifyRateLimit(options: RateLimitOptions = {}) {
   };
 }
 
+/**
+ * Rate-limits on-demand anchor restore requests (`POST /api/anchors/:id/restore`).
+ * Always active regardless of `RATE_LIMIT_ENABLED` because each restore submits
+ * a fee-paying Soroban transaction from the keeper account (#1238).
+ */
+export function anchorRestoreRateLimit(options: RateLimitOptions = {}) {
+  const windowMs = options.windowMs ?? 60_000;
+  const maxRequests = options.maxRequests ?? 5;
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const invoiceId = req.params.id ?? 'unknown';
+    const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+    const clientKey = `anchor-restore|${invoiceId}|${ip}`;
+
+    if (!consumeRateLimit(clientKey, windowMs, maxRequests, res)) {
+      return;
+    }
+    next();
+  };
+}
+
+/**
+ * Rate-limits authenticated seller administration by account, regardless of
+ * which endpoint or client IP is used.
+ */
+export function sellerSessionRateLimit(scope: string, options: RateLimitOptions = {}) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const sellerAccount = req.sellerAccount;
+    if (!sellerAccount) {
+      next();
+      return;
+    }
+
+    const { windowMs, maxRequests } = resolveSellerLimitOptions(options);
+    if (!consumeRateLimit(`seller-session|${scope}|${sellerAccount}`, windowMs, maxRequests, res)) {
+      return;
+    }
+    next();
+  };
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function setHeaders(

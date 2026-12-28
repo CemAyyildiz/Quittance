@@ -13,6 +13,32 @@ export type AnchorDigest = {
   contractId: string | null;
 };
 
+export type BatchAnchorLeaf = {
+  invoiceId: string;
+  digest: string;
+  index: number;
+  proof: string[];
+};
+
+export type BatchAnchorPlan = {
+  seller: string;
+  root: string;
+  leafCount: number;
+  leaves: BatchAnchorLeaf[];
+  contractId: string | null;
+};
+
+export type BatchAnchorProof = {
+  invoiceId: string;
+  digest: string;
+  root: string;
+  txHash: string;
+  leafIndex: number;
+  leafCount: number;
+  proof: string[];
+  contractId: string | null;
+};
+
 export type BatchCreateResult = {
   count: number;
   invoices: Array<{
@@ -29,6 +55,10 @@ export type BatchCreateResult = {
 
 export type CreateInvoiceRequest = {
   amount: string | number;
+  settlement?: "classic" | "escrow";
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  escrowCreateTxHash?: string;
   lineItems?: Array<{
     label: string;
     quantity: number;
@@ -136,6 +166,7 @@ export type HealthDetail = {
   jobs: JobStatus[];
   /** True when any job led by this instance is stalled. */
   jobsStalled: boolean;
+  keeper: KeeperHealth;
 };
 
 export type HealthStatus = {
@@ -154,6 +185,15 @@ export type ImportResult = {
 
 export type Invoice = {
   id: string;
+  settlement?: "classic" | "escrow";
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   network: "TESTNET" | "PUBLIC";
   /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
   invoiceKey: string;
@@ -185,6 +225,15 @@ export type Invoice = {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -203,6 +252,13 @@ export type Invoice = {
   deprecatedLegacyProofDigest?: string;
   /** Canonical string of deprecatedLegacyProofDigest. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 };
 
 export type InvoiceBackupImportRow = {
@@ -233,6 +289,14 @@ export type InvoiceBackupImportRow = {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds?: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount?: string;
   anchoringTxHash?: string;
   payments?: Array<{
     txHash: string;
@@ -252,6 +316,15 @@ export type InvoiceBackupImportRow = {
 /** Invoice as saved in a backup. customerEmail is present only with includeCustomerEmail=true. */
 export type InvoiceBackupRecord = {
   id: string;
+  settlement?: "classic" | "escrow";
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
   network: "TESTNET" | "PUBLIC";
   /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
   invoiceKey: string;
@@ -281,6 +354,15 @@ export type InvoiceBackupRecord = {
   refundTxHash?: string;
   refundedAt?: string;
   refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
   expiresAt: string;
   originalExpiresAt: string;
   expiryExtended: boolean;
@@ -291,6 +373,13 @@ export type InvoiceBackupRecord = {
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 };
 
 export type InvoicePayment = {
@@ -311,7 +400,7 @@ export type InvoiceStats = {
   asset_code: string;
 };
 
-export type InvoiceStatus = "PENDING" | "PAID" | "CLAIMABLE" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
+export type InvoiceStatus = "PENDING" | "ESCROWED" | "PAID" | "CLAIMABLE" | "PARTIALLY_REFUNDED" | "REFUNDED" | "EXPIRED" | "CANCELLED" | "UNCOLLECTIBLE";
 
 export type JobStatus = {
   name: string;
@@ -331,15 +420,114 @@ export type JobStatus = {
   stalled: boolean;
 };
 
+export type KeeperHealth = {
+  enabled: boolean;
+  accountPublicKey: string | null;
+  balanceXlm: string | null;
+  nextExpiryLedger: number | null;
+  nextExpiryApproximateAt: string | null;
+  dailySpentStroops: string;
+  dailyBudgetStroops: string;
+  lastRunAt: string | null;
+  lastStopReason: string | null;
+};
+
 export type LineItem = {
   label: string;
   quantity: number;
   unitPrice: number;
 };
 
+export type OffsetPagination = {
+  limit: number;
+  offset: number;
+  total: number;
+};
+
 export type Pagination = {
   limit: number;
   nextCursor?: string;
+};
+
+/** Public invoice fields with only the payments made by the session account. */
+export type PayerReceipt = {
+  id: string;
+  settlement?: "classic" | "escrow";
+  escrowContractId?: string;
+  tokenContractAddress?: string;
+  escrowInvoiceKey?: string;
+  holdSecs?: number;
+  releaseAfter?: number;
+  escrowCreateTxHash?: string;
+  fundingTxHash?: string;
+  releaseTxHash?: string;
+  network: "TESTNET" | "PUBLIC";
+  /** Fixed-width 32-byte invoice key (hex) shared with the contracts. */
+  invoiceKey: string;
+  invoiceNumber?: string;
+  sellerPublicKey: string;
+  sellerMuxedAddress?: string;
+  sellerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  sellerEmail?: string;
+  amount: number;
+  lineItems?: LineItem[];
+  assetCode: string;
+  assetIssuer?: string;
+  memo: string;
+  description?: string;
+  customerName?: string;
+  /** Owner-only: present only when the request establishes the caller as the owning seller. */
+  customerEmail?: string;
+  status: InvoiceStatus;
+  paymentTxHash?: string;
+  claimableBalanceId?: string;
+  claimTxHash?: string;
+  claimableReclaimAt?: string;
+  claimableReclaimedAt?: string;
+  payerPublicKey?: string;
+  ledger?: number;
+  createdAt: string;
+  paidAt?: string;
+  refundTxHash?: string;
+  refundedAt?: string;
+  refundLedger?: number;
+  refunds: Array<{
+    txHash: string;
+    paymentTxHash: string;
+    amount: string;
+    ledger: number;
+    refundedAt: string;
+  }>;
+  refundedAmount: string;
+  refundReference: string;
+  expiresAt: string;
+  originalExpiresAt: string;
+  expiryExtended: boolean;
+  /** Present when this deployment can sponsor the payer's trustline reserve for this invoice. */
+  sponsorshipEnabled?: boolean;
+  /** Present when this deployment can sponsor the network fee of this invoice's payment. */
+  feeSponsorshipEnabled?: boolean;
+  payments: InvoicePayment[];
+  receivedAmount: string;
+  remainingAmount: string;
+  /** Unified quittance-receipt-v1 digest; only set for a paid invoice with a valid settling payment. */
+  receiptDigest?: ReceiptDigest;
+  /** Inputs of receiptDigest, published so clients can recompute it. */
+  receiptFields?: ReceiptFields;
+  /** Deprecated legacy string digest, kept one release; not what anchoring writes. */
+  deprecatedLegacyProofDigest?: string;
+  /** Canonical string of deprecatedLegacyProofDigest. */
+  deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
+  /** Sum this account paid towards the invoice, as a decimal string. */
+  payerContribution: string;
 };
 
 export type PaymentInfo = {
@@ -486,6 +674,41 @@ export type StorageCheck = {
   error?: string;
 };
 
+export type WebhookDelivery = {
+  id: string;
+  eventId: string;
+  type: string;
+  version: number;
+  status: "pending" | "leased" | "delivered" | "dead_letter";
+  attempts: number;
+  invoiceId: string | null;
+  destinationId: string | null;
+  sellerPublicKey: string;
+  createdAt: string;
+  nextAttemptAt: string;
+  leaseExpiresAt: string | null;
+  lastError: string | null;
+  deliveredAt: string | null;
+  deadLetteredAt: string | null;
+};
+
+export type WebhookDestination = {
+  id: string;
+  sellerPublicKey: string;
+  url: string;
+  description: string;
+  enabled: boolean;
+  eventTypes: string[];
+  pinnedIp?: string;
+  autoDisabledAt?: string;
+  consecutiveFailures: number;
+  createdAt: string;
+  updatedAt: string;
+  hasSecret: true;
+  secret?: string;
+  previousSecretExpiresAt?: string;
+};
+
 // ---- Operations ----
 
 /** GET /: Service banner */
@@ -509,6 +732,126 @@ export interface GetRootOperation {
       documentation: string;
       smtp: boolean;
     };
+  };
+}
+
+export type AnchorBatchBody = {
+  invoiceIds: string[];
+  txHash: string;
+};
+/** POST /api/anchors/batch: Record a confirmed anchor_batch transaction */
+export type AnchorBatchResponse = {
+  success: true;
+  data: {
+    root: string;
+    leafCount: number;
+    txHash: string;
+    invoices: Invoice[];
+  };
+} | {
+  success: false;
+  code: string;
+  error: string;
+  retryAfterSeconds: number;
+};
+export interface AnchorBatchOperation {
+  method: "post";
+  path: "/api/anchors/batch";
+  body: AnchorBatchBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        root: string;
+        leafCount: number;
+        txHash: string;
+        invoices: Invoice[];
+      };
+    };
+    202: {
+      success: false;
+      code: string;
+      error: string;
+      retryAfterSeconds: number;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type PrepareBatchAnchorBody = {
+  invoiceIds: string[];
+};
+/** POST /api/anchors/batch/prepare: Build the Merkle root and proofs for a seller batch */
+export type PrepareBatchAnchorResponse = {
+  success: true;
+  data: BatchAnchorPlan;
+};
+export interface PrepareBatchAnchorOperation {
+  method: "post";
+  path: "/api/anchors/batch/prepare";
+  body: PrepareBatchAnchorBody;
+  responses: {
+    200: {
+      success: true;
+      data: BatchAnchorPlan;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type RestoreAnchorParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/anchors/{id}/restore: Restore an archived on-chain receipt anchor (seller session, rate-limited) */
+export type RestoreAnchorResponse = {
+  success: true;
+  data: {
+    status: "restored" | "already_live";
+    invoiceId: string;
+    ledgerKey: string;
+    liveUntilLedger: number;
+    approximateExpiresAt: string;
+    restoreTxHash?: string;
+    extendTxHash?: string;
+  };
+};
+export interface RestoreAnchorOperation {
+  method: "post";
+  path: "/api/anchors/{id}/restore";
+  params: RestoreAnchorParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        status: "restored" | "already_live";
+        invoiceId: string;
+        ledgerKey: string;
+        liveUntilLedger: number;
+        approximateExpiresAt: string;
+        restoreTxHash?: string;
+        extendTxHash?: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -598,6 +941,35 @@ export interface LogoutAllAuthSessionsOperation {
       revoked: number;
     };
     401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ExchangePayerTokenBody = {
+  /** The challenge transaction signed by the paying account (base64 XDR). */
+  transaction?: unknown;
+};
+/** POST /api/auth/payer-token: Exchange a signed challenge for a payer token */
+export type ExchangePayerTokenResponse = {
+  /** Token for `Authorization: Bearer` on /api/payer/receipts. */
+  token: string;
+  /** Expiry as Unix seconds. */
+  expiresAt: number;
+};
+export interface ExchangePayerTokenOperation {
+  method: "post";
+  path: "/api/auth/payer-token";
+  body: ExchangePayerTokenBody;
+  responses: {
+    200: {
+      /** Token for `Authorization: Bearer` on /api/payer/receipts. */
+      token: string;
+      /** Expiry as Unix seconds. */
+      expiresAt: number;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -715,6 +1087,41 @@ export interface ExchangeAuthTokenOperation {
   };
 }
 
+export type SyncEscrowEventsBody = {
+  /** First ledger to read (positive integer). */
+  startLedger?: unknown;
+  /** Events per page, 1 to 200 (default 100). */
+  limit?: unknown;
+};
+/** POST /api/escrow/sync: Index escrow contract events from Soroban RPC (operator only) */
+export type SyncEscrowEventsResponse = {
+  success: true;
+  data: {
+    fetched: number;
+    changed: number;
+    skipped: number;
+  };
+};
+export interface SyncEscrowEventsOperation {
+  method: "post";
+  path: "/api/escrow/sync";
+  body: SyncEscrowEventsBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        fetched: number;
+        changed: number;
+        skipped: number;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/health: Liveness check */
 export type GetHealthResponse = HealthStatus;
 export interface GetHealthOperation {
@@ -764,7 +1171,7 @@ export interface GetHealthReadyOperation {
 }
 
 export type ListInvoicesQuery = {
-  /** PENDING, PAID, EXPIRED or CANCELLED (case-insensitive). */
+  /** PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED or UNCOLLECTIBLE (case-insensitive). */
   status?: string;
   assetCode?: string;
   /** YYYY-MM-DD (start of day, UTC) or an ISO date-time with Z or an offset. */
@@ -1092,6 +1499,33 @@ export interface AnchorInvoiceOperation {
   };
 }
 
+export type GetAnchorProofParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** GET /api/invoices/{id}/anchor-proof: Merkle inclusion proof for a batch-anchored invoice (owner only) */
+export type GetAnchorProofResponse = {
+  success: true;
+  data: BatchAnchorProof;
+};
+export interface GetAnchorProofOperation {
+  method: "get";
+  path: "/api/invoices/{id}/anchor-proof";
+  params: GetAnchorProofParams;
+  responses: {
+    200: {
+      success: true;
+      data: BatchAnchorProof;
+    };
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 export type PrepareAnchorParams = {
   /** Invoice id. */
   id: string;
@@ -1165,6 +1599,7 @@ export interface VerifyAnchorOperation {
       retryAfterSeconds: number;
     };
     401: ErrorEnvelope;
+    403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
     503: ErrorEnvelope;
@@ -1259,6 +1694,38 @@ export interface DuplicateInvoiceOperation {
     401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ConfirmEscrowInvoiceParams = {
+  /** Invoice id. */
+  id: string;
+};
+export type ConfirmEscrowInvoiceBody = {
+  /** Escrow create transaction hash. */
+  txHash: string;
+};
+/** POST /api/invoices/{id}/escrow/confirm: Record a verified escrow contract create call (owner only) */
+export type ConfirmEscrowInvoiceResponse = {
+  success: true;
+  data: Invoice;
+};
+export interface ConfirmEscrowInvoiceOperation {
+  method: "post";
+  path: "/api/invoices/{id}/escrow/confirm";
+  params: ConfirmEscrowInvoiceParams;
+  body: ConfirmEscrowInvoiceBody;
+  responses: {
+    200: {
+      success: true;
+      data: Invoice;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1409,6 +1876,10 @@ export type RefundInvoiceParams = {
 };
 export type RefundInvoiceBody = {
   refundTxHash: string;
+  /** Original payment being refunded. Required unless the invoice settles through escrow. */
+  paymentTxHash?: string;
+  /** Positive amount, at most the remaining refundable amount of that payment. Required unless the invoice settles through escrow. */
+  refundAmount?: string | number;
 };
 /** POST /api/invoices/{id}/refund: Record an on-chain refund of a paid invoice (owner only) */
 export type RefundInvoiceResponse = {
@@ -1431,6 +1902,7 @@ export interface RefundInvoiceOperation {
     401: ErrorEnvelope;
     403: ErrorEnvelope;
     404: ErrorEnvelope;
+    409: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -1708,6 +2180,59 @@ export interface GetOpenApiDocumentOperation {
   };
 }
 
+export type ListPayerReceiptsQuery = {
+  /** Page size (default 50, at most 100). */
+  limit?: string;
+  /** Rows to skip. */
+  offset?: string;
+};
+/** GET /api/payer/receipts: List the invoices the session account paid, newest first */
+export type ListPayerReceiptsResponse = {
+  success: true;
+  data: PayerReceipt[];
+  pagination: OffsetPagination;
+};
+export interface ListPayerReceiptsOperation {
+  method: "get";
+  path: "/api/payer/receipts";
+  query: ListPayerReceiptsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: PayerReceipt[];
+      pagination: OffsetPagination;
+    };
+    401: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type GetPayerReceiptParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** GET /api/payer/receipts/{id}: Get one receipt of the session account */
+export type GetPayerReceiptResponse = {
+  success: true;
+  data: PayerReceipt;
+};
+export interface GetPayerReceiptOperation {
+  method: "get";
+  path: "/api/payer/receipts/{id}";
+  params: GetPayerReceiptParams;
+  responses: {
+    200: {
+      success: true;
+      data: PayerReceipt;
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
 /** GET /api/recurring/subscriptions: List the session seller's recurring subscriptions and their indexed charges */
 export type ListRecurringSubscriptionsResponse = {
   success: true;
@@ -1954,9 +2479,9 @@ export interface Sep7CallbackOperation {
 }
 
 export type GetStellarAccountQuery = {
-  publicKey?: string;
+  publicKey: string;
 };
-/** GET /api/stellar/account: Mock Stellar account (MVP placeholder data) */
+/** GET /api/stellar/account: Read a Stellar account from Horizon */
 export type GetStellarAccountResponse = {
   success: true;
   data: StellarAccount;
@@ -1971,6 +2496,519 @@ export interface GetStellarAccountOperation {
       data: StellarAccount;
     };
     400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type GetStellarPaymentsQuery = {
+  publicKey: string;
+  limit?: number;
+};
+/** GET /api/stellar/payments: Read recent account payments from Horizon */
+export type GetStellarPaymentsResponse = {
+  success: true;
+  data: Array<{
+    id: string;
+    txHash: string;
+    from: string;
+    to: string;
+    amount: string;
+    assetCode: string;
+    assetIssuer?: string;
+    memo?: string;
+    memoType?: string;
+    ledger: number;
+    createdAt: string;
+  }>;
+};
+export interface GetStellarPaymentsOperation {
+  method: "get";
+  path: "/api/stellar/payments";
+  query: GetStellarPaymentsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: Array<{
+        id: string;
+        txHash: string;
+        from: string;
+        to: string;
+        amount: string;
+        assetCode: string;
+        assetIssuer?: string;
+        memo?: string;
+        memoType?: string;
+        ledger: number;
+        createdAt: string;
+      }>;
+    };
+    400: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type GetStellarTransactionParams = {
+  hash: string;
+};
+/** GET /api/stellar/transaction/{hash}: Read a transaction and its operations from Horizon */
+export type GetStellarTransactionResponse = {
+  success: true;
+  data: {
+    transaction: Record<string, unknown>;
+    operations: Array<Record<string, unknown>>;
+  };
+};
+export interface GetStellarTransactionOperation {
+  method: "get";
+  path: "/api/stellar/transaction/{hash}";
+  params: GetStellarTransactionParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        transaction: Record<string, unknown>;
+        operations: Array<Record<string, unknown>>;
+      };
+    };
+    400: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type ListUnmatchedPaymentsQuery = {
+  limit?: number;
+  offset?: number;
+  invoiceId?: string;
+};
+/** GET /api/unmatched-payments: List the session seller's unmatched payments */
+export type ListUnmatchedPaymentsResponse = {
+  success: true;
+  data: {
+    items: Array<{
+      id: string;
+      sellerPublicKey: string;
+      txHash: string;
+      ledger: number;
+      payerPublicKey: string;
+      assetCode: string;
+      assetIssuer?: string;
+      amount: string;
+      memo?: string;
+      invoiceId?: string;
+      reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+      status: "open" | "refunded" | "dismissed" | "applied";
+      resolutionNote?: string;
+      refundTxHash?: string;
+      createdAt: string;
+      resolvedAt?: string;
+    }>;
+    total: number;
+    openCount: number;
+    limit: number;
+    offset: number;
+    nextOffset?: number;
+  };
+};
+export interface ListUnmatchedPaymentsOperation {
+  method: "get";
+  path: "/api/unmatched-payments";
+  query: ListUnmatchedPaymentsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        items: Array<{
+          id: string;
+          sellerPublicKey: string;
+          txHash: string;
+          ledger: number;
+          payerPublicKey: string;
+          assetCode: string;
+          assetIssuer?: string;
+          amount: string;
+          memo?: string;
+          invoiceId?: string;
+          reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+          status: "open" | "refunded" | "dismissed" | "applied";
+          resolutionNote?: string;
+          refundTxHash?: string;
+          createdAt: string;
+          resolvedAt?: string;
+        }>;
+        total: number;
+        openCount: number;
+        limit: number;
+        offset: number;
+        nextOffset?: number;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ApplyUnmatchedPaymentParams = {
+  id: string;
+};
+/** POST /api/unmatched-payments/{id}/apply: Apply a recorded late payment to its expired invoice */
+export type ApplyUnmatchedPaymentResponse = {
+  success: true;
+  data: {
+    unmatchedPayment: {
+      id: string;
+      sellerPublicKey: string;
+      txHash: string;
+      ledger: number;
+      payerPublicKey: string;
+      assetCode: string;
+      assetIssuer?: string;
+      amount: string;
+      memo?: string;
+      invoiceId?: string;
+      reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+      status: "open" | "refunded" | "dismissed" | "applied";
+      resolutionNote?: string;
+      refundTxHash?: string;
+      createdAt: string;
+      resolvedAt?: string;
+    };
+    invoice: unknown;
+  };
+};
+export interface ApplyUnmatchedPaymentOperation {
+  method: "post";
+  path: "/api/unmatched-payments/{id}/apply";
+  params: ApplyUnmatchedPaymentParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        unmatchedPayment: {
+          id: string;
+          sellerPublicKey: string;
+          txHash: string;
+          ledger: number;
+          payerPublicKey: string;
+          assetCode: string;
+          assetIssuer?: string;
+          amount: string;
+          memo?: string;
+          invoiceId?: string;
+          reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+          status: "open" | "refunded" | "dismissed" | "applied";
+          resolutionNote?: string;
+          refundTxHash?: string;
+          createdAt: string;
+          resolvedAt?: string;
+        };
+        invoice: unknown;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ResolveUnmatchedPaymentParams = {
+  id: string;
+};
+export type ResolveUnmatchedPaymentBody = {
+  action: "refund" | "dismiss";
+  refundTxHash?: string;
+  note?: string;
+};
+/** POST /api/unmatched-payments/{id}/resolve: Dismiss or verify a refund for an unmatched payment */
+export type ResolveUnmatchedPaymentResponse = {
+  success: true;
+  data: {
+    id: string;
+    sellerPublicKey: string;
+    txHash: string;
+    ledger: number;
+    payerPublicKey: string;
+    assetCode: string;
+    assetIssuer?: string;
+    amount: string;
+    memo?: string;
+    invoiceId?: string;
+    reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+    status: "open" | "refunded" | "dismissed" | "applied";
+    resolutionNote?: string;
+    refundTxHash?: string;
+    createdAt: string;
+    resolvedAt?: string;
+  };
+};
+export interface ResolveUnmatchedPaymentOperation {
+  method: "post";
+  path: "/api/unmatched-payments/{id}/resolve";
+  params: ResolveUnmatchedPaymentParams;
+  body: ResolveUnmatchedPaymentBody;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        id: string;
+        sellerPublicKey: string;
+        txHash: string;
+        ledger: number;
+        payerPublicKey: string;
+        assetCode: string;
+        assetIssuer?: string;
+        amount: string;
+        memo?: string;
+        invoiceId?: string;
+        reason: "overpaid" | "wrong-asset" | "late" | "invoice-closed" | "unknown-memo";
+        status: "open" | "refunded" | "dismissed" | "applied";
+        resolutionNote?: string;
+        refundTxHash?: string;
+        createdAt: string;
+        resolvedAt?: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ListWebhookDeliveriesQuery = {
+  limit?: number;
+  status?: "pending" | "leased" | "delivered" | "dead_letter";
+  invoiceId?: string;
+  destinationId?: string;
+};
+/** GET /api/webhooks/deliveries: List webhook deliveries for the signed-in seller */
+export type ListWebhookDeliveriesResponse = {
+  success: true;
+  data: WebhookDelivery[];
+};
+export interface ListWebhookDeliveriesOperation {
+  method: "get";
+  path: "/api/webhooks/deliveries";
+  query: ListWebhookDeliveriesQuery;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDelivery[];
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type ReplayWebhookDeliveryParams = {
+  id: string;
+};
+/** POST /api/webhooks/deliveries/{id}/replay: Replay a completed webhook delivery owned by the signed-in seller */
+export type ReplayWebhookDeliveryResponse = {
+  success: true;
+  data: WebhookDelivery;
+};
+export interface ReplayWebhookDeliveryOperation {
+  method: "post";
+  path: "/api/webhooks/deliveries/{id}/replay";
+  params: ReplayWebhookDeliveryParams;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDelivery;
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+/** GET /api/webhooks/destinations: List webhook destinations for the signed-in seller */
+export type ListWebhookDestinationsResponse = {
+  success: true;
+  data: WebhookDestination[];
+};
+export interface ListWebhookDestinationsOperation {
+  method: "get";
+  path: "/api/webhooks/destinations";
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDestination[];
+    };
+    401: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type CreateWebhookDestinationBody = {
+  url: string;
+  description?: string;
+  enabled?: boolean;
+  eventTypes?: Array<"invoice.created" | "invoice.partially_paid" | "invoice.paid" | "invoice.refunded" | "invoice.expired" | "invoice.voided" | "invoice.uncollectible">;
+};
+/** POST /api/webhooks/destinations: Create a webhook destination for the signed-in seller */
+export type CreateWebhookDestinationResponse = {
+  success: true;
+  data: WebhookDestination;
+};
+export interface CreateWebhookDestinationOperation {
+  method: "post";
+  path: "/api/webhooks/destinations";
+  body: CreateWebhookDestinationBody;
+  responses: {
+    201: {
+      success: true;
+      data: WebhookDestination;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    409: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type DeleteWebhookDestinationParams = {
+  id: string;
+};
+/** DELETE /api/webhooks/destinations/{id}: Delete a webhook destination owned by the signed-in seller */
+export type DeleteWebhookDestinationResponse = {
+  success: true;
+  data: {
+    deleted: true;
+  };
+};
+export interface DeleteWebhookDestinationOperation {
+  method: "delete";
+  path: "/api/webhooks/destinations/{id}";
+  params: DeleteWebhookDestinationParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        deleted: true;
+      };
+    };
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type UpdateWebhookDestinationParams = {
+  id: string;
+};
+export type UpdateWebhookDestinationBody = {
+  url?: string;
+  description?: string;
+  enabled?: boolean;
+  eventTypes?: Array<"invoice.created" | "invoice.partially_paid" | "invoice.paid" | "invoice.refunded" | "invoice.expired" | "invoice.voided" | "invoice.uncollectible">;
+  rotateSecret?: boolean;
+  overlapSeconds?: number;
+};
+/** PATCH /api/webhooks/destinations/{id}: Update a webhook destination owned by the signed-in seller */
+export type UpdateWebhookDestinationResponse = {
+  success: true;
+  data: WebhookDestination;
+};
+export interface UpdateWebhookDestinationOperation {
+  method: "patch";
+  path: "/api/webhooks/destinations/{id}";
+  params: UpdateWebhookDestinationParams;
+  body: UpdateWebhookDestinationBody;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDestination;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type RotateWebhookDestinationSecretParams = {
+  id: string;
+};
+export type RotateWebhookDestinationSecretBody = {
+  overlapSeconds?: number;
+};
+/** POST /api/webhooks/destinations/{id}/rotate-secret: Rotate a destination secret owned by the signed-in seller */
+export type RotateWebhookDestinationSecretResponse = {
+  success: true;
+  data: WebhookDestination;
+};
+export interface RotateWebhookDestinationSecretOperation {
+  method: "post";
+  path: "/api/webhooks/destinations/{id}/rotate-secret";
+  params: RotateWebhookDestinationSecretParams;
+  body: RotateWebhookDestinationSecretBody;
+  responses: {
+    200: {
+      success: true;
+      data: WebhookDestination;
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type TestWebhookDestinationParams = {
+  id: string;
+};
+/** POST /api/webhooks/destinations/{id}/test: Send a signed test event to a destination owned by the signed-in seller */
+export type TestWebhookDestinationResponse = {
+  success: true;
+  data: {
+    delivered: boolean;
+    statusCode?: number;
+    error?: string;
+    eventId: string;
+  };
+};
+export interface TestWebhookDestinationOperation {
+  method: "post";
+  path: "/api/webhooks/destinations/{id}/test";
+  params: TestWebhookDestinationParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        delivered: boolean;
+        statusCode?: number;
+        error?: string;
+        eventId: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1989,14 +3027,19 @@ export interface GetMetricsOperation {
 /** Every operation by operationId. */
 export interface Operations {
   getRoot: GetRootOperation;
+  anchorBatch: AnchorBatchOperation;
+  prepareBatchAnchor: PrepareBatchAnchorOperation;
+  restoreAnchor: RestoreAnchorOperation;
   getIssuerDomain: GetIssuerDomainOperation;
   getAuthChallenge: GetAuthChallengeOperation;
   logoutAuthSession: LogoutAuthSessionOperation;
   logoutAllAuthSessions: LogoutAllAuthSessionsOperation;
+  exchangePayerToken: ExchangePayerTokenOperation;
   refreshAuthSession: RefreshAuthSessionOperation;
   getAuthSession: GetAuthSessionOperation;
   listAuthSessions: ListAuthSessionsOperation;
   exchangeAuthToken: ExchangeAuthTokenOperation;
+  syncEscrowEvents: SyncEscrowEventsOperation;
   getHealth: GetHealthOperation;
   getHealthDetail: GetHealthDetailOperation;
   getHealthLive: GetHealthLiveOperation;
@@ -2013,11 +3056,13 @@ export interface Operations {
   getInvoice: GetInvoiceOperation;
   updateInvoice: UpdateInvoiceOperation;
   anchorInvoice: AnchorInvoiceOperation;
+  getAnchorProof: GetAnchorProofOperation;
   prepareAnchor: PrepareAnchorOperation;
   verifyAnchor: VerifyAnchorOperation;
   cancelInvoice: CancelInvoiceOperation;
   verifyClaimable: VerifyClaimableOperation;
   duplicateInvoice: DuplicateInvoiceOperation;
+  confirmEscrowInvoice: ConfirmEscrowInvoiceOperation;
   extendInvoiceExpiry: ExtendInvoiceExpiryOperation;
   getInvoiceHistory: GetInvoiceHistoryOperation;
   recordPartialPayment: RecordPartialPaymentOperation;
@@ -2032,6 +3077,8 @@ export interface Operations {
   markUncollectible: MarkUncollectibleOperation;
   verifyPayment: VerifyPaymentOperation;
   getOpenApiDocument: GetOpenApiDocumentOperation;
+  listPayerReceipts: ListPayerReceiptsOperation;
+  getPayerReceipt: GetPayerReceiptOperation;
   listRecurringSubscriptions: ListRecurringSubscriptionsOperation;
   syncRecurringCharges: SyncRecurringChargesOperation;
   listSellerDelegates: ListSellerDelegatesOperation;
@@ -2042,5 +3089,18 @@ export interface Operations {
   updateSellerProfile: UpdateSellerProfileOperation;
   sep7Callback: Sep7CallbackOperation;
   getStellarAccount: GetStellarAccountOperation;
+  getStellarPayments: GetStellarPaymentsOperation;
+  getStellarTransaction: GetStellarTransactionOperation;
+  listUnmatchedPayments: ListUnmatchedPaymentsOperation;
+  applyUnmatchedPayment: ApplyUnmatchedPaymentOperation;
+  resolveUnmatchedPayment: ResolveUnmatchedPaymentOperation;
+  listWebhookDeliveries: ListWebhookDeliveriesOperation;
+  replayWebhookDelivery: ReplayWebhookDeliveryOperation;
+  listWebhookDestinations: ListWebhookDestinationsOperation;
+  createWebhookDestination: CreateWebhookDestinationOperation;
+  deleteWebhookDestination: DeleteWebhookDestinationOperation;
+  updateWebhookDestination: UpdateWebhookDestinationOperation;
+  rotateWebhookDestinationSecret: RotateWebhookDestinationSecretOperation;
+  testWebhookDestination: TestWebhookDestinationOperation;
   getMetrics: GetMetricsOperation;
 }
