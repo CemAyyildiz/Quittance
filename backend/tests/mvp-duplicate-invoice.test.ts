@@ -72,6 +72,21 @@ describe('MVP duplicate invoice', () => {
     expect(result.body.data.invoice.customerEmail).toBe('ada@example.com');
   });
 
+  it('duplicates an escrow invoice as a classic invoice without its escrow key', async () => {
+    const source = memoryStorage.createInvoice({
+      sellerPublicKey: SELLER,
+      amount: 1,
+      memo: 'escrow-source',
+      settlement: 'escrow',
+      escrowInvoiceKey: 'ab'.repeat(32),
+    } as any);
+    const result = await call(`/api/invoices/${source.id}/duplicate`, {});
+    expect(result.status).toBe(201);
+    const stored = memoryStorage.getInvoiceById(result.body.data.invoice.id) as any;
+    expect(stored.settlement).toBe('classic');
+    expect(stored.escrowInvoiceKey).toBeUndefined();
+  });
+
   it('returns 404 when another wallet tries to duplicate the invoice', async () => {
     const source = memoryStorage.createInvoice({ sellerPublicKey: SELLER, amount: 1, memo: 'owner-only' });
     const result = await call(`/api/invoices/${source.id}/duplicate`, {}, OTHER_SELLER);

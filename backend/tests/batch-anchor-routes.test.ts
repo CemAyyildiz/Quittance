@@ -123,6 +123,20 @@ describe('batch anchor routes', () => {
     expect(proof.body.data.root).toBe(plan.root);
   });
 
+  it('refuses a single anchor for an invoice that is already batch anchored', async () => {
+    const ids = [seedPaidInvoice().id, seedPaidInvoice().id];
+    const plan = await prepare(ids);
+    rpcGetTransaction.mockResolvedValue(batchEnvelope(plan.root, plan.leafCount));
+    rpcGetBatchAnchor.mockResolvedValue({ root: plan.root, leafCount: plan.leafCount });
+    expect((await record(ids)).status).toBe(200);
+
+    const { default: invoiceService } = await import('../src/services/invoice.service');
+    await expect(invoiceService.anchorProof(ids[0], 'a'.repeat(64), 'd'.repeat(64))).rejects.toMatchObject({
+      code: 'ALREADY_ANCHORED',
+    });
+    expect((memoryStorage.getInvoiceById(ids[0]) as any).anchoringTxHash).toBeUndefined();
+  });
+
   it('answers 202 and records nothing while the transaction is not final', async () => {
     const ids = [seedPaidInvoice().id, seedPaidInvoice().id];
     await prepare(ids);

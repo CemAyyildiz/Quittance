@@ -12,11 +12,11 @@ import { getStorage } from '../storage/storage-factory';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { InvoiceRefund, UnmatchedPayment } from '../storage/memory-storage';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
-import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
-import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { AnchorError, AnchorErrorCode, canonicalDigestMatches, getAnchorContractId } from '../utils/canonical-proof';
+import { buildAnchorLedgerKeyXdr } from './ttl-keeper.service';
 import { configuredInvoiceKey } from '../utils/invoice-key';
 import { STELLAR_NETWORK } from '../config/stellar';
 import { readSellerProfile } from '../storage/seller-profile-storage';
@@ -67,6 +67,11 @@ export class InvoiceService {
       const memos: string[] = [];
       const rowErrors: BatchRowError[] = [];
       inputs.forEach((input, index) => {
+        if (!input.sellerPublicKey) {
+          rowErrors.push({ index, fields: { sellerPublicKey: ['Seller public key is required'] } });
+          memos.push('');
+          return;
+        }
         if (input.memo) {
           const valid = validateMemoByteLength(input.memo);
           if (!valid.valid) rowErrors.push({ index, fields: { memo: [valid.error ?? 'Invalid memo'] } });
@@ -264,7 +269,7 @@ export class InvoiceService {
       sellerPublicKey,
       sellerName: source.sellerName,
       amount: source.amount,
-      settlement: source.settlement ?? 'classic',
+      settlement: 'classic',
       assetCode: source.assetCode,
       assetIssuer: source.assetIssuer,
       description: source.description,
@@ -524,8 +529,14 @@ export class InvoiceService {
     return { invoices: page, nextCursor, limit: pageLimit };
   }
 
-  getPendingInvoices(): any[] {
-    return memoryStorage.getAllInvoices({ status: 'PENDING' });
+  async getPendingInvoices(): Promise<any[]> {
+    const storage = await this.storageProvider();
+    return storage.getAllInvoices({ status: 'PENDING' });
+  }
+
+  async getAllInvoices(): Promise<any[]> {
+    const storage = await this.storageProvider();
+    return storage.getAllInvoices();
   }
 
   /**
@@ -771,6 +782,9 @@ export class InvoiceService {
     if (invoice.anchoringTxHash) {
       throw new AnchorError(AnchorErrorCode.ALREADY_ANCHORED, 'Invoice is already anchored');
     }
+    if (invoice.batchAnchor) {
+      throw new AnchorError(AnchorErrorCode.ALREADY_ANCHORED, 'Invoice is already batch anchored');
+    }
     if (!canonicalDigestMatches(invoice, digest)) {
       throw new AnchorError(AnchorErrorCode.DIGEST_MISMATCH, 'Digest does not match the invoice');
     }
@@ -778,7 +792,20 @@ export class InvoiceService {
       throw new AnchorError(AnchorErrorCode.INVALID_TX_HASH, 'Invalid anchoring transaction hash');
     }
 
-    const updated = await storage.updateInvoice(invoiceId, { anchoringTxHash: txHash });
+    let anchorLedgerKey: string | undefined;
+    const contractId = getAnchorContractId();
+    if (contractId) {
+      try {
+        anchorLedgerKey = buildAnchorLedgerKeyXdr(contractId, invoice.sellerPublicKey, invoice.id);
+      } catch {
+        // Non-standard test keys skip automatic ledger-key derivation.
+      }
+    }
+
+    const updated = await storage.updateInvoice(invoiceId, {
+      anchoringTxHash: txHash,
+      ...(anchorLedgerKey ? { anchorLedgerKey } : {}),
+    });
     if (!updated) {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
@@ -809,9 +836,11 @@ export class InvoiceService {
    */
   async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const storage = await this.storageProvider();
-    const before = expiredBefore ?? new Date();
-    const candidates = (await storage.getAllInvoices({ status: 'PENDING' }))
-      .filter((invoice: any) => new Date(invoice.expiresAt) < before);
+    const cutoff = (expiredBefore ?? new Date()).getTime();
+    const candidates = (await storage.getAllInvoices({ status: 'PENDING' })).filter((invoice: any) => {
+      const expiresAt = new Date(invoice.expiresAt).getTime();
+      return Number.isFinite(expiresAt) && expiresAt <= cutoff;
+    });
     const count = await storage.markExpiredInvoices(expiredBefore);
     if (count > 0 && candidates.length > 0) {
       const ids = new Set(candidates.map((invoice: any) => invoice.id));
