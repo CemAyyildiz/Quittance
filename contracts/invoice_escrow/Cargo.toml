@@ -12,7 +12,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk = { workspace = true }
+quittance-dispute-types = { path = "../dispute_types" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
 confirmation-quorum = { path = "../confirmation_quorum" }
+dispute-flag = { path = "../dispute_flag" }

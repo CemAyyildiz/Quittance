@@ -1,0 +1,13 @@
+[package]
+name = "quittance-dispute-types"
+version.workspace = true
+edition.workspace = true
+description = "Shared dispute outcome and timing types used by the dispute and escrow contracts."
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }

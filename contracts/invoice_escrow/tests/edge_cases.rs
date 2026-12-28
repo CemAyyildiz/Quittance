@@ -1,7 +1,7 @@
 mod common;
 
 use common::{deploy, key};
-use invoice_escrow::{DataKey, EscrowError, EscrowState, MAX_CONTRIBUTORS};
+use invoice_escrow::{DataKey, EscrowError, EscrowState, DISPUTE_WINDOW_SECS, MAX_CONTRIBUTORS};
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, Events as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
@@ -101,6 +101,7 @@ fn seller_and_payer_can_be_the_same_address() {
     assert_eq!(token.balance(&seller), 0);
     assert_eq!(token.balance(&client.address), amount);
 
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     client.release(&invoice_key);
 
     let record = client.invoice(&invoice_key).unwrap();
@@ -124,6 +125,7 @@ fn release_twice_does_not_pay_twice() {
 
     client.create(&seller, &invoice_key, &token_address, &amount, &2_000, &0);
     client.fund(&payer, &invoice_key, &amount);
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     client.release(&invoice_key);
     assert_eq!(
         client.try_release(&invoice_key).unwrap_err().unwrap(),
@@ -215,25 +217,27 @@ fn every_state_change_publishes_an_event() {
     client.fund(&payer, &release_key, &40);
     assert_eq!(event_count(&env), 2);
     client.fund(&payer, &release_key, &60);
-    assert_eq!(event_count(&env), 2);
+    // Full funding also registers the invoice with the dispute contract.
+    assert_eq!(event_count(&env), 3);
+    env.ledger().set_timestamp(1_000 + DISPUTE_WINDOW_SECS + 1);
     client.release(&release_key);
     assert_eq!(event_count(&env), 2);
 
     let refund_key = key(&env, 31);
-    client.create(&seller, &refund_key, &token_address, &100, &2_000, &0);
+    client.create(&seller, &refund_key, &token_address, &100, &10_000_000, &0);
     client.fund(&payer, &refund_key, &40);
     client.refund(&refund_key);
     assert_eq!(event_count(&env), 2);
 
     let cancel_key = key(&env, 32);
-    client.create(&seller, &cancel_key, &token_address, &100, &2_000, &0);
+    client.create(&seller, &cancel_key, &token_address, &100, &10_000_000, &0);
     client.cancel(&cancel_key);
     assert_eq!(event_count(&env), 1);
 
     let reclaim_key = key(&env, 33);
-    client.create(&seller, &reclaim_key, &token_address, &100, &2_000, &0);
+    client.create(&seller, &reclaim_key, &token_address, &100, &10_000_000, &0);
     client.fund(&payer, &reclaim_key, &10);
-    env.ledger().set_timestamp(2_000);
+    env.ledger().set_timestamp(10_000_000);
     client.reclaim(&payer, &reclaim_key);
     assert_eq!(event_count(&env), 2);
 }
