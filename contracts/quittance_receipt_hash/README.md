@@ -10,7 +10,8 @@ contract can recompute the same hash on-chain.
 
 The crate also ships the `QuittanceAnchor` Soroban contract, which stores that
 digest together with the invoice id, one persistent ledger entry per
-`(seller, invoice_id)` (see [On-chain anchoring](#on-chain-anchoring)).
+`(seller, invoice_id)`, and emits a typed `anchored` event for each write (see
+[On-chain anchoring](#on-chain-anchoring)).
 
 The backend and frontend use this contract for both digest-only anchoring and
 fields-based anchoring, and for Merkle batch anchoring.
@@ -218,6 +219,48 @@ wallet is asked to sign (rejecting unpaid invoices and mismatched digests off
 chain, where it can see invoice state), and stores the anchoring transaction
 hash on the invoice; the payer's proof page is unaffected. Nothing in the
 backend or frontend calls `get_anchor`.
+
+### Events
+
+The `anchor` call publishes a typed `anchored` event, following the topic
+convention of `contracts/event_invoice_*`: `(event name, seller, invoice_id)`
+as topics and a two-field tuple as data.
+
+| Event | Topics | Data |
+|-------|--------|------|
+| `anchored` | `Symbol("anchored")`, `seller: Address`, `invoice_id: String` | `(digest: BytesN<32>, ledger: u32)` |
+
+The payloads are typed as `AnchoredEvent`. XDR example for one `anchored` event
+(base64 `ScVal`, test seller and sample digest, ledger 12345):
+
+```text
+topic[0] Symbol("anchored")      AAAADwAAAAhhbmNob3JlZA==
+topic[1] Address(GAAAA...WHF)    AAAAEgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+topic[2] String("11111111-...")  AAAADgAAACQxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTE=
+data     (digest, 12345u32)     AAAAEAAAAAEAAAACAAAADQAAACBF0Woj5LlJLM0tNpUQlDmAZNtIjoBNLpdfAiLE/d6OMQAAAAMAADA5
+```
+
+### Backend indexing
+
+`backend/src/services/contract-event-indexer.ts` pages events for the
+configured `RECEIPT_ANCHOR_CONTRACT_ID` through Soroban RPC and applies each
+`anchored` event:
+
+- it matches an invoice by id **and** seller, requires `PAID`, and calls
+  `invoiceMemoryService.anchorProof` only when the claimed digest equals the
+  canonical digest; already-recorded anchors are idempotent no-ops, so the
+  explicit record route stays the fast path;
+- a differing digest is stored as an anchor mismatch finding and never written
+  to the invoice;
+- the cursor lives in the `event_cursors` table (memory and Postgres) and moves
+  only after the whole batch is applied;
+- a cursor older than the RPC retention window resumes from the oldest
+  available ledger and records the gap;
+- the interval job never overlaps itself and is disabled when no contract id is
+  configured.
+
+The backend still recomputes the digest and checks the paid invoice before the
+wallet is asked to sign; the payer's proof page is unaffected.
 
 ## Deployment
 
@@ -504,7 +547,7 @@ cargo clippy --all-targets -- -D warnings
 | File | What it checks |
 |------|----------------|
 | `tests/stability.rs`, `domain_separation.rs`, `field_changes.rs`, `edge_cases.rs` | Hash stability, domain separation, field independence, optional-field edge cases. |
-| `src/anchor.rs` (unit) | Basic anchor/read flow, persistent (not instance) storage, a second seller cannot block an invoice id. |
+| `src/anchor.rs` (unit) | Basic anchor/read flow, persistent (not instance) storage, a second seller cannot block an invoice id, exact `anchored` event topics and data. |
 | `tests/anchor_model.rs` | Stateful property test: random `anchor` / `get_anchor` sequences over 3 sellers x 4 invoice ids (incl. the empty id) and digests of length 32, 0, 31, 33, 64 and random, against a `BTreeMap` model. After every step the whole contract state must equal the model: write-once per `(seller, invoice)`, seller isolation (also with every op on one shared invoice id), invalid digests write nothing, reads change no record. |
 | `tests/anchor_auth.rs` | Authorization without `mock_all_auths`: no auth, a different signer, or the seller signing different args all fail and write nothing; the seller's exact auth succeeds and `env.auths()` is exactly one `anchor(seller, invoice_id, digest)` entry with no sub-invocations; `get_anchor` needs no auth. |
 | `tests/anchor_ttl.rs` | Ledger-sequence manipulation: TTLs after a write, a read above the threshold leaves the TTL alone, a read below it bumps back to the full TTL without changing the record, a miss bumps nothing, archived-entry behaviour (see Known limitations). |

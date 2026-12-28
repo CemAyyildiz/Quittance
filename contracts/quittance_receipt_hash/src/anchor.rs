@@ -57,7 +57,7 @@ use alloc::vec::Vec as StdVec;
 
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, Address, Bytes, BytesN, Env,
-    IntoVal, String, Symbol, Vec,
+    IntoVal, String, Symbol, Val, Vec,
 };
 
 use crate::domain::DomainSeparator;
@@ -71,6 +71,9 @@ pub const DIGEST_LEN: usize = 32;
 pub const TTL_THRESHOLD: u32 = 30 * 17_280;
 /// TTL (in ledgers) a stored entry is extended to on write / read.
 pub const TTL_EXTEND_TO: u32 = 90 * 17_280;
+
+/// Event name emitted by a successful `anchor` call.
+pub const ANCHORED_EVENT: &str = "anchored";
 
 /// Human-readable contract code version returned by [`QuittanceAnchor::version`].
 pub const CODE_VERSION: &str = "0.2.0";
@@ -221,6 +224,41 @@ impl ReceiptAnchor {
     /// Lowercase hex representation of the anchored digest.
     pub fn digest_hex(&self) -> StdString {
         hex::encode(self.digest.to_array())
+    }
+}
+
+/// Typed payload of the `anchored` contract event.
+///
+/// Topics: `(Symbol("anchored"), seller, invoice_id)`.
+/// Data: `(digest: BytesN<32>, ledger: u32)`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnchoredEvent {
+    /// Seller that wrote the anchor.
+    pub seller: Address,
+    /// Invoice id that was anchored.
+    pub invoice_id: String,
+    /// Canonical 32-byte receipt digest.
+    pub digest: BytesN<32>,
+    /// Ledger sequence of the anchoring call.
+    pub ledger: u32,
+}
+
+impl AnchoredEvent {
+    /// Build the canonical data payload for this event.
+    pub fn data(&self, env: &Env) -> Val {
+        (self.digest.clone(), self.ledger).into_val(env)
+    }
+
+    /// Publish this event from the contract.
+    #[allow(deprecated)]
+    pub fn publish(&self, env: &Env) {
+        let topics = (
+            Symbol::new(env, ANCHORED_EVENT),
+            self.seller.clone(),
+            self.invoice_id.clone(),
+        );
+        env.events().publish(topics, self.data(env));
     }
 }
 
@@ -667,14 +705,24 @@ impl QuittanceAnchor {
 
         let mut raw = [0u8; DIGEST_LEN];
         digest.copy_into_slice(&mut raw);
+        let ledger = env.ledger().sequence();
+        let record_digest = BytesN::from_array(&env, &raw);
         let record = ReceiptAnchor {
-            invoice_id,
-            digest: BytesN::from_array(&env, &raw),
+            invoice_id: invoice_id.clone(),
+            digest: record_digest.clone(),
         };
 
         storage.set(&key, &record);
         storage.extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
         bump_instance(&env);
+
+        AnchoredEvent {
+            seller,
+            invoice_id,
+            digest: record_digest,
+            ledger,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -1018,8 +1066,9 @@ fn bump_instance(env: &Env) {
 mod tests {
     use super::*;
     use crate::{compute_hex, Asset, DomainSeparator, ReceiptFieldsBuilder};
-    use soroban_sdk::testutils::Address as _;
-    use soroban_sdk::{Bytes, Env, String};
+    use soroban_sdk::testutils::{Address as _, Events as _};
+    use soroban_sdk::xdr::ContractEventBody;
+    use soroban_sdk::{Bytes, Env, String, TryFromVal};
 
     const DIGEST: &str = "45d16a23e4b9492ccd2d36951094398064db488e804d2e975f0222c4fdde8e31";
     const INVOICE_ID: &str = "11111111-1111-1111-1111-111111111111";
@@ -1039,6 +1088,52 @@ mod tests {
 
     fn digest_bytes(env: &Env) -> Bytes {
         Bytes::from_array(env, &[0xab; DIGEST_LEN])
+    }
+
+    /// Decode every emitted contract event into SDK `(topics, data)` values.
+    fn emitted_events(env: &Env) -> std::vec::Vec<(Vec<Val>, Val)> {
+        let all = env.events().all();
+        all.events()
+            .iter()
+            .map(|event| {
+                let ContractEventBody::V0(v0) = &event.body;
+                let mut topics = Vec::new(env);
+                for topic in v0.topics.iter() {
+                    topics.push_back(Val::try_from_val(env, topic).unwrap());
+                }
+                let data = Val::try_from_val(env, &v0.data).unwrap();
+                (topics, data)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn publishes_the_anchored_event_with_exact_topics_and_data() {
+        let env = Env::default();
+        let (client, seller, invoice_id, _contract_id) = setup(&env);
+        let digest = BytesN::from_array(&env, &[0xab; DIGEST_LEN]);
+        let expected_ledger = env.ledger().sequence();
+
+        client.anchor(
+            &seller,
+            &invoice_id,
+            &Bytes::from_array(&env, &[0xab; DIGEST_LEN]),
+        );
+
+        let events = emitted_events(&env);
+        assert_eq!(events.len(), 1);
+        let (topics, data) = &events[0];
+        assert_eq!(topics.len(), 3);
+        let name: Symbol = topics.get(0).unwrap().into_val(&env);
+        let event_seller: Address = topics.get(1).unwrap().into_val(&env);
+        let event_invoice: String = topics.get(2).unwrap().into_val(&env);
+        let (event_digest, event_ledger): (BytesN<32>, u32) = data.into_val(&env);
+
+        assert_eq!(name, Symbol::new(&env, ANCHORED_EVENT));
+        assert_eq!(event_seller, seller);
+        assert_eq!(event_invoice, invoice_id);
+        assert_eq!(event_digest, digest);
+        assert_eq!(event_ledger, expected_ledger);
     }
 
     #[test]
