@@ -21,7 +21,7 @@ vi.mock('../src/services/stellar.service', () => ({
   },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { waitForWebhookDeliveries, verifyWebhookSignature, enqueueWebhookEvent } =
   await import('../src/services/webhook.service');

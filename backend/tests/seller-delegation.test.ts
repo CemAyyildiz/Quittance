@@ -5,7 +5,7 @@
 import { Keypair } from '@stellar/stellar-sdk';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import storage from '../src/storage/memory-storage';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import { MemorySellerDelegateStore, setSellerDelegateStore } from '../src/storage/seller-delegates';

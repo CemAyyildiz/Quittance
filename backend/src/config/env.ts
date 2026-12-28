@@ -195,8 +195,6 @@ export interface AppConfig {
   readonly stellarHorizonUrl: string;
   readonly stellarHorizonUrlExplicit: boolean;
   readonly horizonMaxLedgerAgeSeconds: number;
-  readonly sellerPublicKey: string;
-  readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
   /** Signing seed of the fee-bump sponsor account; unset disables fee sponsorship. */
   readonly feeSponsorSecretKey: string | undefined;
@@ -235,6 +233,8 @@ export interface AppConfig {
   /** Soroban RPC endpoint for contract event indexing (recurring charges). */
   readonly sorobanRpcUrl: string | undefined;
   readonly sorobanRpcUrls: readonly string[];
+  /** Public simulation source for read-only contract calls; never a signing key. */
+  readonly sellerPublicKey: string | undefined;
   readonly webhookSecret: string | undefined;
   readonly webhook: Readonly<WebhookRuntimeConfig>;
   readonly publicUrl: string | undefined;
@@ -337,8 +337,6 @@ const rawSchema = z.object({
   STELLAR_NETWORK: z.string().min(1, 'must not be empty').default('TESTNET'),
   STELLAR_HORIZON_URL: optionalUrl,
   HORIZON_MAX_LEDGER_AGE_SECONDS: integerValue(60, 5, 3600),
-  SELLER_PUBLIC_KEY: optionalString,
-  SELLER_SECRET_KEY: optionalString,
   ALLOW_SIMULATE: booleanFlag(false),
   FEE_SPONSOR_SECRET_KEY: optionalString,
   FEE_SPONSOR_SELLER_ALLOWLIST: optionalString,
@@ -356,6 +354,7 @@ const rawSchema = z.object({
   RATE_LIMIT_MAX_KEYS: integerValue(50_000, 1),
   SOROBAN_RPC_URL: optionalUrl,
   SOROBAN_RPC_URLS: optionalString,
+  SELLER_PUBLIC_KEY: optionalString,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
   ESCROW_CONTRACT_ID: optionalString,
@@ -475,6 +474,12 @@ export function loadConfig(
   env: RawEnv = process.env as RawEnv,
   options: { warn?: (message: string) => void } = {},
 ): AppConfig {
+  // Old deployment templates may still provide this obsolete key. Check only
+  // its presence so the value is never parsed, validated, logged, or retained.
+  if (env.SELLER_SECRET_KEY !== undefined && env.SELLER_SECRET_KEY !== '') {
+    const warn = options.warn ?? ((message: string) => logger.warn(message));
+    warn('SELLER_SECRET_KEY is ignored; Quittance never signs seller payments');
+  }
   const cleaned = cleanEnv(env);
   const parsed = rawSchema.safeParse(cleaned);
 
@@ -670,8 +675,6 @@ export function loadConfig(
     stellarHorizonUrl,
     stellarHorizonUrlExplicit,
     horizonMaxLedgerAgeSeconds: data.HORIZON_MAX_LEDGER_AGE_SECONDS,
-    sellerPublicKey: data.SELLER_PUBLIC_KEY ?? '',
-    sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,
     feeSponsorSecretKey: data.FEE_SPONSOR_SECRET_KEY,
     feeSponsorSellerAllowlist: Object.freeze(feeSponsorSellers),
@@ -697,6 +700,7 @@ export function loadConfig(
     webhookUrl: data.WEBHOOK_URL,
     sorobanRpcUrl: sorobanRpcUrls[0],
     sorobanRpcUrls: Object.freeze(sorobanRpcUrls),
+    sellerPublicKey: data.SELLER_PUBLIC_KEY,
     webhookSecret: data.WEBHOOK_SECRET,
     webhook: Object.freeze({
       maxPayloadBytes: data.WEBHOOK_MAX_PAYLOAD_BYTES,

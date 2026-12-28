@@ -2,9 +2,9 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import request from 'supertest';
 
-import app from '../src/server-mvp';
+import app from '../src/app';
 import memoryStorage, { type Invoice } from '../src/storage/memory-storage';
-import invoiceService from '../src/services/invoice-memory.service';
+import invoiceService from '../src/services/invoice.service';
 import { setConfigForTests, resetConfigForTests } from '../src/config/env';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import { toInvoiceDTO } from '../src/utils/invoice-dto';

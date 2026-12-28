@@ -24,7 +24,7 @@ import { AnchorError, AnchorErrorCode, canonicalDigestMatches, computeCanonicalD
 import { getConfig } from '../config/env';
 import { getStorage } from '../storage/storage-factory';
 import type { AnchorMismatchFinding } from '../storage/memory-storage';
-import invoiceMemoryService from './invoice-memory.service';
+import invoiceService from './invoice.service';
 import {
   SorobanRpcClient,
   decodeScVal,
@@ -346,7 +346,7 @@ export class ContractEventIndexer {
     }
 
     try {
-      await invoiceMemoryService.anchorProof(invoice.id, parsed.digest, parsed.txHash);
+      await invoiceService.anchorProof(invoice.id, parsed.digest, parsed.txHash);
       return 'applied';
     } catch (error) {
       if (error instanceof AnchorError && error.code === AnchorErrorCode.ALREADY_ANCHORED) {

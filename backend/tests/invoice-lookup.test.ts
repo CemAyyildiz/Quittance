@@ -6,7 +6,7 @@ import { sellerHeaders } from './seller-session-fixture';
 // Real keys: the session token only names a valid Stellar account.
 const SELLER = Keypair.random().publicKey();
 const OTHER = Keypair.random().publicKey();
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 
 let server: Server;

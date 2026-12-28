@@ -1,7 +1,7 @@
 /**
  * Job definitions for the MVP server's background work (issue #1279).
  *
- * These replace the bare setInterval timers that server-mvp.ts used to start
+ * These replace the bare setInterval timers that app.ts used to start
  * (startExpirySweep / startMvpPaymentMonitor, kept exported for existing
  * callers and tests). Unlike runExpirySweep, the expiry job lets errors
  * propagate so the runner records the failure, backs off and reports it in

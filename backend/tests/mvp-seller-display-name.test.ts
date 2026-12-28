@@ -1,7 +1,7 @@
 import { sellerAuthorization } from './seller-session-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import storage from '../src/storage/memory-storage';
 
 const { getTransaction } = vi.hoisted(() => ({ getTransaction: vi.fn() }));

@@ -751,7 +751,7 @@ export class PostgresStorage {
   ): Promise<Invoice | undefined> {
     await this.ensureSchema();
     const existing = await this.getInvoiceById(id);
-    if (!existing || existing.status !== 'PAID') return undefined;
+    if (!existing || (existing.status !== 'PAID' && !(existing.settlement === 'escrow' && existing.status === 'ESCROWED'))) return undefined;
     const client = await this.db.connect();
     let updated: Invoice | undefined;
     try {
@@ -759,7 +759,7 @@ export class PostgresStorage {
       const result = await client.query(
         `UPDATE invoices
          SET status = 'REFUNDED', refund_tx_hash = $2, refunded_at = $3, refund_ledger = $4
-         WHERE id = $1 AND status = 'PAID'
+         WHERE id = $1 AND (status = 'PAID' OR (status = 'ESCROWED' AND settlement = 'escrow'))
          RETURNING *`,
         [id, refundTxHash, meta?.refundedAt ?? new Date(), meta?.ledger ?? null],
       );
