@@ -8,12 +8,14 @@ import invoiceEvents from './events/invoice-event-bus';
 import { startPgInvoiceEventFanout } from './events/pg-invoice-event-fanout';
 import { getSessionStore } from './storage/session-store';
 import { getEmailOutbox } from './email';
-import { createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob, createTtlKeeperJob } from './jobs/mvp-jobs';
+import { createContractEventIndexerJob, createExpirySweepJob, createPaymentMonitorJob, createSessionSweepJob, createTtlKeeperJob } from './jobs/mvp-jobs';
 import { startServer } from './lifecycle/server-lifecycle';
 import logger, { errorFields } from './utils/log';
 import sorobanRpcService from './services/soroban-rpc.service';
 import { startWebhookOutboxWorker, stopWebhookOutboxWorker } from './services/webhook.service';
 import ttlKeeper from './services/ttl-keeper.service';
+import { ContractEventIndexer } from './services/contract-event-indexer';
+import { SorobanRpcClient } from './services/soroban-rpc-client';
 
 const config = getConfig();
 
@@ -32,6 +34,10 @@ if (!config.testMode && config.nodeEnv !== 'test') {
   getEmailOutbox().start(config.email.workerIntervalMs);
   startWebhookOutboxWorker();
   const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
+  const anchorIndexer = new ContractEventIndexer(new SorobanRpcClient(), {
+    contractId: config.anchorContractId,
+  });
+  const anchorIndexerJob = createContractEventIndexerJob(anchorIndexer);
   startServer(app, {
     port: config.port,
     jobs: [
@@ -39,6 +45,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
       createPaymentMonitorJob(invoiceService, stellarService),
       createSessionSweepJob(getSessionStore),
       createTtlKeeperJob(ttlKeeper, config.keeperIntervalMs),
+      ...(anchorIndexerJob ? [anchorIndexerJob] : []),
     ],
     onListening: (port) => logger.info('Quittance backend listening', {
       port,

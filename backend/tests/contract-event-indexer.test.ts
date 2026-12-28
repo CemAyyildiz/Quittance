@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import * as StellarSdk from '@stellar/stellar-sdk';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceService from '../src/services/invoice.service';
 import {
   ContractEventIndexer,
   parseAnchoredEvent,
@@ -140,7 +140,7 @@ describe('ContractEventIndexer', () => {
   it('converges with the explicit anchor route without a conflict', async () => {
     const invoice = paidInvoice();
     const digest = computeCanonicalDigest(invoice);
-    await invoiceMemoryService.anchorProof(INVOICE_ID, digest, ANCHOR_TX);
+    await invoiceService.anchorProof(INVOICE_ID, digest, ANCHOR_TX);
 
     const rpc = new FakeRpc(() => ({
       events: [anchoredEvent({ digest, ledger: 200 })],

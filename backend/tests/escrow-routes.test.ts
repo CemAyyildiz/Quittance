@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sellerAuthorization } from './seller-session-fixture';
+import { configuredInvoiceKey } from '../src/utils/invoice-key';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const CONTRACT = 'CDLDVFKHEZ2RVB3NG4UQA4VPD3TSHV6XMHXMHP2BSGCJ2IIWVTOHGDSG';
@@ -69,6 +70,8 @@ describe('escrow invoice creation', () => {
     const response = await create({
       escrowContractId: HOSTILE_CONTRACT,
       tokenContractAddress: HOSTILE_CONTRACT,
+      escrowInvoiceKey: 'ef'.repeat(32),
+      escrowCreateTxHash: TX,
     });
 
     expect(response.status).toBe(201);
@@ -76,6 +79,8 @@ describe('escrow invoice creation', () => {
     expect(stored.settlement).toBe('escrow');
     expect(stored.escrowContractId).toBe(CONTRACT);
     expect(stored.tokenContractAddress).toBe(TOKEN);
+    expect(stored.escrowInvoiceKey).toBe(configuredInvoiceKey(stored.id));
+    expect(stored.escrowCreateTxHash).toBeUndefined();
     expect(mocks.token).toHaveBeenCalledWith('XLM');
   });
 
@@ -152,6 +157,8 @@ describe('escrow routes', () => {
     );
     const stored = storage.getInvoiceById(invoice.id)!;
     expect(stored.escrowCreateTxHash).toBe(TX);
+    expect(stored.settlement).toBe('escrow');
+    expect(stored.holdSecs).toBe(3600);
     expect(stored.escrowInvoiceKey).not.toBe('ef'.repeat(32));
     expect(stored.releaseAfter).toBe(1_900_000_000);
   });

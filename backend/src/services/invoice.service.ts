@@ -17,6 +17,7 @@ import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { configuredInvoiceKey } from '../utils/invoice-key';
 import { STELLAR_NETWORK } from '../config/stellar';
 import { readSellerProfile } from '../storage/seller-profile-storage';
 import { enqueueWebhookEvent, prepareWebhookDeliveries, queueInvoicePaidWebhook } from './webhook.service';
@@ -84,12 +85,7 @@ export class InvoiceService {
       });
       if (rowErrors.length) throw new BatchInvoiceError('Batch contains memo collisions; no invoices were created.', 'MEMO_IN_USE', 409, rowErrors);
       if (!storage.createInvoicesBatch) throw new BatchInvoiceError('This storage backend does not support atomic batch creation.', 'BATCH_NOT_SUPPORTED', 501, []);
-      const records = inputs.map((input, index) => {
-        const expiresAt = input.expiresAt ? new Date(input.expiresAt) : new Date(Date.now() + (input.expiresInDays || 7) * 86_400_000);
-        const muxed = StrKey.isValidMed25519PublicKey(input.sellerPublicKey) ? input.sellerPublicKey : undefined;
-        const assetCode = normalizeAssetCode(input.assetCode);
-        return { sellerPublicKey: muxed ? extractBaseAddress(muxed) : input.sellerPublicKey, sellerMuxedAddress: muxed, sellerName: input.sellerName, sellerEmail: input.sellerEmail, amount: input.amount, lineItems: input.lineItems, settlement: input.settlement, assetCode, assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer, sponsorshipEnabled: assetCode !== NATIVE_ASSET_CODE && input.sponsorshipEnabled === true, ...(input.feeSponsorshipEnabled ? { feeSponsorshipEnabled: true } : {}), memo: memos[index], description: input.description, customerName: input.customerName, customerEmail: input.customerEmail, expiresAt, ...(input.payees?.length ? { payees: input.payees } : {}) };
-      });
+      const records = inputs.map((input, index) => this.buildInvoiceRecord(input, memos[index]));
       const invoices = await storage.createInvoicesBatch(records);
       for (const invoice of invoices) void enqueueWebhookEvent('invoice.created', invoice);
       return invoices;
@@ -176,34 +172,45 @@ export class InvoiceService {
       memo = await this.generateFreeMemo();
     }
 
-    const expiresAt = input.expiresAt
-      ? new Date(input.expiresAt)
-      : new Date();
+    const storage = await this.storageProvider();
+    let invoice = await storage.createInvoice(this.buildInvoiceRecord(input, memo));
+    if (input.settlement === 'escrow') {
+      invoice = (await storage.updateInvoice(invoice.id, {
+        escrowInvoiceKey: configuredInvoiceKey(invoice.id),
+      })) ?? invoice;
+    }
+
+    logger.info('Invoice created', { invoiceId: invoice.id });
+    void enqueueWebhookEvent('invoice.created', invoice);
+    return invoice;
+  }
+
+  /** Storage record for one validated input with its final memo. */
+  private buildInvoiceRecord(input: CreateInvoiceInput, memo: string): Record<string, unknown> {
+    const expiresAt = input.expiresAt ? new Date(input.expiresAt) : new Date();
     if (!input.expiresAt) {
       expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
     }
-
-    const storage = await this.storageProvider();
     const sellerMuxedAddress = StrKey.isValidMed25519PublicKey(input.sellerPublicKey)
       ? input.sellerPublicKey
       : undefined;
     const assetCode = normalizeAssetCode(input.assetCode);
-    const invoice = await storage.createInvoice({
+    return {
       sellerPublicKey: sellerMuxedAddress
         ? extractBaseAddress(sellerMuxedAddress)
         : input.sellerPublicKey,
+      settlement: input.settlement,
+      escrowContractId: input.escrowContractId,
+      tokenContractAddress: input.tokenContractAddress,
+      escrowInvoiceKey: input.settlement === 'escrow' ? undefined : input.escrowInvoiceKey,
+      holdSecs: input.holdSecs,
+      escrowCreateTxHash: undefined,
       sellerMuxedAddress,
       sellerName: input.sellerName,
       sellerEmail: input.sellerEmail,
       amount: input.amount,
-      settlement: input.settlement,
-      escrowContractId: input.escrowContractId,
-      tokenContractAddress: input.tokenContractAddress,
-      escrowInvoiceKey: input.settlement === 'escrow' ? input.escrowInvoiceKey : undefined,
-      holdSecs: input.holdSecs,
       lineItems: input.lineItems,
       assetCode,
-      // Native XLM has no issuer; never persist one even if a caller sends it.
       assetIssuer: assetCode === NATIVE_ASSET_CODE ? undefined : input.assetIssuer,
       sponsorshipEnabled: assetCode !== NATIVE_ASSET_CODE && input.sponsorshipEnabled === true,
       ...(input.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
@@ -213,11 +220,7 @@ export class InvoiceService {
       customerEmail: input.customerEmail,
       expiresAt,
       ...(input.payees && input.payees.length > 0 ? { payees: input.payees } : {}),
-    });
-
-    logger.info('Invoice created', { invoiceId: invoice.id });
-    void enqueueWebhookEvent('invoice.created', invoice);
-    return invoice;
+    };
   }
 
   /**

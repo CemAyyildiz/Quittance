@@ -21,10 +21,11 @@ import {
   memoByteLengthSchema,
   stellarPublicKeySchema,
   verifyTxHashSchema,
+  type CreateInvoiceInput,
 } from './utils/validation';
 import { MemoError } from './utils/memo';
 import { textMemoMatchesInvoice } from './utils/memo-normalize';
-import defaultInvoiceService, { BatchInvoiceError, createInvoiceService } from './services/invoice.service';
+import defaultInvoiceService, { BatchInvoiceError, createInvoiceService, type BatchRowError } from './services/invoice.service';
 import defaultMemoryStorage, { MemoryStorage, type Invoice, type InvoiceRefund } from './storage/memory-storage';
 import { generatePaymentQR, generateStellarPaymentQR, configuredSep7Signing } from './utils/qrcode';
 import { buildSep7InvoiceRequests } from './utils/sep7';
@@ -199,7 +200,8 @@ export function createApp(dependencies: AppDependencies = {}) {
 
   // Seller routes take the seller from a verified wallet session (see
   // routes/seller-auth.ts), never from a sellerPublicKey in the request.
-  const sellerOnly = withSellerDelegation(requireSellerSession(authConfig));
+  const sellerSessionOnly = requireSellerSession(authConfig);
+  const sellerOnly = withSellerDelegation(sellerSessionOnly);
   // Public routes that show extra fields to the signed-in owner.
   const sellerIfPresent = withSellerDelegation(optionalSellerSession(authConfig), { optional: true });
 
@@ -310,41 +312,78 @@ export function createApp(dependencies: AppDependencies = {}) {
   app.use('/api/payer/receipts', createPayerReceiptsRouter(authConfig));
   app.use('/api/webhooks', sellerOnly, webhookRouter);
 
-  registerRoute(app, defs.delegation.listSellerMemberships, sellerOnly, async (req: Request, res: Response) => {
-    const account = req.sellerAccount as string;
-    const delegated = await getSellerDelegateStore().listForDelegate(account);
-    return res.json({ success: true, data: [{ sellerAccount: account, role: 'owner' }, ...delegated.map((row) => ({ sellerAccount: row.sellerAccount, role: row.role }))] });
-  });
-  const delegateDto = (row: { delegateAccount: string; role: string; createdAt: Date }) => ({ account: row.delegateAccount, role: row.role, createdAt: row.createdAt.toISOString() });
-  registerRoute(app, defs.delegation.listSellerDelegates, sellerOnly, async (req: Request, res: Response) => {
-    const rows = await getSellerDelegateStore().list(req.sellerAccount as string);
-    return res.json({ success: true, data: rows.map(delegateDto) });
-  });
-  registerRoute(app, defs.delegation.putSellerDelegate, sellerOnly, async (req: Request, res: Response) => {
-    const seller = req.sellerAccount as string;
-    const account = req.body?.account;
-    const role = req.body?.role;
-    if (typeof account !== 'string' || !StrKey.isValidEd25519PublicKey(account) || !isDelegateRole(role) || account === seller) {
-      return res.status(400).json({ success: false, code: 'INVALID_DELEGATE', error: 'account must be another Stellar public key and role must be viewer, operator or manager' });
+  registerRoute(app, defs.delegation.listSellerMemberships, sellerSessionOnly, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const account = req.sellerAccount as string;
+      const delegated = await getSellerDelegateStore().listForDelegate(account);
+      res.json({
+        success: true,
+        data: [
+          { sellerAccount: account, role: 'owner' },
+          ...delegated.map((row) => ({ sellerAccount: row.sellerAccount, role: row.role })),
+        ],
+      });
+    } catch (error) {
+      next(error);
     }
-    const store = getSellerDelegateStore();
-    if (!(await store.get(seller, account)) && (await store.count(seller)) >= MAX_DELEGATES_PER_SELLER) {
-      return res.status(409).json({ success: false, code: 'TOO_MANY_DELEGATES', error: 'This seller has the maximum number of delegates' });
-    }
-    return res.status(201).json({ success: true, data: delegateDto(await store.upsert(seller, account, role)) });
   });
-  registerRoute(app, defs.delegation.deleteSellerDelegate, sellerOnly, async (req: Request, res: Response) => {
-    const removed = await getSellerDelegateStore().remove(req.sellerAccount as string, req.params.account);
-    return removed ? res.json({ success: true, data: { account: req.params.account } }) : res.status(404).json({ success: false, code: 'DELEGATE_NOT_FOUND', error: 'Delegate not found' });
+  const delegateDTO = (row: { delegateAccount: string; role: string; createdAt: Date }) => ({ account: row.delegateAccount, role: row.role, createdAt: row.createdAt.toISOString() });
+  registerRoute(app, defs.delegation.listSellerDelegates, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rows = await getSellerDelegateStore().list(req.sellerAccount as string);
+      res.json({ success: true, data: rows.map(delegateDTO) });
+    } catch (error) {
+      next(error);
+    }
+  });
+  registerRoute(app, defs.delegation.putSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const seller = req.sellerAccount as string;
+      const account = req.body?.account;
+      const role = req.body?.role;
+      if (typeof account !== 'string' || !StrKey.isValidEd25519PublicKey(account) || !isDelegateRole(role)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_DELEGATE',
+          error: 'account must be a Stellar public key and role must be viewer, operator or manager',
+        });
+      }
+      if (account === seller) {
+        return res.status(400).json({ success: false, code: 'INVALID_DELEGATE', error: 'A seller cannot delegate to itself' });
+      }
+      const store = getSellerDelegateStore();
+      if (!(await store.get(seller, account)) && (await store.count(seller)) >= MAX_DELEGATES_PER_SELLER) {
+        return res.status(409).json({ success: false, code: 'TOO_MANY_DELEGATES', error: 'This seller has the maximum number of delegates' });
+      }
+      const row = await store.upsert(seller, account, role);
+      return res.status(201).json({ success: true, data: delegateDTO(row) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+  registerRoute(app, defs.delegation.deleteSellerDelegate, sellerOnly, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const account = req.params.account;
+      if (!StrKey.isValidEd25519PublicKey(account)) {
+        return res.status(400).json({ success: false, code: 'INVALID_DELEGATE', error: 'Invalid delegate account' });
+      }
+      const removed = await getSellerDelegateStore().remove(req.sellerAccount as string, account);
+      if (!removed) {
+        return res.status(404).json({ success: false, code: 'DELEGATE_NOT_FOUND', error: 'Delegate not found' });
+      }
+      return res.json({ success: true, data: { account } });
+    } catch (error) {
+      return next(error);
+    }
   });
 
   // Root endpoint
   registerRoute(app, defs.system.getRoot, (req: Request, res: Response) => {
     res.json({
-      name: 'Quittance API',
+      name: 'Quittance API (MVP)',
       version: VERSION,
       status: 'running',
-      mode: config.databaseUrl ? 'postgres' : 'in-memory',
+      mode: 'in-memory',
       documentation: '/api/health',
       smtp: isSmtpConfigured(),
     });
@@ -504,37 +543,56 @@ export function createApp(dependencies: AppDependencies = {}) {
       // Saved seller settings fill in defaults (asset, expiry, name, muxed
       // address) and limit the accepted assets. Looked up for the session seller.
       const profile = await readSellerProfile(STELLAR_NETWORK, req.sellerAccount!);
-      const validatedData = createInvoiceSchema.parse(applySellerProfile(req.body ?? {}, profile));
-      const invoiceInput = validatedData as typeof validatedData & { escrowContractId?: string; tokenContractAddress?: string };
+      const validatedData: CreateInvoiceInput = createInvoiceSchema.parse(
+        applySellerProfile(req.body ?? {}, profile),
+      );
       if (validatedData.settlement === 'escrow') {
-        const contractId = configuredEscrowContractId();
+        // The escrow contract and the token contract come only from server
+        // configuration: a seller must not choose the contracts a payer is asked
+        // to authorise. The key is derived from the invoice id and the create
+        // hash is only recorded after an RPC check.
+        const escrowContractId = configuredEscrowContractId();
         const tokenContractAddress = configuredEscrowTokenContract(validatedData.assetCode);
-        if (!tokenContractAddress) return res.status(400).json({ success: false, code: 'ESCROW_ASSET_NOT_SUPPORTED', error: 'No escrow token contract is configured for this asset' });
-        if (!contractId) return res.status(503).json({ success: false, code: 'ESCROW_NOT_CONFIGURED', error: 'ESCROW_CONTRACT_ID is not configured' });
-        invoiceInput.escrowContractId = contractId;
-        invoiceInput.tokenContractAddress = tokenContractAddress;
+        if (!escrowContractId) {
+          return res.status(503).json({
+            success: false,
+            code: 'ESCROW_NOT_CONFIGURED',
+            error: 'Escrow settlement is not configured on this server',
+          });
+        }
+        if (!tokenContractAddress) {
+          return res.status(400).json({
+            success: false,
+            code: 'ESCROW_ASSET_NOT_SUPPORTED',
+            error: 'Escrow settlement is not available for this asset',
+          });
+        }
+        validatedData.escrowContractId = escrowContractId;
+        validatedData.tokenContractAddress = tokenContractAddress;
+        validatedData.escrowInvoiceKey = undefined;
+        validatedData.escrowCreateTxHash = undefined;
       }
 
       let invoice: any;
       let replayed = false;
       if (parsedKey.key) {
         const fingerprint = buildIdempotencyFingerprint({
-          amount: invoiceInput.amount,
-          assetCode: invoiceInput.assetCode,
-          assetIssuer: invoiceInput.assetIssuer,
-          payees: invoiceInput.payees,
-          feeSponsorshipEnabled: invoiceInput.feeSponsorshipEnabled,
+          amount: validatedData.amount,
+          assetCode: validatedData.assetCode,
+          assetIssuer: validatedData.assetIssuer,
+          payees: validatedData.payees,
+          feeSponsorshipEnabled: validatedData.feeSponsorshipEnabled,
         });
         ({ invoice, replayed } = await createOnce(
           validatedData.sellerPublicKey,
           parsedKey.key,
           (invoiceId) => invoiceService.getInvoiceById(invoiceId),
-          () => invoiceService.createInvoice(invoiceInput),
+          () => invoiceService.createInvoice(validatedData),
           undefined,
           fingerprint,
         ));
       } else {
-        invoice = await invoiceService.createInvoice(invoiceInput);
+        invoice = await invoiceService.createInvoice(validatedData);
       }
 
       if (replayed) {
@@ -568,55 +626,191 @@ export function createApp(dependencies: AppDependencies = {}) {
 
   registerRoute(app, defs.invoices.createInvoiceBatch, sellerOnly, sellerBatchCreateRateLimit(), async (req: Request, res: Response) => {
     try {
-      const seller = req.sellerAccount!;
+      const sellerAccount = req.sellerAccount!;
       const parsedKey = parseIdempotencyKey(req.get(IDEMPOTENCY_KEY_HEADER));
-      if (!parsedKey.ok) return res.status(400).json({ success: false, code: 'INVALID_IDEMPOTENCY_KEY', error: parsedKey.error, rowErrors: [] });
+      if (!parsedKey.ok) {
+        return res.status(400).json({ success: false, code: 'INVALID_IDEMPOTENCY_KEY', error: parsedKey.error, rowErrors: [] });
+      }
+
       const body = req.body as { sellerPublicKey?: unknown; invoices?: unknown } | null;
-      if (body?.sellerPublicKey !== undefined && body.sellerPublicKey !== null && body.sellerPublicKey !== '' && !isOwnedSellerAddress(body.sellerPublicKey, seller)) {
-        return res.status(403).json({ success: false, code: 'SELLER_MISMATCH', error: 'sellerPublicKey must be the signed-in seller account', rowErrors: [] });
+      if (
+        body?.sellerPublicKey !== undefined &&
+        body?.sellerPublicKey !== null &&
+        body?.sellerPublicKey !== '' &&
+        !isOwnedSellerAddress(body.sellerPublicKey, sellerAccount)
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELLER_MISMATCH',
+          error: 'sellerPublicKey must be the signed-in seller account',
+          rowErrors: [],
+        });
       }
-      if (!Array.isArray(body?.invoices)) return res.status(400).json({ success: false, code: 'INVALID_BATCH', error: 'invoices must be an array of invoice inputs', rowErrors: [] });
-      const rows = body.invoices;
-      const limits = batchConfigFromEnv();
-      if (rows.length === 0 || rows.length > limits.maxCount) {
-        const guard = validateBatchGuard(rows.map(() => 1n), limits.maxCount, limits.maxTotalStroops);
-        return res.status(400).json({ success: false, code: guard.ok ? 'EmptyBatch' : guard.code, error: guard.ok ? 'Batch contains no invoice amounts.' : `${guard.message} Maximum is ${limits.maxCount} invoices per batch.`, rowErrors: [] });
+      if (!Array.isArray(body?.invoices)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_BATCH',
+          error: 'invoices must be an array of invoice inputs',
+          rowErrors: [],
+        });
       }
-      const profile = await readSellerProfile(STELLAR_NETWORK, seller);
-      const validated: any[] = [];
-      const rowErrors: Array<{ index: number; fields: Record<string, string[]> }> = [];
+
+      const rows = body.invoices as unknown[];
+      const config = batchConfigFromEnv();
+      // Count is checked before validating any row, so an oversize batch is
+      // rejected without per-row work (the body-size pre-check above runs
+      // before parsing at all).
+      if (rows.length === 0 || rows.length > config.maxCount) {
+        const guard = validateBatchGuard(
+          rows.map(() => 1n),
+          config.maxCount,
+          config.maxTotalStroops,
+        );
+        return res.status(400).json({
+          success: false,
+          code: guard.ok ? 'EmptyBatch' : guard.code,
+          error: guard.ok
+            ? 'Batch contains no invoice amounts.'
+            : `${guard.message} Maximum is ${config.maxCount} invoices per batch.`,
+          rowErrors: [],
+        });
+      }
+
+      // Saved seller settings fill in defaults (asset, expiry, name, muxed
+      // address) and limit the accepted assets, as on the single create.
+      const profile = await readSellerProfile(STELLAR_NETWORK, sellerAccount);
+      const validated: CreateInvoiceInput[] = [];
+      const rowErrors: BatchRowError[] = [];
+
       rows.forEach((row, index) => {
         const fields: Record<string, string[]> = {};
-        const input = row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : row;
+        const input =
+          row && typeof row === 'object' && !Array.isArray(row)
+            ? { ...(row as Record<string, unknown>) }
+            : row;
         if (input && typeof input === 'object') {
           const rowSeller = (input as Record<string, unknown>).sellerPublicKey;
-          if (rowSeller === undefined || rowSeller === null || rowSeller === '') (input as Record<string, unknown>).sellerPublicKey = seller;
-          else if (!isOwnedSellerAddress(rowSeller, seller)) fields.sellerPublicKey = ['Invoice seller must match the signed-in seller account.'];
+          if (rowSeller === undefined || rowSeller === null || rowSeller === '') {
+            (input as Record<string, unknown>).sellerPublicKey = sellerAccount;
+          } else if (!isOwnedSellerAddress(rowSeller, sellerAccount)) {
+            fields.sellerPublicKey = [
+              'Invoice seller must match the signed-in seller account.',
+            ];
+          }
         }
         let withProfile: unknown = input;
         if (input && typeof input === 'object' && Object.keys(fields).length === 0) {
-          try { withProfile = applySellerProfile(input as Record<string, unknown>, profile); }
-          catch (error: any) { fields.assetCode = [error?.message || 'The seller does not accept this asset.']; }
+          try {
+            withProfile = applySellerProfile(input as Record<string, unknown>, profile);
+          } catch (profileError: any) {
+            fields.assetCode = [profileError?.message || 'The seller does not accept this asset.'];
+          }
         }
         const parsed = createInvoiceSchema.safeParse(withProfile);
-        if (!parsed.success) for (const issue of parsed.error.issues) (fields[String(issue.path[0] ?? '_row')] ??= []).push(issue.message);
-        if (parsed.success && parsed.data.settlement === 'escrow') fields.settlement = ['Escrow invoices cannot be created in a batch.'];
-        if (Object.keys(fields).length) rowErrors.push({ index, fields });
-        else if (parsed.success) validated.push(parsed.data);
+        if (parsed.success && parsed.data.settlement === 'escrow') {
+          // Escrow invoices need the per-invoice contract create and confirm
+          // steps, with contracts taken from server configuration.
+          fields.settlement = ['Escrow invoices cannot be created in a batch.'];
+        }
+        if (!parsed.success) {
+          for (const issue of parsed.error.issues) {
+            const field = issue.path.length > 0 ? String(issue.path[0]) : '_row';
+            (fields[field] ??= []).push(issue.message);
+          }
+        }
+        if (Object.keys(fields).length > 0) {
+          rowErrors.push({ index, fields });
+        } else if (parsed.success) {
+          validated.push(parsed.data);
+        }
       });
-      if (rowErrors.length) return res.status(400).json({ success: false, code: 'BATCH_VALIDATION_FAILED', error: 'Some rows are invalid; no invoices were created.', rowErrors });
-      const guard = validateBatchGuard(validated.map((invoice) => parseAmount(invoice.amount)?.stroops ?? 0n), limits.maxCount, limits.maxTotalStroops);
-      if (!guard.ok) return res.status(400).json({ success: false, code: guard.code, error: guard.message, rowErrors: [] });
+
+      if (rowErrors.length > 0) {
+        return res.status(400).json({
+          success: false,
+          code: 'BATCH_VALIDATION_FAILED',
+          error: 'Some rows are invalid; no invoices were created.',
+          rowErrors,
+        });
+      }
+
+      const amountsStroops = validated.map(
+        (invoice) => parseAmount(invoice.amount)?.stroops ?? 0n,
+      );
+      const guard = validateBatchGuard(amountsStroops, config.maxCount, config.maxTotalStroops);
+      if (!guard.ok) {
+        return res.status(400).json({
+          success: false,
+          code: guard.code,
+          error: guard.message,
+          rowErrors: [],
+        });
+      }
+
       let invoices: any[];
       let replayed = false;
-      if (parsedKey.key) ({ invoices, replayed } = await createBatchOnce(seller, parsedKey.key, (id) => invoiceService.getInvoiceById(id), () => invoiceService.createInvoiceBatch(validated), undefined, buildBatchIdempotencyFingerprint(validated)));
-      else invoices = await invoiceService.createInvoiceBatch(validated);
-      if (replayed) res.set('Idempotent-Replayed', 'true');
-      return res.status(201).json({ success: true, data: { count: invoices.length, invoices: invoices.map((invoice) => ({ invoice: mapInvoiceDTO(invoice, { includePrivateContacts: true }), paymentUrl: `${FRONTEND_URL}/pay/${invoice.id}`, stellarPaymentUri: buildInvoiceSep7Requests(invoice).stellarPaymentUri, ...(invoice.payees?.length ? { payees: invoice.payees.map((payee: any) => ({ address: payee.address, bps: payee.bps })) } : {}) })) } });
+      if (parsedKey.key) {
+        ({ invoices, replayed } = await createBatchOnce(
+          sellerAccount,
+          parsedKey.key,
+          (invoiceId) => invoiceService.getInvoiceById(invoiceId),
+          () => invoiceService.createInvoiceBatch(validated),
+          undefined,
+          buildBatchIdempotencyFingerprint(validated),
+        ));
+      } else {
+        invoices = await invoiceService.createInvoiceBatch(validated);
+      }
+
+      if (replayed) {
+        res.set('Idempotent-Replayed', 'true');
+      }
+      logger.info('Invoice batch created', {
+        requestId: req.requestId,
+        invoiceId: null,
+      });
+
+      return res.status(201).json({
+        success: true,
+        data: {
+          count: invoices.length,
+          invoices: invoices.map((invoice) => ({
+            invoice: toInvoiceDTO(invoice, { includePrivateContacts: true }),
+            paymentUrl: `${FRONTEND_URL}/pay/${invoice.id}`,
+            stellarPaymentUri: buildInvoiceSep7Requests(invoice).stellarPaymentUri,
+            ...(invoice.payees && invoice.payees.length > 0
+              ? {
+                  payees: invoice.payees.map((payee: any) => ({
+                    address: payee.address,
+                    bps: payee.bps,
+                  })),
+                }
+              : {}),
+          })),
+        },
+      });
     } catch (error: any) {
-      if (error instanceof BatchInvoiceError) return res.status(error.status).json({ success: false, code: error.code, error: error.message, rowErrors: error.rowErrors });
-      const status = error instanceof IdempotencyConflictError || error instanceof MemoError ? error.status : 400;
-      return res.status(status).json({ success: false, ...(error.code ? { code: error.code } : {}), error: error.message || 'Failed to create invoice batch', rowErrors: [] });
+      logger.error('Create invoice batch error', {
+        requestId: req.requestId,
+        invoiceId: null,
+        ...errorFields(error),
+      });
+      if (error instanceof BatchInvoiceError) {
+        return res.status(error.status).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+          rowErrors: error.rowErrors,
+        });
+      }
+      const isHttpError =
+        error instanceof MemoError || error instanceof IdempotencyConflictError;
+      return res.status(isHttpError ? error.status : 400).json({
+        success: false,
+        code: isHttpError ? error.code : 'BATCH_CREATE_FAILED',
+        error: error.message || 'Failed to create invoice batch',
+        rowErrors: [],
+      });
     }
   });
 
@@ -662,24 +856,32 @@ export function createApp(dependencies: AppDependencies = {}) {
         }
         hashes.add(row.paymentTxHash);
       }
+      for (const refund of row.refunds ?? []) {
+        if (hashes.has(refund.txHash) || memoryStorage.getInvoiceByTxHash(refund.txHash)) {
+          return res.status(400).json({ success: false, error: 'Backup contains a refund hash already in use' });
+        }
+        hashes.add(refund.txHash);
+      }
       const expiresAt = new Date(row.expiresAt);
       newRows.push({
         ...row,
         createdAt: new Date(row.createdAt),
         paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
         refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
+        refunds: row.refunds?.map((refund) => ({
+          ...refund,
+          refundedAt: new Date(refund.refundedAt),
+        })),
         claimableReclaimAt: row.claimableReclaimAt ? new Date(row.claimableReclaimAt) : undefined,
-        claimableReclaimedAt: row.claimableReclaimedAt ? new Date(row.claimableReclaimedAt) : undefined,
+        claimableReclaimedAt: row.claimableReclaimedAt
+          ? new Date(row.claimableReclaimedAt)
+          : undefined,
         expiresAt,
         originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
         expiryExtended: row.expiryExtended ?? false,
         payments: row.payments?.map((payment) => ({
           ...payment,
           paidAt: new Date(payment.paidAt),
-        })) ?? [],
-        refunds: row.refunds?.map((refund) => ({
-          ...refund,
-          refundedAt: new Date(refund.refundedAt),
         })) ?? [],
         receivedAmount: row.receivedAmount ?? '0',
       });
@@ -724,14 +926,17 @@ export function createApp(dependencies: AppDependencies = {}) {
         invoiceService.listUnmatchedPayments(req.sellerAccount!, limit + 1, offset, invoiceId),
         invoiceService.countUnmatchedPayments(req.sellerAccount!, invoiceId),
       ]);
-      const items = page.slice(0, limit).map((entry) => ({ ...entry, createdAt: new Date(entry.createdAt).toISOString(), ...(entry.resolvedAt ? { resolvedAt: new Date(entry.resolvedAt).toISOString() } : {}) }));
-      return res.json({ success: true, data: { items, total: counts.total, openCount: counts.open, limit, offset, ...(page.length > limit ? { nextOffset: offset + limit } : {}) } });
+      const entries = page.slice(0, limit);
+      res.json({ success: true, data: { items: entries.map((entry) => ({
+        ...entry, createdAt: new Date(entry.createdAt).toISOString(), ...(entry.resolvedAt ? { resolvedAt: new Date(entry.resolvedAt).toISOString() } : {}),
+      })), total: counts.total, openCount: counts.open, limit, offset, ...(page.length > limit ? { nextOffset: offset + limit } : {}) } });
     } catch (error) {
       logger.error('List unmatched payments failed', { err: error });
-      return res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENTS_UNAVAILABLE', error: 'Could not load unmatched payments' });
+      res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENTS_UNAVAILABLE', error: 'Could not load unmatched payments' });
     }
   });
   registerRoute(app, defs.unmatchedPayments.resolveUnmatchedPayment, sellerOnly, async (req: Request, res: Response) => {
+    try {
     const seller = req.sellerAccount!;
     const entry = await invoiceService.getUnmatchedPayment(req.params.id, seller);
     if (!entry) return res.status(404).json({ success: false, code: 'UNMATCHED_PAYMENT_NOT_FOUND', error: 'Unmatched payment not found' });
@@ -746,17 +951,24 @@ export function createApp(dependencies: AppDependencies = {}) {
     if (await invoiceService.getInvoiceByTxHash(refundTxHash)) return res.status(409).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Refund transaction hash has already been used' });
     try {
       const { transaction, operations } = await stellarService.getTransaction(refundTxHash);
+      if (!transaction.successful) throw new Error('Refund transaction failed');
       const payment = invoicePaymentOperation(operations) as any;
-      if (transaction.successful !== true || !payment || (payment.source_account ?? payment.from) !== seller || payment.to !== entry.payerPublicKey || !paymentAssetMatchesInvoice({ paymentAsset: payment.asset_type === 'native' ? 'XLM' : payment.asset_code, invoiceAssetCode: entry.assetCode, paymentAssetIssuer: payment.asset_issuer, invoiceAssetIssuer: entry.assetIssuer, paymentIsNative: payment.asset_type === 'native' }) || compareDecimals(payment.amount, entry.amount) < 0) {
-        throw new Error('Refund transaction does not return the recorded amount and asset to the payer');
-      }
+      if (!payment || (payment.source_account ?? payment.from) !== seller || payment.to !== entry.payerPublicKey ||
+        !paymentAssetMatchesInvoice({ paymentAsset: payment.asset_type === 'native' ? 'XLM' : payment.asset_code, invoiceAssetCode: entry.assetCode, paymentAssetIssuer: payment.asset_issuer, invoiceAssetIssuer: entry.assetIssuer, paymentIsNative: payment.asset_type === 'native' }) ||
+        compareDecimals(payment.amount, entry.amount) < 0) throw new Error('Refund transaction does not return the recorded amount and asset to the payer');
       const resolved = await invoiceService.resolveUnmatchedPayment(entry.id, seller, { status: 'refunded', refundTxHash, note: note?.trim() });
-      return resolved ? res.json({ success: true, data: { ...resolved, createdAt: new Date(resolved.createdAt).toISOString(), resolvedAt: new Date(resolved.resolvedAt!).toISOString() } }) : res.status(409).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLVED', error: 'Unmatched payment is already resolved' });
+      if (!resolved) return res.status(409).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLVED', error: 'Unmatched payment is already resolved' });
+      return res.json({ success: true, data: { ...resolved, createdAt: new Date(resolved.createdAt).toISOString(), resolvedAt: new Date(resolved.resolvedAt!).toISOString() } });
     } catch (error: any) {
       return res.status(400).json({ success: false, code: 'INVALID_REFUND', error: error.message || 'Refund transaction could not be verified' });
     }
+    } catch (error) {
+      logger.error('Resolve unmatched payment failed', { err: error });
+      return res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENT_RESOLUTION_FAILED', error: 'Could not resolve unmatched payment' });
+    }
   });
   registerRoute(app, defs.unmatchedPayments.applyUnmatchedPayment, sellerOnly, async (req: Request, res: Response) => {
+    try {
     const seller = req.sellerAccount!;
     const entry = await invoiceService.getUnmatchedPayment(req.params.id, seller);
     if (!entry || !entry.invoiceId) return res.status(404).json({ success: false, code: 'UNMATCHED_PAYMENT_NOT_FOUND', error: 'Unmatched payment is not linked to an invoice' });
@@ -766,7 +978,11 @@ export function createApp(dependencies: AppDependencies = {}) {
     if (invoice.status !== 'EXPIRED' && invoice.status !== 'PENDING') return res.status(409).json({ success: false, code: 'INVOICE_NOT_APPLICABLE', error: 'Invoice is no longer available for this payment' });
     const applied = await invoiceService.applyUnmatchedPayment(entry.id, seller);
     if (!applied) return res.status(409).json({ success: false, code: 'PAYMENT_APPLY_RACE', error: 'Payment or invoice changed before apply completed' });
-    return res.json({ success: true, data: { unmatchedPayment: applied.unmatchedPayment, invoice: mapInvoiceDTO(applied.invoice) } });
+    res.json({ success: true, data: { unmatchedPayment: applied.unmatchedPayment, invoice: mapInvoiceDTO(applied.invoice) } });
+    } catch (error) {
+      logger.error('Apply unmatched payment failed', { err: error });
+      return res.status(500).json({ success: false, code: 'UNMATCHED_PAYMENT_APPLY_FAILED', error: 'Could not apply unmatched payment' });
+    }
   });
 
   // Register static export routes before `/api/invoices/:id` so their paths are
@@ -944,8 +1160,11 @@ export function createApp(dependencies: AppDependencies = {}) {
       const validStatuses = new Set([
         'PENDING',
         'PAID',
+        'REFUNDED',
+        'PARTIALLY_REFUNDED',
         'EXPIRED',
         'CANCELLED',
+        'UNCOLLECTIBLE',
       ]);
       if (
         status !== undefined &&
@@ -954,7 +1173,7 @@ export function createApp(dependencies: AppDependencies = {}) {
       ) {
         return res.status(400).json({
           success: false,
-          error: 'status must be PENDING, PAID, EXPIRED, or CANCELLED',
+          error: 'status must be PENDING, PAID, REFUNDED, PARTIALLY_REFUNDED, EXPIRED, CANCELLED, or UNCOLLECTIBLE',
         });
       }
       if (
@@ -1257,7 +1476,8 @@ export function createApp(dependencies: AppDependencies = {}) {
         return res.status(400).json({
           success: false,
           code: AnchorErrorCode.RECEIPT_DIGEST_UNAVAILABLE,
-          error: 'Receipt digest is unavailable for this invoice (missing ledger, payer, asset issuer, or valid payment hash)',
+          error:
+            'Receipt digest is unavailable for this invoice (missing ledger, payer, asset issuer, or valid payment hash)',
         });
       }
 
@@ -1320,12 +1540,15 @@ export function createApp(dependencies: AppDependencies = {}) {
         });
       }
 
+      const dto = toInvoiceDTO(invoice);
       return res.json({
         success: true,
         data: {
           invoiceId: invoice.id,
-          digest,
           scheme: RECEIPT_DIGEST_SCHEME,
+          digest: dto.receiptDigest?.hex ?? digest,
+          receiptDigest: dto.receiptDigest,
+          receiptFields: dto.receiptFields,
           contractId: getAnchorContractId() ?? null,
         },
       });
@@ -1392,6 +1615,7 @@ export function createApp(dependencies: AppDependencies = {}) {
           error: 'Could not verify the anchor with Soroban RPC',
         });
       }
+
       if (!check.ok) {
         if (check.pending) {
           res.setHeader('Retry-After', '5');
@@ -1432,23 +1656,23 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
 
   registerRoute(app, defs.invoices.verifyAnchor, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
-    const invoice = res.locals.invoice as Invoice;
-    const txHash = invoice.anchoringTxHash;
-    if (!txHash) return res.status(404).json({ success: false, code: 'ANCHOR_NOT_RECORDED', error: 'Invoice has no recorded anchor' });
-    const contractId = getAnchorContractId();
-    if (!contractId) return res.status(409).json({ success: false, code: 'ANCHOR_CONTRACT_NOT_CONFIGURED', error: 'Receipt anchoring contract is not configured' });
-    try {
-      const check = await checkAnchorOnChain({ txHash, sellerPublicKey: invoice.sellerPublicKey, contractId, invoiceId: invoice.id, digest: computeCanonicalDigest(invoice) });
-      if (!check.ok && check.pending) {
-        res.setHeader('Retry-After', '5');
-        return res.status(202).json({ success: false, code: 'ANCHOR_TX_NOT_FINAL', error: 'Anchoring transaction is not final yet; retry verification shortly', retryAfterSeconds: 5 });
+      const invoice = res.locals.invoice as Invoice;
+      const txHash = invoice.anchoringTxHash;
+      if (!txHash) return res.status(404).json({ success: false, code: 'ANCHOR_NOT_RECORDED', error: 'Invoice has no recorded anchor' });
+      const contractId = getAnchorContractId();
+      if (!contractId) return res.status(409).json({ success: false, code: 'ANCHOR_CONTRACT_NOT_CONFIGURED', error: 'Receipt anchoring contract is not configured' });
+      try {
+        const check = await checkAnchorOnChain({ txHash, sellerPublicKey: invoice.sellerPublicKey, contractId, invoiceId: invoice.id, digest: computeCanonicalDigest(invoice) });
+        if (!check.ok && check.pending) {
+          res.setHeader('Retry-After', '5');
+          return res.status(202).json({ success: false, code: 'ANCHOR_TX_NOT_FINAL', error: 'Anchoring transaction is not final yet; retry verification shortly', retryAfterSeconds: 5 });
+        }
+        return res.json({ success: true, data: { verified: check.ok, txHash, ...(!check.ok ? { reason: check.reason } : {}) } });
+      } catch (error) {
+        logger.error('Recorded anchor verification failed', { err: error, invoiceId: invoice.id });
+        return res.status(503).json({ success: false, code: 'ANCHOR_RPC_UNAVAILABLE', error: 'Could not verify the anchor with Soroban RPC' });
       }
-      return res.json({ success: true, data: { verified: check.ok, txHash, ...(!check.ok ? { reason: check.reason } : {}) } });
-    } catch (error) {
-      logger.error('Recorded anchor verification failed', { err: error, invoiceId: invoice.id });
-      return res.status(503).json({ success: false, code: 'ANCHOR_RPC_UNAVAILABLE', error: 'Could not verify the anchor with Soroban RPC' });
-    }
-  });
+    });
 
   async function checkBatchAnchorOnChain(input: {
     txHash: string;
@@ -1482,39 +1706,59 @@ export function createApp(dependencies: AppDependencies = {}) {
   registerRoute(app, defs.invoices.getAnchorProof, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
     try {
       const proof = await getBatchAnchorProof(req.sellerAccount!, req.params.id);
-      if (!proof) return res.status(404).json({ success: false, code: AnchorErrorCode.NOT_BATCH_ANCHORED, error: 'Invoice is not batch anchored' });
-      return res.json({ success: true, data: {
-        invoiceId: proof.invoice.id,
-        digest: proof.digest,
-        root: proof.batchAnchor.root,
-        txHash: proof.batchAnchor.txHash,
-        leafIndex: proof.batchAnchor.leafIndex,
-        leafCount: proof.batchAnchor.leafCount,
-        proof: proof.batchAnchor.proof,
-        contractId: getAnchorContractId() ?? null,
-      } });
+      if (!proof) {
+        return res.status(404).json({
+          success: false,
+          code: AnchorErrorCode.NOT_BATCH_ANCHORED,
+          error: 'Invoice is not batch anchored',
+        });
+      }
+      return res.json({
+        success: true,
+        data: {
+          invoiceId: proof.invoice.id,
+          digest: proof.digest,
+          root: proof.batchAnchor.root,
+          txHash: proof.batchAnchor.txHash,
+          leafIndex: proof.batchAnchor.leafIndex,
+          leafCount: proof.batchAnchor.leafCount,
+          proof: proof.batchAnchor.proof,
+          contractId: getAnchorContractId() ?? null,
+        },
+      });
     } catch (error: any) {
       logger.error('Get batch anchor proof error', { err: error });
       return res.status(500).json({ success: false, error: error.message || 'Failed to get anchor proof' });
     }
   });
 
-  const batchAnchorErrorStatus = (code: AnchorErrorCode) =>
-    code === AnchorErrorCode.INVOICE_NOT_FOUND || code === AnchorErrorCode.NOT_BATCH_ANCHORED ? 404
-      : code === AnchorErrorCode.ALREADY_ANCHORED ? 409 : 400;
+  function batchErrorStatus(code: AnchorErrorCode): number {
+    if (code === AnchorErrorCode.INVOICE_NOT_FOUND || code === AnchorErrorCode.NOT_BATCH_ANCHORED) return 404;
+    if (code === AnchorErrorCode.ALREADY_ANCHORED) return 409;
+    return 400;
+  }
 
   registerRoute(app, defs.invoices.prepareBatchAnchor, sellerOnly, async (req: Request, res: Response) => {
     try {
       const plan = await planBatchAnchor(req.sellerAccount!, req.body?.invoiceIds);
-      return res.json({ success: true, data: {
-        seller: plan.seller,
-        root: plan.root,
-        leafCount: plan.leafCount,
-        leaves: plan.leaves,
-        contractId: getAnchorContractId() ?? null,
-      } });
+      return res.json({
+        success: true,
+        data: {
+          seller: plan.seller,
+          root: plan.root,
+          leafCount: plan.leafCount,
+          leaves: plan.leaves,
+          contractId: getAnchorContractId() ?? null,
+        },
+      });
     } catch (error: any) {
-      if (error instanceof AnchorError) return res.status(batchAnchorErrorStatus(error.code)).json({ success: false, code: error.code, error: error.message });
+      if (error instanceof AnchorError) {
+        return res.status(batchErrorStatus(error.code)).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
       logger.error('Prepare batch anchor error', { err: error });
       return res.status(500).json({ success: false, error: error.message || 'Failed to prepare batch' });
     }
@@ -1524,29 +1768,77 @@ export function createApp(dependencies: AppDependencies = {}) {
     try {
       const { invoiceIds, txHash } = req.body ?? {};
       if (typeof txHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(txHash)) {
-        return res.status(400).json({ success: false, code: AnchorErrorCode.INVALID_TX_HASH, error: 'Invalid batch anchoring transaction hash' });
+        return res.status(400).json({
+          success: false,
+          code: AnchorErrorCode.INVALID_TX_HASH,
+          error: 'Invalid batch anchoring transaction hash',
+        });
       }
       const contractId = getAnchorContractId();
-      if (!contractId) return res.status(409).json({ success: false, code: 'ANCHOR_CONTRACT_NOT_CONFIGURED', error: 'Receipt anchoring contract is not configured' });
+      if (!contractId) {
+        return res.status(409).json({
+          success: false,
+          code: 'ANCHOR_CONTRACT_NOT_CONFIGURED',
+          error: 'Receipt anchoring contract is not configured',
+        });
+      }
+
       const plan = await planBatchAnchor(req.sellerAccount!, invoiceIds, txHash);
+
       let check: Awaited<ReturnType<typeof checkBatchAnchorOnChain>>;
       try {
-        check = await checkBatchAnchorOnChain({ txHash, sellerPublicKey: req.sellerAccount!, contractId, root: plan.root, leafCount: plan.leafCount });
+        check = await checkBatchAnchorOnChain({
+          txHash,
+          sellerPublicKey: req.sellerAccount!,
+          contractId,
+          root: plan.root,
+          leafCount: plan.leafCount,
+        });
       } catch (error) {
         logger.error('Batch anchor RPC verification failed', { err: error });
-        return res.status(503).json({ success: false, code: 'ANCHOR_RPC_UNAVAILABLE', error: 'Could not verify the batch anchor with Soroban RPC' });
+        return res.status(503).json({
+          success: false,
+          code: 'ANCHOR_RPC_UNAVAILABLE',
+          error: 'Could not verify the batch anchor with Soroban RPC',
+        });
       }
+
       if (!check.ok) {
         if (check.pending) {
           res.setHeader('Retry-After', '5');
-          return res.status(202).json({ success: false, code: 'ANCHOR_TX_NOT_FINAL', error: 'Batch anchoring transaction is not final yet; retry verification shortly', retryAfterSeconds: 5 });
+          return res.status(202).json({
+            success: false,
+            code: 'ANCHOR_TX_NOT_FINAL',
+            error: 'Batch anchoring transaction is not final yet; retry verification shortly',
+            retryAfterSeconds: 5,
+          });
         }
-        return res.status(400).json({ success: false, code: check.reason, error: `Batch anchor verification failed: ${check.reason}`, reason: check.reason });
+        return res.status(400).json({
+          success: false,
+          code: check.reason,
+          error: `Batch anchor verification failed: ${check.reason}`,
+          reason: check.reason,
+        });
       }
+
       const updated = await recordBatchAnchor(plan, txHash);
-      return res.json({ success: true, data: { root: plan.root, leafCount: plan.leafCount, txHash, invoices: updated.map((invoice) => toInvoiceDTO(invoice)) } });
+      return res.json({
+        success: true,
+        data: {
+          root: plan.root,
+          leafCount: plan.leafCount,
+          txHash,
+          invoices: updated.map((invoice) => toInvoiceDTO(invoice)),
+        },
+      });
     } catch (error: any) {
-      if (error instanceof AnchorError) return res.status(batchAnchorErrorStatus(error.code)).json({ success: false, code: error.code, error: error.message });
+      if (error instanceof AnchorError) {
+        return res.status(batchErrorStatus(error.code)).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
       logger.error('Anchor batch error', { err: error });
       return res.status(500).json({ success: false, error: error.message || 'Failed to anchor batch' });
     }
@@ -1660,16 +1952,18 @@ export function createApp(dependencies: AppDependencies = {}) {
       }
 
       const paymentUrl = `${FRONTEND_URL}/pay/${invoice.id}`;
+      const paymentDestination = invoice.sellerMuxedAddress ?? invoice.sellerPublicKey;
       const payableAmount = payableInvoiceAmount(invoice);
       const { stellarPaymentUri, stellarTxUri } = buildInvoiceSep7Requests(invoice);
       const qrCodeDataUrl = await generatePaymentQR(paymentUrl);
       const stellarQrCode = await generateStellarPaymentQR(
-        invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+        paymentDestination,
         payableAmount,
         invoice.assetCode,
         invoice.memo,
         invoice.assetIssuer
       );
+
       res.json({
         success: true,
         data: {
@@ -1929,15 +2223,22 @@ export function createApp(dependencies: AppDependencies = {}) {
   registerRoute(app, defs.invoices.confirmEscrowInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const invoice = res.locals.invoice as Invoice;
       const { txHash } = req.body ?? {};
+      const invoice = res.locals.invoice as Invoice;
       if (typeof txHash !== 'string' || !verifyTxHashSchema.safeParse(txHash).success) {
         return res.status(400).json({ success: false, code: 'INVALID_TX_HASH', error: 'Invalid escrow create transaction hash' });
       }
       const escrowContractId = configuredEscrowContractId();
+      if (!escrowContractId) {
+        return res.status(503).json({ success: false, code: 'ESCROW_NOT_CONFIGURED', error: 'ESCROW_CONTRACT_ID is not configured' });
+      }
       const expectedToken = configuredEscrowTokenContract(invoice.assetCode);
-      if (!escrowContractId || !expectedToken) {
-        return res.status(503).json({ success: false, code: 'ESCROW_NOT_CONFIGURED', error: 'Escrow is not configured for this asset' });
+      if (!expectedToken) {
+        return res.status(503).json({
+          success: false,
+          code: 'ESCROW_NOT_CONFIGURED',
+          error: 'No escrow token contract is configured for this asset',
+        });
       }
       const inspection = await inspectEscrowCreateTransaction(txHash, {
         invoice,
@@ -1946,40 +2247,72 @@ export function createApp(dependencies: AppDependencies = {}) {
         expectedToken,
       });
       if (!inspection.ok || !inspection.event) {
-        return res.status(400).json({ success: false, code: 'ESCROW_CREATE_MISMATCH', error: inspection.error ?? 'Escrow create event does not match this invoice' });
+        return res.status(400).json({
+          success: false,
+          code: 'ESCROW_CREATE_MISMATCH',
+          error: inspection.error ?? 'Escrow create event does not match this invoice',
+        });
       }
-      const updated = await (await getStorage()).updateInvoice(id, {
+      const storage = await getStorage();
+      const event = inspection.event;
+      const updated = await storage.updateInvoice(id, {
+        settlement: 'escrow',
         escrowContractId,
         tokenContractAddress: expectedToken,
         escrowInvoiceKey: escrowInvoiceKeyFor(invoice),
-        ...(inspection.event.releaseAfter !== undefined ? { releaseAfter: inspection.event.releaseAfter } : {}),
+        ...(invoice.holdSecs !== undefined ? { holdSecs: invoice.holdSecs } : {}),
+        ...(event.releaseAfter !== undefined ? { releaseAfter: event.releaseAfter } : {}),
         escrowCreateTxHash: txHash,
       });
+      if (!updated) {
+        return res.status(404).json({ success: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' });
+      }
       return res.json({ success: true, data: toInvoiceDTO(updated) });
     } catch (error: any) {
-      return res.status(error?.status === 404 ? 404 : 500).json({ success: false, error: error?.message || 'Could not confirm escrow creation' });
+      return res.status(500).json({ success: false, error: error?.message || 'Could not confirm escrow creation' });
     }
   });
 
-  registerRoute(app, defs.invoices.syncEscrowEvents, async (req: Request, res: Response) => {
-    const expected = getConfig().escrowSyncToken;
-    const given = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
-    const a = createHash('sha256').update(expected ?? '').digest();
-    const b = createHash('sha256').update(given).digest();
-    if (!expected || !given || !timingSafeEqual(a, b)) return res.status(401).json({ success: false, error: 'Unauthorized' });
-    const contractId = getConfig().escrowContractId;
-    if (!contractId) return res.status(503).json({ success: false, error: 'ESCROW_CONTRACT_ID is not configured' });
-    const { startLedger, limit } = req.body ?? {};
-    const pageLimit = limit === undefined ? 100 : limit;
-    if (!Number.isInteger(startLedger) || startLedger < 1 || !Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 200) {
-      return res.status(400).json({ success: false, error: 'startLedger and limit are invalid' });
+    const MAX_ESCROW_SYNC_LIMIT = 200;
+    function hasEscrowSyncToken(req: Request): boolean {
+      const expected = getConfig().escrowSyncToken;
+      if (!expected) return false;
+      const given = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+      const a = createHash('sha256').update(expected).digest();
+      const b = createHash('sha256').update(given).digest();
+      return given.length > 0 && timingSafeEqual(a, b);
     }
+
+  registerRoute(app, defs.invoices.syncEscrowEvents, async (req: Request, res: Response) => {
     try {
-      const service = new EscrowIndexingService(new SorobanRpcClient(), await getStorage());
-      return res.json({ success: true, data: await service.syncFromRpc({ contractId, startLedger, limit: pageLimit }) });
-    } catch (error) {
+      if (!hasEscrowSyncToken(req)) {
+        return res.status(401).json({ success: false, error: 'Unauthorized' });
+      }
+      const contractId = getConfig().escrowContractId;
+      if (!contractId) {
+        return res.status(503).json({ success: false, error: 'ESCROW_CONTRACT_ID is not configured' });
+      }
+      const { startLedger, limit } = req.body ?? {};
+      if (!Number.isInteger(startLedger) || startLedger < 1) {
+        return res.status(400).json({ success: false, error: 'startLedger must be a positive integer' });
+      }
+      const pageLimit = limit === undefined ? 100 : limit;
+      if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > MAX_ESCROW_SYNC_LIMIT) {
+        return res.status(400).json({
+          success: false,
+          error: `limit must be an integer from 1 to ${MAX_ESCROW_SYNC_LIMIT}`,
+        });
+      }
+      const store = await getStorage();
+      const service = new EscrowIndexingService(new SorobanRpcClient(), store);
+      const result = await service.syncFromRpc({ contractId, startLedger, limit: pageLimit });
+      return res.json({ success: true, data: result });
+    } catch (error: any) {
       logger.error('Sync escrow events error', errorFields(error));
-      return res.status(500).json({ success: false, error: 'Failed to sync escrow events' });
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to sync escrow events',
+      });
     }
   });
 
@@ -2162,18 +2495,57 @@ registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (
         try {
           const inspection = await inspectEscrowTransaction(txHash, invoice);
           if (!inspection.ok || !inspection.action) {
-            return res.status(400).json({ success: false, code: 'ESCROW_FUNDING_MISMATCH', error: inspection.error ?? 'Escrow event does not match this invoice' });
+            return res.status(400).json({
+              success: false,
+              code: 'ESCROW_FUNDING_MISMATCH',
+              error: inspection.error ?? 'Escrow event does not match this invoice',
+            });
           }
-          const updates = inspection.action === 'funded'
-            ? { status: 'ESCROWED', fundingTxHash: txHash, ...(inspection.payer ? { payerPublicKey: inspection.payer } : {}) }
-            : inspection.action === 'released'
-              ? { status: 'PAID', releaseTxHash: txHash, paymentTxHash: invoice.paymentTxHash ?? txHash, paidAt: invoice.paidAt ?? new Date(), ...(invoice.payerPublicKey || !inspection.payer ? {} : { payerPublicKey: inspection.payer }) }
-              : { status: 'REFUNDED', refundTxHash: txHash, refundedAt: invoice.refundedAt ?? new Date() };
-          const updated = await (await getStorage()).updateInvoice(invoice.id, updates);
-          if (!updated) return res.status(404).json({ success: false, code: VerifyErrorCode.INVOICE_NOT_FOUND, error: VerifyErrorMessages[VerifyErrorCode.INVOICE_NOT_FOUND] });
-          return res.json({ success: true, data: toInvoiceDTO(updated), message: inspection.action === 'funded' ? 'Escrow funding verified on Soroban' : inspection.action === 'released' ? 'Escrow release verified on Soroban' : 'Escrow refund verified on Soroban' });
+          const storage = await getStorage();
+          let updated;
+          let message: string;
+          if (inspection.action === 'funded') {
+            updated = await storage.updateInvoice(invoice.id, {
+              status: 'ESCROWED',
+              fundingTxHash: txHash,
+              ...(inspection.payer ? { payerPublicKey: inspection.payer } : {}),
+            });
+            message = 'Escrow funding verified on Soroban';
+          } else if (inspection.action === 'released') {
+            updated = await storage.updateInvoice(invoice.id, {
+              status: 'PAID',
+              releaseTxHash: txHash,
+              paymentTxHash: invoice.paymentTxHash ?? txHash,
+              paidAt: invoice.paidAt ?? new Date(),
+              ...(invoice.payerPublicKey || !inspection.payer ? {} : { payerPublicKey: inspection.payer }),
+            });
+            message = 'Escrow release verified on Soroban';
+          } else {
+            updated = await storage.updateInvoice(invoice.id, {
+              status: 'REFUNDED',
+              refundTxHash: txHash,
+              refundedAt: invoice.refundedAt ?? new Date(),
+            });
+            message = 'Escrow refund verified on Soroban';
+          }
+          if (!updated) {
+            return res.status(404).json({
+              success: false,
+              code: 'INVOICE_NOT_FOUND',
+              error: 'Invoice not found',
+            });
+          }
+          return res.json({
+            success: true,
+            data: toInvoiceDTO(updated),
+            message,
+          });
         } catch (error: any) {
-          return res.status(error?.status === 404 ? 404 : 400).json({ success: false, code: 'ESCROW_VERIFY_FAILED', error: error?.message || 'Could not verify escrow transaction' });
+          return res.status(error?.status === 404 ? 404 : 400).json({
+            success: false,
+            code: 'ESCROW_VERIFY_FAILED',
+            error: error?.message || 'Could not verify escrow transaction',
+          });
         }
       }
 
@@ -2438,6 +2810,8 @@ registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (
       const { id } = req.params;
       const { refundTxHash, paymentTxHash, refundAmount } = req.body ?? {};
       const invoice = res.locals.invoice as Invoice;
+      // Escrow refunds are proven by the contract's refund event and carry only
+      // the refund hash; they are handled before the classic payment checks.
       if (invoice.settlement === 'escrow') {
         if (invoice.status === 'REFUNDED') {
           return res.status(400).json({ success: false, code: 'ALREADY_REFUNDED', error: 'Invoice has already been refunded' });
@@ -2446,14 +2820,22 @@ registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (
           return res.status(400).json({ success: false, code: 'INVALID_TX_HASH', error: 'Invalid refund transaction hash' });
         }
         if (invoice.status !== 'ESCROWED') {
-          return res.status(400).json({ success: false, code: 'INVOICE_NOT_ESCROWED', error: 'Only a funded escrow invoice can be refunded' });
+          return res.status(400).json({
+            success: false,
+            code: 'INVOICE_NOT_ESCROWED',
+            error: 'Only a funded escrow invoice can be refunded',
+          });
         }
         if (await invoiceService.getInvoiceByTxHash(refundTxHash)) {
           return res.status(400).json({ success: false, code: 'TX_HASH_ALREADY_USED', error: 'Transaction hash has already been used' });
         }
         const inspection = await inspectEscrowTransaction(refundTxHash, invoice);
         if (!inspection.ok || inspection.action !== 'refunded') {
-          return res.status(400).json({ success: false, code: 'REFUND_MISMATCH', error: inspection.error ?? 'Escrow refund event does not match this invoice' });
+          return res.status(400).json({
+            success: false,
+            code: 'REFUND_MISMATCH',
+            error: inspection.error ?? 'Escrow refund event does not match this invoice',
+          });
         }
         const updated = await invoiceService.markAsRefunded(
           id,
@@ -2490,7 +2872,7 @@ registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (
 
       const refundAmountString = String(refundAmount);
       const refundOwner = await invoiceService.getInvoiceByTxHash(refundTxHash);
-      const priorRefund = (refundOwner?.refunds ?? []).find((refund: InvoiceRefund) => refund.txHash === refundTxHash);
+      const priorRefund = (refundOwner?.refunds ?? []).find((refund: any) => refund.txHash === refundTxHash);
       if (refundOwner) {
         if (
           refundOwner.id === invoice.id &&
@@ -2508,7 +2890,7 @@ registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (
       if (invoice.status !== 'PAID' && invoice.status !== 'PARTIALLY_REFUNDED') {
         return res.status(400).json({ success: false, code: 'INVOICE_NOT_PAID', error: 'Only a paid invoice can be refunded' });
       }
-      const selectedPayment = (invoice.payments ?? []).find((payment) => payment.txHash === paymentTxHash) ??
+      const selectedPayment = (invoice.payments ?? []).find((payment: any) => payment.txHash === paymentTxHash) ??
         (invoice.paymentTxHash === paymentTxHash && invoice.payerPublicKey
           ? {
               txHash: invoice.paymentTxHash,
@@ -2575,8 +2957,8 @@ registerRoute(app, defs.invoices.sep7Callback, invoiceVerifyRateLimit(), async (
         return res.status(400).json({ success: false, code: 'MISSING_LEDGER_TIME', error: 'Transaction is missing its ledger time' });
       }
       const previouslyRefunded = (invoice.refunds ?? [])
-        .filter((refund) => refund.paymentTxHash === paymentTxHash)
-        .reduce((sum, refund) => addDecimalAmounts(sum, refund.amount), '0');
+        .filter((refund: any) => refund.paymentTxHash === paymentTxHash)
+        .reduce((sum: string, refund: any) => addDecimalAmounts(sum, refund.amount), '0');
       const remainingForPayment = subtractDecimalAmounts(selectedPayment.amount, previouslyRefunded);
       const payerBase = StrKey.isValidMed25519PublicKey(selectedPayment.payerPublicKey)
         ? extractBaseAddress(selectedPayment.payerPublicKey)
