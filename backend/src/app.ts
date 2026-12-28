@@ -1655,24 +1655,62 @@ export function createApp(dependencies: AppDependencies = {}) {
     }
   });
 
-  registerRoute(app, defs.invoices.verifyAnchor, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
+  registerRoute(
+    app,
+    defs.invoices.verifyAnchor,
+    sellerOnly,
+    ownedInvoice,
+    async (req: Request, res: Response) => {
       const invoice = res.locals.invoice as Invoice;
       const txHash = invoice.anchoringTxHash;
-      if (!txHash) return res.status(404).json({ success: false, code: 'ANCHOR_NOT_RECORDED', error: 'Invoice has no recorded anchor' });
+      if (!txHash) {
+        return res.status(404).json({
+          success: false,
+          code: 'ANCHOR_NOT_RECORDED',
+          error: 'Invoice has no recorded anchor',
+        });
+      }
+
       const contractId = getAnchorContractId();
-      if (!contractId) return res.status(409).json({ success: false, code: 'ANCHOR_CONTRACT_NOT_CONFIGURED', error: 'Receipt anchoring contract is not configured' });
+      if (!contractId) {
+        return res.status(409).json({
+          success: false,
+          code: 'ANCHOR_CONTRACT_NOT_CONFIGURED',
+          error: 'Receipt anchoring contract is not configured',
+        });
+      }
+
       try {
-        const check = await checkAnchorOnChain({ txHash, sellerPublicKey: invoice.sellerPublicKey, contractId, invoiceId: invoice.id, digest: computeCanonicalDigest(invoice) });
+        const check = await checkAnchorOnChain({
+          txHash,
+          sellerPublicKey: invoice.sellerPublicKey,
+          contractId,
+          invoiceId: invoice.id,
+          digest: computeCanonicalDigest(invoice),
+        });
         if (!check.ok && check.pending) {
           res.setHeader('Retry-After', '5');
-          return res.status(202).json({ success: false, code: 'ANCHOR_TX_NOT_FINAL', error: 'Anchoring transaction is not final yet; retry verification shortly', retryAfterSeconds: 5 });
+          return res.status(202).json({
+            success: false,
+            code: 'ANCHOR_TX_NOT_FINAL',
+            error: 'Anchoring transaction is not final yet; retry verification shortly',
+            retryAfterSeconds: 5,
+          });
         }
-        return res.json({ success: true, data: { verified: check.ok, txHash, ...(!check.ok ? { reason: check.reason } : {}) } });
+        return res.json({
+          success: true,
+          data: { verified: check.ok, txHash, ...(check.ok ? {} : { reason: check.reason }) },
+        });
       } catch (error) {
         logger.error('Recorded anchor verification failed', { err: error, invoiceId: invoice.id });
-        return res.status(503).json({ success: false, code: 'ANCHOR_RPC_UNAVAILABLE', error: 'Could not verify the anchor with Soroban RPC' });
+        return res.status(503).json({
+          success: false,
+          code: 'ANCHOR_RPC_UNAVAILABLE',
+          error: 'Could not verify the anchor with Soroban RPC',
+        });
       }
-    });
+    },
+  );
 
   async function checkBatchAnchorOnChain(input: {
     txHash: string;
