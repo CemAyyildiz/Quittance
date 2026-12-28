@@ -23,6 +23,7 @@ GHSA-p293-qw3h-jr36,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the 
 GHSA-2xp9-vwfh-vxw4,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (RCE in image optimization with AVIF)
 GHSA-2464-fhr4-w9xw,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (RCE in image optimization with SVG)
 GHSA-p3m5-59mp-jv5r,2027-01-25,next 14.2.x; fixed only in next 15.5+, needs the major upgrade (Server Actions DoS)
+GHSA-mrhx-c7xc-m3w5,2027-01-25,zod 3.22.4 pinned by @reown/appkit-wallet 1.8.21 (via @creit.tech/stellar-wallets-kit); fixed only by the appkit upgrade to zod 4 (memory exhaustion on oversized collections)
 GHSA-6g55-p6wh-862q,2027-01-25,postcss bundled inside next 14.2.x; goes away with the next major upgrade (file read via sourceMappingURL)
 GHSA-r28c-9q8g-f849,2027-01-25,postcss bundled inside next 14.2.x; goes away with the next major upgrade (path traversal via sourceMappingURL)
 RUSTSEC-2026-0387,2027-01-25,crypto-bigint 0.5.5 pulled in by the soroban-sdk dependency tree; fix needs crypto-bigint 0.7.6+ which is not semver compatible
