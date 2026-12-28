@@ -58,6 +58,18 @@ and `settle_dispute`. If the configured address is wrong or not a dispute
 contract, full funding fails and the entire funding invocation reverts, leaving
 no funds in the escrow.
 
+After deploying the escrow, the dispute contract's resolver must call
+`set_escrow(<this escrow's id>)` on the dispute contract once. The dispute
+contract accepts registrations only from that bound escrow, so full funding
+reverts until the binding exists. See `../dispute_flag/README.md` for the
+deployment order.
+
+Release is gated by the dispute contract: the seller can release only after
+the 7-day dispute window (`DISPUTE_WINDOW_SECS`) that starts at full funding
+has closed with no open dispute. An escrow deployed from an earlier version of
+this contract has no dispute contract configured and must be redeployed; point
+`ESCROW_CONTRACT_ID` and `NEXT_PUBLIC_ESCROW_CONTRACT_ID` at the new instance.
+
 | Function | Authorization | Rules |
 |---|---|---|
 | `__constructor(dispute_contract)` | Deployer | Stores the dispute contract address and extends instance TTL. |

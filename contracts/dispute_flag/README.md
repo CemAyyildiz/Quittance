@@ -72,7 +72,20 @@ Who may call what:
 ## What it does
 
 At deployment, pass the initial `resolver: Address` to the constructor. The
-escrow contract calls `register_invoice(escrow, invoice_key, paid_at,
+resolver then binds the one escrow contract with `set_escrow(escrow)`. The
+binding is written once and cannot be changed; `register_invoice` rejects any
+other address (`UnknownEscrow`), so a third party cannot register an invoice
+key before the escrow does. Until an escrow is bound, registration fails with
+`EscrowNotConfigured`.
+
+Deployment order:
+
+1. Deploy `dispute_flag` with `--resolver <address>`.
+2. Deploy `invoice_escrow` with `--dispute_contract <dispute_flag id>`.
+3. As the resolver, call `set_escrow --escrow <invoice_escrow id>` on
+   `dispute_flag`. Full funding reverts until this step is done.
+
+The escrow contract calls `register_invoice(escrow, invoice_key, paid_at,
 window_secs)` after full funding; the escrow's own address must authorize the
 call. This replaces the old manual `record_payment` flow.
 
@@ -140,6 +153,9 @@ pending_resolver(env: Env) -> Option<Address>
 propose_resolver(env: Env, new_resolver: Address) -> Result<(), Error>
 accept_resolver(env: Env, new_resolver: Address) -> Result<(), Error>
 
+escrow(env: Env) -> Option<Address>
+set_escrow(env: Env, escrow: Address) -> Result<(), Error>
+
 register_invoice(env: Env, escrow: Address, invoice_key: BytesN<32>, paid_at: u64, window_secs: u64) -> Result<(), Error>
 flag_dispute(env: Env, invoice_key: BytesN<32>, payer: Address, evidence_hash: BytesN<32>) -> Result<bool, Error>
 resolve_dispute(env: Env, invoice_key: BytesN<32>, outcome: DisputeOutcome) -> Result<bool, Error>
@@ -198,6 +214,7 @@ All events use `#[contractevent]` typed structs.
 | `DisputeResolvedEvent` | `invoice_key` (topic), `resolver` (topic), `outcome` |
 | `ResolverProposedEvent` | `current_resolver`, `pending_resolver` |
 | `ResolverUpdatedEvent` | `old_resolver` (topic), `new_resolver` (topic) |
+| `EscrowBoundEvent` | `escrow` |
 
 ## Error codes
 
@@ -216,6 +233,9 @@ All events use `#[contractevent]` typed structs.
 | `NoPendingResolver` | 11 | Accept attempted with no proposal |
 | `NotContributor` | 12 | Address does not currently have a positive contribution in the escrow |
 | `ResolverMismatch` | 13 | Accept caller does not match the pending resolver |
+| `EscrowAlreadySet` | 14 | An escrow contract is already bound; the binding cannot change |
+| `EscrowNotConfigured` | 15 | No escrow contract has been bound yet |
+| `UnknownEscrow` | 16 | Registration attempted by an address other than the bound escrow |
 
 ## Edge cases
 

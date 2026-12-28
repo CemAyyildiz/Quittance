@@ -18,6 +18,8 @@ pub fn deploy_all(env: &Env) -> Harness<'_> {
     let escrow_id = env.register(InvoiceEscrow, (dispute_id.clone(),));
     let escrow = InvoiceEscrowClient::new(env, &escrow_id);
     let dispute = DisputeFlagClient::new(env, &dispute_id);
+    env.mock_all_auths();
+    dispute.set_escrow(&escrow_id);
     Harness {
         escrow,
         escrow_id,

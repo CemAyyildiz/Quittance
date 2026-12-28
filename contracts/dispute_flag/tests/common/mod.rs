@@ -99,6 +99,9 @@ pub fn setup() -> Harness {
     let escrow = env.register(MockEscrow, ());
     let invoice_key = invoice_key(&env, "invoice_1");
     set_contribution(&env, &escrow, &invoice_key, &payer, 100);
+    env.mock_all_auths();
+    DisputeFlagClient::new(&env, &contract_id).set_escrow(&escrow);
+    env.set_auths(&[]);
     Harness {
         env,
         contract_id,

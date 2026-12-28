@@ -13,6 +13,8 @@ pub enum DataKey {
     Payment(Symbol),
     /// v2 key: 32-byte invoice key derived from domain, network id and id.
     PaymentV2(BytesN<32>),
+    /// The one escrow contract allowed to register invoices.
+    Escrow,
 }
 
 /// Dispute state for one invoice registered by its escrow contract.
@@ -49,6 +51,13 @@ pub struct InvoiceRegisteredEvent {
     pub escrow: Address,
     pub paid_at: u64,
     pub window_secs: u64,
+}
+
+/// Emitted once, when the resolver binds the escrow contract.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowBoundEvent {
+    pub escrow: Address,
 }
 
 /// Emitted when a contributor flags a dispute.
@@ -110,4 +119,10 @@ pub enum Error {
     NoPendingResolver = 11,
     NotContributor = 12,
     ResolverMismatch = 13,
+    /// An escrow contract is already bound; the binding cannot change.
+    EscrowAlreadySet = 14,
+    /// No escrow contract has been bound yet.
+    EscrowNotConfigured = 15,
+    /// The caller is not the bound escrow contract.
+    UnknownEscrow = 16,
 }

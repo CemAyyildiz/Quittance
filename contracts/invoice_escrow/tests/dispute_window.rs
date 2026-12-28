@@ -570,3 +570,42 @@ fn explicit_signers_authorize_cross_contract_registration_and_settlement() {
         .resolve_dispute(&invoice_key, &DisputeOutcome::ReleaseToSeller);
     assert_eq!(token.balance(&seller), amount);
 }
+
+#[test]
+fn third_party_cannot_squat_the_invoice_key_in_the_dispute_contract() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(1_000);
+    let h = deploy_all(&env);
+    let seller = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let squatter = Address::generate(&env);
+    let invoice_key = key(&env, 77);
+    let amount = 1_000_i128;
+    let token_address = setup_token(&env, &payer, amount);
+
+    h.escrow.create(
+        &seller,
+        &invoice_key,
+        &token_address,
+        &amount,
+        &10_000_000,
+        &0,
+    );
+
+    // Before funding completes, a third party tries to register the key.
+    assert_eq!(
+        h.dispute
+            .try_register_invoice(&squatter, &invoice_key, &1_000, &DISPUTE_WINDOW_SECS),
+        Err(Ok(dispute_flag::Error::UnknownEscrow))
+    );
+    assert!(h.dispute.record(&invoice_key).is_none());
+
+    // Full funding still succeeds and the record points at the escrow.
+    h.escrow.fund(&payer, &invoice_key, &amount);
+    assert_eq!(
+        h.escrow.invoice(&invoice_key).unwrap().state,
+        EscrowState::Funded
+    );
+    assert_eq!(h.dispute.record(&invoice_key).unwrap().escrow, h.escrow_id);
+}

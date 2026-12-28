@@ -191,6 +191,8 @@ const ESCROW_ERROR_MESSAGES: Record<number, string> = {
   14: 'Only the invoice seller can perform this action.',
   15: 'The escrow amount is not valid.',
   16: 'Too many payers have funded this escrow.',
+  112: 'The dispute window is still open or a dispute is unresolved. Funds can be released once it closes.',
+  113: 'This escrow contract has no dispute contract configured.',
 };
 
 function errorMessage(error: unknown): string {

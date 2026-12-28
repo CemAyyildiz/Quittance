@@ -8,7 +8,7 @@ pub use escrow::EscrowClient;
 pub use quittance_dispute_types::{BPS_DENOMINATOR, DISPUTE_WINDOW_SECS, MAX_DISPUTE_DURATION};
 pub use types::{
     DisputeFlaggedEvent, DisputeOutcome, DisputeRecord, DisputeResolvedEvent, Error,
-    InvoiceRegisteredEvent, Payment, ResolverProposedEvent, ResolverUpdatedEvent,
+    EscrowBoundEvent, InvoiceRegisteredEvent, Payment, ResolverProposedEvent, ResolverUpdatedEvent,
 };
 
 use soroban_sdk::{contract, contractimpl, Address, BytesN, Env};
@@ -27,6 +27,10 @@ fn resolver_key() -> DataKey {
 
 fn pending_resolver_key() -> DataKey {
     DataKey::PendingResolver
+}
+
+fn escrow_key() -> DataKey {
+    DataKey::Escrow
 }
 
 fn current_resolver(env: &Env) -> Address {
@@ -118,10 +122,33 @@ impl DisputeFlag {
         Ok(())
     }
 
-    /// Register a fully funded invoice from its escrow contract.
+    /// Return the escrow contract bound to this dispute contract, if set.
+    pub fn escrow(env: Env) -> Option<Address> {
+        env.storage().instance().get(&escrow_key())
+    }
+
+    /// Bind the one escrow contract allowed to register invoices.
     ///
-    /// The escrow contract authorizes its own address. Its `contribution`
-    /// entry point is later read on every flag to verify contributors.
+    /// The resolver authorizes the call. The binding is written once and can
+    /// never be changed, so no other address can register an invoice key.
+    pub fn set_escrow(env: Env, escrow: Address) -> Result<(), Error> {
+        current_resolver(&env).require_auth();
+        if env.storage().instance().has(&escrow_key()) {
+            return Err(Error::EscrowAlreadySet);
+        }
+        env.storage().instance().set(&escrow_key(), &escrow);
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.events().publish_event(&EscrowBoundEvent { escrow });
+        Ok(())
+    }
+
+    /// Register a fully funded invoice from the bound escrow contract.
+    ///
+    /// Only the escrow bound with `set_escrow` is accepted, and it authorizes
+    /// its own address. Its `contribution` entry point is later read on every
+    /// flag to verify contributors.
     pub fn register_invoice(
         env: Env,
         escrow: Address,
@@ -129,6 +156,11 @@ impl DisputeFlag {
         paid_at: u64,
         window_secs: u64,
     ) -> Result<(), Error> {
+        let bound: Option<Address> = env.storage().instance().get(&escrow_key());
+        let bound = bound.ok_or(Error::EscrowNotConfigured)?;
+        if escrow != bound {
+            return Err(Error::UnknownEscrow);
+        }
         escrow.require_auth();
         let key = record_key(&invoice_key);
         if env.storage().persistent().has(&key) {

@@ -23,6 +23,7 @@ fn on_chain_and_off_chain_key_constructors_agree_with_sdk_27() {
     let key = BytesN::from_array(&env, on_chain.as_bytes());
     env.mock_all_auths();
     let client = DisputeFlagClient::new(&env, &contract_id);
+    client.set_escrow(&escrow);
     client.register_invoice(&escrow, &key, &900, &200);
     env.ledger().set_timestamp(1_101);
     assert!(client.is_finalizable(&key));
