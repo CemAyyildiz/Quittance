@@ -29,6 +29,7 @@ import { textMemoMatchesInvoice } from './utils/memo-normalize';
 import invoiceService from './services/invoice-memory.service';
 import memoryStorage, { type Invoice } from './storage/memory-storage';
 import {
+  createContractEventIndexerJob,
   createEscrowIndexerJob,
   createExpirySweepJob,
   createPaymentMonitorJob,
@@ -108,6 +109,7 @@ import { registerProofPdfRoutes } from './pdf/proof-routes';
 import { createInvoiceBackup } from './utils/invoice-backup';
 import recurringIndexingService, { RecurringIndexingService } from './services/recurring-indexing.service';
 import { SorobanRpcClient } from './services/soroban-rpc-client';
+import { ContractEventIndexer } from './services/contract-event-indexer';
 import { isSmtpConfigured } from './utils/smtp';
 import { EmailOutboxError, getEmailOutbox, type EmailTemplate } from './email';
 import {
@@ -3497,6 +3499,11 @@ if (!config.testMode && config.nodeEnv !== 'test') {
     startWebhookOutboxWorker();
     const stopHorizonFreshnessTracker = stellarService.startHorizonFreshnessTracker();
 
+    const anchorIndexer = new ContractEventIndexer(new SorobanRpcClient(), {
+      contractId: config.anchorContractId,
+    });
+    const anchorIndexerJob = createContractEventIndexerJob(anchorIndexer);
+
     startServer(app, {
       port: PORT,
       jobs: [
@@ -3504,6 +3511,7 @@ if (!config.testMode && config.nodeEnv !== 'test') {
         createPaymentMonitorJob(invoiceService, stellarService),
         createSessionSweepJob(getSessionStore),
         createTtlKeeperJob(ttlKeeper, config.keeperIntervalMs),
+        ...(anchorIndexerJob ? [anchorIndexerJob] : []),
       ],
       onListening: (port) => {
         logger.info('Quittance backend (MVP mode) listening', {
