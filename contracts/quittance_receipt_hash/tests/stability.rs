@@ -1,7 +1,7 @@
 //! Stability tests: identical inputs always yield identical hashes.
 
 use quittance_receipt_hash::{
-    compute, Asset, DomainSeparator, ReceiptFields, ReceiptFieldsBuilder,
+    compute, Asset, DomainSeparator, ReceiptFields, ReceiptFieldsBuilder, RECEIPT_DIGEST_SCHEME,
 };
 
 const PASSPHRASE_TESTNET: &str = "Test SDF Network ; September 2015";
@@ -111,4 +111,91 @@ fn builders_and_direct_construction_have_same_hash() {
     };
     let via_direct = compute(&domain, &direct);
     assert_eq!(via_builder, via_direct);
+}
+
+/// Shared cross-language vectors (issue #1263): the same
+/// fixtures/receipt-digest.json the backend and frontend tests consume.
+/// Parsed with a deliberately tiny extractor so the crate needs no JSON
+/// dependency; the fixture format is controlled and covered by the
+/// assertions below (a malformed edit fails loudly, never silently skips).
+const RECEIPT_DIGEST_FIXTURE: &str = include_str!("../../../fixtures/receipt-digest.json");
+
+fn fixture_string(chunk: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":");
+    let rest = chunk.split(&needle).nth(1)?.trim_start();
+    if rest.starts_with("null") {
+        return None;
+    }
+    let rest = rest.strip_prefix('"').expect("fixture string value");
+    // Fixture values contain no escapes.
+    let end = rest.find('"').expect("fixture string terminator");
+    Some(rest[..end].to_string())
+}
+
+fn fixture_required_string(chunk: &str, key: &str) -> String {
+    fixture_string(chunk, key).unwrap_or_else(|| panic!("fixture field {key} is required"))
+}
+
+fn fixture_ledger(chunk: &str) -> u32 {
+    let rest = chunk
+        .split("\"ledger\":")
+        .nth(1)
+        .expect("fixture ledger")
+        .trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().expect("fixture ledger is a u32")
+}
+
+fn fixture_tx_hash(chunk: &str) -> [u8; 32] {
+    let hex = fixture_required_string(chunk, "paymentTxHash");
+    assert_eq!(hex.len(), 64, "fixture paymentTxHash must be 64 hex chars");
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("fixture tx hash hex");
+    }
+    out
+}
+
+#[test]
+fn shared_fixture_vectors_match() {
+    assert!(
+        RECEIPT_DIGEST_FIXTURE.contains(&format!("\"scheme\": \"{RECEIPT_DIGEST_SCHEME}\"")),
+        "fixture scheme must be {RECEIPT_DIGEST_SCHEME}"
+    );
+    let domain = DomainSeparator::quittance_v1();
+    let mut cases = 0;
+    for chunk in RECEIPT_DIGEST_FIXTURE.split("\"name\":").skip(1) {
+        cases += 1;
+        let name = fixture_required_string(&format!("\"name\":{chunk}"), "name");
+        let asset_code = fixture_required_string(chunk, "assetCode");
+        let asset = match fixture_string(chunk, "assetIssuer") {
+            Some(issuer) => Asset::new(asset_code, issuer),
+            None => {
+                assert_eq!(asset_code, "XLM", "case {name}: only XLM has no issuer");
+                Asset::native()
+            }
+        };
+        let fields = ReceiptFields {
+            network_passphrase: fixture_required_string(chunk, "networkPassphrase"),
+            tx_hash: fixture_tx_hash(chunk),
+            ledger: fixture_ledger(chunk),
+            seller: fixture_required_string(chunk, "sellerPublicKey"),
+            payer: fixture_required_string(chunk, "payerPublicKey"),
+            amount_stroops: fixture_required_string(chunk, "amountStroops")
+                .parse()
+                .expect("fixture amountStroops is an i64"),
+            asset,
+            memo: fixture_string(chunk, "memo"),
+            invoice_id: fixture_string(chunk, "invoiceId"),
+        };
+        assert_eq!(
+            compute(&domain, &fields).to_hex(),
+            fixture_required_string(chunk, "expectedHex"),
+            "shared fixture case {name} drifted"
+        );
+    }
+    assert_eq!(
+        cases, 4,
+        "shared fixture case count changed; update all consumers"
+    );
 }

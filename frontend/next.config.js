@@ -30,7 +30,16 @@ const nextConfig = {
   // The per-request Content-Security-Policy (it needs a nonce) is set in
   // middleware.ts; everything that does not vary per request is here.
   async headers() {
-    return [{ source: '/:path*', headers: staticHeaders(config) }];
+    return [
+      { source: '/:path*', headers: staticHeaders(config) },
+      {
+        source: '/.well-known/stellar.toml',
+        headers: [
+          { key: 'Access-Control-Allow-Origin', value: '*' },
+          { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
+        ],
+      },
+    ];
   },
   images: {
     domains: ['localhost', 'assets.coingecko.com'],

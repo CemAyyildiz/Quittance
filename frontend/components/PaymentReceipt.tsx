@@ -113,7 +113,10 @@ To (Recipient):
 ${invoice.sellerPublicKey}
 
 Memo: ${invoice.memo}
-
+${invoice.receiptDigest?.hex ? `
+Receipt Digest (${invoice.receiptDigest.scheme}):
+${invoice.receiptDigest.hex}
+` : ''}
 ───────────────────────────────────────
 Powered by Quittance
 Stellar Blockchain Payment System
@@ -236,6 +239,25 @@ Stellar Blockchain Payment System
             <p className="text-xs text-gray-600 mb-1">{t('ui.memo.1fd79b')}</p>
             <p className="text-sm font-mono text-gray-900">{invoice.memo}</p>
           </div>
+
+          {invoice.receiptDigest?.hex && (
+            <div className="bg-gray-50 rounded-lg p-4">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <p className="text-xs text-gray-600">
+                  Receipt Digest ({invoice.receiptDigest.scheme})
+                </p>
+                <CopyButton
+                  text={invoice.receiptDigest.hex}
+                  label="Copy digest"
+                  copiedLabel="Digest copied"
+                  className="text-cyan-700 print:hidden"
+                />
+              </div>
+              <p className="text-xs font-mono text-gray-900 break-all select-all">
+                {invoice.receiptDigest.hex}
+              </p>
+            </div>
+          )}
         </div>
       </div>
 

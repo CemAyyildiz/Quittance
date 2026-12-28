@@ -9,16 +9,19 @@ import {
 import { CreateInvoiceInput } from '../utils/validation';
 import { assertCanExtendExpiry, isInvoiceExpired } from '../utils/invoice-expiry';
 import { getStorage } from '../storage/storage-factory';
+import type { UnmatchedPayment } from '../storage/memory-storage';
 import type { InvoiceStore } from '../storage/storage-factory';
 import type { StatusEvent, StatusEventStatus } from '../storage/memory-storage';
 import memoryStorage from '../storage/memory-storage';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../utils/parse-pagination';
 import { normalizeAssetCode, NATIVE_ASSET_CODE } from '../utils/asset-helpers';
 import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
-import { AnchorError, AnchorErrorCode, canonicalDigestMatches } from '../utils/canonical-proof';
+import { AnchorError, AnchorErrorCode, canonicalDigestMatches, getAnchorContractId } from '../utils/canonical-proof';
+import { buildAnchorLedgerKeyXdr } from './ttl-keeper.service';
 import { STELLAR_NETWORK } from '../config/stellar';
+import { configuredInvoiceKey } from '../utils/invoice-key';
 import { readSellerProfile } from '../storage/seller-profile-storage';
-import { queueInvoicePaidWebhook } from './webhook.service';
+import { enqueueWebhookEvent, prepareWebhookDeliveries, queueInvoicePaidWebhook } from './webhook.service';
 import logger, { errorFields } from '../utils/log';
 import { recordSettlement } from '../utils/metrics';
 import { getEmailOutbox } from '../email';
@@ -31,6 +34,25 @@ function emailHook(name: string, run: () => Promise<void>): void {
   void Promise.resolve()
     .then(run)
     .catch((error) => logger.error(`Email outbox ${name} hook failed`, errorFields(error)));
+}
+
+/** Per-row field errors for a rejected batch, keyed by input row index. */
+export interface BatchRowError {
+  index: number;
+  fields: Record<string, string[]>;
+}
+
+/** A batch rejected before any row was created (e.g. memo collisions). */
+export class BatchInvoiceError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly status: number,
+    public readonly rowErrors: BatchRowError[],
+  ) {
+    super(message);
+    this.name = 'BatchInvoiceError';
+  }
 }
 
 class InvoiceMemoryService {
@@ -96,22 +118,41 @@ class InvoiceMemoryService {
       memo = await this.generateFreeMemo();
     }
 
-    const expiresAt = input.expiresAt
-      ? new Date(input.expiresAt)
-      : new Date();
+    const storage = await getStorage();
+    let invoice = await storage.createInvoice(this.buildInvoiceRecord(input, memo));
+
+    if (input.settlement === 'escrow') {
+      // The escrow key is derived from the invoice id, never taken from the request.
+      invoice = (await storage.updateInvoice(invoice.id, {
+        escrowInvoiceKey: configuredInvoiceKey(invoice.id),
+      })) ?? invoice;
+    }
+
+    logger.info('Invoice created', { invoiceId: invoice.id });
+    await enqueueWebhookEvent('invoice.created', invoice);
+    return invoice;
+  }
+
+  /** Storage record for one validated input with its final memo. */
+  private buildInvoiceRecord(input: CreateInvoiceInput, memo: string): Record<string, unknown> {
+    const expiresAt = input.expiresAt ? new Date(input.expiresAt) : new Date();
     if (!input.expiresAt) {
       expiresAt.setDate(expiresAt.getDate() + (input.expiresInDays || 7));
     }
-
-    const storage = await getStorage();
     const sellerMuxedAddress = StrKey.isValidMed25519PublicKey(input.sellerPublicKey)
       ? input.sellerPublicKey
       : undefined;
     const assetCode = normalizeAssetCode(input.assetCode);
-    const invoice = await storage.createInvoice({
+    return {
       sellerPublicKey: sellerMuxedAddress
         ? extractBaseAddress(sellerMuxedAddress)
         : input.sellerPublicKey,
+      settlement: input.settlement,
+      escrowContractId: input.escrowContractId,
+      tokenContractAddress: input.tokenContractAddress,
+      escrowInvoiceKey: input.settlement === 'escrow' ? undefined : input.escrowInvoiceKey,
+      holdSecs: input.holdSecs,
+      escrowCreateTxHash: undefined,
       sellerMuxedAddress,
       sellerName: input.sellerName,
       sellerEmail: input.sellerEmail,
@@ -127,11 +168,107 @@ class InvoiceMemoryService {
       customerName: input.customerName,
       customerEmail: input.customerEmail,
       expiresAt,
+      // Escrow payees carry through a batch row exactly as a single create.
       ...(input.payees && input.payees.length > 0 ? { payees: input.payees } : {}),
+    };
+  }
+
+  /**
+   * Create a batch atomically (#1266): every invoice or none.
+   *
+   * Runs on the same queue as single creates, so the memo check and the
+   * insert cannot interleave with another create. Memo uniqueness is
+   * resolved in one step against a single snapshot of pending memos plus
+   * the memos claimed earlier in the batch; rows without a memo get a
+   * generated one that avoids both. Identical rows are fine unless their
+   * memos collide. Any collision rejects the whole batch with per-row
+   * errors before anything is written; the store then inserts all rows
+   * in one transaction (Postgres) or one synchronous, rolled-back-on-
+   * error pass (memory). Created invoices return in input order.
+   */
+  createInvoiceBatch(inputs: CreateInvoiceInput[]): Promise<any[]> {
+    const result = this.createQueue.then(() => this.createInvoiceBatchUnlocked(inputs));
+    this.createQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  private async createInvoiceBatchUnlocked(inputs: CreateInvoiceInput[]): Promise<any[]> {
+    const storage = await getStorage();
+    const pending = await storage.getAllInvoices({ status: 'PENDING' });
+    const reserved = new Set<string>(pending.map((inv: any) => inv.memo));
+    const claimedInBatch = new Set<string>();
+    const rowErrors: BatchRowError[] = [];
+    const memos: string[] = [];
+
+    inputs.forEach((input, index) => {
+      if (!input.sellerPublicKey) {
+        rowErrors.push({ index, fields: { sellerPublicKey: ['Seller public key is required'] } });
+        memos.push('');
+        return;
+      }
+      if (input.memo) {
+        const memoValidation = validateMemoByteLength(input.memo);
+        if (!memoValidation.valid) {
+          rowErrors.push({ index, fields: { memo: [memoValidation.error ?? 'Invalid memo'] } });
+        } else if (claimedInBatch.has(input.memo)) {
+          rowErrors.push({
+            index,
+            fields: { memo: ['This memo is used by another row in this batch.'] },
+          });
+        } else if (reserved.has(input.memo)) {
+          rowErrors.push({
+            index,
+            fields: { memo: ['This memo is already used by a pending invoice.'] },
+          });
+        }
+        claimedInBatch.add(input.memo);
+        memos.push(input.memo);
+        return;
+      }
+      let generated: string | undefined;
+      for (let attempt = 0; attempt < MAX_MEMO_GENERATION_ATTEMPTS; attempt++) {
+        const candidate = generateInvoiceMemo();
+        if (!reserved.has(candidate) && !claimedInBatch.has(candidate)) {
+          generated = candidate;
+          break;
+        }
+      }
+      if (!generated) {
+        throw new MemoError(
+          'Could not generate a unique memo. Please try again.',
+          'MEMO_GENERATION_FAILED',
+          503,
+        );
+      }
+      claimedInBatch.add(generated);
+      memos.push(generated);
     });
 
-    logger.info('Invoice created', { invoiceId: invoice.id });
-    return invoice;
+    if (rowErrors.length > 0) {
+      throw new BatchInvoiceError(
+        'Batch contains memo collisions; no invoices were created.',
+        'MEMO_IN_USE',
+        409,
+        rowErrors,
+      );
+    }
+
+    const records = inputs.map((input, index) => this.buildInvoiceRecord(input, memos[index]));
+    if (!storage.createInvoicesBatch) {
+      // Refuse rather than insert row-by-row and risk a partial batch.
+      throw new BatchInvoiceError(
+        'This storage backend does not support atomic batch creation.',
+        'BATCH_NOT_SUPPORTED',
+        501,
+        [],
+      );
+    }
+    const invoices = await storage.createInvoicesBatch(records);
+    logger.info('Invoice batch created', { count: invoices.length });
+    for (const invoice of invoices) {
+      await enqueueWebhookEvent('invoice.created', invoice);
+    }
+    return invoices;
   }
 
   /**
@@ -175,6 +312,7 @@ class InvoiceMemoryService {
       sellerPublicKey,
       sellerName: source.sellerName,
       amount: source.amount,
+      settlement: 'classic',
       assetCode: source.assetCode,
       assetIssuer: source.assetIssuer,
       description: source.description,
@@ -209,10 +347,24 @@ class InvoiceMemoryService {
       throw new Error('Ledger sequence is required to mark invoice as paid');
     }
 
-    const invoice = await storage.markAsPaid(invoiceId, txHash, payerPublicKey, {
+    const paidAtDate = paidAt ?? new Date();
+    const projected = {
+      ...existingInvoice,
+      status: 'PAID',
+      paymentTxHash: txHash,
+      payerPublicKey,
+      paidAt: paidAtDate,
       ledger: ledgerSeq,
-      paidAt,
-    });
+    };
+    const outboxEvents = await prepareWebhookDeliveries('invoice.paid', projected);
+
+    const invoice = await storage.markAsPaid(
+      invoiceId,
+      txHash,
+      payerPublicKey,
+      { ledger: ledgerSeq, paidAt },
+      outboxEvents,
+    );
 
     if (!invoice) {
       throw new Error('Invoice not found');
@@ -222,9 +374,7 @@ class InvoiceMemoryService {
     // Source (monitor / verify / simulate) comes from the async scope.
     recordSettlement();
 
-    queueInvoicePaidWebhook(invoice);
     emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
-
     return invoice;
   }
 
@@ -237,23 +387,144 @@ class InvoiceMemoryService {
     const storage = await getStorage();
     const existing = await storage.getInvoiceById(invoiceId);
     if (!existing) throw new Error('Invoice not found');
-    const invoice = await storage.recordPayment(invoiceId, payment, receivedAmount, paid);
+    const projected = {
+      ...existing,
+      payments: [...(Array.isArray(existing.payments) ? existing.payments : []), payment],
+      receivedAmount,
+      status: paid ? 'PAID' : existing.status,
+      paymentTxHash: paid ? payment.txHash : existing.paymentTxHash,
+      payerPublicKey: paid ? payment.payerPublicKey : existing.payerPublicKey,
+      paidAt: paid ? payment.paidAt : existing.paidAt,
+      ledger: paid ? payment.ledger : existing.ledger,
+    };
+    let eventType: 'invoice.paid' | 'invoice.partially_paid' | null = null;
+    if (paid && existing.status !== 'PAID') {
+      eventType = 'invoice.paid';
+    } else if (!paid && existing.status !== 'PAID') {
+      eventType = 'invoice.partially_paid';
+    }
+    const outboxEvents = eventType
+      ? await prepareWebhookDeliveries(eventType, projected)
+      : [];
+    const invoice = await storage.recordPayment(
+      invoiceId,
+      payment,
+      receivedAmount,
+      paid,
+      outboxEvents,
+    );
     if (!invoice) throw new Error('Invoice not found');
     if (paid && existing.status !== 'PAID') {
       recordSettlement();
-      queueInvoicePaidWebhook(invoice);
       emailHook('paid', () => getEmailOutbox().onInvoicePaid(invoice));
     }
+    return invoice;
+  }
+
+  async recordClaimable(
+    invoiceId: string,
+    paymentTxHash: string,
+    balanceId: string,
+    payerPublicKey: string,
+    ledger: number,
+    reclaimAt: Date,
+    createdAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.recordClaimable(
+      invoiceId,
+      paymentTxHash,
+      balanceId,
+      payerPublicKey,
+      ledger,
+      reclaimAt,
+      createdAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Invoice is not waiting for a claimable payment'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
+  async markClaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    ledger: number,
+    claimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimed(
+      invoiceId,
+      balanceId,
+      claimTxHash,
+      ledger,
+      claimedAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
+    return invoice;
+  }
+
+  async markClaimableReclaimed(
+    invoiceId: string,
+    balanceId: string,
+    claimTxHash: string,
+    reclaimedAt: Date,
+  ): Promise<any> {
+    const storage = await getStorage();
+    const invoice = await storage.markClaimableReclaimed(
+      invoiceId,
+      balanceId,
+      claimTxHash,
+      reclaimedAt,
+    );
+    if (!invoice) {
+      throw Object.assign(new Error('Claimable balance is no longer available for this invoice'), {
+        code: 'CLAIMABLE_CONFLICT',
+        status: 409,
+      });
+    }
+    invalidateProofPdf(invoiceId);
     return invoice;
   }
 
   async markAsRefunded(invoiceId: string, refundTxHash: string, ledger?: number, refundedAt?: Date): Promise<any> {
     const storage = await getStorage();
     const invoice = await storage.getInvoiceById(invoiceId);
-    if (!invoice || invoice.status !== 'PAID') {
-      throw Object.assign(new Error('Only a paid invoice can be refunded'), { code: 'INVOICE_NOT_PAID', status: 400 });
+    const allowed =
+      invoice &&
+      (invoice.status === 'PAID' || (invoice.settlement === 'escrow' && invoice.status === 'ESCROWED'));
+    if (!allowed) {
+      throw Object.assign(new Error('Only a paid or escrowed invoice can be refunded'), {
+        code: 'INVOICE_NOT_PAID',
+        status: 400,
+      });
     }
-    const updated = await storage.markAsRefunded(invoiceId, refundTxHash, { ledger, refundedAt });
+    const refundedAtDate = refundedAt ?? new Date();
+    const projected = {
+      ...invoice,
+      status: 'REFUNDED',
+      refundTxHash,
+      refundedAt: refundedAtDate,
+      refundLedger: ledger,
+    };
+    const outboxEvents = await prepareWebhookDeliveries('invoice.refunded', projected);
+    const updated = await storage.markAsRefunded(
+      invoiceId,
+      refundTxHash,
+      { ledger, refundedAt },
+      outboxEvents,
+    );
     if (!updated) throw Object.assign(new Error('Invoice not found'), { code: 'NOT_FOUND', status: 404 });
     // A cached proof no longer shows the refund.
     invalidateProofPdf(invoiceId);
@@ -357,8 +628,14 @@ class InvoiceMemoryService {
     return { invoices: page, nextCursor, limit: pageLimit };
   }
 
-  getPendingInvoices(): any[] {
-    return memoryStorage.getAllInvoices({ status: 'PENDING' });
+  async getPendingInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.getAllInvoices({ status: 'PENDING' });
+  }
+
+  async getAllInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.getAllInvoices();
   }
 
   /**
@@ -392,6 +669,7 @@ class InvoiceMemoryService {
     }
 
     const voided = await storage.updateInvoice(invoiceId, { status: 'CANCELLED' });
+    if (voided) await enqueueWebhookEvent('invoice.voided', voided);
     emailHook('voided', () => getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-voided'));
     return voided;
   }
@@ -443,6 +721,7 @@ class InvoiceMemoryService {
     }
 
     const closed = await storage.updateInvoice(invoiceId, { status: 'UNCOLLECTIBLE' });
+    if (closed) await enqueueWebhookEvent('invoice.uncollectible', closed);
     emailHook('uncollectible', () =>
       getEmailOutbox().onInvoiceClosed(invoiceId, 'invoice-uncollectible'),
     );
@@ -561,20 +840,30 @@ class InvoiceMemoryService {
 
     const history = await this.historyStore();
     await history.appendStatusEvent(invoiceId, 'PARTIALLY_PAID', txHash);
+    await enqueueWebhookEvent('invoice.partially_paid', {
+      ...invoice,
+      status: 'PARTIALLY_PAID',
+      paymentTxHash: txHash ?? invoice.paymentTxHash,
+    });
     return invoice;
   }
 
-  /** Record a refund of a previously paid invoice. */
-  async recordRefund(invoiceId: string, txHash?: string): Promise<any> {
+  /** Record one refund against a payment of a paid invoice. */
+  async recordRefund(
+    invoiceId: string,
+    refund: { txHash: string; paymentTxHash: string; amount: string; ledger: number; refundedAt: Date },
+  ): Promise<any> {
     const storage = await getStorage();
-    const invoice = await storage.getInvoiceById(invoiceId);
-    if (!invoice || invoice.status !== 'PAID') {
-      throw new Error('Invoice not found or not paid');
+    const updated = await storage.recordRefund(invoiceId, refund);
+    if (!updated) {
+      throw Object.assign(new Error('Refund could not be recorded'), { code: 'REFUND_CONFLICT', status: 409 });
     }
-
-    const history = await this.historyStore();
-    await history.appendStatusEvent(invoiceId, 'REFUNDED', txHash);
-    return invoice;
+    invalidateProofPdf(invoiceId);
+    // The webhook goes out once, when the refund that completes the invoice is recorded.
+    if (updated.status === 'REFUNDED' && updated.refundTxHash === refund.txHash) {
+      await enqueueWebhookEvent('invoice.refunded', updated);
+    }
+    return updated;
   }
 
   /**
@@ -596,6 +885,9 @@ class InvoiceMemoryService {
     if (invoice.anchoringTxHash) {
       throw new AnchorError(AnchorErrorCode.ALREADY_ANCHORED, 'Invoice is already anchored');
     }
+    if (invoice.batchAnchor) {
+      throw new AnchorError(AnchorErrorCode.ALREADY_ANCHORED, 'Invoice is already batch anchored');
+    }
     if (!canonicalDigestMatches(invoice, digest)) {
       throw new AnchorError(AnchorErrorCode.DIGEST_MISMATCH, 'Digest does not match the invoice');
     }
@@ -603,13 +895,46 @@ class InvoiceMemoryService {
       throw new AnchorError(AnchorErrorCode.INVALID_TX_HASH, 'Invalid anchoring transaction hash');
     }
 
-    const updated = await storage.updateInvoice(invoiceId, { anchoringTxHash: txHash });
+    let anchorLedgerKey: string | undefined;
+    const contractId = getAnchorContractId();
+    if (contractId) {
+      try {
+        anchorLedgerKey = buildAnchorLedgerKeyXdr(contractId, invoice.sellerPublicKey, invoice.id);
+      } catch {
+        // Non-standard test keys skip automatic ledger-key derivation.
+      }
+    }
+
+    const updated = await storage.updateInvoice(invoiceId, {
+      anchoringTxHash: txHash,
+      ...(anchorLedgerKey ? { anchorLedgerKey } : {}),
+    });
     if (!updated) {
       throw new AnchorError(AnchorErrorCode.INVOICE_NOT_FOUND, 'Invoice not found');
     }
     // A cached proof no longer shows the anchor.
     invalidateProofPdf(invoiceId);
     return updated;
+  }
+
+  /** Return all invoices that have been anchored on chain. */
+  async getAnchoredInvoices(): Promise<any[]> {
+    const storage = await getStorage();
+    const invoices = await storage.getAllInvoices();
+    return invoices.filter((invoice) => Boolean(invoice.anchoringTxHash));
+  }
+
+  /** Store the observed Soroban ledger key and TTL for an anchored invoice. */
+  async updateAnchorTtl(
+    invoiceId: string,
+    ttl: {
+      anchorLedgerKey?: string;
+      anchorLiveUntilLedger?: number;
+      anchorExpiresAt?: Date;
+    },
+  ): Promise<any> {
+    const storage = await getStorage();
+    return storage.updateInvoice(invoiceId, ttl);
   }
 
   /**
@@ -630,9 +955,26 @@ class InvoiceMemoryService {
   /**
    * Mark expired invoices
    */
-  async markExpiredInvoices(): Promise<number> {
+  async markExpiredInvoices(expiredBefore?: Date): Promise<number> {
     const storage = await getStorage();
-    return storage.markExpiredInvoices();
+    const cutoff = (expiredBefore ?? new Date()).getTime();
+    const expiringBefore = (await storage.getAllInvoices({ status: 'PENDING' })).filter(
+      (invoice: any) => {
+        const expiresAt = new Date(invoice.expiresAt).getTime();
+        return Number.isFinite(expiresAt) && expiresAt <= cutoff;
+      },
+    );
+    const count = await storage.markExpiredInvoices(expiredBefore);
+    if (count > 0 && expiringBefore.length > 0) {
+      const candidateIds = new Set(expiringBefore.map((invoice: any) => invoice.id));
+      const newlyExpired = (await storage.getAllInvoices({ status: 'EXPIRED' })).filter(
+        (invoice: any) => candidateIds.has(invoice.id),
+      );
+      for (const invoice of newlyExpired) {
+        await enqueueWebhookEvent('invoice.expired', invoice);
+      }
+    }
+    return count;
   }
 
   /**
@@ -641,6 +983,43 @@ class InvoiceMemoryService {
   async getInvoiceStats(sellerPublicKey: string): Promise<any> {
     const storage = await getStorage();
     return [await storage.getStats(sellerPublicKey)];
+  }
+
+  async recordUnmatchedPayment(data: Omit<UnmatchedPayment, 'id' | 'status' | 'createdAt'>): Promise<UnmatchedPayment> {
+    const storage = await getStorage();
+    if (!storage.recordUnmatchedPayment) throw new Error('Unmatched payment storage is unavailable');
+    return storage.recordUnmatchedPayment(data);
+  }
+
+  async listUnmatchedPayments(sellerPublicKey: string, limit = 50, offset = 0, invoiceId?: string): Promise<any[]> {
+    const storage = await getStorage();
+    return storage.listUnmatchedPayments?.(sellerPublicKey, limit, offset, invoiceId) ?? [];
+  }
+
+  async countUnmatchedPayments(sellerPublicKey: string, invoiceId?: string): Promise<{ total: number; open: number }> {
+    const storage = await getStorage();
+    return (await storage.countUnmatchedPayments?.(sellerPublicKey, invoiceId)) ?? { total: 0, open: 0 };
+  }
+
+  async getUnmatchedPayment(id: string, sellerPublicKey: string): Promise<any | undefined> {
+    const storage = await getStorage();
+    return storage.getUnmatchedPayment?.(id, sellerPublicKey);
+  }
+
+  async resolveUnmatchedPayment(id: string, sellerPublicKey: string, resolution: { status: 'refunded' | 'dismissed' | 'applied'; note?: string; refundTxHash?: string }): Promise<any | undefined> {
+    const storage = await getStorage();
+    return storage.resolveUnmatchedPayment?.(id, sellerPublicKey, resolution);
+  }
+
+  async applyUnmatchedPayment(id: string, sellerPublicKey: string): Promise<any | undefined> {
+    const storage = await getStorage();
+    const result = await storage.applyUnmatchedPayment?.(id, sellerPublicKey);
+    if (result) {
+      recordSettlement();
+      queueInvoicePaidWebhook(result.invoice);
+      emailHook('paid', () => getEmailOutbox().onInvoicePaid(result.invoice));
+    }
+    return result;
   }
 }
 

@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  detect:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.changes.outputs.backend }}
+      frontend: ${{ steps.changes.outputs.frontend }}
+      contracts: ${{ steps.changes.outputs.contracts }}
+      artifact: ${{ steps.changes.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          backend=false
+          frontend=false
+          contracts=false
+          artifact=false
+          if [[ "$EVENT_NAME" != "pull_request" || -z "$BASE_SHA" || "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            backend=true; frontend=true; contracts=true; artifact=true
+          else
+            files="$(git diff --name-only "$BASE_SHA"...${{ github.sha }})"
+            grep -q '^backend/' <<<"$files" && backend=true
+            grep -q '^frontend/' <<<"$files" && frontend=true
+            grep -q '^contracts/' <<<"$files" && contracts=true
+            grep -q '^scripts/check-pr-artifacts\.sh$' <<<"$files" && artifact=true
+            if grep -Eq '(^\.github/workflows/|^scripts/check-pr-artifacts\.sh$)' <<<"$files"; then
+              backend=true; frontend=true; contracts=true; artifact=true
+            fi
+          fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+
+  backend-tests:
+    needs: detect
+    if: needs.detect.outputs.backend == 'true'
+    uses: ./.github/workflows/backend-tests.yml
+
+  backend-typecheck:
+    needs: detect
+    if: needs.detect.outputs.backend == 'true'
+    uses: ./.github/workflows/backend-typecheck.yml
+
+  frontend-typecheck:
+    needs: detect
+    if: needs.detect.outputs.frontend == 'true'
+    uses: ./.github/workflows/frontend-typecheck.yml
+
+  contracts:
+    needs: detect
+    if: needs.detect.outputs.contracts == 'true'
+    uses: ./.github/workflows/contracts.yml
+
+  artifact:
+    needs: detect
+    if: needs.detect.outputs.artifact == 'true'
+    uses: ./.github/workflows/pr-artifact-guard.yml
+
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [detect, backend-tests, backend-typecheck, frontend-typecheck, contracts, artifact]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require selected jobs to succeed
+        env:
+          RESULTS: >-
+            ${{ needs.backend-tests.result }}
+            ${{ needs.backend-typecheck.result }}
+            ${{ needs.frontend-typecheck.result }}
+            ${{ needs.contracts.result }}
+            ${{ needs.artifact.result }}
+        run: |
+          echo "Selected job results: $RESULTS"
+          for result in $RESULTS; do
+            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
+              exit 1
+            fi
+          done

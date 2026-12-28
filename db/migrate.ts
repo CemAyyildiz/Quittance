@@ -21,12 +21,25 @@ async function migrate() {
     // Execute schema
     await pool.query(schema);
 
+    // Apply incremental migrations in filename order (idempotent SQL).
+    const migrationsDir = path.join(__dirname, 'migrations');
+    if (fs.existsSync(migrationsDir)) {
+      const files = fs.readdirSync(migrationsDir).filter((file) => file.endsWith('.sql')).sort();
+      for (const file of files) {
+        await pool.query(fs.readFileSync(path.join(migrationsDir, file), 'utf-8'));
+        console.log(`  - migration ${file}`);
+      }
+    }
+
     console.log('✅ Database migration completed successfully!\n');
     console.log('📋 Created tables:');
     console.log('  - users');
     console.log('  - invoices');
     console.log('  - transactions');
     console.log('  - payment_events');
+    console.log('  - webhook_outbox');
+    console.log('  - webhook_attempts');
+    console.log('  - webhook_destinations');
     console.log('\n📊 Created views:');
     console.log('  - invoice_stats\n');
 

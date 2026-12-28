@@ -5,6 +5,7 @@ use soroban_sdk::{BytesN, Env, String};
 
 fn setup() -> (Env, MemoCommitRevealClient<'static>) {
     let env = Env::default();
+    env.mock_all_auths();
     let contract_id = env.register(MemoCommitReveal, ());
     let client = MemoCommitRevealClient::new(&env, &contract_id);
     (env, client)
@@ -17,6 +18,8 @@ fn hash_of(env: &Env, memo: &str) -> BytesN<32> {
 #[test]
 fn revealing_without_a_commitment_fails_softly() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
 
     let revealed = client
         .try_reveal(&String::from_str(&env, "INV-42"))
@@ -29,8 +32,10 @@ fn revealing_without_a_commitment_fails_softly() {
 #[test]
 fn a_wrong_memo_does_not_consume_the_commitment() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let hash = hash_of(&env, "INV-42");
-    client.commit(&hash);
+    client.commit(&committer, &hash);
 
     let revealed = client
         .try_reveal(&String::from_str(&env, "INV-43"))
@@ -52,16 +57,20 @@ fn a_wrong_memo_does_not_consume_the_commitment() {
 #[test]
 fn committing_the_same_hash_twice_is_rejected() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let hash = hash_of(&env, "INV-42");
 
-    assert!(client.commit(&hash));
-    assert!(!client.commit(&hash));
+    assert!(client.commit(&committer, &hash));
+    assert!(!client.commit(&committer, &hash));
     assert_eq!(client.pending_count(), 1);
 }
 
 #[test]
 fn cancelling_an_unknown_hash_is_a_no_op() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let hash = hash_of(&env, "INV-42");
 
     assert!(!client.cancel(&hash));
@@ -71,6 +80,8 @@ fn cancelling_an_unknown_hash_is_a_no_op() {
 #[test]
 fn an_oversized_memo_returns_an_error() {
     let (env, client) = setup();
+    let committer = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
+    let _ = &committer;
     let long = "a".repeat(memo_commit_reveal::MAX_MEMO_BYTES as usize + 1);
 
     let outer = client

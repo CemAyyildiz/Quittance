@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/server-mvp';
 import { clearRateLimitStore } from '../src/middleware/rate-limit-stub';
 import { challengeClientKey } from '../src/routes/seller-auth';
+import { UNFUNDED_ACCOUNT } from '../src/services/auth.service';
+import stellarService from '../src/services/stellar.service';
 import { MAX_NONCES_PER_CLIENT, MemorySessionStore, resetSessionStore, setSessionStore } from '../src/storage/session-store';
 
 async function signIn(client = Keypair.random()) {
@@ -33,6 +35,7 @@ describe('seller session lifecycle', () => {
   beforeEach(() => {
     clearRateLimitStore();
     setSessionStore(new MemorySessionStore());
+    vi.spyOn(stellarService, 'loadAccountAuthState').mockResolvedValue(UNFUNDED_ACCOUNT);
   });
   afterEach(() => {
     vi.useRealTimers();

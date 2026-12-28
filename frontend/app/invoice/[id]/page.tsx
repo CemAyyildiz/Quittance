@@ -2,17 +2,28 @@
 
 import { t } from '@/lib/i18n/format';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { invoiceApi, invoiceEventsUrl } from '@/lib/api';
+import { sendPayment, sendRefundClaimableBalance } from '@/lib/stellar';
+import { amountToStroops } from '@/lib/formatStroops';
+import {
+  useAnchorInvoice,
+  useDuplicateInvoice,
+  useInvoice,
+  useMarkUncollectible,
+  usePaymentInfo,
+  useRefundInvoice,
+  useUpdateInvoiceDescription,
+  useVoidInvoice,
+} from '@/lib/queries/invoice-queries';
 import PaymentQrCodes from '@/components/PaymentQrCodes';
-import { buildStellarPaymentUri } from '@/lib/stellar-payment-uri';
+import { buildStellarPaymentUri, buildStellarTxUri } from '@/lib/stellar-payment-uri';
 import PaymentStatus from '@/components/PaymentStatus';
 import WalletConnect from '@/components/WalletConnect';
 import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
-import StatusHistory, { type StatusHistoryRow } from '@/components/StatusHistory';
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
 import { formatUtc } from '@/lib/formatUtc';
@@ -21,33 +32,65 @@ import { submitAnchorTransaction } from '@/lib/anchor';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import Countdown from '@/components/Countdown';
 import SellerSignIn from '@/components/SellerSignIn';
+import UnmatchedPaymentsPanel from '@/components/UnmatchedPaymentsPanel';
 import { useSellerSession } from '@/lib/seller-session';
+import { useWalletAddress } from '@/lib/store';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
+import { assembleAndSignEscrow } from '@/lib/escrow';
+
+function formatRefundAmount(stroops: bigint): string {
+  const whole = stroops / 10_000_000n;
+  const fraction = (stroops % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
 
 export default function InvoiceDetailPage() {
   const params = useParams();
   const router = useRouter();
   const id = params.id as string;
 
-  const [invoice, setInvoice] = useState<any>(null);
-  const [paymentInfo, setPaymentInfo] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [voiding, setVoiding] = useState(false);
-  const [uncollecting, setUncollecting] = useState(false);
   const [uncollectibleOpen, setUncollectibleOpen] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState('');
-  const [savingDescription, setSavingDescription] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [refundError, setRefundError] = useState<string | null>(null);
   const [copyCustomerEmail, setCopyCustomerEmail] = useState(false);
-  const [duplicating, setDuplicating] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
-  const [userWallet, setUserWallet] = useState<string | null>(null);
+  const [unrecordedAnchorTxHash, setUnrecordedAnchorTxHash] = useState<string | null>(null);
+  // The connected wallet comes from the single wallet store (#1264), not
+  // local page state, so an extension account switch is seen here too.
+  const userWallet = useWalletAddress();
   const [refundTxHash, setRefundTxHash] = useState('');
-  const [refunding, setRefunding] = useState(false);
+  const [refundSending, setRefundSending] = useState(false);
+  const [refundPaymentTxHash, setRefundPaymentTxHash] = useState('');
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundClaimableOffer, setRefundClaimableOffer] = useState(false);
+  const [escrowActing, setEscrowActing] = useState(false);
+
+  // Server data comes from the typed query cache (#1265), keyed by the
+  // viewer address: private contact fields fetched as the owning seller
+  // live under that seller's scope and are cleared on account change,
+  // so they cannot be shown after switching to a non-owner wallet.
+  const invoiceQuery = useInvoice(id, userWallet, { sellerPublicKey: userWallet });
+  const paymentInfoQuery = usePaymentInfo(id, userWallet);
+  const invoice = invoiceQuery.data ?? null;
+  const paymentInfo = paymentInfoQuery.data ?? null;
+  const loading = invoiceQuery.isLoading;
+
+  const voidInvoice = useVoidInvoice();
+  const markUncollectible = useMarkUncollectible();
+  const duplicateInvoice = useDuplicateInvoice();
+  const refundInvoice = useRefundInvoice();
+  const updateDescription = useUpdateInvoiceDescription();
+  const anchorInvoice = useAnchorInvoice();
+  const voiding = voidInvoice.isPending;
+  const uncollecting = markUncollectible.isPending;
+  const duplicating = duplicateInvoice.isPending;
+  const refunding = refundInvoice.isPending || refundSending;
+  const savingDescription = updateDescription.isPending;
+
   // Seller actions call seller routes, which need the wallet's session.
   const { session, signedIn, signingIn, signInFailed, signIn } = useSellerSession(userWallet);
   const isOwnerWallet =
@@ -56,53 +99,87 @@ export default function InvoiceDetailPage() {
     userWallet!.toLowerCase() === String(invoice?.sellerPublicKey ?? '').toLowerCase();
   const isSeller = isOwnerWallet && signedIn;
   const sessionToken = session?.token;
+  const refundPayments = invoice
+    ? (invoice.payments?.length
+      ? invoice.payments
+      : invoice.paymentTxHash && invoice.payerPublicKey
+        ? [{ txHash: invoice.paymentTxHash, payerPublicKey: invoice.payerPublicKey, amount: String(invoice.amount) }]
+        : [])
+    : [];
+  const selectedRefundPayment = refundPayments.find(
+    (payment: any) => payment.txHash === refundPaymentTxHash,
+  ) ?? refundPayments[0];
+  const selectedRefundedAmount = (invoice?.refunds ?? [])
+    .filter((refund: any) => refund.paymentTxHash === selectedRefundPayment?.txHash)
+    .reduce((sum: bigint, refund: any) => sum + BigInt(amountToStroops(refund.amount) ?? '0'), 0n);
+  const selectedRefundableAmount = selectedRefundPayment
+    ? formatRefundAmount(BigInt(amountToStroops(selectedRefundPayment.amount) ?? '0') - selectedRefundedAmount)
+    : '0';
 
-  // Reloaded after sign-in so the owner also receives the private fields.
+  // Refetch after sign-in so the owner also receives the private fields
+  // (the pre-sign-in copy was fetched without a session).
+  const refetchInvoice = useRef(invoiceQuery.refetch);
+  refetchInvoice.current = invoiceQuery.refetch;
   useEffect(() => {
-    void loadInvoice(userWallet ?? undefined);
-  }, [id, userWallet, sessionToken]);
+    if (sessionToken) void refetchInvoice.current();
+  }, [sessionToken]);
 
   useEffect(() => {
     setDescriptionDraft(invoice?.description ?? '');
   }, [invoice?.id, invoice?.description]);
 
+  // Account-scoped forms/dialogs belong to the previous account: reset
+  // them the moment the account changes. The invoice itself is refetched
+  // for the new viewer by the load effect above, and seller-only fields
+  // stay gated on the new wallet being the signed-in seller.
+  const previousWalletRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (
+      previousWalletRef.current !== undefined &&
+      previousWalletRef.current !== userWallet
+    ) {
+      setRefundTxHash('');
+      setRefundError(null);
+      setDuplicateOpen(false);
+      setVoidOpen(false);
+      setUncollectibleOpen(false);
+      setCopyCustomerEmail(false);
+    }
+    previousWalletRef.current = userWallet;
+  }, [userWallet]);
+
   // Live updates while pending. The stream carries only public fields, and
-  // the seller's copy has private ones, so a change triggers one refetch
-  // rather than replacing the invoice with the pushed copy.
+  // the seller's copy has private ones, so a change refetches the cached
+  // queries rather than replacing the invoice with the pushed copy.
   useInvoiceEvents({
     url: invoiceEventsUrl(id),
     enabled: invoice?.status === 'PENDING',
     onSnapshot: (snapshot) => {
       if (snapshot?.invoice?.status && snapshot.invoice.status !== invoice?.status) {
-        void loadInvoice(userWallet ?? undefined);
+        void invoiceQuery.refetch();
+        void paymentInfoQuery.refetch();
       }
     },
     onEvent: () => {
-      void loadInvoice(userWallet ?? undefined);
+      void invoiceQuery.refetch();
+      void paymentInfoQuery.refetch();
     },
-    poll: () => loadInvoice(userWallet ?? undefined),
+    poll: async () => {
+      await Promise.all([invoiceQuery.refetch(), paymentInfoQuery.refetch()]);
+    },
   });
 
-  const loadInvoice = async (sellerPublicKey?: string) => {
-    try {
-      const [invoiceResult, paymentResult] = await Promise.all([
-        invoiceApi.getById(id, sellerPublicKey),
-        invoiceApi.getPaymentInfo(id),
-      ]);
-
-      setInvoice(invoiceResult.data);
-      setPaymentInfo(paymentResult.data);
-    } catch (error) {
+  useEffect(() => {
+    if (invoiceQuery.error && !invoiceQuery.data) {
       toast.error(t('ui.failed.to.load.invoice.eaf5d8'));
-      console.error(error);
-    } finally {
-      setLoading(false);
+      console.error(invoiceQuery.error);
     }
-  };
+  }, [invoiceQuery.error, invoiceQuery.data]);
 
-  const getPaymentShareUrl = () => `${window.location.origin}/pay/${invoice.id}`;
+  const getPaymentShareUrl = () => `${window.location.origin}/pay/${invoice!.id}`;
 
   const handleShare = async () => {
+    if (!invoice) return;
     const url = getPaymentShareUrl();
 
     if (navigator.share) {
@@ -124,7 +201,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleDownloadProof = async () => {
-    if (!isSeller) return;
+    if (!isSeller || !invoice) return;
     try {
       await openInvoicePDF(invoice, { sellerPublicKey: userWallet });
       toast.success(t('ui.payment.proof.downloaded'));
@@ -134,7 +211,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleCopyProofLink = async () => {
-    if (!isSeller) return;
+    if (!isSeller || !invoice) return;
     try {
       const { url, expiresAt } = await createPayerProofLink(invoice, userWallet);
       if (await copyToClipboard(url)) {
@@ -145,83 +222,162 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  const handleRefund = async () => {
-    if (!userWallet || userWallet !== invoice.sellerPublicKey || !refundTxHash.trim()) return;
-    setRefunding(true);
+  const handleEscrowAction = async (method: 'release' | 'refund') => {
+    if (!invoice || invoice.settlement !== 'escrow' || !isSeller || escrowActing) return;
+    const releaseAfter = invoice.releaseAfter
+      ? new Date(Number(invoice.releaseAfter) * 1000)
+      : null;
+    if (releaseAfter && releaseAfter.getTime() > Date.now()) {
+      toast.error(`Escrow actions are disabled while the hold period runs. Available after ${releaseAfter.toLocaleString()}.`);
+      return;
+    }
+    setEscrowActing(true);
     try {
-      const result = await invoiceApi.refund(id, {
+      const submitted = await assembleAndSignEscrow(invoice, method, userWallet ?? undefined);
+      if (method === 'refund') {
+        // The owner-only refund route checks the Soroban refund event over RPC
+        // and moves an escrowed invoice to REFUNDED.
+        await invoiceApi.refund(id, {
+          sellerPublicKey: userWallet ?? '',
+          refundTxHash: submitted.hash,
+        });
+      } else {
+        // Verify reads the release event for this invoice key and moves it to PAID.
+        await invoiceApi.verify(id, submitted.hash);
+      }
+      await invoiceQuery.refetch();
+      toast.success(method === 'release' ? 'Escrow released' : 'Escrow refunded');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || error?.message || `Could not ${method} escrow`);
+    } finally {
+      setEscrowActing(false);
+    }
+  };
+
+  const handleRefund = async () => {
+    if (!userWallet || !invoice || !isSeller || !selectedRefundPayment || !invoice.refundReference) return;
+    const amountToRefund = refundAmount || selectedRefundableAmount;
+    const amount = amountToStroops(amountToRefund);
+    const maximum = amountToStroops(selectedRefundableAmount);
+    if (!amount || !maximum || BigInt(amount) <= 0n || BigInt(amount) > BigInt(maximum)) {
+      toast.error('Enter a positive refund no greater than the selected payment balance');
+      return;
+    }
+    setRefundSending(true);
+    try {
+      const txHash = await sendPayment(
+        selectedRefundPayment.payerPublicKey,
+        amountToRefund,
+        invoice.refundReference,
+        invoice.assetCode,
+        invoice.assetIssuer,
+      );
+      setRefundTxHash(txHash);
+      await refundInvoice.mutateAsync({
+        id,
         sellerPublicKey: userWallet,
-        refundTxHash: refundTxHash.trim(),
+        refundTxHash: txHash,
+        paymentTxHash: selectedRefundPayment.txHash,
+        refundAmount: amountToRefund,
       });
-      setInvoice(result.data);
+      setRefundAmount('');
+      setRefundClaimableOffer(false);
       setRefundTxHash('');
       setRefundError(null);
       toast.success(t('ui.refund.verified.on.stellar.2e5283'));
     } catch (error: any) {
-      const message = error.response?.data?.error ?? 'Refund could not be verified';
+      if (error?.code === 'DESTINATION_CANNOT_RECEIVE') {
+        setRefundClaimableOffer(true);
+        toast.warning('The payer cannot receive this asset directly. You can refund to a claimable balance instead.');
+        return;
+      }
+      const message = error.response?.data?.error ?? error.message ?? 'Refund could not be verified';
       setRefundError(message);
       toast.error(message);
     } finally {
-      setRefunding(false);
+      setRefundSending(false);
+    }
+  };
+
+  const handleClaimableRefund = async () => {
+    if (!userWallet || !invoice || !isSeller || !selectedRefundPayment || !invoice.refundReference) return;
+    const amountToRefund = refundAmount || selectedRefundableAmount;
+    setRefundSending(true);
+    try {
+      const txHash = await sendRefundClaimableBalance(
+        selectedRefundPayment.payerPublicKey,
+        amountToRefund,
+        invoice.refundReference,
+        invoice.assetCode,
+        invoice.assetIssuer,
+      );
+      setRefundTxHash(txHash);
+      await refundInvoice.mutateAsync({
+        id,
+        sellerPublicKey: userWallet,
+        refundTxHash: txHash,
+        paymentTxHash: selectedRefundPayment.txHash,
+        refundAmount: amountToRefund,
+      });
+      setRefundClaimableOffer(false);
+      setRefundAmount('');
+      toast.success('Claimable-balance refund submitted and verified');
+    } catch (error: any) {
+      toast.error(error.response?.data?.error ?? 'Claimable-balance refund could not be verified');
+    } finally {
+      setRefundSending(false);
     }
   };
 
   const handleSaveDescription = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
-    setSavingDescription(true);
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PENDING' || savingDescription) return;
     try {
-      const result = await invoiceApi.updateDescription(id, {
+      await updateDescription.mutateAsync({
+        id,
         sellerPublicKey: userWallet,
         description: descriptionDraft,
       });
-      setInvoice(result.data);
       toast.success(t('ui.invoice.description.updated'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? t('ui.could.not.update.invoice'));
-    } finally {
-      setSavingDescription(false);
     }
   };
 
   const handleMarkUncollectible = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
-    setUncollecting(true);
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PENDING' || uncollecting) return;
     try {
-      const result = await invoiceApi.markUncollectible(id, userWallet);
-      setInvoice(result.data);
+      // Optimistic: cached detail/list show UNCOLLECTIBLE immediately,
+      // rolled back (and resynced) if the server rejects it.
+      await markUncollectible.mutateAsync({ id, sellerPublicKey: userWallet });
       setUncollectibleOpen(false);
       toast.success(t('ui.invoice.marked.uncollectible.8d46ea'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? t('ui.could.not.mark.invoice.uncollectible.188deb'));
-    } finally {
-      setUncollecting(false);
     }
   };
 
   const handleVoidInvoice = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PENDING' || voiding) return;
-    setVoiding(true);
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PENDING' || voiding) return;
     try {
-      const result = await invoiceApi.cancel(id, userWallet);
-      setInvoice(result.data);
+      // Optimistic, like mark-uncollectible; a void rejected because the
+      // invoice was just paid rolls back and resyncs to the server truth.
+      await voidInvoice.mutateAsync({ id, sellerPublicKey: userWallet });
       setVoidOpen(false);
       toast.success(t('ui.invoice.voided.641a97'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? 'Could not void invoice');
-    } finally {
-      setVoiding(false);
     }
   };
 
   const handleDuplicate = async () => {
     if (!userWallet || !isSeller || duplicating) return;
-    setDuplicating(true);
     try {
-      const result = await invoiceApi.duplicate(id, {
+      const result = await duplicateInvoice.mutateAsync({
+        id,
         sellerPublicKey: userWallet,
         copyCustomerEmail,
       });
-      const duplicatedInvoice = result.data?.invoice;
+      const duplicatedInvoice = result?.invoice;
       if (!duplicatedInvoice?.id) {
         throw new Error('The duplicated invoice response is invalid');
       }
@@ -230,34 +386,32 @@ export default function InvoiceDetailPage() {
       router.push(`/invoice/${duplicatedInvoice.id}`);
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? error.message ?? 'Could not duplicate invoice');
-    } finally {
-      setDuplicating(false);
     }
   };
 
   const handleAnchorProof = async () => {
-    if (!userWallet || !isSeller || invoice.status !== 'PAID' || anchoring) return;
+    if (!userWallet || !invoice || !isSeller || invoice.status !== 'PAID' || anchoring) return;
     setAnchoring(true);
     try {
       const digestResult = await invoiceApi.getProofDigest(id, userWallet);
-      const digest = digestResult.data?.digest;
+      const digest = digestResult.data?.receiptDigest?.hex ?? digestResult.data?.digest;
+      const scheme = digestResult.data?.receiptDigest?.scheme ?? digestResult.data?.scheme;
       if (typeof digest !== 'string' || !digest) {
-        throw new Error('Could not compute the invoice proof digest');
+        throw new Error('Could not compute the invoice receipt digest');
       }
 
-      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet);
+      const preparedResult = await invoiceApi.prepareAnchorProof(id, digest, userWallet, scheme);
       const contractId = preparedResult.data?.contractId;
       if (typeof contractId !== 'string' || !contractId) {
         throw new Error('Receipt anchoring contract is not configured');
       }
 
-      const txHash = await submitAnchorTransaction(contractId, id, digest);
-      const result = await invoiceApi.anchorProof(id, {
-        digest,
-        txHash,
-        sellerPublicKey: userWallet,
-      });
-      setInvoice(result.data);
+      const txHash =
+        unrecordedAnchorTxHash ??
+        (await submitAnchorTransaction(contractId, id, digest));
+      if (!unrecordedAnchorTxHash) setUnrecordedAnchorTxHash(txHash);
+      await anchorInvoice.mutateAsync({ id, sellerPublicKey: userWallet, digest, scheme, txHash });
+      setUnrecordedAnchorTxHash(null);
       toast.success(t('ui.proof.anchored.on.chain.8bd05c'));
     } catch (error: any) {
       toast.error(error.response?.data?.error ?? error.message ?? 'Could not anchor proof');
@@ -322,9 +476,9 @@ export default function InvoiceDetailPage() {
 
             <div className="flex items-center gap-3">
               {!userWallet ? (
-                <WalletConnect onConnect={setUserWallet} />
+                <WalletConnect />
               ) : (
-                <UserProfile userWallet={userWallet} onDisconnect={() => setUserWallet(null)} />
+                <UserProfile userWallet={userWallet} />
               )}
               {invoice.status === 'PENDING' && (
                 <button
@@ -456,11 +610,11 @@ export default function InvoiceDetailPage() {
                   </div>
                 </div>
 
-                {invoice.lineItems?.length > 0 && (
+                {(invoice.lineItems?.length ?? 0) > 0 && (
                   <div className="bg-white border border-gray-200 rounded-2xl p-5">
                     <p className="text-xs text-gray-600 mb-3 font-semibold uppercase tracking-wide">{t('ui.line.items.7cea20')}</p>
                     <div className="space-y-3">
-                      {invoice.lineItems.map((line: any, index: number) => (
+                      {invoice.lineItems!.map((line, index: number) => (
                         <div key={`${line.label}-${index}`} className="grid grid-cols-[1fr_auto] gap-3 border-b last:border-b-0 pb-3 last:pb-0">
                           <div>
                             <p className="font-medium text-gray-900">{line.label}</p>
@@ -517,22 +671,29 @@ export default function InvoiceDetailPage() {
                 )}
 
                 {invoice.status === 'PAID' && isSeller && !invoice.anchoringTxHash && (
-                  <button
-                    type="button"
-                    onClick={handleAnchorProof}
-                    disabled={anchoring}
-                    className="btn btn-outline w-full flex items-center justify-center gap-2"
-                    aria-label={t('ui.anchor.proof.8c673b')}
-                  >
-                    {anchoring ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                        {t('ui.anchoring.3baf2b')}
-                      </>
-                    ) : (
-                      'Anchor Proof On Chain'
+                  <>
+                    {unrecordedAnchorTxHash && (
+                      <p className="font-mono text-xs break-all" role="status" aria-live="polite">
+                        Confirmed transaction; retry saving this hash: {unrecordedAnchorTxHash}
+                      </p>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleAnchorProof}
+                      disabled={anchoring}
+                      className="btn btn-outline w-full flex items-center justify-center gap-2"
+                      aria-label={t('ui.anchor.proof.8c673b')}
+                    >
+                      {anchoring ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                          {t('ui.anchoring.3baf2b')}
+                        </>
+                      ) : (
+                        unrecordedAnchorTxHash ? 'Retry saving confirmed anchor' : 'Anchor Proof On Chain'
+                      )}
+                    </button>
+                  </>
                 )}
 
                 {invoice.anchoringTxHash && (
@@ -668,35 +829,123 @@ export default function InvoiceDetailPage() {
               )}
 
               {invoice.status !== 'PAID' && (
-                <PaymentStatus status={invoice.status} txHash={invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash} />
+                <PaymentStatus
+                  status={invoice.status}
+                  txHash={invoice.status === 'REFUNDED' || invoice.status === 'PARTIALLY_REFUNDED'
+                    ? invoice.refundTxHash
+                    : invoice.paymentTxHash}
+                />
               )}
 
               {invoice.status === 'PAID' && (
                 <PaymentReceipt invoice={invoice} userWallet={userWallet} />
               )}
 
-              {invoice.status === 'PAID' && isSeller && (
+              {invoice.settlement === 'escrow' && invoice.status === 'ESCROWED' && isSeller && (
+                <div className="card">
+                  <h3 className="text-lg font-semibold mb-2">{t('ui.escrow.actions.title')}</h3>
+                  {(() => {
+                    const releaseAt = invoice.releaseAfter ? Number(invoice.releaseAfter) * 1000 : 0;
+                    const held = releaseAt > Date.now();
+                    return (
+                      <>
+                        <p className="text-sm text-gray-600 mb-3">
+                          {held
+                            ? t('ui.escrow.actions.holdRunning', { date: new Date(releaseAt).toLocaleString() })
+                            : t('ui.escrow.actions.holdElapsed')}
+                        </p>
+                        <div className="grid gap-2">
+                          <button type="button" className="btn btn-primary w-full" disabled={escrowActing || held}
+                            aria-disabled={escrowActing || held}
+                            title={held ? t('ui.escrow.actions.releaseTitle', { date: new Date(releaseAt).toLocaleString() }) : undefined}
+                            onClick={() => void handleEscrowAction('release')}>
+                            {escrowActing ? t('ui.escrow.actions.submitting') : t('ui.escrow.actions.release')}
+                          </button>
+                          <button type="button" className="btn btn-outline w-full" disabled={escrowActing || held}
+                            aria-disabled={escrowActing || held}
+                            title={held ? t('ui.escrow.actions.refundTitle', { date: new Date(releaseAt).toLocaleString() }) : undefined}
+                            onClick={() => void handleEscrowAction('refund')}>
+                            {t('ui.escrow.actions.refund')}
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {invoice.settlement !== 'escrow' && (invoice.status === 'PAID' || invoice.status === 'PARTIALLY_REFUNDED') && isSeller && (
                 <div className="card">
                   <h3 className="text-lg font-semibold mb-2">{t('ui.record.a.refund.68f6f7')}</h3>
-                  <p id="refund-hash-help" className="text-sm text-gray-600 mb-4">
-                    Submit the Stellar transaction hash after returning the full amount to {invoice.payerPublicKey} with memo {invoice.memo}.
+                  <p className="text-sm text-gray-600 mb-4">
+                    Send a refund from this seller wallet. Refund reference: <code>{invoice.refundReference}</code>.
                   </p>
-                  <label htmlFor="refund-hash" className="block text-sm font-medium text-gray-700 mb-1">{t('ui.refund.transaction.hash.e563ba')}</label>
+                  {refundPayments.length > 1 && (
+                    <label className="block text-sm font-medium text-gray-700 mb-3">
+                      {t('ui.refund.payment.to.refund')}
+                      <select
+                        className="input w-full mt-1"
+                        value={selectedRefundPayment?.txHash ?? ''}
+                        onChange={(event) => {
+                          const payment = refundPayments.find((entry: any) => entry.txHash === event.target.value);
+                          setRefundPaymentTxHash(event.target.value);
+                          if (payment) {
+                            const already = (invoice.refunds ?? [])
+                              .filter((refund: any) => refund.paymentTxHash === payment.txHash)
+                              .reduce((sum: bigint, refund: any) => sum + BigInt(amountToStroops(refund.amount) ?? '0'), 0n);
+                            setRefundAmount(formatRefundAmount(BigInt(amountToStroops(payment.amount) ?? '0') - already));
+                          }
+                        }}
+                      >
+                        {refundPayments.map((payment: any) => (
+                          <option key={payment.txHash} value={payment.txHash}>
+                            {payment.amount} {invoice.assetCode} · {payment.payerPublicKey}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {selectedRefundPayment && (
+                    <p className="text-xs text-gray-600 mb-2">
+                      Refunding {selectedRefundPayment.payerPublicKey}; up to {selectedRefundableAmount} {invoice.assetCode} remains for this payment.
+                    </p>
+                  )}
+                  <label htmlFor="refund-amount" className="block text-sm font-medium text-gray-700 mb-1">
+                    {t('ui.refund.amount')}
+                  </label>
                   <input
-                    id="refund-hash"
-                    value={refundTxHash}
-                    onChange={(event) => setRefundTxHash(event.target.value)}
-                    className="input w-full font-mono"
-                    placeholder={t('ui.64.character.transaction.hash.92872f')}
-                    aria-describedby={refundError ? 'refund-hash-help refund-hash-error' : 'refund-hash-help'}
-                    aria-invalid={refundError ? true : undefined}
+                    id="refund-amount"
+                    type="number"
+                    min="0.0000001"
+                    max={selectedRefundableAmount}
+                    step="0.0000001"
+                    value={refundAmount || selectedRefundableAmount}
+                    onChange={(event) => setRefundAmount(event.target.value)}
+                    className="input w-full"
+                    aria-label={t('ui.refund.amount')}
                   />
                   {refundError && (
-                    <p id="refund-hash-error" role="alert" className="mt-2 text-sm text-red-700">{refundError}</p>
+                    <p role="alert" className="mt-2 text-sm text-red-700">{refundError}</p>
                   )}
-                  <button type="button" aria-busy={refunding} onClick={() => void handleRefund()} disabled={refunding || !refundTxHash.trim()} className="btn btn-primary w-full mt-3">
-                    {refunding ? 'Verifying refund…' : 'Verify refund'}
+                  <button type="button" onClick={() => void handleRefund()} disabled={refunding || !selectedRefundPayment || selectedRefundableAmount === '0'} className="btn btn-primary w-full mt-3">
+                    {refunding ? 'Building and submitting refund…' : 'Build, sign, and verify refund'}
                   </button>
+                  {refundTxHash && <p className="mt-2 text-xs font-mono break-all">Submitted transaction: {refundTxHash}</p>}
+                  {refundClaimableOffer && (
+                    <div className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3">
+                      <p className="text-sm text-cyan-900">
+                        This records the refund as funds claimable by the original payer, even if their account is currently unfunded.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleClaimableRefund()}
+                        disabled={refunding}
+                        className="btn btn-primary w-full mt-2"
+                      >
+                        {t('ui.refund.claimable.submit')}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -717,6 +966,18 @@ export default function InvoiceDetailPage() {
                         invoice.assetIssuer
                       )
                     }
+                    stellarTxUri={
+                      paymentInfo.stellarTxUri ??
+                      buildStellarTxUri({
+                        invoiceId: invoice.id,
+                        destination: invoice.sellerMuxedAddress ?? invoice.sellerPublicKey,
+                        amount: invoice.amount.toString(),
+                        assetCode: invoice.assetCode,
+                        assetIssuer: invoice.assetIssuer,
+                        memo: invoice.memo,
+                        expiresAt: invoice.expiresAt,
+                      })
+                    }
                     size={200}
                   />
                   <Link
@@ -729,6 +990,7 @@ export default function InvoiceDetailPage() {
               )}
             </div>
           </div>
+          {isSeller && <UnmatchedPaymentsPanel invoiceId={invoice.id} />}
         </main>
       </div>
     </div>

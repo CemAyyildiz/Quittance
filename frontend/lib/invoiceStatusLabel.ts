@@ -23,7 +23,13 @@ import type { MessageDescriptor, MessageKey } from './i18n/en';
 // ---------------------------------------------------------------------------
 
 /** The canonical invoice statuses used across the backend and frontend. */
-export type InvoiceStatus = 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCELLED';
+export type InvoiceStatus =
+  | 'PENDING'
+  | 'PAID'
+  | 'CLAIMABLE'
+  | 'REFUNDED'
+  | 'EXPIRED'
+  | 'CANCELLED';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -33,7 +39,9 @@ export type InvoiceStatus = 'PENDING' | 'PAID' | 'REFUNDED' | 'EXPIRED' | 'CANCE
 const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
   pending: 'status.pending',
   paid: 'status.paid',
+  claimable: 'status.claimable',
   refunded: 'status.refunded',
+  partially_refunded: 'status.partially_refunded',
   expired: 'status.expired',
   cancelled: 'status.cancelled',
   uncollectible: 'status.uncollectible',

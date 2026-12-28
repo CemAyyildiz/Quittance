@@ -26,6 +26,7 @@ export const CONFIG_KEYS = [
   'REDIS_PORT',
   'STELLAR_NETWORK',
   'STELLAR_HORIZON_URL',
+  'HORIZON_MAX_LEDGER_AGE_SECONDS',
   'SELLER_PUBLIC_KEY',
   'SELLER_SECRET_KEY',
   'ALLOW_SIMULATE',
@@ -35,14 +36,21 @@ export const CONFIG_KEYS = [
   'FEE_SPONSOR_DAILY_BUDGET_STROOPS',
   'FEE_SPONSOR_MAX_INVOICE_ATTEMPTS',
   'FEE_SPONSOR_MAX_PAYER_DAILY',
+  'SEP7_SIGNING_SECRET',
+  'URI_REQUEST_SIGNING_SECRET',
+  'SEP7_ORIGIN_DOMAIN',
   'RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_ENABLED',
   'SELLER_RATE_LIMIT_WINDOW_MS',
   'SELLER_RATE_LIMIT_MAX',
   'RATE_LIMIT_MAX_KEYS',
   'SOROBAN_RPC_URL',
+  'SOROBAN_RPC_URLS',
   'RECURRING_CONTRACT_ID',
   'RECURRING_SYNC_TOKEN',
+  'ESCROW_CONTRACT_ID',
+  'ESCROW_TOKEN_CONTRACTS',
+  'ESCROW_SYNC_TOKEN',
   'AUTH_SIGNING_SECRET',
   'AUTH_TOKEN_SECRET',
   'AUTH_HOME_DOMAIN',
@@ -51,6 +59,9 @@ export const CONFIG_KEYS = [
   'SPONSORED_TRUSTLINE_SEED',
   'SPONSORED_TRUSTLINE_SELLERS',
   'IDEMPOTENCY_MAX_KEYS',
+  'INVOICE_BATCH_MAX_COUNT',
+  'INVOICE_BATCH_MAX_TOTAL_STROOPS',
+  'INVOICE_BATCH_MAX_BODY_BYTES',
   'SMTP_HOST',
   'SMTP_PORT',
   'SMTP_SECURE',
@@ -71,8 +82,31 @@ export const CONFIG_KEYS = [
   'EMAIL_WORKER_INTERVAL_MS',
   'WEBHOOK_URL',
   'WEBHOOK_SECRET',
+  'WEBHOOK_MAX_PAYLOAD_BYTES',
+  'WEBHOOK_MAX_RESPONSE_BYTES',
+  'WEBHOOK_LEASE_MS',
+  'WEBHOOK_TIMEOUT_MS',
+  'WEBHOOK_MAX_ATTEMPTS',
+  'WEBHOOK_RETRY_BASE_MS',
+  'WEBHOOK_MAX_BACKOFF_MS',
+  'WEBHOOK_RETRY_HORIZON_MS',
+  'WEBHOOK_AUTO_DISABLE_FAILURES',
+  'WEBHOOK_BATCH_SIZE',
+  'WEBHOOK_POLL_INTERVAL_MS',
+  'WEBHOOK_MAX_DESTINATIONS_PER_SELLER',
+  'WEBHOOK_SECRET_OVERLAP_SECONDS',
+  'PUBLIC_URL',
+  'APP_URL',
+  'SELF_URL',
   'RECEIPT_ANCHOR_CONTRACT_ID',
   'ANCHOR_CONTRACT_ID',
+  'KEEPER_SECRET_KEY',
+  'KEEPER_MARGIN_LEDGERS',
+  'KEEPER_EXTEND_TO_LEDGERS',
+  'KEEPER_BATCH_SIZE',
+  'KEEPER_RUN_BUDGET_STROOPS',
+  'KEEPER_DAILY_BUDGET_STROOPS',
+  'KEEPER_INTERVAL_MS',
   'TEST_MODE',
   'REQUIRE_INVOICE_TEST_DATABASE',
   'INVOICE_TEST_DATABASE_URL',
@@ -125,6 +159,22 @@ export interface EmailConfig {
   workerIntervalMs: number;
 }
 
+export interface WebhookRuntimeConfig {
+  maxPayloadBytes: number;
+  maxResponseBytes: number;
+  leaseMs: number;
+  timeoutMs: number;
+  maxAttempts: number;
+  retryBaseMs: number;
+  maxBackoffMs: number;
+  retryHorizonMs: number;
+  autoDisableFailures: number;
+  batchSize: number;
+  pollIntervalMs: number;
+  maxDestinationsPerSeller: number;
+  secretOverlapSeconds: number;
+}
+
 export interface AppConfig {
   readonly nodeEnv: NodeEnv;
   readonly profile: NodeEnv;
@@ -144,6 +194,7 @@ export interface AppConfig {
   readonly stellarNetwork: string;
   readonly stellarHorizonUrl: string;
   readonly stellarHorizonUrlExplicit: boolean;
+  readonly horizonMaxLedgerAgeSeconds: number;
   readonly sellerPublicKey: string;
   readonly sellerSecretKey: string;
   readonly allowSimulate: boolean;
@@ -159,6 +210,10 @@ export interface AppConfig {
   readonly feeSponsorMaxInvoiceAttempts: number;
   /** Sponsored envelopes per payer account per UTC day. */
   readonly feeSponsorMaxPayerDaily: number;
+  /** SEP-7 URI request signing seed; unset disables URI signing. */
+  readonly sep7SigningSecret: string | undefined;
+  /** origin_domain advertised in signed SEP-7 URIs; defaults to FRONTEND_URL host. */
+  readonly sep7OriginDomain: string | undefined;
   readonly rateLimitEnabled: boolean;
   readonly sellerRateLimitEnabled: boolean;
   readonly sellerRateLimitWindowMs: number;
@@ -167,6 +222,11 @@ export interface AppConfig {
   readonly rateLimitMaxKeys: number;
   /** Most completed idempotency keys kept in memory. */
   readonly idempotencyMaxKeys: number;
+  /** CSV batch invoice limits (#1266). Total is a decimal string: stroop
+   * totals can exceed Number.MAX_SAFE_INTEGER, so it stays unparsed here. */
+  readonly invoiceBatchMaxCount: number;
+  readonly invoiceBatchMaxTotalStroops: string | undefined;
+  readonly invoiceBatchMaxBodyBytes: number;
   readonly smtp: Readonly<SmtpConfig> | null;
   readonly emailLinkSecret: string | undefined;
   readonly apiPublicUrl: string;
@@ -174,8 +234,24 @@ export interface AppConfig {
   readonly webhookUrl: string | undefined;
   /** Soroban RPC endpoint for contract event indexing (recurring charges). */
   readonly sorobanRpcUrl: string | undefined;
+  readonly sorobanRpcUrls: readonly string[];
   readonly webhookSecret: string | undefined;
+  readonly webhook: Readonly<WebhookRuntimeConfig>;
+  readonly publicUrl: string | undefined;
+  readonly appUrl: string | undefined;
+  readonly selfUrl: string | undefined;
   readonly anchorContractId: string | undefined;
+  /** Dedicated low-privilege keeper seed for anchor TTL extensions/restores (#1238). */
+  readonly keeperSecretKey: string | undefined;
+  readonly keeperMarginLedgers: number;
+  readonly keeperExtendToLedgers: number;
+  readonly keeperBatchSize: number;
+  readonly keeperRunBudgetStroops: number;
+  readonly keeperDailyBudgetStroops: number;
+  readonly keeperIntervalMs: number;
+  readonly escrowContractId: string | undefined;
+  readonly escrowTokenContracts: string | undefined;
+  readonly escrowSyncToken: string | undefined;
   readonly requireInvoiceTestDatabase: boolean;
   readonly invoiceTestDatabaseUrl: string | undefined;
 }
@@ -260,6 +336,7 @@ const rawSchema = z.object({
   REDIS_PORT: integerValue(6379, 1, 65535),
   STELLAR_NETWORK: z.string().min(1, 'must not be empty').default('TESTNET'),
   STELLAR_HORIZON_URL: optionalUrl,
+  HORIZON_MAX_LEDGER_AGE_SECONDS: integerValue(60, 5, 3600),
   SELLER_PUBLIC_KEY: optionalString,
   SELLER_SECRET_KEY: optionalString,
   ALLOW_SIMULATE: booleanFlag(false),
@@ -269,14 +346,21 @@ const rawSchema = z.object({
   FEE_SPONSOR_DAILY_BUDGET_STROOPS: integerValue(5_000_000),
   FEE_SPONSOR_MAX_INVOICE_ATTEMPTS: integerValue(3, 1, 100),
   FEE_SPONSOR_MAX_PAYER_DAILY: integerValue(5, 1, 1_000),
+  SEP7_SIGNING_SECRET: optionalString,
+  URI_REQUEST_SIGNING_SECRET: optionalString,
+  SEP7_ORIGIN_DOMAIN: optionalString,
   RATE_LIMIT_ENABLED: booleanFlag(false),
   SELLER_RATE_LIMIT_ENABLED: booleanFlag(true),
   SELLER_RATE_LIMIT_WINDOW_MS: integerValue(60_000),
   SELLER_RATE_LIMIT_MAX: integerValue(60),
   RATE_LIMIT_MAX_KEYS: integerValue(50_000, 1),
   SOROBAN_RPC_URL: optionalUrl,
+  SOROBAN_RPC_URLS: optionalString,
   RECURRING_CONTRACT_ID: optionalString,
   RECURRING_SYNC_TOKEN: optionalString,
+  ESCROW_CONTRACT_ID: optionalString,
+  ESCROW_TOKEN_CONTRACTS: optionalString,
+  ESCROW_SYNC_TOKEN: optionalString,
   // Seller sign-in; validated by services/auth.service.ts (required in production).
   AUTH_SIGNING_SECRET: optionalString,
   AUTH_TOKEN_SECRET: optionalString,
@@ -288,6 +372,9 @@ const rawSchema = z.object({
   SPONSORED_TRUSTLINE_SEED: optionalString,
   SPONSORED_TRUSTLINE_SELLERS: optionalString,
   IDEMPOTENCY_MAX_KEYS: integerValue(50_000, 1),
+  INVOICE_BATCH_MAX_COUNT: integerValue(100, 1),
+  INVOICE_BATCH_MAX_TOTAL_STROOPS: optionalString,
+  INVOICE_BATCH_MAX_BODY_BYTES: integerValue(512 * 1024, 1),
   SMTP_HOST: optionalString,
   SMTP_PORT: integerValue(587, 1, 65535).optional(),
   SMTP_SECURE: booleanFlag(false),
@@ -308,8 +395,31 @@ const rawSchema = z.object({
   EMAIL_WORKER_INTERVAL_MS: integerValue(EMAIL_WORKER_DEFAULT_MS),
   WEBHOOK_URL: optionalUrl,
   WEBHOOK_SECRET: optionalString,
+  WEBHOOK_MAX_PAYLOAD_BYTES: integerValue(64 * 1024),
+  WEBHOOK_MAX_RESPONSE_BYTES: integerValue(64 * 1024),
+  WEBHOOK_LEASE_MS: integerValue(30_000),
+  WEBHOOK_TIMEOUT_MS: integerValue(5_000),
+  WEBHOOK_MAX_ATTEMPTS: integerValue(20),
+  WEBHOOK_RETRY_BASE_MS: integerValue(5_000),
+  WEBHOOK_MAX_BACKOFF_MS: integerValue(60 * 60 * 1000),
+  WEBHOOK_RETRY_HORIZON_MS: integerValue(6 * 60 * 60 * 1000),
+  WEBHOOK_AUTO_DISABLE_FAILURES: integerValue(5),
+  WEBHOOK_BATCH_SIZE: integerValue(20),
+  WEBHOOK_POLL_INTERVAL_MS: integerValue(1_000),
+  WEBHOOK_MAX_DESTINATIONS_PER_SELLER: integerValue(10),
+  WEBHOOK_SECRET_OVERLAP_SECONDS: integerValue(24 * 60 * 60, 0),
+  PUBLIC_URL: optionalUrl,
+  APP_URL: optionalUrl,
+  SELF_URL: optionalUrl,
   RECEIPT_ANCHOR_CONTRACT_ID: optionalString,
   ANCHOR_CONTRACT_ID: optionalString,
+  KEEPER_SECRET_KEY: optionalString,
+  KEEPER_MARGIN_LEDGERS: integerValue(30 * 17_280, 1),
+  KEEPER_EXTEND_TO_LEDGERS: integerValue(90 * 17_280, 1),
+  KEEPER_BATCH_SIZE: integerValue(20, 1, 100),
+  KEEPER_RUN_BUDGET_STROOPS: integerValue(10_000_000, 100),
+  KEEPER_DAILY_BUDGET_STROOPS: integerValue(50_000_000, 100),
+  KEEPER_INTERVAL_MS: integerValue(60 * 60_000, 1_000),
   TEST_MODE: booleanFlag(false),
   REQUIRE_INVOICE_TEST_DATABASE: booleanFlag(false),
   INVOICE_TEST_DATABASE_URL: z.preprocess(
@@ -402,12 +512,24 @@ export function loadConfig(
       !StrKey.isValidEd25519SecretSeed(data.FEE_SPONSOR_SECRET_KEY)) {
     issues.push({ variable: 'FEE_SPONSOR_SECRET_KEY', message: 'must be a valid Stellar secret seed' });
   }
+  if (data.KEEPER_SECRET_KEY !== undefined &&
+      !StrKey.isValidEd25519SecretSeed(data.KEEPER_SECRET_KEY)) {
+    issues.push({ variable: 'KEEPER_SECRET_KEY', message: 'must be a valid Stellar secret seed' });
+  }
   const feeSponsorSellers = (data.FEE_SPONSOR_SELLER_ALLOWLIST ?? '')
     .split(',')
     .map((key) => key.trim())
     .filter(Boolean);
   if (feeSponsorSellers.some((key) => !StrKey.isValidEd25519PublicKey(key))) {
     issues.push({ variable: 'FEE_SPONSOR_SELLER_ALLOWLIST', message: 'must list Stellar public keys' });
+  }
+
+  // The SEP-7 URI request signing seed must decode; errors name the variable only.
+  for (const key of ['SEP7_SIGNING_SECRET', 'URI_REQUEST_SIGNING_SECRET'] as const) {
+    const value = data[key];
+    if (value !== undefined && !StrKey.isValidEd25519SecretSeed(value)) {
+      issues.push({ variable: key, message: 'must be a valid Stellar secret seed' });
+    }
   }
 
   const origins = data.FRONTEND_URL.split(',')
@@ -488,6 +610,18 @@ export function loadConfig(
       : stellarNetwork === 'LOCAL'
         ? 'http://localhost:8000'
         : 'https://horizon-testnet.stellar.org');
+  const rpcDefault = stellarNetwork === 'PUBLIC'
+    ? 'https://soroban-mainnet.stellar.org'
+    : stellarNetwork === 'TESTNET'
+      ? 'https://soroban-testnet.stellar.org'
+      : undefined;
+  const configuredRpcUrls = (data.SOROBAN_RPC_URLS ?? '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean);
+  const sorobanRpcUrls = configuredRpcUrls.length > 0
+    ? configuredRpcUrls
+    : [data.SOROBAN_RPC_URL ?? rpcDefault].filter((url): url is string => Boolean(url));
 
   const smtp: SmtpConfig | null =
     smtpPresent.length === REQUIRED_SMTP_KEYS.length
@@ -535,6 +669,7 @@ export function loadConfig(
     stellarNetwork,
     stellarHorizonUrl,
     stellarHorizonUrlExplicit,
+    horizonMaxLedgerAgeSeconds: data.HORIZON_MAX_LEDGER_AGE_SECONDS,
     sellerPublicKey: data.SELLER_PUBLIC_KEY ?? '',
     sellerSecretKey: data.SELLER_SECRET_KEY ?? '',
     allowSimulate: data.ALLOW_SIMULATE,
@@ -544,20 +679,54 @@ export function loadConfig(
     feeSponsorDailyBudgetStroops: data.FEE_SPONSOR_DAILY_BUDGET_STROOPS,
     feeSponsorMaxInvoiceAttempts: data.FEE_SPONSOR_MAX_INVOICE_ATTEMPTS,
     feeSponsorMaxPayerDaily: data.FEE_SPONSOR_MAX_PAYER_DAILY,
+    sep7SigningSecret: data.SEP7_SIGNING_SECRET ?? data.URI_REQUEST_SIGNING_SECRET,
+    sep7OriginDomain: data.SEP7_ORIGIN_DOMAIN,
     rateLimitEnabled: data.RATE_LIMIT_ENABLED,
     sellerRateLimitEnabled: data.SELLER_RATE_LIMIT_ENABLED,
     sellerRateLimitWindowMs: data.SELLER_RATE_LIMIT_WINDOW_MS,
     sellerRateLimitMax: data.SELLER_RATE_LIMIT_MAX,
     rateLimitMaxKeys: data.RATE_LIMIT_MAX_KEYS,
     idempotencyMaxKeys: data.IDEMPOTENCY_MAX_KEYS,
+    invoiceBatchMaxCount: data.INVOICE_BATCH_MAX_COUNT,
+    invoiceBatchMaxTotalStroops: data.INVOICE_BATCH_MAX_TOTAL_STROOPS,
+    invoiceBatchMaxBodyBytes: data.INVOICE_BATCH_MAX_BODY_BYTES,
     smtp: smtp ? Object.freeze(smtp) : null,
     emailLinkSecret: data.EMAIL_LINK_SECRET,
     apiPublicUrl: data.API_PUBLIC_URL ?? `http://localhost:${data.PORT}`,
     email: Object.freeze(email),
     webhookUrl: data.WEBHOOK_URL,
-    sorobanRpcUrl: data.SOROBAN_RPC_URL,
+    sorobanRpcUrl: sorobanRpcUrls[0],
+    sorobanRpcUrls: Object.freeze(sorobanRpcUrls),
     webhookSecret: data.WEBHOOK_SECRET,
+    webhook: Object.freeze({
+      maxPayloadBytes: data.WEBHOOK_MAX_PAYLOAD_BYTES,
+      maxResponseBytes: data.WEBHOOK_MAX_RESPONSE_BYTES,
+      leaseMs: data.WEBHOOK_LEASE_MS,
+      timeoutMs: data.WEBHOOK_TIMEOUT_MS,
+      maxAttempts: data.WEBHOOK_MAX_ATTEMPTS,
+      retryBaseMs: data.WEBHOOK_RETRY_BASE_MS,
+      maxBackoffMs: data.WEBHOOK_MAX_BACKOFF_MS,
+      retryHorizonMs: data.WEBHOOK_RETRY_HORIZON_MS,
+      autoDisableFailures: data.WEBHOOK_AUTO_DISABLE_FAILURES,
+      batchSize: data.WEBHOOK_BATCH_SIZE,
+      pollIntervalMs: data.WEBHOOK_POLL_INTERVAL_MS,
+      maxDestinationsPerSeller: data.WEBHOOK_MAX_DESTINATIONS_PER_SELLER,
+      secretOverlapSeconds: data.WEBHOOK_SECRET_OVERLAP_SECONDS,
+    }),
+    publicUrl: data.PUBLIC_URL,
+    appUrl: data.APP_URL,
+    selfUrl: data.SELF_URL,
     anchorContractId: canonicalAnchor ?? legacyAnchor,
+    keeperSecretKey: data.KEEPER_SECRET_KEY,
+    keeperMarginLedgers: data.KEEPER_MARGIN_LEDGERS,
+    keeperExtendToLedgers: data.KEEPER_EXTEND_TO_LEDGERS,
+    keeperBatchSize: data.KEEPER_BATCH_SIZE,
+    keeperRunBudgetStroops: data.KEEPER_RUN_BUDGET_STROOPS,
+    keeperDailyBudgetStroops: data.KEEPER_DAILY_BUDGET_STROOPS,
+    keeperIntervalMs: data.KEEPER_INTERVAL_MS,
+    escrowContractId: data.ESCROW_CONTRACT_ID,
+    escrowTokenContracts: data.ESCROW_TOKEN_CONTRACTS,
+    escrowSyncToken: data.ESCROW_SYNC_TOKEN,
     requireInvoiceTestDatabase: data.REQUIRE_INVOICE_TEST_DATABASE,
     invoiceTestDatabaseUrl: data.INVOICE_TEST_DATABASE_URL,
   };

@@ -8,6 +8,7 @@ import { runMvpPaymentMonitorPass } from '../../src/services/mvp-payment-monitor
 import invoiceService from '../../src/services/invoice-memory.service';
 import stellarService from '../../src/services/stellar.service';
 import { sellerHeaders } from '../seller-session-fixture';
+import { getRefundReference } from '../../src/utils/refund-reference';
 
 const horizon = new StellarSdk.Horizon.Server(STELLAR_HORIZON_URL, { allowHttp: true });
 const passphrase = NETWORK_PASSPHRASE;
@@ -485,12 +486,14 @@ describe('MVP invoice integration against Stellar Quickstart Horizon', () => {
     await captureHorizonScenario('refund-payment', paymentHash);
     expect((await verify(invoice.id, paymentHash)).status).toBe(200);
 
-    const refundHash = await submitPayment(seller, payer.publicKey(), '5', invoice.memo);
+    // A refund carries the invoice's refund reference as its memo and names
+    // the payment it reverses.
+    const refundHash = await submitPayment(seller, payer.publicKey(), '5', getRefundReference(invoice.id));
     await captureHorizonScenario('refund-transaction', refundHash);
     const response = await fetch(`${apiUrl}/api/invoices/${invoice.id}/refund`, {
       method: 'POST',
       headers: sellerHeaders(seller.publicKey(), true),
-      body: JSON.stringify({ refundTxHash: refundHash }),
+      body: JSON.stringify({ refundTxHash: refundHash, paymentTxHash: paymentHash, refundAmount: '5' }),
     });
     const body = await response.json() as any;
 

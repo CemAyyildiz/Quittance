@@ -1,0 +1,74 @@
+{
+  "scheme": "quittance-receipt-v1",
+  "description": "Shared receipt-digest vectors (issue #1263). Consumed by backend/src/utils/__tests__/proof-digest.test.ts, frontend/lib/__tests__/receipt-digest.test.ts and contracts/quittance_receipt_hash/tests/stability.rs. The byte layout is documented in docs/PROOF_FIELDS.md; do not edit a vector without changing the scheme.",
+  "cases": [
+    {
+      "name": "native-xlm-testnet",
+      "fields": {
+        "networkPassphrase": "Test SDF Network ; September 2015",
+        "paymentTxHash": "abababababababababababababababababababababababababababababababab",
+        "ledger": 12345,
+        "sellerPublicKey": "SellerA-PubKey-1234567890123456789012345678901234",
+        "sellerIsBaseAccountForMuxedAddress": false,
+        "payerPublicKey": "PayerA-PubKey-123456789012345678901234567890123456",
+        "amountStroops": "100000000",
+        "assetCode": "XLM",
+        "assetIssuer": null,
+        "memo": "Invoice INV-001",
+        "invoiceId": "11111111-1111-1111-1111-111111111111"
+      },
+      "expectedHex": "45d16a23e4b9492ccd2d36951094398064db488e804d2e975f0222c4fdde8e31"
+    },
+    {
+      "name": "credit-asset-public",
+      "fields": {
+        "networkPassphrase": "Public Global Stellar Network ; September 2015",
+        "paymentTxHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "ledger": 51234567,
+        "sellerPublicKey": "GSELLERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "sellerIsBaseAccountForMuxedAddress": false,
+        "payerPublicKey": "GPAYERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "amountStroops": "255000000",
+        "assetCode": "USDC",
+        "assetIssuer": "GISSUERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "memo": "MEMO-002",
+        "invoiceId": "inv-fixture-002"
+      },
+      "expectedHex": "d26b8395eab15bd14edfbd92e1feed5f8d895c7cb127b383591901ddcdb2bb6d"
+    },
+    {
+      "name": "empty-memo",
+      "fields": {
+        "networkPassphrase": "Test SDF Network ; September 2015",
+        "paymentTxHash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "ledger": 999,
+        "sellerPublicKey": "GSELLERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "sellerIsBaseAccountForMuxedAddress": true,
+        "payerPublicKey": "GPAYERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "amountStroops": "1",
+        "assetCode": "XLM",
+        "assetIssuer": null,
+        "memo": "",
+        "invoiceId": "inv-fixture-003"
+      },
+      "expectedHex": "ebca7ef876afb8a0cc56969c56844259233be2c7ab09b86c386d1437d0a09452"
+    },
+    {
+      "name": "no-memo-no-invoice-id",
+      "fields": {
+        "networkPassphrase": "Test SDF Network ; September 2015",
+        "paymentTxHash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "ledger": 1000,
+        "sellerPublicKey": "GSELLERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "sellerIsBaseAccountForMuxedAddress": false,
+        "payerPublicKey": "GPAYERXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "amountStroops": "70000000",
+        "assetCode": "XLM",
+        "assetIssuer": null,
+        "memo": null,
+        "invoiceId": null
+      },
+      "expectedHex": "266f1042dbed2e683733113bcd79181aa9a4af72ccccb783c2d420ec6150cf5d"
+    }
+  ]
+}

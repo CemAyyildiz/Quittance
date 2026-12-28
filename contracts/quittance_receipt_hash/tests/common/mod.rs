@@ -95,12 +95,13 @@ pub fn run_state_machine<M: StateMachine>(machine: &mut M, ops: &[M::Op]) {
     }
 }
 
-/// Valid invoice ids used by the anchor tests. Empty and oversized ids are
-/// rejected by the contract and covered separately in `anchor_edge_cases.rs`.
-pub const INVOICE_IDS: [&str; 3] = [
+/// Invoice ids used by the anchor tests. Includes the empty id, which the
+/// contract accepts (see README "Known limitations").
+pub const INVOICE_IDS: [&str; 4] = [
     "11111111-1111-1111-1111-111111111111",
     "22222222-2222-2222-2222-222222222222",
     "INV-0003",
+    "",
 ];
 
 /// Number of sellers in the anchor tests' address pool.
@@ -110,6 +111,7 @@ pub const SELLERS: usize = 3;
 pub struct AnchorHarness {
     pub env: Env,
     pub contract_id: Address,
+    pub admin: Address,
     pub sellers: Vec<Address>,
     pub invoices: Vec<String>,
 }
@@ -127,7 +129,8 @@ impl AnchorHarness {
         if mock_all_auths {
             env.mock_all_auths();
         }
-        let contract_id = env.register(QuittanceAnchor, ());
+        let admin = Address::generate(&env);
+        let contract_id = env.register(QuittanceAnchor, (&admin,));
         let sellers = (0..SELLERS).map(|_| Address::generate(&env)).collect();
         let invoices = INVOICE_IDS
             .iter()
@@ -136,6 +139,7 @@ impl AnchorHarness {
         Self {
             env,
             contract_id,
+            admin,
             sellers,
             invoices,
         }

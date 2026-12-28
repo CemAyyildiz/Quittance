@@ -9,8 +9,13 @@ export function createInvoiceBackup(invoices: StoredInvoice[], sellerPublicKey: 
     const {
       customerEmail,
       sellerEmail: _sellerEmail,
-      proofDigest: _digest,
-      proofCanonical: _canonical,
+      // Digests are derived from the invoice, never stored in a backup;
+      // older backups carrying the legacy `proofDigest` field are accepted
+      // on import and the field is ignored (see the import schema).
+      receiptDigest: _receiptDigest,
+      receiptFields: _receiptFields,
+      deprecatedLegacyProofDigest: _digest,
+      deprecatedLegacyProofCanonical: _canonical,
       ...fields
     } = record;
     return {

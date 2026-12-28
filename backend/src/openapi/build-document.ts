@@ -35,8 +35,13 @@ class ComponentCollector {
     // a component plus a $ref, exactly like a named schema nested deeper.
     const id = z.globalRegistry.get(schema)?.id;
     if (id) {
-      this.add(id, this.inline(schema, io));
-      return { $ref: `#/components/schemas/${id}` };
+      const ref = `#/components/schemas/${id}`;
+      const inlined = this.inline(schema, io);
+      // Newer zod releases hoist a named root schema into $defs themselves and
+      // return a bare $ref; the component was already added by inline().
+      const alreadyHoisted = Object.keys(inlined).length === 1 && inlined.$ref === ref;
+      if (!alreadyHoisted) this.add(id, inlined);
+      return { $ref: ref };
     }
     return this.inline(schema, io);
   }

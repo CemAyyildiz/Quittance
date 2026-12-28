@@ -11,6 +11,8 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 soroban-sdk = { workspace = true }
+admin-control = { path = "../admin_control" }
+quittance-storage-ttl = { path = "../storage_ttl" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

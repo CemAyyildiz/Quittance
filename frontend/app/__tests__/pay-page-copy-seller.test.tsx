@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import PaymentPage from '../pay/[id]/page';
 import { invoiceApi } from '@/lib/api';
+import { renderWithTestCache } from './test-query-provider';
 
 const DESTINATION = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 
@@ -83,7 +84,7 @@ describe('Pay page copy full seller address (#1166)', () => {
       configurable: true,
     });
 
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const shortEl = await screen.findByTestId('seller-address-short');
     expect(shortEl).toHaveTextContent('GC4VWBK5...7VYLU6FL');
@@ -104,7 +105,7 @@ describe('Pay page copy full seller address (#1166)', () => {
       configurable: true,
     });
 
-    render(<PaymentPage />);
+    renderWithTestCache(<PaymentPage />);
 
     const shortEl = await screen.findByTestId('seller-address-short');
     fireEvent.click(screen.getByTestId('copy-seller-address'));

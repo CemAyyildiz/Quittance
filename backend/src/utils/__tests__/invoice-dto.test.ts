@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { toInvoiceDTO, type InvoiceDTO } from '../invoice-dto';
 import { invoiceKeyForNetwork } from '../invoice-key';
+import { getRefundReference } from '../refund-reference';
 
 function makeInvoice(overrides: Partial<Parameters<typeof toInvoiceDTO>[0]> = {}) {
   return {
@@ -56,6 +57,9 @@ describe('toInvoiceDTO', () => {
       refundTxHash: undefined,
       refundedAt: undefined,
       refundLedger: undefined,
+      refunds: [],
+      refundedAmount: '0',
+      refundReference: getRefundReference('inv-001'),
       expiresAt: '2026-08-04T10:00:00.000Z',
       originalExpiresAt: '2026-08-04T10:00:00.000Z',
       expiryExtended: false,
@@ -144,6 +148,9 @@ describe('toInvoiceDTO', () => {
       refundTxHash: undefined,
       refundedAt: undefined,
       refundLedger: undefined,
+      refunds: [],
+      refundedAmount: '0',
+      refundReference: getRefundReference('inv-001'),
       expiresAt: '2026-07-25T10:00:00.000Z',
       originalExpiresAt: '2026-07-25T10:00:00.000Z',
       expiryExtended: false,
@@ -180,6 +187,9 @@ describe('toInvoiceDTO', () => {
       refundTxHash: undefined,
       refundedAt: undefined,
       refundLedger: undefined,
+      refunds: [],
+      refundedAmount: '0',
+      refundReference: getRefundReference('inv-001'),
       expiresAt: '2026-07-20T10:00:00.000Z',
       originalExpiresAt: '2026-07-20T10:00:00.000Z',
       expiryExtended: false,
@@ -220,6 +230,7 @@ describe('toInvoiceDTO', () => {
       'amount',
       'assetCode',
       'assetIssuer',
+      'batchAnchor',
       'createdAt',
       'customerName',
       'description',
@@ -238,14 +249,19 @@ describe('toInvoiceDTO', () => {
       'payments',
       'receivedAmount',
       'refundLedger',
+      'refundReference',
       'refundTxHash',
+      'refundedAmount',
       'refundedAt',
+      'refunds',
       'remainingAmount',
       'sellerPublicKey',
       'status',
     ]);
     expect(result).not.toHaveProperty('proofDigest');
     expect(result).not.toHaveProperty('proofCanonical');
+    expect(result).not.toHaveProperty('receiptDigest');
+    expect(result).not.toHaveProperty('receiptFields');
   });
 
   it('omits private contact emails from the public invoice view', () => {
@@ -278,14 +294,24 @@ describe('toInvoiceDTO', () => {
       status: 'PAID',
       paymentTxHash: 'a'.repeat(64),
       payerPublicKey: 'GPAYER',
+      ledger: 4242,
     });
     const testnet = toInvoiceDTO(invoice, { network: 'TESTNET' });
     const publicNetwork = toInvoiceDTO(invoice, { network: 'PUBLIC' });
 
     expect(testnet.network).toBe('TESTNET');
     expect(publicNetwork.network).toBe('PUBLIC');
-    expect(testnet.proofCanonical?.split('\n')[0]).toBe(testnet.network);
-    expect(publicNetwork.proofCanonical?.split('\n')[0]).toBe(publicNetwork.network);
+    expect(testnet.deprecatedLegacyProofCanonical?.split('\n')[0]).toBe(testnet.network);
+    expect(publicNetwork.deprecatedLegacyProofCanonical?.split('\n')[0]).toBe(publicNetwork.network);
+    // The unified digest binds the full passphrase, so it differs per network.
+    expect(testnet.receiptDigest?.scheme).toBe('quittance-receipt-v1');
+    expect(testnet.receiptFields?.networkPassphrase).toBe(
+      'Test SDF Network ; September 2015',
+    );
+    expect(publicNetwork.receiptFields?.networkPassphrase).toBe(
+      'Public Global Stellar Network ; September 2015',
+    );
+    expect(testnet.receiptDigest?.hex).not.toBe(publicNetwork.receiptDigest?.hex);
   });
 
   it('normalizes supported invoice number fields', () => {

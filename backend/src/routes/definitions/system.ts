@@ -1,7 +1,7 @@
 /** Route definitions for service, health, docs and mock Stellar endpoints. */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';
-import { errors, success } from './schemas';
+import { errors, isoDateTime, success } from './schemas';
 
 export const getRoot = defineRoute({
   method: 'get',
@@ -78,6 +78,21 @@ const JobStatus = z
   })
   .meta({ id: 'JobStatus' });
 
+/** Anchor TTL keeper health snapshot (#1238). */
+const KeeperHealth = z
+  .object({
+    enabled: z.boolean(),
+    accountPublicKey: z.string().nullable(),
+    balanceXlm: z.string().nullable(),
+    nextExpiryLedger: z.number().int().nullable(),
+    nextExpiryApproximateAt: isoDateTime.nullable(),
+    dailySpentStroops: z.string(),
+    dailyBudgetStroops: z.string(),
+    lastRunAt: isoDateTime.nullable(),
+    lastStopReason: z.string().nullable(),
+  })
+  .meta({ id: 'KeeperHealth' });
+
 const HealthDetail = z
   .object({
     status: z.enum(['ok', 'error']),
@@ -97,11 +112,25 @@ const HealthDetail = z
       ready: z.string(),
     }),
     latestLedger: z.number().int().optional(),
+    horizonFreshness: z.object({
+      coreLatestLedger: z.number().int().optional(),
+      historyLatestLedger: z.number().int().optional(),
+      ledgerGap: z.number().int().optional(),
+      latestLedgerClosedAt: z.iso.datetime({ offset: true }).optional(),
+      latestLedgerAgeSeconds: z.number().int().optional(),
+      stale: z.boolean(),
+    }).optional(),
+    sorobanRpc: z.object({
+      configured: z.boolean(),
+      reachable: z.boolean(),
+      latestLedger: z.number().int().optional(),
+    }),
     // Added by the job runner (#1279).
     shuttingDown: z.boolean(),
     storage: StorageCheck,
     jobs: z.array(JobStatus),
     jobsStalled: z.boolean().describe('True when any job led by this instance is stalled.'),
+    keeper: KeeperHealth,
   })
   .meta({ id: 'HealthDetail' });
 

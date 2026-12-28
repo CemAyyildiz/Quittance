@@ -6,7 +6,11 @@ describe('assetDisplayName', () => {
     expect(assetDisplayName('XLM')).toBe('Stellar Lumens');
   });
 
-  it('returns "USD Coin" for USDC', () => {
+  it('returns the canonical display name for XLM', () => {
+    expect(assetDisplayName('XLM')).toBe('Stellar Lumens');
+  });
+
+  it('returns the canonical display name for USDC', () => {
     expect(assetDisplayName('USDC')).toBe('USD Coin');
   });
 

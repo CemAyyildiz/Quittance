@@ -1,0 +1,78 @@
+name: Dependency security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --ignore-scripts --prefix backend
+      - run: npm ci --ignore-scripts --prefix frontend
+      - run: python3 scripts/ci/check-npm-lockfiles.py
+      - run: python3 scripts/ci/check-npm-audit.py
+
+  cargo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.91.0
+      - name: Install cargo-audit
+        run: cargo install --locked cargo-audit
+      - name: Audit contracts
+        run: python3 scripts/ci/check-cargo-audit.py contracts
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The action needs the repository's dependency graph. Where that is
+      # switched off the API refuses the comparison; say so and skip instead of
+      # failing every pull request. Any other API error still fails the job.
+      - name: Check that the dependency graph is available
+        id: graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # With the graph switched off the endpoint answers 403 Forbidden.
+          if gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}" >/dev/null 2>api.err; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 403' api.err; then
+            echo "::notice title=Dependency review skipped::The dependency graph is not enabled for this repository, so dependency review did not run. Enable it under Settings > Code security to turn this check on."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            cat api.err
+            exit 1
+          fi
+      - uses: actions/dependency-review-action@e58c696e52cac8e62d61cc21fda89565d71505d7 # v4.3.1
+        if: steps.graph.outputs.available == 'true'

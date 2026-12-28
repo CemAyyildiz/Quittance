@@ -5,6 +5,7 @@ use settlement_batch_id::{SettlementBatchId, SettlementBatchIdClient};
 use soroban_sdk::{BytesN, Env};
 
 /// Register the contract and return the environment plus a typed client.
+#[allow(dead_code)]
 pub fn setup() -> (Env, SettlementBatchIdClient<'static>) {
     let env = Env::default();
     env.mock_all_auths();

@@ -109,17 +109,18 @@ describe('MVP partial payments', () => {
     expect(result.body.data.payments).toHaveLength(1);
   });
 
-  it('rejects an overpayment without storing its hash', async () => {
+  it('settles an overpayment and records the excess as unmatched', async () => {
     const invoice = seedInvoice();
     const hash = '4'.repeat(64);
     getTransaction.mockResolvedValue(receipt(invoice.memo, '10.0000001'));
 
     const result = await verify(invoice.id, hash);
 
-    expect(result.status).toBe(400);
-    expect(result.body.code).toBe('AMOUNT_MISMATCH');
-    expect(storage.getInvoiceById(invoice.id)?.payments).toHaveLength(0);
-    expect(storage.getInvoiceByTxHash(hash)).toBeUndefined();
+    expect(result.status).toBe(200);
+    expect(result.body.data.status).toBe('PAID');
+    expect(result.body.data.payments).toHaveLength(1);
+    expect(storage.getInvoiceByTxHash(hash)?.id).toBe(invoice.id);
+    expect(storage.listUnmatchedPayments(SELLER)).toMatchObject([{ txHash: hash, reason: 'overpaid', amount: '0.0000001', invoiceId: invoice.id }]);
   });
 
   it('rejects the same partial-payment hash twice', async () => {

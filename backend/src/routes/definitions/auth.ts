@@ -44,7 +44,7 @@ export const exchangeAuthToken = defineRoute({
   path: '/api/auth/token',
   operationId: 'exchangeAuthToken',
   summary: 'Exchange a signed challenge for a seller session token',
-  description: 'Each challenge can be exchanged once. The session can be refreshed and revoked.',
+  description: 'Each challenge can be exchanged once. The signatures must come from current signers of the account and reach its medium threshold; below it the answer is 401 INSUFFICIENT_SIGNER_WEIGHT with requiredWeight and providedWeight, and more signatures can be added to the same challenge. The session can be refreshed and revoked.',
   tags: TAGS,
   body: z.object({
     transaction: z.unknown().optional().meta({ description: 'The challenge transaction signed by the seller (base64 XDR).' }),
@@ -68,6 +68,29 @@ export const getAuthSession = defineRoute({
   responses: {
     200: { description: 'The signed-in seller.', schema: z.object({ account: z.string() }) },
     ...errors(401, 503),
+  },
+});
+
+export const exchangePayerToken = defineRoute({
+  method: 'post',
+  path: '/api/auth/payer-token',
+  operationId: 'exchangePayerToken',
+  summary: 'Exchange a signed challenge for a payer token',
+  description:
+    'The same challenge as seller sign-in, exchanged once. The token reads /api/payer/receipts for its account only; seller routes reject it, and this route never returns a seller token.',
+  tags: TAGS,
+  body: z.object({
+    transaction: z.unknown().optional().meta({ description: 'The challenge transaction signed by the paying account (base64 XDR).' }),
+  }),
+  responses: {
+    200: {
+      description: 'Payer token.',
+      schema: z.object({
+        token: z.string().meta({ description: 'Token for `Authorization: Bearer` on /api/payer/receipts.' }),
+        expiresAt: z.number().int().meta({ description: 'Expiry as Unix seconds.' }),
+      }),
+    },
+    ...errors(400, 401, 429, 503),
   },
 });
 

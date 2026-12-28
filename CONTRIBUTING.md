@@ -78,6 +78,19 @@ npm run dev         # http://localhost:3000
 2. Run `npx tsc --noEmit` in the affected workspace if you changed TypeScript files
 3. Ensure your author identity matches your GitHub account
 
+### Frontend checks before opening a pull request
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run lint
+npm run build
+npm run test:e2e
+```
+
+These match the jobs in `.github/workflows/frontend-typecheck.yml`.
+
 ### Code style
 
 - TypeScript with strict mode
@@ -90,6 +103,23 @@ npm run dev         # http://localhost:3000
 ## Questions?
 
 Open a discussion or check the existing issues before starting work.
+
+## CI and branch protection
+
+The required repository check is **`ci-ok`** from `.github/workflows/ci.yml`.
+Workflow syntax and supply-chain policy are checked separately by
+**Workflow lint**. Branch protection should require `ci-ok` (and may require
+Workflow lint), rather than individual path-filtered jobs.
+
+Pull requests from forks use `pull_request` workflows and do not require
+secrets. Maintainers should approve pending workflow runs only after reviewing
+the diff; re-running an approval is needed if the workflow or token permissions
+change.
+
+The Vercel preview check/deployment is not a required repository check. Fork
+pull requests may not have Vercel project authorization or secrets, so preview
+deployment is expected to skip or report neutral in that case; the limitation
+is documented here rather than treating it as a code failure.
 
 For the full product context, see:
 - [`README.md`](./README.md) — setup, deploy, and project layout

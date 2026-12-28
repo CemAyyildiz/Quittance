@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DashboardPage from '../dashboard/page';
 import { invoiceApi } from '@/lib/api';
-import { useWalletStore } from '@/lib/store';
+import { useWalletAddress, useWalletStatus } from '@/lib/store';
+import { renderWithTestCache } from './test-query-provider';
 
 const SELLER = 'GSELLER';
 const OTHER_SELLER = 'GOTHER';
@@ -17,9 +18,18 @@ const invoices = [
 vi.mock('@/lib/api', () => ({
   invoiceEventsUrl: () => null,
   sellerEventsUrl: () => null,
-  invoiceApi: { getAll: vi.fn(), getStats: vi.fn() },
+  invoiceApi: {
+    getAll: vi.fn(),
+    getStats: vi.fn(),
+    getUnmatchedPayments: vi.fn().mockResolvedValue({ success: true, data: { items: [], total: 0, openCount: 0, limit: 50, offset: 0 } }),
+  },
 }));
-vi.mock('@/lib/store', () => ({ useWalletStore: vi.fn() }));
+vi.mock('@/lib/store', () => ({
+  useWalletAddress: vi.fn(),
+  useWalletStatus: vi.fn(),
+  // The query cache only checks for `subscribe` on the store (#1265).
+  useWalletStore: vi.fn(),
+}));
 // Seller pages load only with a wallet session; these tests run signed in.
 vi.mock('@/lib/seller-session', () => ({
   useSellerSession: (account: string | null | undefined) => ({
@@ -31,6 +41,11 @@ vi.mock('@/lib/seller-session', () => ({
   }),
 }));
 
+// No delegations: the dashboard shows the signed-in seller's own invoices.
+vi.mock('@/lib/seller-delegation', () => ({
+  roleAllows: () => true,
+  useSellerDelegation: () => ({ memberships: [], actingFor: null, role: 'owner', choose: () => undefined }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/InvoiceCard', () => ({
   default: ({ invoice }: { invoice: { id: string } }) => <div>{invoice.id}</div>,
@@ -46,7 +61,8 @@ afterEach(cleanup);
 describe('dashboard search', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useWalletStore).mockReturnValue({ connected: true, publicKey: SELLER } as never);
+    vi.mocked(useWalletAddress).mockReturnValue(SELLER);
+    vi.mocked(useWalletStatus).mockReturnValue('connected');
     vi.mocked(invoiceApi.getStats).mockResolvedValue({ data: [{}] } as never);
     vi.mocked(invoiceApi.getAll).mockImplementation(
       async (params) =>
@@ -62,7 +78,7 @@ describe('dashboard search', () => {
   });
 
   it('searches at two characters for the connected seller and restores the list when cleared', async () => {
-    render(<DashboardPage />);
+    renderWithTestCache(<DashboardPage />);
     expect(await screen.findByText('rent')).toBeInTheDocument();
     expect(screen.getByText('consulting')).toBeInTheDocument();
     expect(screen.queryByText('foreign-rent')).not.toBeInTheDocument();
@@ -89,12 +105,10 @@ describe('dashboard search', () => {
     expect(screen.queryByText('foreign-rent')).not.toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: '' } });
-    await waitFor(() =>
-      expect(vi.mocked(invoiceApi.getAll).mock.lastCall?.[0]).toEqual(
-        expect.objectContaining({ sellerPublicKey: SELLER, search: undefined }),
-      ),
-    );
+    // Clearing returns to the previously viewed unfiltered key, which
+    // renders instantly from the query cache (#1265) — no new request.
     expect(await screen.findByText('consulting')).toBeInTheDocument();
+    expect(invoiceApi.getAll).toHaveBeenCalledTimes(2);
     expect(screen.getByText('rent')).toBeInTheDocument();
     expect(screen.queryByText('foreign-rent')).not.toBeInTheDocument();
   });
