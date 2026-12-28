@@ -24,11 +24,10 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
-
 import { getPublicConfig } from './config';
 import { getFeeStats } from './feeStats';
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE } from './stellar';
+import { getActiveWalletAdapter } from './wallet/registry';
 
 const SEND_RETRY_ATTEMPTS = 3;
 const TX_POLL_ATTEMPTS = 30;
@@ -200,7 +199,7 @@ function sorobanServer(): rpc.Server {
 
 /**
  * Simulate the anchor call through Soroban RPC (footprint, resource fee and
- * the seller's authorization entry), ask Freighter to sign it, submit it, and
+ * the seller's authorization entry), ask the selected wallet to sign it, submit it, and
  * wait until Soroban RPC reports finality so the API can verify the envelope.
  * Returns the transaction hash.
  */
@@ -227,14 +226,15 @@ async function submitWalletTransaction(
     typeof window !== 'undefined' &&
     !window.confirm(
       `Estimated anchor fees — Soroban resources: ${formatStroops(resourceFee)}; ` +
-        `transaction inclusion: ${formatStroops(inclusionFee)}. Continue to Freighter?`,
+        `transaction inclusion: ${formatStroops(inclusionFee)}. Continue to your wallet?`,
     )
   ) {
     throw new Error('Anchor signing was cancelled');
   }
 
-  const signedXdr = await signTransaction(prepared.toXDR(), {
+  const signedXdr = await (await getActiveWalletAdapter()).signTransaction(prepared.toXDR(), {
     networkPassphrase: NETWORK_PASSPHRASE,
+    address: publicKey,
   });
   const signed = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
   if (!(signed instanceof Transaction)) {

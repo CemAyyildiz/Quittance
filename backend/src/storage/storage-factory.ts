@@ -2,7 +2,12 @@
  * Storage factory - Returns Postgres or memory storage based on DATABASE_URL
  */
 import memoryStorage from './memory-storage';
-import type { StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
+import type {
+  AnchorMismatchFinding,
+  StatusEvent,
+  StatusEventStatus,
+  UnmatchedPayment,
+} from './memory-storage';
 import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
 import { getConfig } from '../config/env';
@@ -113,6 +118,18 @@ export interface InvoiceStore {
   ): Promise<StatusEvent | undefined> | StatusEvent | undefined;
   /** All events for an invoice, oldest first. */
   getStatusHistory?(invoiceId: string): Promise<StatusEvent[]> | StatusEvent[];
+  /** Last contract-event ledger applied for `contractId` (`event_cursors`). */
+  getEventCursor(contractId: string): Promise<number | undefined> | number | undefined;
+  /** Persist the cursor for `contractId`; it never moves backward. */
+  setEventCursor(contractId: string, lastLedger: number): Promise<number | void> | number | void;
+  /** Record an anchor mismatch finding; idempotent per tx/invoice/digest. */
+  recordAnchorMismatch(
+    finding: AnchorMismatchFinding,
+  ): Promise<AnchorMismatchFinding | void> | AnchorMismatchFinding | void;
+  /** Recorded anchor mismatch findings, newest last. */
+  getAnchorMismatchFindings(filter?: {
+    invoiceId?: string;
+  }): Promise<AnchorMismatchFinding[]> | AnchorMismatchFinding[];
 
   // ── Webhook outbox (issue #1257) ───────────────────────────────────
   enqueueWebhookDeliveries?(

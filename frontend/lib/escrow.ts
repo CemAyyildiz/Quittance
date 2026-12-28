@@ -1,6 +1,5 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
-import { getUserPublicKey, loadAccount, NETWORK_PASSPHRASE } from './stellar';
+import { getUserPublicKey, loadAccount, NETWORK_PASSPHRASE, signWalletTransaction } from './stellar';
 import { configuredInvoiceKey } from './invoiceKey';
 import { amountToStroops } from './formatStroops';
 
@@ -64,7 +63,7 @@ export interface EscrowDeps {
   rpc?: EscrowRpc;
   /** Defaults to `rpc.assembleTransaction`; injectable for tests. */
   assemble?: (_transaction: StellarSdk.Transaction, _simulation: any) => any;
-  signTransaction?: typeof signTransaction;
+  signTransaction?: typeof signWalletTransaction;
   loadAccount?: (_publicKey: string) => Promise<any>;
   getUserPublicKey?: () => Promise<string | null>;
   networkPassphrase?: string;
@@ -585,20 +584,20 @@ export async function pollEscrowTransaction(
 export interface SubmitEscrowOptions {
   poll?: boolean;
   rpc?: EscrowRpc;
-  signTransaction?: typeof signTransaction;
+  signTransaction?: typeof signWalletTransaction;
   networkPassphrase?: string;
   attempts?: number;
   delayMs?: number;
   sleep?: (_ms: number) => Promise<void>;
 }
 
-/** Sign the assembled transaction with Freighter and submit it through RPC. */
+/** Sign the assembled transaction with the active wallet and submit it through RPC. */
 export async function submitEscrowTransaction(
   transaction: StellarSdk.Transaction,
   options: SubmitEscrowOptions = {},
 ): Promise<string> {
   const networkPassphrase = options.networkPassphrase ?? NETWORK_PASSPHRASE;
-  const sign = options.signTransaction ?? signTransaction;
+  const sign = options.signTransaction ?? signWalletTransaction;
   const rpc = options.rpc ?? getEscrowRpcServer();
   const signedXdr = await sign(transaction.toXDR(), {
     networkPassphrase,

@@ -11,8 +11,8 @@
   "anchor_success": {
     "disk_read_bytes": 0,
     "disk_read_entries": 0,
-    "instructions": 66542,
-    "mem_bytes": 9419,
+    "instructions": 70333,
+    "mem_bytes": 9844,
     "memory_read_entries": 5,
     "write_bytes": 372,
     "write_entries": 2

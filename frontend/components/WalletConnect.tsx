@@ -19,6 +19,12 @@ import { Wallet, LogOut, Loader2, ExternalLink, Bell, BellOff } from 'lucide-rea
 import { toast } from 'sonner';
 import { formatAddress } from '@/lib/utils';
 import { explorerAccountUrl } from '@/lib/explorerUrl';
+import {
+  getActiveWalletAdapter,
+  getAvailableWalletAdapters,
+  selectWalletAdapter,
+} from '@/lib/wallet/registry';
+import type { WalletAdapter } from '@/lib/wallet/types';
 
 const MONITORING_TITLES: Record<StreamState, string> = {
   idle: 'Monitoring active',
@@ -54,6 +60,8 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [dismissedMismatch, setDismissedMismatch] = useState<string | null>(null);
   const [streamState, setStreamState] = useState<StreamState>('idle');
+  const [availableAdapters, setAvailableAdapters] = useState<WalletAdapter[]>([]);
+  const [selectedAdapterId, setSelectedAdapterId] = useState('freighter');
   const reportedWalletRef = useRef<string | null>(null);
 
   const connected = status === 'connected' && publicKey !== null;
@@ -61,6 +69,21 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
   const balance = xlm ? Number.parseFloat(xlm.balance).toFixed(2) : null;
   const mismatchKey = `${walletNetwork}:${configuredNetwork}`;
   const showMismatch = networkMismatch && dismissedMismatch !== mismatchKey;
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([getAvailableWalletAdapters(), getActiveWalletAdapter()])
+      .then(([available, active]) => {
+        if (!cancelled) {
+          setAvailableAdapters(available);
+          setSelectedAdapterId(active.id);
+        }
+      })
+      .catch((error) => console.error('Could not load wallet adapters:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!connected || !publicKey) {
@@ -149,7 +172,7 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
         {showMismatch && (
           <div role="alert" className="flex items-center gap-2 mb-2 px-3 py-2 bg-red-100 border border-red-200 rounded-lg text-sm text-red-800">
             <span>
-              Network mismatch: Freighter is on {walletNetwork}, but the API is configured for {configuredNetwork}.
+              Network mismatch: wallet is on {walletNetwork}, but the API is configured for {configuredNetwork}.
             </span>
             <button
               type="button"
@@ -241,32 +264,57 @@ export default function WalletConnect({ onConnect, onConnectionFailure }: Wallet
   }
 
   return (
-    <button
-      onClick={handleConnect}
-      disabled={checking}
-      aria-busy={checking}
-      aria-label={
-        checking
-          ? status === 'connecting'
-            ? t('ui.connecting.b98e3f')
-            : 'Checking wallet...'
-          : t('ui.connect.wallet.234d7c')
-      }
-      className="btn btn-primary flex items-center gap-2"
-    >
-      {checking ? (
-        <>
-          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-          <span className="hidden sm:inline">
-            {status === 'connecting' ? t('ui.connecting.b98e3f') : 'Checking wallet...'}
-          </span>
-        </>
-      ) : (
-        <>
-          <Wallet className="w-5 h-5" />
-          <span className="hidden sm:inline">{t('ui.connect.wallet.234d7c')}</span>
-        </>
+    <div className="flex items-center gap-2">
+      {availableAdapters.length > 1 && (
+        <select
+          aria-label={t('wallet.choose')}
+          className="input max-w-48 py-2 text-sm"
+          value={selectedAdapterId}
+          disabled={checking}
+          onChange={(event) => {
+            const id = event.target.value;
+            void selectWalletAdapter(id)
+              .then(() => {
+                setSelectedAdapterId(id);
+                return useWalletStore.getState().refreshWallet({ force: true });
+              })
+              .catch((error) => toast.error(error instanceof Error ? error.message : 'Could not select wallet'));
+          }}
+        >
+          {availableAdapters.map((adapter) => (
+            <option key={adapter.id} value={adapter.id}>
+              {adapter.name}
+            </option>
+          ))}
+        </select>
       )}
-    </button>
+      <button
+        onClick={handleConnect}
+        disabled={checking}
+        aria-busy={checking}
+        aria-label={
+          checking
+            ? status === 'connecting'
+              ? t('ui.connecting.b98e3f')
+              : 'Checking wallet...'
+            : t('ui.connect.wallet.234d7c')
+        }
+        className="btn btn-primary flex items-center gap-2"
+      >
+        {checking ? (
+          <>
+            <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {status === 'connecting' ? t('ui.connecting.b98e3f') : 'Checking wallet...'}
+            </span>
+          </>
+        ) : (
+          <>
+            <Wallet className="w-5 h-5" />
+            <span className="hidden sm:inline">{t('ui.connect.wallet.234d7c')}</span>
+          </>
+        )}
+      </button>
+    </div>
   );
 }
