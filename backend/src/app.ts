@@ -39,6 +39,8 @@ import {
   sellerBatchCreateRateLimit,
   invoiceVerifyRateLimit,
   anchorRestoreRateLimit,
+  anonymousReadRateLimit,
+  emailSendRateLimit,
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
@@ -253,8 +255,8 @@ export function createApp(dependencies: AppDependencies = {}) {
   // TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
   // rather than the proxy's. Per-client limits (rate limits, event-stream
   // connection caps) are keyed on it.
-  if (process.env.TRUST_PROXY) {
-    const raw = process.env.TRUST_PROXY;
+  if (config.trustProxy) {
+    const raw = config.trustProxy;
     app.set(
       'trust proxy',
       raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
@@ -817,8 +819,10 @@ export function createApp(dependencies: AppDependencies = {}) {
   // The backup row schema (backupInvoice) lives in routes/definitions/invoices.ts
   // so the OpenAPI document and this handler share it.
   // The request body is the JSON array saved by the dashboard. Validate every
-  // row and every conflict before writing any row to the in-memory store.
-  registerRoute(app, defs.invoices.importInvoices, sellerOnly, (req: Request, res: Response) => {
+  // row and every conflict before writing any row. Reads and the write go
+  // through the invoice service, so the rows land in the active store
+  // (Postgres when DATABASE_URL is set) rather than always in memory.
+  registerRoute(app, defs.invoices.importInvoices, sellerOnly, async (req: Request, res: Response) => {
     const seller = req.sellerAccount;
     const parsed = z.array(backupInvoice).safeParse(req.body);
     if (!parsed.success) {
@@ -835,63 +839,76 @@ export function createApp(dependencies: AppDependencies = {}) {
     const hashes = new Set<string>();
     const skippedIds: string[] = [];
     const newRows: Invoice[] = [];
-    for (const row of rows) {
-      if (ids.has(row.id)) {
-        return res.status(400).json({ success: false, error: 'Backup contains duplicate invoice IDs' });
-      }
-      ids.add(row.id);
-
-      if (memoryStorage.getInvoiceById(row.id)) {
-        skippedIds.push(row.id);
-        continue;
-      }
-
-      if (memos.has(row.memo) || memoryStorage.getInvoiceByMemo(row.memo)) {
-        return res.status(400).json({ success: false, error: 'Backup contains a memo already in use' });
-      }
-      memos.add(row.memo);
-      if (row.paymentTxHash) {
-        if (hashes.has(row.paymentTxHash) || memoryStorage.getInvoiceByTxHash(row.paymentTxHash)) {
-          return res.status(400).json({ success: false, error: 'Backup contains a payment hash already in use' });
+    try {
+      for (const row of rows) {
+        if (ids.has(row.id)) {
+          return res.status(400).json({ success: false, error: 'Backup contains duplicate invoice IDs' });
         }
-        hashes.add(row.paymentTxHash);
-      }
-      for (const refund of row.refunds ?? []) {
-        if (hashes.has(refund.txHash) || memoryStorage.getInvoiceByTxHash(refund.txHash)) {
-          return res.status(400).json({ success: false, error: 'Backup contains a refund hash already in use' });
+        ids.add(row.id);
+
+        if (await invoiceService.getInvoiceById(row.id)) {
+          skippedIds.push(row.id);
+          continue;
         }
-        hashes.add(refund.txHash);
+
+        if (memos.has(row.memo) || await invoiceService.getInvoiceByMemo(row.memo)) {
+          return res.status(400).json({ success: false, error: 'Backup contains a memo already in use' });
+        }
+        memos.add(row.memo);
+        if (row.paymentTxHash) {
+          if (hashes.has(row.paymentTxHash) || await invoiceService.getInvoiceByTxHash(row.paymentTxHash)) {
+            return res.status(400).json({ success: false, error: 'Backup contains a payment hash already in use' });
+          }
+          hashes.add(row.paymentTxHash);
+        }
+        for (const refund of row.refunds ?? []) {
+          if (hashes.has(refund.txHash) || await invoiceService.getInvoiceByTxHash(refund.txHash)) {
+            return res.status(400).json({ success: false, error: 'Backup contains a refund hash already in use' });
+          }
+          hashes.add(refund.txHash);
+        }
+        const expiresAt = new Date(row.expiresAt);
+        newRows.push({
+          ...row,
+          createdAt: new Date(row.createdAt),
+          paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
+          refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
+          refunds: row.refunds?.map((refund) => ({
+            ...refund,
+            refundedAt: new Date(refund.refundedAt),
+          })),
+          claimableReclaimAt: row.claimableReclaimAt ? new Date(row.claimableReclaimAt) : undefined,
+          claimableReclaimedAt: row.claimableReclaimedAt
+            ? new Date(row.claimableReclaimedAt)
+            : undefined,
+          expiresAt,
+          originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
+          expiryExtended: row.expiryExtended ?? false,
+          payments: row.payments?.map((payment) => ({
+            ...payment,
+            paidAt: new Date(payment.paidAt),
+          })) ?? [],
+          receivedAmount: row.receivedAmount ?? '0',
+        });
       }
-      const expiresAt = new Date(row.expiresAt);
-      newRows.push({
+
+      await invoiceService.importInvoices(newRows.map((row) => ({
         ...row,
-        createdAt: new Date(row.createdAt),
-        paidAt: row.paidAt ? new Date(row.paidAt) : undefined,
-        refundedAt: row.refundedAt ? new Date(row.refundedAt) : undefined,
-        refunds: row.refunds?.map((refund) => ({
-          ...refund,
-          refundedAt: new Date(refund.refundedAt),
-        })),
-        claimableReclaimAt: row.claimableReclaimAt ? new Date(row.claimableReclaimAt) : undefined,
-        claimableReclaimedAt: row.claimableReclaimedAt
-          ? new Date(row.claimableReclaimedAt)
-          : undefined,
-        expiresAt,
-        originalExpiresAt: row.originalExpiresAt ? new Date(row.originalExpiresAt) : expiresAt,
-        expiryExtended: row.expiryExtended ?? false,
-        payments: row.payments?.map((payment) => ({
-          ...payment,
-          paidAt: new Date(payment.paidAt),
-        })) ?? [],
-        receivedAmount: row.receivedAmount ?? '0',
-      });
+        payments: [],
+        receivedAmount: '0',
+      })));
+    } catch (error: any) {
+      // 22P02: an id the store cannot hold (Postgres ids are UUIDs).
+      // 23505: a memo or hash claimed by a concurrent write.
+      if (error?.code === '22P02') {
+        return res.status(400).json({ success: false, code: 'INVALID_BACKUP', error: 'Invalid invoice backup' });
+      }
+      if (error?.code === '23505' || /memo already exists/i.test(String(error?.message))) {
+        return res.status(400).json({ success: false, error: 'Backup contains a memo or hash already in use' });
+      }
+      logger.error('Invoice import failed', { err: error });
+      return res.status(500).json({ success: false, error: 'Failed to import invoices' });
     }
-
-    memoryStorage.importInvoices(newRows.map((row) => ({
-      ...row,
-      payments: [],
-      receivedAmount: '0',
-    })));
     res.json({ success: true, data: { imported: newRows.length, skippedIds } });
   });
 
@@ -1099,7 +1116,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
 
   // Get invoice by ID
-  registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Request, res: Response) => {
+  registerRoute(app, defs.invoices.getInvoice, anonymousReadRateLimit(), sellerIfPresent, async (req: Request, res: Response) => {
     try {
       // Only this invoice is expired on read (if it is past due), so a lookup
       // one second after expiry cannot report a stale PENDING while waiting
@@ -1976,7 +1993,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
 
   // Get payment info
-  registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Response) => {
+  registerRoute(app, defs.invoices.getPaymentInfo, anonymousReadRateLimit(), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const invoice = await invoiceService.getInvoiceById(id);
@@ -2122,7 +2139,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   // Send invoice via email (SMTP). Email is delivery only, not a login.
   // Queues the email (issue #1261): the response never waits on SMTP. 202
   // carries the message id; repeating the request returns the same message.
-  registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
+  registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, emailSendRateLimit(), async (req: Request, res: Response) => {
     try {
       const { template, resend } = req.body ?? {};
       const invoice = res.locals.invoice as Invoice;

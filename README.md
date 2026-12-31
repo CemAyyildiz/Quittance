@@ -80,6 +80,30 @@ The `tx` request prebuilds the invoice payment with the memo and invoice expiry,
 
 PostgreSQL and Redis are **not** required for the MVP path below.
 
+### Database migrations (Postgres)
+
+Schema changes live in `db/migrations/*.sql` and are applied with a versioned,
+checksummed runner (from `backend/`, with `DATABASE_URL` set):
+
+```bash
+npm run db:migrate              # apply pending migrations
+npm run db:migrate -- --status  # show applied / pending / drifted files
+npm run db:migrate -- --dry-run # list what would be applied without writing
+npm run db:seed                 # load db/seed.sql
+```
+
+Each file runs in one transaction and is recorded in `schema_migrations` with
+its SHA-256 checksum. A session advisory lock serialises concurrent runners.
+If an already-applied file changed, the runner aborts before writing anything.
+
+The committed files reproduce the current schema (`db/schema.sql` plus the
+statements the invoice store runs on first use) and are guarded, so the first
+run on a database the API already uses only records them. The API still
+prepares its own tables at startup and does not require the runner. Add a new
+file for every schema change (`YYYYMMDD_description.sql`, without `BEGIN` /
+`COMMIT`), never edit an applied one, and mirror the change in
+`db/schema.sql`.
+
 ---
 
 ## Local development stack

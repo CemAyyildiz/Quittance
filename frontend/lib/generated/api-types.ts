@@ -882,6 +882,7 @@ export interface GetIssuerDomainOperation {
     400: ErrorEnvelope;
     429: ErrorEnvelope;
     502: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1343,6 +1344,7 @@ export interface ImportInvoicesOperation {
     400: ErrorEnvelope;
     401: ErrorEnvelope;
     403: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }
@@ -1419,7 +1421,9 @@ export interface GetInvoiceOperation {
       data: Invoice;
     };
     404: ErrorEnvelope;
+    429: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -1839,7 +1843,9 @@ export interface GetPaymentInfoOperation {
       data: PaymentInfo;
     };
     404: ErrorEnvelope;
+    429: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -2157,6 +2163,7 @@ export interface VerifyPaymentOperation {
     404: ErrorEnvelope;
     429: ErrorEnvelope;
     500: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -2475,6 +2482,7 @@ export interface Sep7CallbackOperation {
     429: ErrorEnvelope;
     500: ErrorEnvelope;
     502: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -2497,7 +2505,9 @@ export interface GetStellarAccountOperation {
     };
     400: ErrorEnvelope;
     404: ErrorEnvelope;
+    429: ErrorEnvelope;
     502: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -2544,7 +2554,9 @@ export interface GetStellarPaymentsOperation {
       }>;
     };
     400: ErrorEnvelope;
+    429: ErrorEnvelope;
     502: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
@@ -2572,7 +2584,9 @@ export interface GetStellarTransactionOperation {
       };
     };
     400: ErrorEnvelope;
+    429: ErrorEnvelope;
     502: ErrorEnvelope;
+    503: ErrorEnvelope;
   };
 }
 
