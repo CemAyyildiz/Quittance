@@ -183,7 +183,7 @@ export const getStellarAccount = defineRoute({
           .meta({ id: 'StellarAccount' }),
       ),
     },
-    ...errors(400, 404, 502),
+    ...errors(400, 404, 429, 502, 503),
   },
 });
 
@@ -200,7 +200,7 @@ export const getStellarPayments = defineRoute({
       assetCode: z.string(), assetIssuer: z.string().optional(), memo: z.string().optional(),
       memoType: z.string().optional(), ledger: z.number().int(), createdAt: z.string(),
     }))) },
-    ...errors(400, 502),
+    ...errors(400, 429, 502, 503),
   },
 });
 
@@ -213,7 +213,7 @@ export const getStellarTransaction = defineRoute({
   params: z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/i) }),
   responses: {
     200: { description: 'Transaction and operations from Horizon.', schema: success(z.object({ transaction: z.record(z.string(), z.unknown()), operations: z.array(z.record(z.string(), z.unknown())) })) },
-    ...errors(400, 502),
+    ...errors(400, 429, 502, 503),
   },
 });
 

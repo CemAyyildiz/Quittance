@@ -23,6 +23,6 @@ export const getIssuerDomain = defineRoute({
       schema: success(z.object({ domain: z.string().nullable() })),
       headers: { 'Cache-Control': 'Cached by clients for 5 minutes (public, max-age=300).' },
     },
-    ...errors(400, 429, 502),
+    ...errors(400, 429, 502, 503),
   },
 });

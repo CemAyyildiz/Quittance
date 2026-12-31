@@ -36,6 +36,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.18.2",
+    "ioredis": "^5.11.1",
     "nanoid": "^3.3.7",
     "nodemailer": "^10.6.1",
     "pdfkit": "^0.21.0",

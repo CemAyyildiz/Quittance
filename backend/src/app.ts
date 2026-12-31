@@ -39,6 +39,8 @@ import {
   sellerBatchCreateRateLimit,
   invoiceVerifyRateLimit,
   anchorRestoreRateLimit,
+  anonymousReadRateLimit,
+  emailSendRateLimit,
   rateLimitStub,
 } from './middleware/rate-limit-stub';
 import healthDetailRouter from './routes/health-detail';
@@ -253,8 +255,8 @@ export function createApp(dependencies: AppDependencies = {}) {
   // TRUST_PROXY (e.g. "loopback" or "1") so req.ip is the browser's address
   // rather than the proxy's. Per-client limits (rate limits, event-stream
   // connection caps) are keyed on it.
-  if (process.env.TRUST_PROXY) {
-    const raw = process.env.TRUST_PROXY;
+  if (config.trustProxy) {
+    const raw = config.trustProxy;
     app.set(
       'trust proxy',
       raw === 'true' ? true : /^\d+$/.test(raw) ? Number(raw) : raw,
@@ -1099,7 +1101,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
 
   // Get invoice by ID
-  registerRoute(app, defs.invoices.getInvoice, sellerIfPresent, async (req: Request, res: Response) => {
+  registerRoute(app, defs.invoices.getInvoice, anonymousReadRateLimit(), sellerIfPresent, async (req: Request, res: Response) => {
     try {
       // Only this invoice is expired on read (if it is past due), so a lookup
       // one second after expiry cannot report a stale PENDING while waiting
@@ -1976,7 +1978,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
 
   // Get payment info
-  registerRoute(app, defs.invoices.getPaymentInfo, async (req: Request, res: Response) => {
+  registerRoute(app, defs.invoices.getPaymentInfo, anonymousReadRateLimit(), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const invoice = await invoiceService.getInvoiceById(id);
@@ -2122,7 +2124,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   // Send invoice via email (SMTP). Email is delivery only, not a login.
   // Queues the email (issue #1261): the response never waits on SMTP. 202
   // carries the message id; repeating the request returns the same message.
-  registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, async (req: Request, res: Response) => {
+  registerRoute(app, defs.invoices.sendInvoice, sellerOnly, ownedInvoice, emailSendRateLimit(), async (req: Request, res: Response) => {
     try {
       const { template, resend } = req.body ?? {};
       const invoice = res.locals.invoice as Invoice;

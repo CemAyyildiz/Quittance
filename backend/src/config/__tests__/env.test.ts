@@ -56,6 +56,13 @@ describe('typed backend config (issue #1318)', () => {
     expect(config.anchorContractId).toBeUndefined();
   });
 
+  it('denies rate limits on Redis failure by default in production', () => {
+    expect(loadConfig({}).rateLimitRedisFailurePolicy).toBe('allow');
+    expect(loadConfig({ NODE_ENV: 'production', FRONTEND_URL: 'https://app.example.com' }).rateLimitRedisFailurePolicy).toBe('deny');
+    expect(loadConfig({ RATE_LIMIT_REDIS_FAILURE_POLICY: 'allow', NODE_ENV: 'production', FRONTEND_URL: 'https://app.example.com' }).rateLimitRedisFailurePolicy).toBe('allow');
+    expect(loadConfig({ RATE_LIMIT_REDIS_FAILURE_POLICY: 'deny' }).rateLimitRedisFailurePolicy).toBe('deny');
+  });
+
   it('treats empty strings as unset', () => {
     const config = loadConfig({
       PORT: '',
