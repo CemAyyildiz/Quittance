@@ -135,6 +135,59 @@ function describeInvoiceStore(name: string, factory: Factory, concurrent = false
       expect(history[0]).toMatchObject({ status: 'REFUNDED', txHash: 'imported-refund' });
     });
 
+    it('finds an invoice by a partial payment hash and by a partial refund hash', async () => {
+      const { store } = fixture;
+      const invoice = await store.createInvoice({ ...input, amount: 2, memo: 'partial-hashes' });
+      await store.createInvoice({ ...input, memo: 'bystander' });
+      await store.recordPayment(invoice.id, { txHash: 'part-1', amount: '1', payerPublicKey: payer, ledger: 11, paidAt }, '1', false);
+      // Not settled yet, and the hash is already taken.
+      expect(await store.getInvoiceByTxHash('part-1')).toMatchObject({ id: invoice.id, status: 'PENDING' });
+      await store.recordPayment(invoice.id, { txHash: 'part-2', amount: '1', payerPublicKey: payer, ledger: 12, paidAt }, '2', true);
+      expect(await store.getInvoiceByTxHash('part-1')).toMatchObject({ id: invoice.id, status: 'PAID' });
+      expect(await store.getInvoiceByTxHash('part-2')).toMatchObject({ id: invoice.id });
+      expect(await store.getInvoiceByTxHash('part')).toBeUndefined();
+
+      const refunded = await store.recordRefund(invoice.id, {
+        txHash: 'part-refund-1', paymentTxHash: 'part-1', amount: '0.5', ledger: 20, refundedAt: paidAt,
+      });
+      expect(refunded).toMatchObject({ status: 'PARTIALLY_REFUNDED' });
+      await store.recordRefund(invoice.id, {
+        txHash: 'part-refund-2', paymentTxHash: 'part-2', amount: '0.25', ledger: 21, refundedAt: paidAt,
+      });
+      // The first refund hash is no longer the invoice's latest one.
+      expect(await store.getInvoiceByTxHash('part-refund-1')).toMatchObject({ id: invoice.id });
+      expect(await store.getInvoiceByTxHash('part-refund-2')).toMatchObject({ id: invoice.id });
+    });
+
+    it('imports partial refunds and claim details and keeps enforcing the refund limit', async () => {
+      const { store } = fixture;
+      const refund = { txHash: 'imported-part-refund', paymentTxHash: 'imported-pay', amount: '0.5', ledger: 140, refundedAt: paidAt };
+      const invoice: Invoice = {
+        ...input, amount: 2, memo: 'imported-partial', id: randomUUID(), status: 'PAID', createdAt: paidAt,
+        expiresAt, originalExpiresAt: expiresAt, expiryExtended: false,
+        payments: [], receivedAmount: '0',
+        paymentTxHash: 'imported-pay', payerPublicKey: payer, ledger: 139, paidAt,
+        claimableBalanceId: 'balance-1', claimTxHash: 'imported-claim',
+        claimableReclaimAt: expiresAt, claimableReclaimedAt: paidAt,
+        refunds: [refund], refundedAmount: '0.5',
+      };
+      await store.importInvoices([invoice]);
+      await store.importInvoices([invoice]);
+
+      const restored = await store.getInvoiceById(invoice.id);
+      expect(restored).toEqual(invoice);
+      expect(await store.getInvoiceByTxHash('imported-part-refund')).toEqual(invoice);
+      expect(await store.getInvoiceByTxHash('imported-claim')).toEqual(invoice);
+
+      // 0.5 of the 2 is already refunded: 1.6 more does not fit, 1.5 does.
+      const next = { ...refund, txHash: 'imported-next-refund', ledger: 141 };
+      expect(await store.recordRefund(invoice.id, { ...next, amount: '1.6' })).toBeUndefined();
+      const full = await store.recordRefund(invoice.id, { ...next, amount: '1.5' });
+      expect(full).toMatchObject({ status: 'REFUNDED' });
+      expect(full!.refunds!.map((item: { txHash: string }) => item.txHash))
+        .toEqual(['imported-part-refund', 'imported-next-refund']);
+    });
+
     it('applies one exact late payment atomically to an expired invoice', async () => {
       const { store } = fixture;
       if (!store.recordUnmatchedPayment || !store.applyUnmatchedPayment) return;

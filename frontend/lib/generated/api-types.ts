@@ -1344,6 +1344,7 @@ export interface ImportInvoicesOperation {
     400: ErrorEnvelope;
     401: ErrorEnvelope;
     403: ErrorEnvelope;
+    500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
 }

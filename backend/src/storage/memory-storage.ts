@@ -460,6 +460,9 @@ export class MemoryStorage {
       }
       if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
       if (invoice.claimTxHash) this.invoicesByTxHash.set(invoice.claimTxHash, invoice.id);
+      // Partial payments and partial refunds claim their hashes too.
+      for (const payment of invoice.payments ?? []) this.invoicesByTxHash.set(payment.txHash, invoice.id);
+      for (const refund of invoice.refunds ?? []) this.invoicesByTxHash.set(refund.txHash, invoice.id);
       const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
       this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
     }

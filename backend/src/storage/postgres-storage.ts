@@ -407,6 +407,8 @@ export class PostgresStorage {
       customer_email: 'customerEmail', status: 'status', payment_tx_hash: 'paymentTxHash',
       payer_public_key: 'payerPublicKey', ledger: 'ledger', created_at: 'createdAt', paid_at: 'paidAt',
       refund_tx_hash: 'refundTxHash', refunded_at: 'refundedAt', refund_ledger: 'refundLedger',
+      claimable_balance_id: 'claimableBalanceId', claim_tx_hash: 'claimTxHash',
+      claimable_reclaim_at: 'claimableReclaimAt', claimable_reclaimed_at: 'claimableReclaimedAt',
       expires_at: 'expiresAt', original_expires_at: 'originalExpiresAt', expiry_extended: 'expiryExtended',
       anchoring_tx_hash: 'anchoringTxHash', batch_anchor: 'batchAnchor',
       payments: 'payments', received_amount: 'receivedAmount',
@@ -414,11 +416,15 @@ export class PostgresStorage {
       escrow_invoice_key: 'escrowInvoiceKey', hold_secs: 'holdSecs', release_after: 'releaseAfter',
       escrow_create_tx_hash: 'escrowCreateTxHash', funding_tx_hash: 'fundingTxHash', release_tx_hash: 'releaseTxHash',
     } as const;
-    const columns = [...Object.keys(fields), 'metadata'];
+    // TIMESTAMPTZ columns take the instant itself; the legacy TIMESTAMP
+    // columns need the local wall-clock form below.
+    const instantColumns = new Set(['claimable_reclaim_at', 'claimable_reclaimed_at']);
+    const columns = [...Object.keys(fields), 'refunds', 'refunded_amount', 'metadata'];
     const rows = invoices.map(invoice => ({
       ...Object.fromEntries(Object.entries(fields).map(([column, field]) => {
         if (column === 'batch_anchor') return [column, invoice.batchAnchor ?? null];
         const value = invoice[field];
+        if (instantColumns.has(column)) return [column, value instanceof Date ? value.toISOString() : value];
         if (column === 'settlement' && (value === undefined || value === null)) {
           return [column, 'classic'];
         }
@@ -428,15 +434,52 @@ export class PostgresStorage {
           : value;
         return [column, localTimestamp];
       })),
+      refunds: invoice.refunds ?? [],
+      refunded_amount: invoice.refundedAmount ?? '0',
       metadata: invoice.lineItems ? { lineItems: invoice.lineItems } : null,
     }));
     const names = columns.join(', ');
-    await this.db.query(
-      `INSERT INTO invoices (${names})
-       SELECT ${names} FROM jsonb_populate_recordset(NULL::invoices, $1::jsonb)
-       ON CONFLICT (id) DO NOTHING`,
-      [JSON.stringify(rows)],
-    );
+    // One transaction: the invoices and the refund rows that back their
+    // per-payment refund limits are restored together or not at all.
+    const client = await this.db.connect();
+    try {
+      await client.query('BEGIN');
+      const inserted = await client.query(
+        `INSERT INTO invoices (${names})
+         SELECT ${names} FROM jsonb_populate_recordset(NULL::invoices, $1::jsonb)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
+        [JSON.stringify(rows)],
+      );
+      const insertedIds = new Set(inserted.rows.map(row => row.id));
+      const refunds = invoices
+        .filter(invoice => insertedIds.has(invoice.id))
+        .flatMap(invoice => (invoice.refunds ?? []).map(refund => ({
+          tx_hash: refund.txHash,
+          invoice_id: invoice.id,
+          payment_tx_hash: refund.paymentTxHash,
+          amount: refund.amount,
+          ledger: refund.ledger,
+          refunded_at: refund.refundedAt instanceof Date ? refund.refundedAt.toISOString() : refund.refundedAt,
+        })));
+      if (refunds.length) {
+        await client.query(
+          `INSERT INTO invoice_refunds (tx_hash, invoice_id, payment_tx_hash, amount, ledger, refunded_at)
+           SELECT tx_hash, invoice_id, payment_tx_hash, amount, ledger, refunded_at
+           FROM jsonb_to_recordset($1::jsonb) AS refund(
+             tx_hash VARCHAR(64), invoice_id UUID, payment_tx_hash VARCHAR(64),
+             amount NUMERIC, ledger BIGINT, refunded_at TIMESTAMPTZ
+           )`,
+          [JSON.stringify(refunds)],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async appendStatusEvent(
@@ -489,9 +532,16 @@ export class PostgresStorage {
 
   async getInvoiceByTxHash(txHash: string): Promise<Invoice | undefined> {
     await this.ensureSchema();
+    // Like the memory store's hash index: the settling, refund and claim
+    // hashes, every partial payment in `payments`, and every partial refund.
     const result = await this.db.query(
-      'SELECT * FROM invoices WHERE payment_tx_hash = $1 OR refund_tx_hash = $1 OR claim_tx_hash = $1',
-      [txHash]
+      `SELECT * FROM invoices
+       WHERE payment_tx_hash = $1 OR refund_tx_hash = $1 OR claim_tx_hash = $1
+          OR payments @> $2::jsonb
+          OR id IN (SELECT invoice_id FROM invoice_refunds WHERE tx_hash = $1)
+       ORDER BY created_at, id
+       LIMIT 1`,
+      [txHash, JSON.stringify([{ txHash }])]
     );
 
     return result.rows[0] ? this.mapRow(result.rows[0]) : undefined;

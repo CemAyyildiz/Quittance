@@ -275,7 +275,7 @@ export const importInvoices = defineRoute({
   inputErrors: [invalidBackup],
   responses: {
     200: { description: 'Import summary.', schema: success(ImportResult) },
-    ...errors(400, 403),
+    ...errors(400, 403, 500),
     ...sessionErrors(),
   },
 });

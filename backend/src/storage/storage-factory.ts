@@ -4,6 +4,7 @@
 import memoryStorage from './memory-storage';
 import type {
   AnchorMismatchFinding,
+  Invoice,
   StatusEvent,
   StatusEventStatus,
   UnmatchedPayment,
@@ -34,6 +35,11 @@ export interface InvoiceStore {
    * invoices in input order.
    */
   createInvoicesBatch?(data: Record<string, unknown>[]): Promise<any[]> | any[];
+  /**
+   * Restore invoices from a validated backup. Rows whose id already exists
+   * are left untouched; the rest are written together or not at all.
+   */
+  importInvoices(invoices: Invoice[]): Promise<void> | void;
   getInvoiceById(id: string): Promise<any> | any;
   getInvoiceByMemo(memo: string): Promise<any> | any;
   getInvoiceByTxHash(txHash: string): Promise<any> | any;
