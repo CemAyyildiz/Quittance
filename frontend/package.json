@@ -35,7 +35,10 @@
   },
   "overrides": {
     "axios": "^1.23.0",
-    "es-toolkit": "^1.54.0"
+    "es-toolkit": "^1.54.0",
+    "viem": {
+      "ws": "8.23.4"
+    }
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.6",
