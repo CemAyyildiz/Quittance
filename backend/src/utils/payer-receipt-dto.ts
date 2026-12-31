@@ -9,7 +9,6 @@ import {
   paymentsForPayer,
   type PayerInvoiceLike,
 } from './payer-lookup';
-import { formatStroopsDecimal, normalizeStroops } from './amount-compare';
 
 export interface PayerReceiptDTO extends InvoiceDTO {
   payerContribution: string;
@@ -29,7 +28,7 @@ export function toPayerReceiptDTO(
   const dto = toInvoiceDTO(invoice, { ...options, includePrivateContacts: false });
   const ownPayments = paymentsForPayer(invoice, account).map((payment) => ({
     txHash: payment.txHash,
-    amount: formatStroopsDecimal(normalizeStroops(payment.amount)),
+    amount: payment.amount,
     payerPublicKey: payment.payerPublicKey,
     ledger: payment.ledger,
     paidAt:

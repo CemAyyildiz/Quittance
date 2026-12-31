@@ -3,7 +3,6 @@
 // Every payload has the shape:
 //   { id, type, version, created_at, data: { invoice } }
 // Customer email and customer name are deliberately excluded.
-import { formatStroopsDecimal, formatStroopsFixed, normalizeStroops } from '../utils/amount-compare';
 import {
   WEBHOOK_PAYLOAD_VERSION,
   type WebhookEventType,
@@ -12,10 +11,7 @@ import {
 export interface WebhookInvoiceView {
   id: string;
   sellerPublicKey: string;
-  /** Decimal amount for existing v1 receivers. */
   amount: number;
-  /** Exact amount in integer stroops, as a decimal string. */
-  amountStroops: string;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -56,13 +52,10 @@ function iso(value: unknown): string | undefined {
 
 /** Project an invoice to the safe, versioned webhook representation. */
 export function toWebhookInvoice(invoice: any): WebhookInvoiceView {
-  const amountStroops = normalizeStroops(invoice.amount);
-  const receivedStroops = normalizeStroops(invoice.receivedAmount ?? '0');
   const view: WebhookInvoiceView = {
     id: String(invoice.id),
     sellerPublicKey: String(invoice.sellerPublicKey),
-    amount: Number(formatStroopsDecimal(amountStroops)),
-    amountStroops: amountStroops.toString(),
+    amount: Number(invoice.amount),
     assetCode: String(invoice.assetCode),
     assetIssuer: invoice.assetIssuer || undefined,
     memo: String(invoice.memo ?? ''),
@@ -75,11 +68,11 @@ export function toWebhookInvoice(invoice: any): WebhookInvoiceView {
     refundTxHash: invoice.refundTxHash || undefined,
     refundedAt: iso(invoice.refundedAt),
     expiresAt: iso(invoice.expiresAt) ?? new Date().toISOString(),
-    receivedAmount: formatStroopsDecimal(receivedStroops),
+    receivedAmount: String(invoice.receivedAmount ?? '0'),
     payments: Array.isArray(invoice.payments)
       ? invoice.payments.map((payment: any) => ({
           txHash: String(payment.txHash),
-          amount: formatStroopsFixed(normalizeStroops(payment.amount)),
+          amount: String(payment.amount),
           payerPublicKey: String(payment.payerPublicKey ?? ''),
           ledger: Number(payment.ledger ?? 0),
           paidAt: iso(payment.paidAt) ?? new Date().toISOString(),
@@ -113,10 +106,7 @@ export function buildWebhookPayload(
  */
 export interface LegacyOperatorWebhookFields {
   invoiceId: string;
-  /** Canonical 7-decimal amount string. */
-  amount: string;
-  /** Exact amount in integer stroops, as a decimal string. */
-  amountStroops: string;
+  amount: number;
   asset: string;
   memo: string;
   payer: string;
@@ -124,11 +114,9 @@ export interface LegacyOperatorWebhookFields {
 }
 
 export function buildLegacyOperatorWebhookFields(invoice: any): LegacyOperatorWebhookFields {
-  const stroops = normalizeStroops(invoice.amount);
   return {
     invoiceId: String(invoice.id),
-    amount: formatStroopsFixed(stroops),
-    amountStroops: stroops.toString(),
+    amount: Number(invoice.amount),
     asset: String(invoice.assetCode),
     memo: String(invoice.memo ?? ''),
     payer: invoice.payerPublicKey ?? '',

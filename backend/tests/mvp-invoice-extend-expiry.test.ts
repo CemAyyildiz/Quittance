@@ -14,7 +14,7 @@ const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const PAYER = 'GDRXE2BQUC3SFOPFLAUJWGLSW7LGOFNFRMMIAAYMHFPRG4OD2FUD55RB';
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 
 let server: Server;
@@ -86,7 +86,7 @@ describe('MVP invoice expiry extension', () => {
     expect(body.data.originalExpiresAt).toBe(originalExpiresAt);
     expect(body.data.expiryExtended).toBe(true);
     expect(body.data.memo).toBe(invoice.memo);
-    expect(body.data.amount).toBe('12.5000000');
+    expect(body.data.amount).toBe(invoice.amount);
     expect(body.data.assetCode).toBe(invoice.assetCode);
     expect(body.data.status).toBe('PENDING');
   });
@@ -155,7 +155,7 @@ describe('MVP invoice expiry extension', () => {
     expect(status).toBe(200);
     expect(body.data.status).toBe('PENDING');
     expect(body.data.memo).toBe(invoice.memo);
-    expect(body.data.amount).toBe('12.5000000');
+    expect(body.data.amount).toBe(12.5);
   });
 
   it('does not revive a voided invoice', async () => {

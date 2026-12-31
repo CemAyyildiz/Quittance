@@ -2,8 +2,13 @@
  * Storage factory - Returns Postgres or memory storage based on DATABASE_URL
  */
 import memoryStorage from './memory-storage';
-import type { Invoice, StatusEvent, StatusEventStatus, UnmatchedPayment } from './memory-storage';
-import postgresStorage, { assertSchemaVersion } from './postgres-storage';
+import type {
+  AnchorMismatchFinding,
+  StatusEvent,
+  StatusEventStatus,
+  UnmatchedPayment,
+} from './memory-storage';
+import postgresStorage from './postgres-storage';
 import { pool } from '../config/database';
 import { getConfig } from '../config/env';
 import logger from '../utils/log';
@@ -70,18 +75,18 @@ export interface InvoiceStore {
   ): Promise<any> | any;
   recordRefund(
     id: string,
-    refund: { txHash: string; paymentTxHash: string; amount: bigint | string | number; ledger: number; refundedAt: Date | string }
+    refund: { txHash: string; paymentTxHash: string; amount: string; ledger: number; refundedAt: Date }
   ): Promise<any> | any;
   recordPayment(
     invoiceId: string,
     payment: {
       txHash: string;
-      amount: bigint | string | number;
+      amount: string;
       payerPublicKey: string;
       ledger: number;
       paidAt: Date;
     },
-    receivedAmount: bigint | string | number,
+    receivedAmount: string,
     paid: boolean,
     outboxEvents?: WebhookOutboxInsert[],
   ): Promise<any> | any;
@@ -96,8 +101,6 @@ export interface InvoiceStore {
   ):
     | Promise<{ invoices: any[]; total: number }>
     | { invoices: any[]; total: number };
-  getPendingInvoices(): Promise<Invoice[]> | Invoice[];
-  importInvoices(invoices: Invoice[]): Promise<void> | void;
   getStats(sellerPublicKey: string): Promise<any> | any;
   markExpiredInvoices(expiredBefore?: Date): Promise<number> | number;
   /** Expire one invoice if it is still pending and past due; returns it either way. */
@@ -115,6 +118,18 @@ export interface InvoiceStore {
   ): Promise<StatusEvent | undefined> | StatusEvent | undefined;
   /** All events for an invoice, oldest first. */
   getStatusHistory?(invoiceId: string): Promise<StatusEvent[]> | StatusEvent[];
+  /** Last contract-event ledger applied for `contractId` (`event_cursors`). */
+  getEventCursor(contractId: string): Promise<number | undefined> | number | undefined;
+  /** Persist the cursor for `contractId`; it never moves backward. */
+  setEventCursor(contractId: string, lastLedger: number): Promise<number | void> | number | void;
+  /** Record an anchor mismatch finding; idempotent per tx/invoice/digest. */
+  recordAnchorMismatch(
+    finding: AnchorMismatchFinding,
+  ): Promise<AnchorMismatchFinding | void> | AnchorMismatchFinding | void;
+  /** Recorded anchor mismatch findings, newest last. */
+  getAnchorMismatchFindings(filter?: {
+    invoiceId?: string;
+  }): Promise<AnchorMismatchFinding[]> | AnchorMismatchFinding[];
 
   // ── Webhook outbox (issue #1257) ───────────────────────────────────
   enqueueWebhookDeliveries?(
@@ -194,16 +209,11 @@ export async function getStorage(): Promise<InvoiceStore> {
     try {
       // Test the connection
       await pool.query('SELECT 1');
-      await assertSchemaVersion(pool);
       logger.info('Postgres connection established');
       // Every store call is timed in one place (quittance_store_operation_duration_seconds).
       storageInstance = instrumentStore(postgresStorage as InvoiceStore);
       return storageInstance;
     } catch (error: any) {
-      if (typeof error?.message === 'string' && error.message.includes('Database schema is not migrated')) {
-        logger.error(error.message);
-        throw error;
-      }
       logger.error('DATABASE_URL is set but the database is unavailable', { err: error });
       throw new Error(
         `DATABASE_URL is set but database connection failed: ${error.message}`

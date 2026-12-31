@@ -135,15 +135,15 @@ describe('GET /health/detail', () => {
     expect(body.message).toBe('Horizon unreachable');
   });
 
-  it('does not leak secrets in the response', async () => {
-    setConfigForTests({ SELLER_SECRET_KEY: 'SSECRETVALUE' });
+  it('does not leak application secrets in the response', async () => {
+    setConfigForTests({ AUTH_TOKEN_SECRET: 'SSECRETVALUE' });
 
     const { body } = await request();
     const serialized = JSON.stringify(body);
 
     expect(serialized).not.toContain('SSECRETVALUE');
     expect(serialized).not.toContain('another-secret');
-    expect(body).not.toHaveProperty('SELLER_SECRET_KEY');
+    expect(body).not.toHaveProperty('AUTH_TOKEN_SECRET');
     expect(body).not.toHaveProperty('secret');
   });
 

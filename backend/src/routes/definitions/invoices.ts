@@ -1,5 +1,5 @@
 /**
- * Route definitions for /api/invoices/*. Handlers live in src/server-mvp.ts.
+ * Route definitions for /api/invoices/*. Handlers live in src/app.ts.
  *
  * Field order inside each input schema follows the order the handler used to
  * check those fields, because the first failing field decides the response.
@@ -8,7 +8,6 @@
  */
 import { z } from 'zod';
 import { memoByteLengthSchema, stellarPublicKeySchema } from '../../utils/validation';
-import { normalizeStroops } from '../../utils/amount-compare';
 import { VerifyErrorCode, VerifyErrorMessages } from '../../utils/verify-errors';
 import { AnchorErrorCode } from '../../utils/canonical-proof';
 import { defineRoute, type InputErrorRule } from '../define-route';
@@ -61,10 +60,8 @@ const exampleInvoice = {
   id: EXAMPLE_INVOICE_ID,
   network: 'TESTNET',
   sellerPublicKey: EXAMPLE_SELLER,
-  amount: '25.0000000',
-  amountStroops: '250000000',
-  amountNumeric: 25,
-  lineItems: [{ label: 'Logo design', quantity: 1, unitPrice: '25.0000000' }],
+  amount: 25,
+  lineItems: [{ label: 'Logo design', quantity: 1, unitPrice: 25 }],
   assetCode: 'XLM',
   memo: 'QT-7F3K9P2M',
   description: 'Logo design',
@@ -99,28 +96,17 @@ const examplePaidInvoice = {
 
 const backupDate = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid date');
 
-const backupAmount = z
-  .union([z.string(), z.number()])
-  .refine((value) => {
-    try {
-      return normalizeStroops(value) > 0n;
-    } catch {
-      return false;
-    }
-  }, 'Invalid amount')
-  .meta({ description: 'Canonical 7-decimal string, integer stroop string, or legacy numeric amount.' });
-
 /** One row of the JSON array accepted by POST /api/invoices/import. */
 export const backupInvoice = z.object({
   id: z.string().min(1),
   sellerPublicKey: stellarPublicKeySchema,
   sellerName: z.string().optional(),
   sellerMuxedAddress: z.string().optional(),
-  amount: backupAmount,
+  amount: z.number().positive().finite(),
   lineItems: z.array(z.object({
     label: z.string(),
     quantity: z.number(),
-    unitPrice: z.union([z.string(), z.number()]),
+    unitPrice: z.number(),
   })).optional(),
   assetCode: z.string().min(1),
   assetIssuer: z.string().optional(),
@@ -150,12 +136,12 @@ export const backupInvoice = z.object({
   anchoringTxHash: z.string().min(1).optional(),
   payments: z.array(z.object({
     txHash: z.string().min(1),
-    amount: z.union([z.string(), z.number()]),
+    amount: z.string(),
     payerPublicKey: z.string(),
     ledger: z.number().int().positive(),
     paidAt: backupDate,
   })).optional(),
-  receivedAmount: z.union([z.string(), z.number()]).optional(),
+  receivedAmount: z.string().optional(),
   createdAt: backupDate,
   paidAt: backupDate.optional(),
   expiresAt: backupDate,
@@ -671,6 +657,37 @@ export const anchorBatch = defineRoute({
       }),
     },
     ...errors(400, 404, 409, 500, 503),
+    ...sessionErrors(),
+  },
+});
+
+export const restoreAnchor = defineRoute({
+  method: 'post',
+  path: '/api/anchors/:id/restore',
+  operationId: 'restoreAnchor',
+  summary: 'Restore an archived on-chain receipt anchor (seller session, rate-limited)',
+  description:
+    'Used by the invoice seller when a receipt anchor entry has been archived on Soroban. ' +
+    'Restores and extends the entry using the backend keeper account. Rate-limited per invoice and client.',
+  tags: ['Anchoring'],
+  params: invoiceIdParams,
+  headers: sellerSession,
+  responses: {
+    200: {
+      description: 'Anchor restored or already live.',
+      schema: success(
+        z.object({
+          status: z.enum(['restored', 'already_live']),
+          invoiceId: z.string(),
+          ledgerKey: z.string(),
+          liveUntilLedger: z.number().int(),
+          approximateExpiresAt: isoDateTime,
+          restoreTxHash: z.string().optional(),
+          extendTxHash: z.string().optional(),
+        }),
+      ),
+    },
+    ...errors(400, 404, 429, 500, 503),
     ...sessionErrors(),
   },
 });

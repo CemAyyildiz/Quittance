@@ -3,7 +3,7 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 
 // Two well-formed Stellar public keys (length 56, starts with G, base32 alphabet).
 // Shape only; values are not used for any cryptographic operation.
@@ -43,7 +43,7 @@ beforeEach(() => {
 
   expect(invoice.status).toBe('PENDING');
   expect(invoice.assetCode).toBe('XLM');
-  expect(invoice.amount).toBe(1_000_000_000n);
+  expect(invoice.amount).toBe(100);
   expect(invoice.sellerPublicKey).toBe(SELLER_A);
   expect(invoice.id).toBeTruthy();
   expect(invoice.createdAt instanceof Date).toBeTruthy();
@@ -101,7 +101,7 @@ beforeEach(() => {
   expect(fetched).toBeTruthy();
   expect(fetched!.id).toBe(created.id);
   expect(fetched!.sellerPublicKey).toBe(created.sellerPublicKey);
-  expect(fetched!.amount).toBe(420_000_000n);
+  expect(fetched!.amount).toBe(42);
   expect(fetched!.status).toBe('PENDING');
 });
 

@@ -24,7 +24,7 @@ const ALLOWED = new Set([
   'pdf/proof-renderer.ts',
   'pdf/proof-routes.ts',
   'routes/define-route.ts',
-  'server-mvp.ts',
+  'app.ts',
   'utils/log.ts',
   'utils/metrics.ts',
 ]);

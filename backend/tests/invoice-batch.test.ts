@@ -24,7 +24,7 @@ const SELLER_A = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const SELLER_B = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 const { clearRateLimitStore } = await import('../src/middleware/rate-limit-stub');
 const { clearIdempotencyStore } = await import('../src/utils/idempotency');
@@ -123,8 +123,7 @@ describe('POST /api/invoices/batch', () => {
       'Second',
       'First',
     ]);
-    expect(created[0].invoice.amount).toBe('1.5000000');
-    expect(created[0].invoice.amountStroops).toBe('15000000');
+    expect(created[0].invoice.amount).toBe(1.5);
     expect(created[1].invoice.memo).toBe('BATCH-MEMO-1');
     const memos = created.map((entry: any) => entry.invoice.memo);
     expect(new Set(memos).size).toBe(3);

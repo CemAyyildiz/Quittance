@@ -16,7 +16,7 @@ async function loadApp(allowSimulate: boolean) {
   }
 
   const [{ default: app }, { default: storage }] = await Promise.all([
-    import('../src/server-mvp'),
+    import('../src/app'),
     import('../src/storage/memory-storage'),
   ]);
   storage.clear();

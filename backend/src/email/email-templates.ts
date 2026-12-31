@@ -10,7 +10,6 @@
  * that can reach a header (the subject), so a customer name or description
  * cannot inject headers or markup. Links are only ever http(s).
  */
-import { formatStroopsDecimal, normalizeStroops } from '../utils/amount-compare';
 
 export type EmailTemplate = 'invoice_issued' | 'payment_reminder' | 'payment_received' | 'receipt';
 
@@ -24,7 +23,7 @@ export const EMAIL_TEMPLATES: readonly EmailTemplate[] = [
 /** The invoice fields templates may show. */
 export interface TemplateInvoice {
   id: string;
-  amount: bigint | number | string;
+  amount: number | string;
   assetCode: string;
   memo: string;
   description?: string;
@@ -154,8 +153,7 @@ ${unsubscribe ? `<a href="${escapeHtml(unsubscribe)}" style="color:#666">Stop th
 }
 
 function amountOf(invoice: TemplateInvoice): string {
-  const amount = formatStroopsDecimal(normalizeStroops(invoice.amount));
-  return `${amount} ${invoice.assetCode}`;
+  return `${invoice.amount} ${invoice.assetCode}`;
 }
 
 function sellerLabel(invoice: TemplateInvoice): string {

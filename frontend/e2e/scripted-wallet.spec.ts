@@ -128,7 +128,7 @@ test.describe('Scripted Freighter and in-memory Stellar network', () => {
     await expect(
       mismatchPage
         .getByRole('alert')
-        .filter({ hasText: 'Network mismatch: Freighter' })
+        .filter({ hasText: 'Network mismatch: wallet' })
         .first(),
     ).toBeVisible();
     await expect(

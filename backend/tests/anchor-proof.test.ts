@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 import {
   MAX_RECEIPT_FIELD_BYTES,
   computeCanonicalDigest,
   computeReceiptDigestHex,
   receiptFieldsFromInvoice,
+  AnchorError,
+  AnchorErrorCode,
 } from '../src/utils/canonical-proof';
 import { NETWORK_PASSPHRASE } from '../src/config/stellar';
-import { AnchorError, AnchorErrorCode } from '../src/utils/canonical-proof';
 
 const seller = 'G' + 'A'.repeat(55);
 const payer = 'G' + 'B'.repeat(55);

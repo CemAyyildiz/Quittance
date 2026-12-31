@@ -82,7 +82,7 @@ export default function ReceiptsPage() {
     if (receipt.status !== 'PAID' && receipt.status !== 'REFUNDED') return;
     try {
       setDownloadingId(receipt.id);
-      await openInvoicePDF(receipt);
+      await openInvoicePDF({ ...receipt, amount: Number(receipt.amount) });
     } catch {
       toast.error(t('receipts.downloadFailed'));
     } finally {

@@ -28,7 +28,6 @@ import CopyButton from '@/components/CopyButton';
 import AmountDisplay from '@/components/AmountDisplay';
 import StroopAmount from '@/components/StroopAmount';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
-import { amountToStroops, formatStroops } from '@/lib/formatStroops';
 import { shortenAddress } from '@/lib/shortenAddress';
 import { useCountdown } from '@/lib/useCountdown';
 import { Copy, ExternalLink, Loader2, Check, FileText, Mail, RefreshCw } from 'lucide-react';
@@ -44,6 +43,7 @@ import {
   type PayFlowEvent,
 } from '@/lib/payFlow';
 import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
+import { clearPendingPayment, loadPendingPayment } from '@/lib/pendingPayment';
 import { useWalletAddress, useWalletStore } from '@/lib/store';
 
 const TX_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
@@ -86,6 +86,10 @@ export default function PaymentPage() {
   // reload restores as recoverable verification, never as payable.
   const [flow, dispatchFlow] = useReducer(payFlowReducer, initialPayFlow, (init) => {
     try {
+      const pending = loadPendingPayment(id);
+      if (pending) {
+        return { ...init, context: { ...init.context, submittedTxHash: pending.txHash } };
+      }
       const hash = window.sessionStorage.getItem(`payflow:${id}`);
       return hash && /^[0-9a-fA-F]{64}$/.test(hash)
         ? { ...init, context: { ...init.context, submittedTxHash: hash } }
@@ -102,7 +106,7 @@ export default function PaymentPage() {
       if (flow.context.submittedTxHash) {
         window.sessionStorage.setItem(`payflow:${id}`, flow.context.submittedTxHash);
       } else if (flow.state === 'settled' || flow.state === 'partially-paid') {
-        window.sessionStorage.removeItem(`payflow:${id}`);
+        clearPendingPayment(id);
       }
     } catch { /* sessionStorage unavailable: flow still works without resume */ }
   }, [flow.context.submittedTxHash, flow.state, id]);
@@ -215,7 +219,9 @@ export default function PaymentPage() {
   // is identified by its full 64-character Stellar transaction hash.
   const matchedPayments = invoice?.payments ?? [];
   const receivedAmount = invoice?.receivedAmount ?? '0';
-  const remainingAmount = invoice?.remainingAmount ?? invoice?.amount;
+  const remainingAmount = invoice?.remainingAmount ?? (typeof invoice?.amount === 'number'
+    ? invoice.amount.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 7 })
+    : invoice?.amount);
   // What the payer still owes while the invoice is open. A fully unpaid
   // invoice has received nothing, so this is the full amount; a remainder can
   // never be negative, even if the API ever reported inconsistent totals.
@@ -225,12 +231,6 @@ export default function PaymentPage() {
     Number(remainingAmount) < 0
       ? '0'
       : (remainingAmount ?? '0');
-  const formatStroopValue = (value: string | number | undefined, decimals = 7) => {
-    const stroops = amountToStroops(value);
-    return stroops ? formatStroops(stroops) : formatAmount(value ?? 0, decimals);
-  };
-  const formattedRemaining = formatStroopValue(remainingAmount);
-  const formattedReceived = formatStroopValue(receivedAmount);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -319,6 +319,7 @@ export default function PaymentPage() {
     // The machine already reached settled/partially-paid in PaymentButton;
     // revalidate the cached invoice/payment info now instead of the old
     // reload timer, and the event stream keeps checking while PENDING.
+    clearPendingPayment(id);
     verifiedRef.current = true;
     // Payment event: refresh the payer balance (deduplicated in the store).
     void useWalletStore.getState().refreshBalances({ force: true });
@@ -947,11 +948,11 @@ export default function PaymentPage() {
                     <dl className="grid grid-cols-2 gap-3 text-sm">
                       <div>
                         <dt className="text-gray-500">{t('ui.received.27548c')}</dt>
-                        <dd className="font-semibold">{formattedReceived} {invoice.assetCode}</dd>
+                        <dd className="font-semibold">{formatAmount(receivedAmount)} {invoice.assetCode}</dd>
                       </div>
                       <div>
                         <dt className="text-gray-500">{t('ui.remaining.cc632b')}</dt>
-                        <dd className="font-semibold">{formattedRemaining} {invoice.assetCode}</dd>
+                        <dd className="font-semibold">{formatAmount(remainingAmount ?? '0')} {invoice.assetCode}</dd>
                       </div>
                     </dl>
                   </div>

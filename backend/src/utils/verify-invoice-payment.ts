@@ -13,7 +13,7 @@
  * without spinning up Express, Stellar Horizon, or the in-memory store.
  */
 
-import { amountToStroops, formatStroopsDecimal, normalizeStroops } from './amount-compare';
+import { amountToStroops, compareDecimals, subtractDecimalAmounts } from './amount-compare';
 import { textMemoMatchesInvoice } from './memo-normalize';
 import { NATIVE_ASSET_CODE, normalizeAssetCode } from './asset-helpers';
 import { VerifyErrorCode } from './verify-errors';
@@ -56,8 +56,8 @@ export interface VerifyInvoicePaymentInput {
   paymentSource?: string | null;
   /** Payment amount as a decimal string (`paymentOp.amount`). */
   paymentAmount: string;
-  /** Invoice amount (`invoice.amount`): integer stroops, or a legacy decimal. */
-  invoiceAmount: number | string | bigint;
+  /** Invoice amount (`invoice.amount`). */
+  invoiceAmount: number | string;
   /** Resolved payment asset (`'XLM'` for native, else the asset code). */
   paymentAsset: string;
   /** Invoice asset code (`invoice.assetCode`). */
@@ -327,28 +327,19 @@ export function checkTransactionTimeBounds(input: {
  * subtracted. The result is clamped at zero, so inconsistent stored totals can
  * never surface a negative remainder.
  */
-function toStroopsOrZero(value: bigint | number | string | null | undefined): bigint {
-  if (typeof value === 'bigint') return value;
-  if (value === null || value === undefined) return 0n;
-  const text = String(value).trim();
-  if (text === '') return 0n;
-  if (text.startsWith('-')) return 0n;
-  return amountToStroops(text);
-}
-
 export function remainingInvoiceAmount(
-  invoiceAmount: number | string | bigint,
-  receivedAmount: number | string | bigint | null | undefined,
+  invoiceAmount: number | string,
+  receivedAmount: number | string | null | undefined,
 ): string {
-  const total = toStroopsOrZero(invoiceAmount);
-  const received = toStroopsOrZero(receivedAmount);
-  const settled = received > 0n ? received : 0n;
+  const total = String(invoiceAmount ?? '0').trim() || '0';
+  const received = String(receivedAmount ?? '0').trim() || '0';
+  const settled = compareDecimals(received, '0') > 0 ? received : '0';
 
-  if (settled >= total) {
+  if (compareDecimals(settled, total) >= 0) {
     return '0';
   }
 
-  return formatStroopsDecimal(total - settled);
+  return subtractDecimalAmounts(total, settled);
 }
 
 /**
@@ -391,7 +382,7 @@ export function verifyInvoicePayment(
   let invoiceAmount: bigint;
   try {
     paymentAmount = amountToStroops(input.paymentAmount);
-    invoiceAmount = normalizeStroops(input.invoiceAmount);
+    invoiceAmount = amountToStroops(input.invoiceAmount);
   } catch {
     return { ok: false, code: VerifyErrorCode.AMOUNT_MISMATCH };
   }

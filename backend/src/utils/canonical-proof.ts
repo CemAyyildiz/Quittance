@@ -20,7 +20,7 @@ import { extractBaseAddress, StrKey } from '@stellar/stellar-sdk';
 
 import { NETWORK_PASSPHRASE } from '../config/stellar';
 import { getConfig } from '../config/env';
-import { normalizeStroops } from './amount-compare';
+import { amountToStroops } from './amount-compare';
 
 /** Explicit scheme identifier published wherever the receipt digest appears. */
 export const RECEIPT_DIGEST_SCHEME = 'quittance-receipt-v1' as const;
@@ -135,7 +135,7 @@ export interface CanonicalProofInvoice {
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   payerPublicKey?: string;
-  amount: bigint | number | string;
+  amount: number | string;
   assetCode: string;
   assetIssuer?: string;
   memo?: string;
@@ -263,7 +263,7 @@ export function buildReceiptFields(
 
   let amountStroops: string;
   try {
-    amountStroops = normalizeStroops(invoice.amount).toString();
+    amountStroops = amountToStroops(invoice.amount).toString();
   } catch {
     throw new ReceiptDigestError(
       'INVALID_AMOUNT_STROOPS',

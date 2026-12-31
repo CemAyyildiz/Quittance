@@ -1,7 +1,7 @@
 import { sellerAuthorization } from './seller-session-fixture';
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import storage from '../src/storage/memory-storage';
 import { createInvoiceBackup } from '../src/utils/invoice-backup';
 
@@ -44,7 +44,7 @@ describe('invoice JSON backup export', () => {
     const original = storage.getInvoiceById('paid')!;
     const response = await backup();
     const row = JSON.parse(JSON.stringify(response.body))[0];
-    expect(row).toMatchObject({ id: 'paid', memo: 'MEMO-paid', amount: '1.2500000', assetCode: 'XLM', sellerPublicKey: SELLER, status: 'PAID', paymentTxHash: 'a'.repeat(64), payerPublicKey: OTHER, ledger: 123 });
+    expect(row).toMatchObject({ id: 'paid', memo: 'MEMO-paid', amount: 1.25, assetCode: 'XLM', sellerPublicKey: SELLER, status: 'PAID', paymentTxHash: 'a'.repeat(64), payerPublicKey: OTHER, ledger: 123 });
     expect(new Date(row.createdAt)).toEqual(original.createdAt);
     expect(new Date(row.paidAt)).toEqual(original.paidAt);
     expect(row).not.toHaveProperty('proofDigest');

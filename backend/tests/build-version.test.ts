@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
-import app from '../src/server-mvp';
+import app from '../src/app';
 import { VERSION } from '../src/generated/build-info';
 
 const backendDir = join(__dirname, '..');

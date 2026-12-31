@@ -1,6 +1,6 @@
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { getConfig } from '../config/env';
-import { normalizeStroops } from './amount-compare';
+import { amountToStroops } from './amount-compare';
 import { configuredInvoiceKey } from './invoice-key';
 import type { Invoice } from '../storage/memory-storage';
 import type { InvoiceStore } from '../storage/storage-factory';
@@ -577,7 +577,7 @@ export async function getEscrowTransaction(hash: string): Promise<any> {
 
 function expectedStroops(invoice: Pick<Invoice, 'amount'>): bigint | undefined {
   try {
-    return normalizeStroops(invoice.amount);
+    return amountToStroops(invoice.amount);
   } catch {
     return undefined;
   }

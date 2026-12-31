@@ -363,7 +363,7 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
       .then((readiness) => {
         if (!cancelled && readiness === 'no-trustline') {
           setTrustlineWarning(
-            `Your wallet has no ${asset.code} trustline yet, so it cannot receive ${asset.code}. Add the asset in Freighter before sharing this invoice.`
+            `Your wallet has no ${asset.code} trustline yet, so it cannot receive ${asset.code}. Add the asset in your selected wallet before sharing this invoice.`
           );
         }
       })
@@ -553,10 +553,10 @@ export default function InvoiceForm({ onSuccess, userWallet: userWalletProp }: I
       const submittedLineItems = lineItems.map((line) => ({
         label: line.label.trim() || description.trim() || 'Item',
         quantity: Number(line.quantity),
-        unitPrice: line.unitPrice.trim(),
+        unitPrice: Number(line.unitPrice),
       }));
       const result = await invoiceApi.create({
-        amount: amount.trim(),
+        amount: amountNum,
         lineItems: submittedLineItems,
         assetCode: assetCode,
         assetIssuer: chosenAsset.issuer,

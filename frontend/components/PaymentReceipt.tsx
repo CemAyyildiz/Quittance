@@ -6,12 +6,6 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getPathPaymentSpend } from '@/lib/stellar';
 import { formatAmount } from '@/lib/utils';
-import { amountToStroops, formatStroops } from '@/lib/formatStroops';
-
-function displayAmount(value: unknown): string {
-  const stroops = amountToStroops(value as string | number | undefined);
-  return stroops ? formatStroops(stroops) : formatAmount((value as number | string) ?? 0, 7);
-}
 import { formatUtc } from '@/lib/formatUtc';
 import { explorerTxUrl } from '@/lib/explorerUrl';
 import { Check, Download, ExternalLink, FileText, Mail, ShieldCheck } from 'lucide-react';
@@ -99,7 +93,7 @@ Payment Date (UTC): ${formatUtc(invoice.paidAt)}
 PAYMENT DETAILS
 ───────────────────────────────────────
 
-Amount Received: ${displayAmount(invoice.amount)} ${invoice.assetCode}
+Amount Received: ${formatAmount(invoice.amount, 7)} ${invoice.assetCode}
 ${spend ? `Payer spent: ${spend.amount} ${spend.code}` : ''}
 ${invoice.description ? `Description: ${invoice.description}` : ''}
 ${invoice.customerName ? `Customer: ${invoice.customerName}` : ''}
@@ -157,7 +151,7 @@ Stellar Blockchain Payment System
             <AssetLogo code={invoice.assetCode} size={36} showName={false} priority={true} />
             <div>
               <p className="text-4xl font-bold text-green-700">
-                {displayAmount(invoice.amount)}
+                {formatAmount(invoice.amount, 7)}
               </p>
               <p className="text-lg font-semibold text-green-600 mt-1">
                 {invoice.assetCode}

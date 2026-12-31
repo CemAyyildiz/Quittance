@@ -29,7 +29,7 @@ export const InvoiceStatus = z
   .meta({ id: 'InvoiceStatus' });
 
 export const LineItem = z
-  .object({ label: z.string(), quantity: z.number(), unitPrice: z.string() })
+  .object({ label: z.string(), quantity: z.number(), unitPrice: z.number() })
   .meta({ id: 'LineItem' });
 
 export const InvoicePayment = z
@@ -86,9 +86,7 @@ export const Invoice = z
     sellerMuxedAddress: z.string().optional(),
     sellerName: z.string().optional(),
     sellerEmail: z.string().optional().meta({ description: OWNER_ONLY }),
-    amount: z.string().meta({ description: 'Canonical 7-decimal amount string (for example 25.0000000).' }),
-    amountStroops: z.string().meta({ description: 'Exact amount in integer stroops, as a decimal string.' }),
-    amountNumeric: z.number().meta({ description: 'Compatibility numeric amount retained for one release.' }),
+    amount: z.number(),
     lineItems: z.array(LineItem).optional(),
     assetCode: z.string(),
     assetIssuer: z.string().optional(),
@@ -134,6 +132,15 @@ export const Invoice = z
     receiptFields: ReceiptFields.optional().meta({ description: 'Inputs of receiptDigest, published so clients can recompute it.' }),
     deprecatedLegacyProofDigest: z.string().optional().meta({ description: 'Deprecated legacy string digest, kept one release; not what anchoring writes.' }),
     deprecatedLegacyProofCanonical: z.string().optional().meta({ description: 'Canonical string of deprecatedLegacyProofDigest.' }),
+    anchor: z
+      .object({
+        txHash: z.string().optional(),
+        ledgerKey: z.string().optional(),
+        liveUntilLedger: z.number().int().optional(),
+        approximateExpiresAt: isoDateTime.optional(),
+      })
+      .optional()
+      .meta({ description: 'On-chain receipt anchor metadata and TTL tracking (#1238).' }),
   })
   .meta({ id: 'Invoice' });
 

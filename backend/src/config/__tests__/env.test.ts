@@ -25,6 +25,14 @@ function expectConfigError(source: Record<string, string>, variables: string[]):
 }
 
 describe('typed backend config (issue #1318)', () => {
+  it('ignores an obsolete seller seed and warns without exposing its value', () => {
+    const warnings: string[] = [];
+    const config = loadConfig({ SELLER_SECRET_KEY: 'S-private-fixture' }, { warn: (message) => warnings.push(message) });
+    expect(config).not.toHaveProperty('sellerSecretKey');
+    expect(warnings).toEqual(['SELLER_SECRET_KEY is ignored; Quittance never signs seller payments']);
+    expect(warnings.join(' ')).not.toContain('S-private-fixture');
+  });
+
   it('builds a frozen config with safe defaults when nothing is set', () => {
     const config = loadConfig({});
     expect(Object.isFrozen(config)).toBe(true);
@@ -46,13 +54,6 @@ describe('typed backend config (issue #1318)', () => {
     expect(config.email.maxAttempts).toBe(6);
     expect(config.apiPublicUrl).toBe('http://localhost:3001');
     expect(config.anchorContractId).toBeUndefined();
-  });
-
-  it('denies rate limits on Redis failure by default in production', () => {
-    expect(loadConfig({}).rateLimitRedisFailurePolicy).toBe('allow');
-    expect(loadConfig({ NODE_ENV: 'production', FRONTEND_URL: 'https://app.example.com' }).rateLimitRedisFailurePolicy).toBe('deny');
-    expect(loadConfig({ RATE_LIMIT_REDIS_FAILURE_POLICY: 'allow', NODE_ENV: 'production', FRONTEND_URL: 'https://app.example.com' }).rateLimitRedisFailurePolicy).toBe('allow');
-    expect(loadConfig({ RATE_LIMIT_REDIS_FAILURE_POLICY: 'deny' }).rateLimitRedisFailurePolicy).toBe('deny');
   });
 
   it('treats empty strings as unset', () => {

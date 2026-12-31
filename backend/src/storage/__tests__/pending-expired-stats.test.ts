@@ -13,7 +13,7 @@ describe('MemoryStorage.getStats pending vs expired (#1151)', () => {
 
     const activePending = await memoryStorage.createInvoice({
       sellerPublicKey: sellerKey,
-      amount: 100_000_000n,
+      amount: 10,
       assetCode: 'XLM',
       memo: 'ACTIVE1',
       expiresAt: future,
@@ -22,7 +22,7 @@ describe('MemoryStorage.getStats pending vs expired (#1151)', () => {
 
     const expiredPending = await memoryStorage.createInvoice({
       sellerPublicKey: sellerKey,
-      amount: 200_000_000n,
+      amount: 20,
       assetCode: 'XLM',
       memo: 'EXPIRED1',
       expiresAt: past,
@@ -31,7 +31,7 @@ describe('MemoryStorage.getStats pending vs expired (#1151)', () => {
 
     const paidWithPastExpiry = await memoryStorage.createInvoice({
       sellerPublicKey: sellerKey,
-      amount: 300_000_000n,
+      amount: 30,
       assetCode: 'XLM',
       memo: 'PAID1',
       expiresAt: past,

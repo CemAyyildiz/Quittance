@@ -1,8 +1,8 @@
 // In-memory storage - Database yerine MVP için
 import { v4 as uuidv4 } from 'uuid';
 import { normalizeAssetCode } from '../utils/asset-helpers';
-import { formatStroopsDecimal, normalizeStroops } from '../utils/amount-compare';
 import { invoicePaidBy, receiptSortTime } from '../utils/payer-lookup';
+import { addDecimalAmounts, compareDecimals, subtractDecimalAmounts } from '../utils/amount-compare';
 import logger from '../utils/log';
 import invoiceEvents from '../events/invoice-event-bus';
 import type {
@@ -52,9 +52,8 @@ export interface Invoice {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  /** Canonical amount in stroops (1 XLM = 10,000,000 stroops). */
-  amount: bigint;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint }>;
+  amount: number;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
   sponsorshipEnabled?: boolean;
@@ -69,6 +68,12 @@ export interface Invoice {
   claimableReclaimAt?: Date;
   claimableReclaimedAt?: Date;
   anchoringTxHash?: string;
+  /** Base64 XDR of the Soroban persistent LedgerKey for this invoice's anchor. */
+  anchorLedgerKey?: string;
+  /** Last observed liveUntilLedgerSeq for the anchor persistent entry. */
+  anchorLiveUntilLedger?: number;
+  /** Approximate expiry timestamp derived from anchorLiveUntilLedger. */
+  anchorExpiresAt?: Date;
   batchAnchor?: BatchAnchorRecord;
   paymentLedger?: number;
   payerPublicKey?: string;
@@ -79,16 +84,14 @@ export interface Invoice {
   refundedAt?: Date;
   refundLedger?: number;
   refunds?: InvoiceRefund[];
-  /** Refunded amount in stroops. */
-  refundedAmount?: bigint;
+  refundedAmount?: string;
   expiresAt: Date;
   /** Expiry at creation (or before the one allowed extension). */
   originalExpiresAt: Date;
   /** True after the seller has used the one allowed extension. */
   expiryExtended: boolean;
-  payments: Array<{ txHash: string; amount: bigint; payerPublicKey: string; ledger: number; paidAt: Date }>;
-  /** Canonical amount received in stroops. */
-  receivedAmount: bigint;
+  payments: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
+  receivedAmount: string;
   /** Set when this invoice was created by indexing a recurring charge event. */
   recurringSubscriptionId?: string;
   recurringPeriod?: number;
@@ -102,16 +105,10 @@ export interface Invoice {
 export interface InvoiceRefund {
   txHash: string;
   paymentTxHash: string;
-  /** Refunded amount in stroops. */
-  amount: bigint;
+  amount: string;
   ledger: number;
   refundedAt: Date;
 }
-
-export type InvoiceRefundInput = Omit<InvoiceRefund, 'amount' | 'refundedAt'> & {
-  amount: bigint | string | number;
-  refundedAt: Date | string;
-};
 
 export type StatusEventStatus =
   | 'CREATED'
@@ -135,6 +132,25 @@ export interface StatusEvent {
   /** Delegate wallet that made the change while acting for the seller. */
   actor?: string;
   detail?: string;
+}
+
+/** Persisted `event_cursors` row: last applied ledger per contract. */
+export interface EventCursor {
+  contractId: string;
+  lastLedger: number;
+  updatedAt: Date;
+}
+
+/** Recorded when an anchored event claims a digest that does not match. */
+export interface AnchorMismatchFinding {
+  invoiceId: string;
+  sellerPublicKey: string;
+  claimedDigest: string;
+  expectedDigest?: string;
+  txHash: string;
+  ledger: number;
+  contractId: string;
+  detectedAt: Date;
 }
 
 export type UnmatchedPaymentReason = 'overpaid' | 'wrong-asset' | 'late' | 'invoice-closed' | 'unknown-memo';
@@ -194,6 +210,8 @@ export class MemoryStorage {
   private invoicesByMemo: Map<string, string> = new Map(); // memo -> invoice id
   private invoicesByTxHash: Map<string, string> = new Map(); // tx hash -> invoice id
   private statusHistory: Map<string, StatusEvent[]> = new Map();
+  private eventCursors: Map<string, EventCursor> = new Map();
+  private anchorMismatchFindings: AnchorMismatchFinding[] = [];
   private webhookOutbox: Map<string, WebhookOutboxRow> = new Map();
   private webhookAttempts: Map<string, WebhookAttemptLog[]> = new Map();
   private webhookDestinations: Map<string, WebhookDestination> = new Map();
@@ -316,35 +334,13 @@ export class MemoryStorage {
     if (!entry || entry.status !== 'open' || entry.reason !== 'late' || !entry.invoiceId) return undefined;
     const invoice = this.invoices.get(entry.invoiceId);
     if (!invoice || invoice.sellerPublicKey !== sellerPublicKey || !['PENDING', 'EXPIRED'].includes(invoice.status)) return undefined;
-    const total = normalizeStroops(invoice.amount);
-    const received = normalizeStroops(invoice.receivedAmount);
-    const entryStroops = normalizeStroops(entry.amount);
-    const remaining = total > received ? total - received : 0n;
-    if (entryStroops !== remaining || invoice.assetCode !== entry.assetCode || (invoice.assetIssuer ?? '') !== (entry.assetIssuer ?? '') || this.invoicesByTxHash.has(entry.txHash)) return undefined;
-    const receivedAmount = received + entryStroops;
-    const updated = this.recordPayment(invoice.id, { txHash: entry.txHash, amount: entryStroops, payerPublicKey: entry.payerPublicKey, ledger: entry.ledger, paidAt: entry.createdAt }, receivedAmount, true);
+    const remaining = subtractDecimalAmounts(String(invoice.amount), String(invoice.receivedAmount));
+    if (compareDecimals(entry.amount, remaining) !== 0 || invoice.assetCode !== entry.assetCode || (invoice.assetIssuer ?? '') !== (entry.assetIssuer ?? '') || this.invoicesByTxHash.has(entry.txHash)) return undefined;
+    const receivedAmount = addDecimalAmounts(String(invoice.receivedAmount), entry.amount);
+    const updated = this.recordPayment(invoice.id, { txHash: entry.txHash, amount: entry.amount, payerPublicKey: entry.payerPublicKey, ledger: entry.ledger, paidAt: entry.createdAt }, receivedAmount, true);
     if (!updated) return undefined;
     const unmatchedPayment = this.resolveUnmatchedPayment(id, sellerPublicKey, { status: 'applied' });
     return unmatchedPayment ? { invoice: updated, unmatchedPayment } : undefined;
-  }
-
-  private normalizeLineItems(
-    lineItems: Invoice['lineItems'],
-  ): Invoice['lineItems'] {
-    if (!lineItems || lineItems.length === 0) return undefined;
-    return lineItems.map((line) => ({
-      label: line.label,
-      quantity: Number(line.quantity),
-      unitPrice: normalizeStroops(line.unitPrice),
-    }));
-  }
-
-  private normalizePayments(payments: Invoice['payments']): Invoice['payments'] {
-    return payments.map((payment) => ({
-      ...payment,
-      amount: normalizeStroops(payment.amount),
-      paidAt: new Date(payment.paidAt),
-    }));
   }
 
   // Create invoice
@@ -368,14 +364,14 @@ export class MemoryStorage {
       sellerMuxedAddress: data.sellerMuxedAddress,
       sellerName: data.sellerName,
       sellerEmail: data.sellerEmail,
-      amount: normalizeStroops(data.amount),
+      amount: data.amount!,
       assetCode: normalizeAssetCode(data.assetCode),
       assetIssuer: data.assetIssuer,
       ...(data.sponsorshipEnabled === true ? { sponsorshipEnabled: true } : {}),
       ...(data.feeSponsorshipEnabled === true ? { feeSponsorshipEnabled: true } : {}),
       memo: data.memo!,
       description: data.description,
-      lineItems: data.lineItems?.length ? this.normalizeLineItems(data.lineItems) : undefined,
+      lineItems: data.lineItems ? [...data.lineItems] : undefined,
       customerName: data.customerName,
       customerEmail: data.customerEmail,
       status: 'PENDING',
@@ -386,14 +382,10 @@ export class MemoryStorage {
       expiresAt,
       originalExpiresAt: data.originalExpiresAt || expiresAt,
       expiryExtended: data.expiryExtended ?? false,
-      payments: data.payments ? this.normalizePayments(data.payments) : [],
-      receivedAmount: normalizeStroops(data.receivedAmount),
-      refunds: (data.refunds ?? []).map((refund) => ({
-        ...refund,
-        amount: normalizeStroops(refund.amount),
-        refundedAt: new Date(refund.refundedAt),
-      })),
-      refundedAmount: normalizeStroops(data.refundedAmount ?? 0n),
+      payments: data.payments ?? [],
+      receivedAmount: data.receivedAmount ?? '0',
+      refunds: data.refunds ? [...data.refunds] : [],
+      refundedAmount: data.refundedAmount ?? '0',
       ...(data.payees && data.payees.length > 0 ? { payees: [...data.payees] } : {}),
     };
 
@@ -446,22 +438,9 @@ export class MemoryStorage {
   // Called only after the complete backup has been validated. Keep both
   // lookup indexes in sync with the restored rows.
   importInvoices(invoices: Invoice[]): void {
-    const normalized = invoices.map((invoice) => ({
-      ...invoice,
-      amount: normalizeStroops(invoice.amount),
-      lineItems: this.normalizeLineItems(invoice.lineItems),
-      payments: this.normalizePayments(invoice.payments ?? []),
-      receivedAmount: normalizeStroops(invoice.receivedAmount),
-      refunds: (invoice.refunds ?? []).map((refund) => ({
-        ...refund,
-        amount: normalizeStroops(refund.amount),
-        refundedAt: new Date(refund.refundedAt),
-      })),
-      refundedAmount: normalizeStroops(invoice.refundedAmount ?? 0n),
-    }));
     const pendingMemos = new Set([...this.invoices.values()].filter(invoice => invoice.status === 'PENDING').map(invoice => invoice.memo));
     const imported = new Set(this.invoices.keys());
-    for (const invoice of normalized) {
+    for (const invoice of invoices) {
       if (imported.has(invoice.id)) continue;
       if (invoice.status === 'PENDING') {
         if (pendingMemos.has(invoice.memo)) throw new Error('An invoice with that memo already exists');
@@ -469,7 +448,7 @@ export class MemoryStorage {
       }
       imported.add(invoice.id);
     }
-    for (const invoice of normalized) {
+    for (const invoice of invoices) {
       if (this.invoices.has(invoice.id)) continue;
       this.invoices.set(invoice.id, invoice);
       const prior = this.getInvoiceByMemo(invoice.memo);
@@ -480,7 +459,6 @@ export class MemoryStorage {
         this.invoicesByTxHash.set(invoice.paymentTxHash, invoice.id);
       }
       if (invoice.refundTxHash) this.invoicesByTxHash.set(invoice.refundTxHash, invoice.id);
-      for (const payment of invoice.payments) this.invoicesByTxHash.set(payment.txHash, invoice.id);
       if (invoice.claimTxHash) this.invoicesByTxHash.set(invoice.claimTxHash, invoice.id);
       const hash = invoice.status === 'REFUNDED' ? invoice.refundTxHash : invoice.paymentTxHash;
       this.appendStatusEvent(invoice.id, statusEventFor(invoice.status), hash);
@@ -560,30 +538,7 @@ export class MemoryStorage {
     if (extending && (invoice.expiryExtended || (invoice.status !== 'PENDING' && invoice.status !== 'EXPIRED'))) {
       return undefined;
     }
-    const updated: Invoice = {
-      ...invoice,
-      ...updates,
-      ...(updates.lineItems !== undefined
-        ? { lineItems: this.normalizeLineItems(updates.lineItems) }
-        : {}),
-      ...(updates.payments !== undefined
-        ? { payments: this.normalizePayments(updates.payments) }
-        : {}),
-      ...(updates.amount !== undefined ? { amount: normalizeStroops(updates.amount) } : {}),
-      ...(updates.receivedAmount !== undefined
-        ? { receivedAmount: normalizeStroops(updates.receivedAmount) }
-        : {}),
-      ...(updates.refunds !== undefined
-        ? { refunds: updates.refunds.map((refund) => ({
-            ...refund,
-            amount: normalizeStroops(refund.amount),
-            refundedAt: new Date(refund.refundedAt),
-          })) }
-        : {}),
-      ...(updates.refundedAmount !== undefined
-        ? { refundedAmount: normalizeStroops(updates.refundedAmount) }
-        : {}),
-    };
+    const updated: Invoice = { ...invoice, ...updates };
     if (extending) updated.status = 'PENDING';
     const memoOwner = this.getInvoiceByMemo(updated.memo);
     if (updated.status === 'PENDING' && memoOwner?.status === 'PENDING' && memoOwner.id !== id) {
@@ -626,9 +581,9 @@ export class MemoryStorage {
       return undefined;
     }
 
-    // Once an invoice is paid (or refunded), later payments must not replace the
+    // Once an invoice is paid, later matching payments must not replace the
     // first transaction hash, payer, ledger, or paid timestamp.
-    if (existing.status === 'PAID' || existing.status === 'REFUNDED') {
+    if (existing.status === 'PAID') {
       return existing;
     }
 
@@ -658,23 +613,17 @@ export class MemoryStorage {
 
   recordPayment(
     id: string,
-    payment: Invoice['payments'][number] | { txHash: string; amount: string | number | bigint; payerPublicKey: string; ledger: number; paidAt: Date },
-    receivedAmount: string | number | bigint,
+    payment: Invoice['payments'][number],
+    receivedAmount: string,
     paid: boolean,
     outboxEvents?: WebhookOutboxInsert[],
   ): Invoice | undefined {
     const existing = this.invoices.get(id);
     if (!existing) return undefined;
-    if (existing.status === 'PAID' || existing.status === 'REFUNDED') return existing;
 
-    const normalizedPayment = {
-      ...payment,
-      amount: normalizeStroops(payment.amount),
-      paidAt: new Date(payment.paidAt),
-    };
     const updated = this.updateInvoice(id, {
-      payments: [...existing.payments, normalizedPayment],
-      receivedAmount: normalizeStroops(receivedAmount),
+      payments: [...existing.payments, payment],
+      receivedAmount,
       ...(paid
         ? {
             status: 'PAID',
@@ -772,22 +721,19 @@ export class MemoryStorage {
   ): Invoice | undefined {
     const existing = this.invoices.get(id);
     if (!existing) return undefined;
-    // A settled refund is final; keep the first refund transaction and time.
-    if (existing.status === 'REFUNDED') return existing;
     const refundedAt = meta?.refundedAt ?? new Date();
     const refunds = existing.refunds ?? [];
     const already = refunds.find((item) => item.txHash === refundTxHash);
-    const refundedAmount = normalizeStroops(existing.amount);
     const invoice = this.updateInvoice(id, {
       status: 'REFUNDED',
       refundTxHash,
       refundedAt,
       refundLedger: meta?.ledger,
-      refundedAmount,
+      refundedAmount: String(existing.amount),
       refunds: already ? refunds : [...refunds, {
         txHash: refundTxHash,
         paymentTxHash: existing.paymentTxHash ?? '',
-        amount: refundedAmount,
+        amount: String(existing.amount),
         ledger: meta?.ledger ?? existing.ledger ?? 0,
         refundedAt,
       }],
@@ -808,16 +754,15 @@ export class MemoryStorage {
    */
   recordRefund(
     id: string,
-    refund: InvoiceRefundInput,
+    refund: InvoiceRefund,
   ): Invoice | undefined {
     const invoice = this.invoices.get(id);
     if (!invoice) return undefined;
-    const amount = normalizeStroops(refund.amount);
-    const refundedAt = new Date(refund.refundedAt);
 
     const recorded = (invoice.refunds ?? []).find((item) => item.txHash === refund.txHash);
     if (recorded) {
-      return recorded.paymentTxHash === refund.paymentTxHash && recorded.amount === amount
+      return recorded.paymentTxHash === refund.paymentTxHash &&
+        compareDecimals(recorded.amount, refund.amount) === 0
         ? invoice
         : undefined;
     }
@@ -826,25 +771,27 @@ export class MemoryStorage {
 
     const payment = (invoice.payments ?? []).find((item) => item.txHash === refund.paymentTxHash);
     const paymentAmount = payment?.amount ??
-      (invoice.paymentTxHash === refund.paymentTxHash ? normalizeStroops(invoice.amount) : undefined);
-    if (paymentAmount === undefined || amount <= 0n) return undefined;
+      (invoice.paymentTxHash === refund.paymentTxHash ? String(invoice.amount) : undefined);
+    if (!paymentAmount || compareDecimals(refund.amount, '0') <= 0) return undefined;
 
     const alreadyRefundedForPayment = (invoice.refunds ?? [])
       .filter((item) => item.paymentTxHash === refund.paymentTxHash)
-      .reduce((sum, item) => sum + item.amount, 0n);
-    if (amount > paymentAmount - alreadyRefundedForPayment) return undefined;
+      .reduce((sum, item) => addDecimalAmounts(sum, item.amount), '0');
+    const remainingForPayment = subtractDecimalAmounts(paymentAmount, alreadyRefundedForPayment);
+    if (compareDecimals(refund.amount, remainingForPayment) > 0) return undefined;
 
-    const invoiceAmount = normalizeStroops(invoice.amount);
-    const nextRefundedAmount = normalizeStroops(invoice.refundedAmount ?? 0n) + amount;
-    if (nextRefundedAmount > invoiceAmount) return undefined;
-    const refunds = [...(invoice.refunds ?? []), { ...refund, amount, refundedAt }];
+    const nextRefundedAmount = addDecimalAmounts(invoice.refundedAmount ?? '0', refund.amount);
+    if (compareDecimals(nextRefundedAmount, String(invoice.amount)) > 0) return undefined;
+    const refunds = [...(invoice.refunds ?? []), refund];
     const updated = this.updateInvoice(id, {
       refunds,
       refundedAmount: nextRefundedAmount,
       refundTxHash: refund.txHash,
       refundLedger: refund.ledger,
-      refundedAt,
-      status: nextRefundedAmount === invoiceAmount ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+      refundedAt: refund.refundedAt,
+      status: compareDecimals(nextRefundedAmount, String(invoice.amount)) === 0
+        ? 'REFUNDED'
+        : 'PARTIALLY_REFUNDED',
     });
     if (updated) {
       this.invoicesByTxHash.set(refund.txHash, id);
@@ -1045,11 +992,6 @@ export class MemoryStorage {
     return this.updateInvoice(id, { status: 'UNCOLLECTIBLE' });
   }
 
-  /** Invoices still PENDING (used by the payment monitor and expiry sweeps). */
-  getPendingInvoices(): Invoice[] {
-    return this.getAllInvoices({ status: 'PENDING' });
-  }
-
   // Get all invoices
   getAllInvoices(filter?: { status?: string }): Invoice[] {
     let invoices = Array.from(this.invoices.values());
@@ -1094,11 +1036,9 @@ export class MemoryStorage {
       pending_invoices: invoices.filter(isEffectivePending).length,
       expired_invoices: invoices.filter(isEffectiveExpired).length,
       uncollectible_invoices: invoices.filter(inv => inv.status === 'UNCOLLECTIBLE').length,
-      total_revenue: Number(
-        invoices
-          .filter(inv => inv.status === 'PAID')
-          .reduce((sum, inv) => sum + inv.amount, 0n),
-      ) / 10_000_000,
+      total_revenue: invoices
+        .filter(inv => inv.status === 'PAID')
+        .reduce((sum, inv) => sum + inv.amount, 0),
       asset_code: 'XLM',
     };
   }
@@ -1123,6 +1063,45 @@ export class MemoryStorage {
     return count;
   }
 
+  /** Last ledger applied for `contractId`, or undefined when not seen yet. */
+  getEventCursor(contractId: string): number | undefined {
+    return this.eventCursors.get(contractId)?.lastLedger;
+  }
+
+  /** Persist the cursor for `contractId` (monotonic: never moves backward). */
+  setEventCursor(contractId: string, lastLedger: number): number {
+    const previous = this.eventCursors.get(contractId);
+    const next: EventCursor = {
+      contractId,
+      lastLedger: previous ? Math.max(previous.lastLedger, lastLedger) : lastLedger,
+      updatedAt: new Date(),
+    };
+    this.eventCursors.set(contractId, next);
+    return next.lastLedger;
+  }
+
+  /** Record an anchor mismatch finding, idempotently per tx/invoice/digest. */
+  recordAnchorMismatch(finding: AnchorMismatchFinding): AnchorMismatchFinding {
+    const existing = this.anchorMismatchFindings.find(
+      (item) =>
+        item.contractId === finding.contractId &&
+        item.txHash === finding.txHash &&
+        item.invoiceId === finding.invoiceId &&
+        item.claimedDigest === finding.claimedDigest,
+    );
+    if (existing) return { ...existing };
+    const stored = { ...finding, detectedAt: new Date(finding.detectedAt) };
+    this.anchorMismatchFindings.push(stored);
+    return { ...stored };
+  }
+
+  /** All recorded mismatch findings, optionally filtered by invoice id. */
+  getAnchorMismatchFindings(filter?: { invoiceId?: string }): AnchorMismatchFinding[] {
+    return this.anchorMismatchFindings
+      .filter((finding) => !filter?.invoiceId || finding.invoiceId === filter.invoiceId)
+      .map((finding) => ({ ...finding, detectedAt: new Date(finding.detectedAt) }));
+  }
+
   // Clear all data (for testing)
   clear() {
     this.invoices.clear();
@@ -1131,6 +1110,8 @@ export class MemoryStorage {
     this.statusHistory.clear();
     this.unmatchedPayments.clear();
     this.unmatchedPaymentsByHash.clear();
+    this.eventCursors.clear();
+    this.anchorMismatchFindings = [];
     logger.debug('Memory storage cleared');
     this.webhookOutbox.clear();
     this.webhookAttempts.clear();

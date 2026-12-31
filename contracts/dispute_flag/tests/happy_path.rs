@@ -1,48 +1,43 @@
 mod common;
 
-use common::{record, setup};
-use dispute_flag::DisputeFlagClient;
-use soroban_sdk::{
-    testutils::Ledger as _, testutils::MockAuth, testutils::MockAuthInvoke, IntoVal,
-};
+use common::{evidence, record, settled_outcome, setup};
+use dispute_flag::DisputeOutcome;
+use soroban_sdk::testutils::{Events as _, Ledger as _};
 
 #[test]
 fn payer_flag_blocks_finalization_until_resolver_resolves() {
-    let (env, contract_id, resolver, payer, invoice_id) = setup();
-    let client = DisputeFlagClient::new(&env, &contract_id);
-    assert!(!client.is_finalizable(&invoice_id));
+    let h = setup();
+    let client = h.client();
+    let env = &h.env;
+    assert!(!client.is_finalizable(&h.invoice_key));
 
-    record(&env, &contract_id, &resolver, &payer, &invoice_id, 900, 200);
-    assert!(client.is_finalizable(&invoice_id));
+    record(&h, 900, 200);
+    // The window runs until 1_100 and has not closed at 1_000.
+    assert!(!client.is_finalizable(&h.invoice_key));
 
-    assert!(client
-        .mock_auths(&[MockAuth {
-            address: &payer,
-            invoke: &MockAuthInvoke {
-                contract: &contract_id,
-                fn_name: "flag_dispute",
-                args: (&invoice_id, &payer).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .flag_dispute(&invoice_id, &payer));
-    assert!(!client.is_finalizable(&invoice_id));
+    let ev = evidence(env, 7);
+    client.flag_dispute(&h.invoice_key, &h.payer, &ev);
+    assert_eq!(env.events().all().events().len(), 1);
+    assert!(!client.is_finalizable(&h.invoice_key));
 
     env.ledger().set_timestamp(2_000);
-    assert!(!client.is_finalizable(&invoice_id));
-    assert!(client.try_resolve_dispute(&invoice_id).is_err());
-    assert!(!client.is_finalizable(&invoice_id));
-
+    assert!(!client.is_finalizable(&h.invoice_key));
+    env.set_auths(&[]);
     assert!(client
-        .mock_auths(&[MockAuth {
-            address: &resolver,
-            invoke: &MockAuthInvoke {
-                contract: &contract_id,
-                fn_name: "resolve_dispute",
-                args: (&invoice_id,).into_val(&env),
-                sub_invokes: &[],
-            },
-        }])
-        .resolve_dispute(&invoice_id));
-    assert!(client.is_finalizable(&invoice_id));
+        .try_resolve_dispute(&h.invoice_key, &DisputeOutcome::ReleaseToSeller)
+        .is_err());
+    assert!(!client.is_finalizable(&h.invoice_key));
+
+    env.mock_all_auths();
+    client.resolve_dispute(&h.invoice_key, &DisputeOutcome::Split(4_000));
+    assert_eq!(env.events().all().events().len(), 1);
+    assert!(client.is_finalizable(&h.invoice_key));
+    assert_eq!(
+        client.outcome(&h.invoice_key),
+        Some(DisputeOutcome::Split(4_000))
+    );
+    assert_eq!(
+        settled_outcome(env, &h.escrow, &h.invoice_key),
+        Some(DisputeOutcome::Split(4_000))
+    );
 }

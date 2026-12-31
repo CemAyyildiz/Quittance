@@ -5,7 +5,7 @@ import type { Server } from 'http';
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER_SELLER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
 
 let server: Server;
@@ -60,8 +60,8 @@ describe('MVP duplicate invoice', () => {
     expect(copy.paymentTxHash).toBeUndefined();
     expect(copy.customerEmail).toBeUndefined();
     expect(copy.description).toBe(source.description);
-    expect(copy.lineItems).toEqual([{ label: 'Design', quantity: 1, unitPrice: '12.5000000' }]);
-    expect(copy.amount).toBe('12.5000000');
+    expect(copy.lineItems).toEqual(source.lineItems);
+    expect(copy.amount).toBe(source.amount);
     expect(copy.assetIssuer).toBe(source.assetIssuer);
   });
 
@@ -70,6 +70,21 @@ describe('MVP duplicate invoice', () => {
     const result = await call(`/api/invoices/${source.id}/duplicate`, { sellerPublicKey: SELLER, copyCustomerEmail: true });
     expect(result.status).toBe(201);
     expect(result.body.data.invoice.customerEmail).toBe('ada@example.com');
+  });
+
+  it('duplicates an escrow invoice as a classic invoice without its escrow key', async () => {
+    const source = memoryStorage.createInvoice({
+      sellerPublicKey: SELLER,
+      amount: 1,
+      memo: 'escrow-source',
+      settlement: 'escrow',
+      escrowInvoiceKey: 'ab'.repeat(32),
+    } as any);
+    const result = await call(`/api/invoices/${source.id}/duplicate`, {});
+    expect(result.status).toBe(201);
+    const stored = memoryStorage.getInvoiceById(result.body.data.invoice.id) as any;
+    expect(stored.settlement).toBe('classic');
+    expect(stored.escrowInvoiceKey).toBeUndefined();
   });
 
   it('returns 404 when another wallet tries to duplicate the invoice', async () => {

@@ -62,7 +62,7 @@ export type CreateInvoiceRequest = {
   lineItems?: Array<{
     label: string;
     quantity: number;
-    unitPrice: string | number;
+    unitPrice: number;
   }>;
   assetCode?: string;
   assetIssuer?: string;
@@ -166,6 +166,7 @@ export type HealthDetail = {
   jobs: JobStatus[];
   /** True when any job led by this instance is stalled. */
   jobsStalled: boolean;
+  keeper: KeeperHealth;
 };
 
 export type HealthStatus = {
@@ -202,12 +203,7 @@ export type Invoice = {
   sellerName?: string;
   /** Owner-only: present only when the request establishes the caller as the owning seller. */
   sellerEmail?: string;
-  /** Canonical 7-decimal amount string (for example 25.0000000). */
-  amount: string;
-  /** Exact amount in integer stroops, as a decimal string. */
-  amountStroops: string;
-  /** Compatibility numeric amount retained for one release. */
-  amountNumeric: number;
+  amount: number;
   lineItems?: LineItem[];
   assetCode: string;
   assetIssuer?: string;
@@ -256,6 +252,13 @@ export type Invoice = {
   deprecatedLegacyProofDigest?: string;
   /** Canonical string of deprecatedLegacyProofDigest. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 };
 
 export type InvoiceBackupImportRow = {
@@ -263,12 +266,11 @@ export type InvoiceBackupImportRow = {
   sellerPublicKey: string;
   sellerName?: string;
   sellerMuxedAddress?: string;
-  /** Canonical 7-decimal string, integer stroop string, or legacy numeric amount. */
-  amount: string | number;
+  amount: number;
   lineItems?: Array<{
     label: string;
     quantity: number;
-    unitPrice: string | number;
+    unitPrice: number;
   }>;
   assetCode: string;
   assetIssuer?: string;
@@ -298,12 +300,12 @@ export type InvoiceBackupImportRow = {
   anchoringTxHash?: string;
   payments?: Array<{
     txHash: string;
-    amount: string | number;
+    amount: string;
     payerPublicKey: string;
     ledger: number;
     paidAt: string;
   }>;
-  receivedAmount?: string | number;
+  receivedAmount?: string;
   createdAt: string;
   paidAt?: string;
   expiresAt: string;
@@ -330,12 +332,7 @@ export type InvoiceBackupRecord = {
   sellerPublicKey: string;
   sellerMuxedAddress?: string;
   sellerName?: string;
-  /** Canonical 7-decimal amount string (for example 25.0000000). */
-  amount: string;
-  /** Exact amount in integer stroops, as a decimal string. */
-  amountStroops: string;
-  /** Compatibility numeric amount retained for one release. */
-  amountNumeric: number;
+  amount: number;
   lineItems?: LineItem[];
   assetCode: string;
   assetIssuer?: string;
@@ -376,6 +373,13 @@ export type InvoiceBackupRecord = {
   payments: InvoicePayment[];
   receivedAmount: string;
   remainingAmount: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 };
 
 export type InvoicePayment = {
@@ -416,10 +420,22 @@ export type JobStatus = {
   stalled: boolean;
 };
 
+export type KeeperHealth = {
+  enabled: boolean;
+  accountPublicKey: string | null;
+  balanceXlm: string | null;
+  nextExpiryLedger: number | null;
+  nextExpiryApproximateAt: string | null;
+  dailySpentStroops: string;
+  dailyBudgetStroops: string;
+  lastRunAt: string | null;
+  lastStopReason: string | null;
+};
+
 export type LineItem = {
   label: string;
   quantity: number;
-  unitPrice: string;
+  unitPrice: number;
 };
 
 export type OffsetPagination = {
@@ -454,12 +470,7 @@ export type PayerReceipt = {
   sellerName?: string;
   /** Owner-only: present only when the request establishes the caller as the owning seller. */
   sellerEmail?: string;
-  /** Canonical 7-decimal amount string (for example 25.0000000). */
-  amount: string;
-  /** Exact amount in integer stroops, as a decimal string. */
-  amountStroops: string;
-  /** Compatibility numeric amount retained for one release. */
-  amountNumeric: number;
+  amount: number;
   lineItems?: LineItem[];
   assetCode: string;
   assetIssuer?: string;
@@ -508,6 +519,13 @@ export type PayerReceipt = {
   deprecatedLegacyProofDigest?: string;
   /** Canonical string of deprecatedLegacyProofDigest. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238). */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
   /** Sum this account paid towards the invoice, as a decimal string. */
   payerContribution: string;
 };
@@ -788,6 +806,50 @@ export interface PrepareBatchAnchorOperation {
     403: ErrorEnvelope;
     404: ErrorEnvelope;
     409: ErrorEnvelope;
+    500: ErrorEnvelope;
+    503: ErrorEnvelope;
+  };
+}
+
+export type RestoreAnchorParams = {
+  /** Invoice id. */
+  id: string;
+};
+/** POST /api/anchors/{id}/restore: Restore an archived on-chain receipt anchor (seller session, rate-limited) */
+export type RestoreAnchorResponse = {
+  success: true;
+  data: {
+    status: "restored" | "already_live";
+    invoiceId: string;
+    ledgerKey: string;
+    liveUntilLedger: number;
+    approximateExpiresAt: string;
+    restoreTxHash?: string;
+    extendTxHash?: string;
+  };
+};
+export interface RestoreAnchorOperation {
+  method: "post";
+  path: "/api/anchors/{id}/restore";
+  params: RestoreAnchorParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        status: "restored" | "already_live";
+        invoiceId: string;
+        ledgerKey: string;
+        liveUntilLedger: number;
+        approximateExpiresAt: string;
+        restoreTxHash?: string;
+        extendTxHash?: string;
+      };
+    };
+    400: ErrorEnvelope;
+    401: ErrorEnvelope;
+    403: ErrorEnvelope;
+    404: ErrorEnvelope;
+    429: ErrorEnvelope;
     500: ErrorEnvelope;
     503: ErrorEnvelope;
   };
@@ -2417,9 +2479,9 @@ export interface Sep7CallbackOperation {
 }
 
 export type GetStellarAccountQuery = {
-  publicKey?: string;
+  publicKey: string;
 };
-/** GET /api/stellar/account: Mock Stellar account (MVP placeholder data) */
+/** GET /api/stellar/account: Read a Stellar account from Horizon */
 export type GetStellarAccountResponse = {
   success: true;
   data: StellarAccount;
@@ -2434,6 +2496,83 @@ export interface GetStellarAccountOperation {
       data: StellarAccount;
     };
     400: ErrorEnvelope;
+    404: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type GetStellarPaymentsQuery = {
+  publicKey: string;
+  limit?: number;
+};
+/** GET /api/stellar/payments: Read recent account payments from Horizon */
+export type GetStellarPaymentsResponse = {
+  success: true;
+  data: Array<{
+    id: string;
+    txHash: string;
+    from: string;
+    to: string;
+    amount: string;
+    assetCode: string;
+    assetIssuer?: string;
+    memo?: string;
+    memoType?: string;
+    ledger: number;
+    createdAt: string;
+  }>;
+};
+export interface GetStellarPaymentsOperation {
+  method: "get";
+  path: "/api/stellar/payments";
+  query: GetStellarPaymentsQuery;
+  responses: {
+    200: {
+      success: true;
+      data: Array<{
+        id: string;
+        txHash: string;
+        from: string;
+        to: string;
+        amount: string;
+        assetCode: string;
+        assetIssuer?: string;
+        memo?: string;
+        memoType?: string;
+        ledger: number;
+        createdAt: string;
+      }>;
+    };
+    400: ErrorEnvelope;
+    502: ErrorEnvelope;
+  };
+}
+
+export type GetStellarTransactionParams = {
+  hash: string;
+};
+/** GET /api/stellar/transaction/{hash}: Read a transaction and its operations from Horizon */
+export type GetStellarTransactionResponse = {
+  success: true;
+  data: {
+    transaction: Record<string, unknown>;
+    operations: Array<Record<string, unknown>>;
+  };
+};
+export interface GetStellarTransactionOperation {
+  method: "get";
+  path: "/api/stellar/transaction/{hash}";
+  params: GetStellarTransactionParams;
+  responses: {
+    200: {
+      success: true;
+      data: {
+        transaction: Record<string, unknown>;
+        operations: Array<Record<string, unknown>>;
+      };
+    };
+    400: ErrorEnvelope;
+    502: ErrorEnvelope;
   };
 }
 
@@ -2890,6 +3029,7 @@ export interface Operations {
   getRoot: GetRootOperation;
   anchorBatch: AnchorBatchOperation;
   prepareBatchAnchor: PrepareBatchAnchorOperation;
+  restoreAnchor: RestoreAnchorOperation;
   getIssuerDomain: GetIssuerDomainOperation;
   getAuthChallenge: GetAuthChallengeOperation;
   logoutAuthSession: LogoutAuthSessionOperation;
@@ -2949,6 +3089,8 @@ export interface Operations {
   updateSellerProfile: UpdateSellerProfileOperation;
   sep7Callback: Sep7CallbackOperation;
   getStellarAccount: GetStellarAccountOperation;
+  getStellarPayments: GetStellarPaymentsOperation;
+  getStellarTransaction: GetStellarTransactionOperation;
   listUnmatchedPayments: ListUnmatchedPaymentsOperation;
   applyUnmatchedPayment: ApplyUnmatchedPaymentOperation;
   resolveUnmatchedPayment: ResolveUnmatchedPaymentOperation;

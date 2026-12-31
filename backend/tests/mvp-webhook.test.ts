@@ -40,9 +40,9 @@ vi.mock('../src/services/stellar.service', () => ({
   },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: memoryStorage } = await import('../src/storage/memory-storage');
-const { default: invoiceService } = await import('../src/services/invoice-memory.service');
+const { default: invoiceService } = await import('../src/services/invoice.service');
 const {
   waitForWebhookDeliveries,
   verifyWebhookSignature,
@@ -235,8 +235,7 @@ describe('paid-invoice webhook outbox', () => {
       version: 1,
       // Legacy operator fields stay at the top level for existing receivers.
       invoiceId: invoice.id,
-      amount: '1.5000000',
-      amountStroops: '15000000',
+      amount: 1.5,
       asset: 'XLM',
       memo: invoice.memo,
       payer: PAYER,

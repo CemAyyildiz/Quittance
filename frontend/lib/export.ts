@@ -11,7 +11,7 @@ interface Invoice {
   escrowContractId?: string;
   fundingTxHash?: string;
   releaseTxHash?: string;
-  amount: number | string;
+  amount: number;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
@@ -405,7 +405,7 @@ interface Invoice {
   escrowContractId?: string;
   fundingTxHash?: string;
   releaseTxHash?: string;
-  amount: number | string;
+  amount: number;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
@@ -428,7 +428,7 @@ interface Invoice {
   lineItems?: Array<{
     label?: string;
     quantity?: number;
-    unitPrice?: number | string;
+    unitPrice?: number;
   }>;
 }
 

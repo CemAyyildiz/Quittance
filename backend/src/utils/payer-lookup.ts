@@ -1,4 +1,4 @@
-import { formatStroopsDecimal, normalizeStroops } from './amount-compare';
+import { addDecimalAmounts } from './amount-compare';
 
 /** Placeholder written by the simulate-payment endpoint. Never a real wallet. */
 export const SIMULATED_PAYER_PUBLIC_KEY =
@@ -6,7 +6,7 @@ export const SIMULATED_PAYER_PUBLIC_KEY =
 
 export interface PayerPayment {
   txHash: string;
-  amount: bigint | string | number;
+  amount: string;
   payerPublicKey: string;
   ledger: number;
   paidAt: Date | string;
@@ -15,7 +15,7 @@ export interface PayerPayment {
 export interface PayerInvoiceLike {
   payerPublicKey?: string;
   payments?: PayerPayment[];
-  amount: bigint | number | string;
+  amount: number | string;
   status?: string;
 }
 
@@ -53,14 +53,13 @@ export function payerContribution(
   const payments = invoice.payments ?? [];
 
   if (payments.length > 0) {
-    const total = payments
+    return payments
       .filter((payment) => payment.payerPublicKey === payer)
-      .reduce((sum, payment) => sum + normalizeStroops(payment.amount), 0n);
-    return formatStroopsDecimal(total);
+      .reduce((sum, payment) => addDecimalAmounts(sum, String(payment.amount)), '0');
   }
 
   if (invoice.payerPublicKey === payer && !isSimulatedPayer(payer)) {
-    return formatStroopsDecimal(normalizeStroops(invoice.amount));
+    return String(invoice.amount);
   }
 
   return '0';

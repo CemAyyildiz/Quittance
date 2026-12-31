@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 
 import memoryStorage from '../src/storage/memory-storage';
-import invoiceMemoryService from '../src/services/invoice-memory.service';
+import invoiceMemoryService from '../src/services/invoice.service';
 import { verifyInvoicePayment } from '../src/utils/verify-invoice-payment';
 
 const seller = 'G' + 'A'.repeat(55);

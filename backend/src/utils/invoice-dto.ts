@@ -6,11 +6,6 @@ import {
   type ReceiptFields,
 } from './canonical-proof';
 import { invoiceKeyForNetwork, resolveInvoiceKeyNetwork } from './invoice-key';
-import {
-  formatStroopsDecimal,
-  formatStroopsFixed,
-  normalizeStroops,
-} from './amount-compare';
 import { remainingInvoiceAmount } from './verify-invoice-payment';
 import { getRefundReference } from './refund-reference';
 
@@ -57,13 +52,8 @@ export interface InvoiceDTO {
   sellerMuxedAddress?: string;
   sellerName?: string;
   sellerEmail?: string;
-  /** Canonical 7-decimal string of the invoice amount (for example 25.0000000). */
-  amount: string;
-  /** Exact amount in integer stroops, as a decimal string. */
-  amountStroops: string;
-  /** Compatibility key for older clients: the amount as a JSON number. */
-  amountNumeric: number;
-  lineItems?: Array<{ label: string; quantity: number; unitPrice: string }>;
+  amount: number;
+  lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
   assetCode: string;
   assetIssuer?: string;
   memo: string;
@@ -139,13 +129,19 @@ export interface InvoiceDTO {
   deprecatedLegacyProofDigest?: string;
   /** @deprecated Canonical string of `deprecatedLegacyProofDigest`. */
   deprecatedLegacyProofCanonical?: string;
+  /** On-chain receipt anchor metadata and TTL tracking (#1238); present once anchored. */
+  anchor?: {
+    txHash?: string;
+    ledgerKey?: string;
+    liveUntilLedger?: number;
+    approximateExpiresAt?: string;
+  };
 }
 
 export interface ProofDigestFields {
   network: string;
   invoiceId: string;
-  /** Integer stroops (legacy decimal number/string values are accepted and normalised). */
-  amount: bigint | number | string;
+  amount: number | string;
   assetCode: string;
   /** Empty string for native XLM — never the word "null". */
   assetIssuer: string;
@@ -171,7 +167,7 @@ export interface ToInvoiceDTOOptions {
  * Field order is fixed (one field per line, joined by `\n`):
  * 1. network
  * 2. invoice id
- * 3. amount (trimmed decimal string derived from integer stroops)
+ * 3. amount (decimal string via String(amount))
  * 4. asset code
  * 5. issuer (empty string for XLM / missing issuer — never the word "null")
  * 6. memo
@@ -180,11 +176,10 @@ export interface ToInvoiceDTOOptions {
  * 9. transaction hash
  */
 export function buildProofCanonicalString(fields: ProofDigestFields): string {
-  const amount = formatStroopsDecimal(normalizeStroops(fields.amount));
   return [
     fields.network,
     fields.invoiceId,
-    amount,
+    String(fields.amount),
     fields.assetCode,
     fields.assetIssuer,
     fields.memo,
@@ -230,12 +225,12 @@ export function toInvoiceDTO(
     sellerMuxedAddress?: string;
     sellerName?: string;
     sellerEmail?: string;
-    amount: bigint | number | string;
+    amount: number;
     assetCode: string;
     assetIssuer?: string;
     memo: string;
     description?: string;
-    lineItems?: Array<{ label: string; quantity: number; unitPrice: bigint | number | string }>;
+    lineItems?: Array<{ label: string; quantity: number; unitPrice: number }>;
     customerName?: string;
     customerEmail?: string;
     status:
@@ -271,29 +266,24 @@ export function toInvoiceDTO(
     refunds?: Array<{
       txHash: string;
       paymentTxHash: string;
-      amount: bigint | string | number;
+      amount: string;
       ledger: number;
-      refundedAt: Date | string;
+      refundedAt: Date;
     }>;
-    refundedAmount?: bigint | string | number;
+    refundedAmount?: string;
     expiresAt: Date;
     originalExpiresAt?: Date;
     expiryExtended?: boolean;
-    payments?: Array<{
-      txHash: string;
-      amount: bigint | number | string;
-      payerPublicKey: string;
-      ledger: number;
-      paidAt: Date;
-    }>;
-    receivedAmount?: bigint | number | string;
+    payments?: Array<{ txHash: string; amount: string; payerPublicKey: string; ledger: number; paidAt: Date }>;
+    receivedAmount?: string;
+    anchoringTxHash?: string;
+    anchorLedgerKey?: string;
+    anchorLiveUntilLedger?: number;
+    anchorExpiresAt?: Date;
   },
   options?: ToInvoiceDTOOptions,
 ): InvoiceDTO {
   const originalExpiresAt = invoice.originalExpiresAt ?? invoice.expiresAt;
-  const amountStroops = normalizeStroops(invoice.amount);
-  const receivedStroops = normalizeStroops(invoice.receivedAmount);
-  const remainingStroops = amountStroops > receivedStroops ? amountStroops - receivedStroops : 0n;
   const invoiceNumber = [
     invoice.invoiceNumber,
     invoice.number,
@@ -317,22 +307,14 @@ export function toInvoiceDTO(
     ...(invoiceNumber ? { invoiceNumber: invoiceNumber.trim() } : {}),
     sellerPublicKey: invoice.sellerPublicKey,
     ...(invoice.sellerMuxedAddress ? { sellerMuxedAddress: invoice.sellerMuxedAddress } : {}),
-    amount: formatStroopsFixed(amountStroops),
-    amountStroops: amountStroops.toString(),
-    amountNumeric: Number(formatStroopsDecimal(amountStroops)),
-    lineItems: invoice.lineItems && invoice.lineItems.length > 0
-      ? invoice.lineItems.map((line) => ({
-          label: line.label,
-          quantity: Number(line.quantity),
-          unitPrice: formatStroopsFixed(normalizeStroops(line.unitPrice)),
-        }))
-      : [
-          {
-            label: invoice.description?.trim() || 'Item',
-            quantity: 1,
-            unitPrice: formatStroopsFixed(amountStroops),
-          },
-        ],
+    amount: invoice.amount,
+    lineItems: invoice.lineItems ?? [
+      {
+        label: invoice.description?.trim() || 'Item',
+        quantity: 1,
+        unitPrice: invoice.amount,
+      },
+    ],
     assetCode: invoice.assetCode,
     assetIssuer: invoice.assetIssuer,
     memo: invoice.memo,
@@ -356,28 +338,21 @@ export function toInvoiceDTO(
     refundTxHash: invoice.refundTxHash,
     refundedAt: invoice.refundedAt?.toISOString(),
     refundLedger: invoice.refundLedger,
-    refunds: (invoice.refunds ?? []).map((refund) => {
-      const amount = normalizeStroops(refund.amount);
-      return {
-        ...refund,
-        amount: formatStroopsDecimal(amount),
-        refundedAt: new Date(refund.refundedAt).toISOString(),
-      };
-    }),
-    refundedAmount: formatStroopsDecimal(normalizeStroops(invoice.refundedAmount ?? 0n)),
+    refunds: (invoice.refunds ?? []).map((refund) => ({
+      ...refund,
+      refundedAt: refund.refundedAt.toISOString(),
+    })),
+    refundedAmount: invoice.refundedAmount ?? '0',
     refundReference: getRefundReference(invoice.id),
     expiresAt: invoice.expiresAt.toISOString(),
     originalExpiresAt: originalExpiresAt.toISOString(),
     expiryExtended: invoice.expiryExtended ?? false,
     payments: (invoice.payments ?? []).map((payment) => ({
-      txHash: payment.txHash,
-      amount: formatStroopsFixed(normalizeStroops(payment.amount)),
-      payerPublicKey: payment.payerPublicKey,
-      ledger: payment.ledger,
+      ...payment,
       paidAt: payment.paidAt.toISOString(),
     })),
-    receivedAmount: formatStroopsDecimal(receivedStroops),
-    remainingAmount: formatStroopsDecimal(remainingStroops),
+    receivedAmount: invoice.receivedAmount ?? '0',
+    remainingAmount: remainingInvoiceAmount(invoice.amount, invoice.receivedAmount),
   };
 
   // The label belongs to this invoice; it must never become payment identity.
@@ -399,7 +374,7 @@ export function toInvoiceDTO(
     const proofFields: ProofDigestFields = {
       network: dto.network,
       invoiceId: invoice.id,
-      amount: amountStroops,
+      amount: invoice.amount,
       assetCode: invoice.assetCode,
       assetIssuer: invoice.assetIssuer ?? '',
       memo: invoice.memo,
@@ -424,7 +399,23 @@ export function toInvoiceDTO(
     }
   }
 
+  if (
+    invoice.anchoringTxHash ||
+    invoice.anchorLedgerKey ||
+    invoice.anchorLiveUntilLedger !== undefined ||
+    invoice.anchorExpiresAt
+  ) {
+    dto.anchor = {
+      ...(invoice.anchoringTxHash ? { txHash: invoice.anchoringTxHash } : {}),
+      ...(invoice.anchorLedgerKey ? { ledgerKey: invoice.anchorLedgerKey } : {}),
+      ...(invoice.anchorLiveUntilLedger !== undefined
+        ? { liveUntilLedger: invoice.anchorLiveUntilLedger }
+        : {}),
+      ...(invoice.anchorExpiresAt
+        ? { approximateExpiresAt: new Date(invoice.anchorExpiresAt).toISOString() }
+        : {}),
+    };
+  }
+
   return dto;
 }
-
-export { remainingInvoiceAmount };

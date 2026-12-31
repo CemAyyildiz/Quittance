@@ -9,7 +9,7 @@
  *   config valid, at least one Horizon probe succeeded, and not shutting
  *   down. Load balancers / systemd checks use this one.
  *
- * GET /health (the original always-ok check) is untouched in server-mvp.ts.
+ * GET /health (the original always-ok check) is untouched in app.ts.
  */
 import { Router, Request, Response } from 'express';
 import { getNetworkConfig, runtime } from '../lifecycle/runtime';

@@ -13,3 +13,10 @@ pub fn is_open(paid_at: u64, window_secs: u64, now: u64) -> Result<bool, Error> 
     }
     Ok(now <= deadline(paid_at, window_secs)?)
 }
+
+pub fn is_closed(paid_at: u64, window_secs: u64, now: u64) -> bool {
+    match deadline(paid_at, window_secs) {
+        Ok(end) => now > end,
+        Err(_) => false,
+    }
+}

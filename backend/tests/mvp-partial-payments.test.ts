@@ -9,7 +9,7 @@ vi.mock('../src/services/stellar.service', () => ({
   default: { getTransaction: (hash: string) => getTransaction(hash) },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: storage } = await import('../src/storage/memory-storage');
 
 let server: Server;
@@ -86,7 +86,7 @@ describe('MVP partial payments', () => {
       remainingAmount: '5.75',
     });
     expect(first.body.data.payments).toHaveLength(1);
-    expect(first.body.data.payments[0]).toMatchObject({ txHash: firstHash, amount: '4.2500000' });
+    expect(first.body.data.payments[0]).toMatchObject({ txHash: firstHash, amount: '4.25' });
 
     const second = await verify(invoice.id, secondHash);
     expect(second.status).toBe(200);

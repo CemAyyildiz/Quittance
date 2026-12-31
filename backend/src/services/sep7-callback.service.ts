@@ -8,9 +8,9 @@
  */
 import * as Stellar from '@stellar/stellar-sdk';
 import { NETWORK_PASSPHRASE, server } from '../config/stellar';
-import invoiceService from './invoice-memory.service';
+import invoiceService from './invoice.service';
 import logger from '../utils/log';
-import { amountToStroops, compareDecimals, normalizeStroops } from '../utils/amount-compare';
+import { addDecimalAmounts, compareDecimals } from '../utils/amount-compare';
 import { textMemoMatchesInvoice } from '../utils/memo-normalize';
 import { assertInvoiceSettleable } from '../utils/invoice-expiry';
 import { VerifyErrorCode, VerifyErrorMessages } from '../utils/verify-errors';
@@ -214,15 +214,14 @@ export async function processSep7Callback(
     }
 
     const ledger = Number(submitted?.ledger ?? submitted?.ledger_attr);
-    const receivedAmount = normalizeStroops(invoice.receivedAmount ?? 0n);
-    const paidStroops = amountToStroops(validated.amount);
-    const nextReceivedAmount = receivedAmount + paidStroops;
-    const isPaid = nextReceivedAmount >= normalizeStroops(invoice.amount);
+    const receivedAmount = String(invoice.receivedAmount ?? '0');
+    const nextReceivedAmount = addDecimalAmounts(receivedAmount, validated.amount);
+    const isPaid = compareDecimals(nextReceivedAmount, String(invoice.amount)) === 0;
     const updated = await invoiceService.recordPayment(
       invoice.id,
       {
         txHash,
-        amount: paidStroops,
+        amount: validated.amount,
         payerPublicKey: validated.payer,
         ledger: Number.isFinite(ledger) && ledger > 0 ? ledger : 0,
         paidAt: new Date(nowMs),

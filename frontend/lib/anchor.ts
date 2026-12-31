@@ -24,10 +24,10 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
-
 import { getPublicConfig } from './config';
+import { getFeeStats } from './feeStats';
 import { loadAccount, getUserPublicKey, NETWORK_PASSPHRASE } from './stellar';
+import { getActiveWalletAdapter } from './wallet/registry';
 
 const SEND_RETRY_ATTEMPTS = 3;
 const TX_POLL_ATTEMPTS = 30;
@@ -98,10 +98,11 @@ export function buildAnchorTransaction(
   contractId: string,
   invoiceId: string,
   digestHex: string,
+  feePerOpStroops: number | string = BASE_FEE,
 ): Transaction {
   const receiptAnchor = new Contract(contractId);
   return new TransactionBuilder(account, {
-    fee: BASE_FEE,
+    fee: String(feePerOpStroops),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(
@@ -126,10 +127,11 @@ export function buildReceiptAnchorTransaction(
   contractId: string,
   fields: ReceiptFieldsInput,
   expectedDigestHex?: string,
+  feePerOpStroops: number | string = BASE_FEE,
 ): Transaction {
   const receiptAnchor = new Contract(contractId);
   return new TransactionBuilder(account, {
-    fee: BASE_FEE,
+    fee: String(feePerOpStroops),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(
@@ -152,13 +154,14 @@ export function buildBatchAnchorTransaction(
   contractId: string,
   rootHex: string,
   leafCount: number,
+  feePerOpStroops: number | string = BASE_FEE,
 ): Transaction {
   if (!Number.isInteger(leafCount) || leafCount <= 0) {
     throw new Error('A batch needs at least one leaf');
   }
   const receiptAnchor = new Contract(contractId);
   return new TransactionBuilder(account, {
-    fee: BASE_FEE,
+    fee: String(feePerOpStroops),
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(
@@ -179,8 +182,9 @@ export function buildAnchorTransactionXdr(
   contractId: string,
   invoiceId: string,
   digestHex: string,
+  feePerOpStroops: number | string = BASE_FEE,
 ): string {
-  return buildAnchorTransaction(account, contractId, invoiceId, digestHex).toXDR();
+  return buildAnchorTransaction(account, contractId, invoiceId, digestHex, feePerOpStroops).toXDR();
 }
 
 function sorobanServer(): rpc.Server {
@@ -195,22 +199,25 @@ function sorobanServer(): rpc.Server {
 
 /**
  * Simulate the anchor call through Soroban RPC (footprint, resource fee and
- * the seller's authorization entry), ask Freighter to sign it, submit it, and
+ * the seller's authorization entry), ask the selected wallet to sign it, submit it, and
  * wait until Soroban RPC reports finality so the API can verify the envelope.
  * Returns the transaction hash.
  */
 async function submitWalletTransaction(
-  build: (account: Account) => Transaction,
+  build: (account: Account, feePerOpStroops: number | string) => Transaction,
 ): Promise<string> {
   const publicKey = await getUserPublicKey();
   if (!publicKey) throw new Error('Connect your wallet first');
 
   const rpcServer = sorobanServer();
-  const loaded = await loadAccount(publicKey);
+  const [loaded, feeStats] = await Promise.all([
+    loadAccount(publicKey),
+    getFeeStats({ horizonUrl: getPublicConfig().horizonUrl }),
+  ]);
   const account = new Account(loaded.accountId(), loaded.sequenceNumber());
-  const prepared = await rpcServer.prepareTransaction(build(account));
+  const prepared = await rpcServer.prepareTransaction(build(account, feeStats.bids.typical));
   const totalFee = BigInt(prepared.fee);
-  const inclusionFee = BigInt(BASE_FEE);
+  const inclusionFee = BigInt(feeStats.bids.typical);
   if (totalFee < inclusionFee) {
     throw new Error('Soroban RPC returned an invalid anchor fee estimate');
   }
@@ -219,14 +226,15 @@ async function submitWalletTransaction(
     typeof window !== 'undefined' &&
     !window.confirm(
       `Estimated anchor fees — Soroban resources: ${formatStroops(resourceFee)}; ` +
-        `transaction inclusion: ${formatStroops(inclusionFee)}. Continue to Freighter?`,
+        `transaction inclusion: ${formatStroops(inclusionFee)}. Continue to your wallet?`,
     )
   ) {
     throw new Error('Anchor signing was cancelled');
   }
 
-  const signedXdr = await signTransaction(prepared.toXDR(), {
+  const signedXdr = await (await getActiveWalletAdapter()).signTransaction(prepared.toXDR(), {
     networkPassphrase: NETWORK_PASSPHRASE,
+    address: publicKey,
   });
   const signed = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
   if (!(signed instanceof Transaction)) {
@@ -269,8 +277,8 @@ export async function submitAnchorTransaction(
   digestHex: string,
 ): Promise<string> {
   if (!contractId) throw new Error('Receipt anchoring contract is not configured');
-  return submitWalletTransaction((account) =>
-    buildAnchorTransaction(account, contractId, invoiceId, digestHex),
+  return submitWalletTransaction((account, feePerOpStroops) =>
+    buildAnchorTransaction(account, contractId, invoiceId, digestHex, feePerOpStroops),
   );
 }
 
@@ -281,8 +289,8 @@ export async function submitReceiptAnchorTransaction(
   expectedDigestHex?: string,
 ): Promise<string> {
   if (!contractId) throw new Error('Receipt anchoring contract is not configured');
-  return submitWalletTransaction((account) =>
-    buildReceiptAnchorTransaction(account, contractId, fields, expectedDigestHex),
+  return submitWalletTransaction((account, feePerOpStroops) =>
+    buildReceiptAnchorTransaction(account, contractId, fields, expectedDigestHex, feePerOpStroops),
   );
 }
 
@@ -293,8 +301,8 @@ export async function submitBatchAnchorTransaction(
   leafCount: number,
 ): Promise<string> {
   if (!contractId) throw new Error('Receipt anchoring contract is not configured');
-  return submitWalletTransaction((account) =>
-    buildBatchAnchorTransaction(account, contractId, rootHex, leafCount),
+  return submitWalletTransaction((account, feePerOpStroops) =>
+    buildBatchAnchorTransaction(account, contractId, rootHex, leafCount, feePerOpStroops),
   );
 }
 

@@ -1,5 +1,5 @@
 /**
- * Route definitions for /api/assets/*. Handlers live in src/server-mvp.ts.
+ * Route definitions for /api/assets/*. Handlers live in src/app.ts.
  */
 import { z } from 'zod';
 import { defineRoute } from '../define-route';

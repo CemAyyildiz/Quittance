@@ -4,7 +4,7 @@ import request from 'supertest';
 
 const SELLER = 'GC4VWBK5QSJCBSRWIZJYWCF2SJAPCKU3OFHH4XK7ZBTZ5HCK7VYLU6FL';
 const OTHER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: storage } = await import('../src/storage/memory-storage');
 
 const invoice = (id: string, overrides: Record<string, unknown> = {}) => ({
@@ -39,7 +39,7 @@ describe('POST /api/invoices/import', () => {
     expect(response.body.data).toEqual({ imported: 1, skippedIds: [] });
     const restored = storage.getInvoiceById('one')!;
     expect(restored).toMatchObject({
-      status: 'PAID', memo: 'BACKUP-one', amount: 125_000_000n,
+      status: 'PAID', memo: 'BACKUP-one', amount: 12.5,
       assetCode: 'USDC', assetIssuer: OTHER, paymentTxHash: 'one'.padEnd(64, 'a'),
     });
     expect(restored.createdAt.toISOString()).toBe('2026-11-20T10:00:00.000Z');

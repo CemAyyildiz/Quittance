@@ -26,7 +26,6 @@ import UserProfile from '@/components/UserProfile';
 import PaymentReceipt from '@/components/PaymentReceipt';
 import AssetLogo from '@/components/AssetLogo';
 import { formatAmount, formatDate, copyToClipboard } from '@/lib/utils';
-import { formatStroops } from '@/lib/formatStroops';
 import { formatUtc } from '@/lib/formatUtc';
 import { createPayerProofLink, openInvoicePDF, proofDownloadErrorMessage } from '@/lib/export';
 import { submitAnchorTransaction } from '@/lib/anchor';
@@ -40,19 +39,6 @@ import { useInvoiceEvents } from '@/lib/useInvoiceEvents';
 import { ArrowLeft, Share2, Loader2, Download, Copy, Ban, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { assembleAndSignEscrow } from '@/lib/escrow';
-
-function formatInvoiceAmount(value: unknown): string {
-  const stroops = amountToStroops(value as string | number | undefined);
-  return stroops ? formatStroops(stroops) : formatAmount((value as number | string) ?? 0, 7);
-}
-
-function formatLineTotal(quantity: unknown, unitPrice: unknown): string {
-  const q = amountToStroops(String(quantity));
-  const p = amountToStroops(unitPrice as string | number | undefined);
-  if (!q || !p) return '0.0000000';
-  const total = (BigInt(q) * BigInt(p) + 5_000_000n) / 10_000_000n;
-  return formatStroops(total);
-}
 
 function formatRefundAmount(stroops: bigint): string {
   const whole = stroops / 10_000_000n;
@@ -618,7 +604,7 @@ export default function InvoiceDetailPage() {
                   <div className="flex items-center gap-3">
                     <AssetLogo code={invoice.assetCode} size={40} showName={false} />
                     <p className="text-4xl sm:text-5xl font-bold bg-gradient-to-r from-cyan-600 to-blue-600 bg-clip-text text-transparent">
-                      {formatInvoiceAmount(invoice.amount)}{' '}
+                      {formatAmount(invoice.amount, 7)}{' '}
                       <span className="text-2xl">{invoice.assetCode}</span>
                     </p>
                   </div>
@@ -633,18 +619,18 @@ export default function InvoiceDetailPage() {
                           <div>
                             <p className="font-medium text-gray-900">{line.label}</p>
                             <p className="text-xs text-gray-500">
-                              {line.quantity} × {formatInvoiceAmount(line.unitPrice)} {invoice.assetCode}
+                              {line.quantity} × {formatAmount(line.unitPrice, 7)} {invoice.assetCode}
                             </p>
                           </div>
                           <p className="font-semibold text-gray-900">
-                            {formatLineTotal(line.quantity, line.unitPrice)} {invoice.assetCode}
+                            {formatAmount(Number(line.quantity) * Number(line.unitPrice), 7)} {invoice.assetCode}
                           </p>
                         </div>
                       ))}
                     </div>
                     <div className="border-t mt-3 pt-3 flex justify-between font-bold">
                       <span>{t('ui.total.b25928')}</span>
-                      <span>{formatInvoiceAmount(invoice.amount)} {invoice.assetCode}</span>
+                      <span>{formatAmount(invoice.amount, 7)} {invoice.assetCode}</span>
                     </div>
                   </div>
                 )}

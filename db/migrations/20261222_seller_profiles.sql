@@ -1,3 +1,5 @@
+BEGIN;
+
 CREATE TABLE IF NOT EXISTS seller_profiles (
   network TEXT NOT NULL,
   wallet VARCHAR(56) NOT NULL,
@@ -20,3 +22,5 @@ SELECT current_setting('quittance.stellar_network', true), stellar_public_key, j
 FROM users
 WHERE current_setting('quittance.stellar_network', true) IN ('TESTNET', 'PUBLIC')
 ON CONFLICT (network, wallet) DO NOTHING;
+
+COMMIT;

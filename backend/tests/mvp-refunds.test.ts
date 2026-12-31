@@ -11,7 +11,7 @@ vi.mock('../src/services/stellar.service', () => ({
   default: { getTransaction: (hash: string) => getTransaction(hash) },
 }));
 
-const { default: app } = await import('../src/server-mvp');
+const { default: app } = await import('../src/app');
 const { default: storage } = await import('../src/storage/memory-storage');
 const { getRefundReference } = await import('../src/utils/refund-reference');
 
@@ -258,7 +258,7 @@ describe('MVP invoice refunds', () => {
 
     expect(results.filter((result) => result.status === 200)).toHaveLength(1);
     expect(results.filter((result) => result.status >= 400)).toHaveLength(1);
-          expect(storage.getInvoiceById(invoice.id)?.refundedAmount).toBe(80_000_000n);
+    expect(storage.getInvoiceById(invoice.id)?.refundedAmount).toBe('8');
   });
 
   it('caps each refund at the selected payment when an invoice has multiple payers', async () => {

@@ -1,4 +1,4 @@
-# Render Blueprint — Quittance MVP API (in-memory)
+# Render Blueprint — Quittance API (single server entry point)
 # Dashboard: New → Blueprint → connect this repo, or create a Web Service manually.
 # Root directory: backend
 
@@ -19,6 +19,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DATABASE_URL
+        sync: false
       - key: QUITTANCE_SHUTDOWN_DEADLINE_MS
         value: "25000"
       - key: STELLAR_NETWORK

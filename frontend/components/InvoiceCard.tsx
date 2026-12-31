@@ -26,7 +26,7 @@ import {
 
 interface Invoice {
   id: string;
-  amount: number | string;
+  amount: number;
   assetCode: string;
   assetIssuer?: string;
   description?: string;
